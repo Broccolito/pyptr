@@ -63,3 +63,18 @@ Decisions and loose ends for the integration steps (M1 after wave B, final after
 - [ ] Sizes over budget: C3 968/800, C13 555/400. Test time of C3 about 27 s under load.
 - [ ] An app launched by a person outside a run that needs an approval is refused (nobody to ask): give it the plain
   terminal `Ask`.
+
+## From A3 (gate and undo), hardened 28 Dec
+
+- [ ] Size: `_gate.py` and `_undo.py` are 2,354 code lines against a budget of 1,400. The tester's 24 fixes added about
+  400. The simplification pass must decide scope here (candidates: shell-cell and SQL reading, the per-library undo
+  branches), with the hardening tests as the safety net.
+- [ ] `tests/test_tools_output.py` and `tests/test_tools_proc.py` still replace `pyptr._gate` with a stand-in: remove the
+  stand-ins and run against the real gate. `test_interrupt_kills_the_tree` failed 4 of 12 repeats under load.
+- [ ] Not run anywhere: the Linux branches (FICLONE, /proc) beyond CI's test run, Windows, `test_undo.py` on 3.12 and
+  3.14, torch (not in `.venv`; passed a scratch probe with torch 2.16).
+- [ ] State in the docs (security page): the gate prevents accidents and is not a sandbox; child Python processes are not
+  gated inside; compiled writers (HDF5, parquet) raise no audit event; `a.resize(n)` on a numpy array needs
+  `refcheck=False` during a call because undo holds a reference; very deep expressions (about 150 chained calls) are
+  refused.
+- [ ] `_lane._marked` is used by the gate and the evaluator: make it public (`_lane.marked`).
