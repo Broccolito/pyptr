@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use pyptr, please cite it as below."
+type: software
+title: "pyptr: a coding agent that lives inside your Python session"
+version: 0.1.0
+authors:
+  - given-names: Wanjun
+    family-names: Gu
+    email: wanjun.gu@ucsf.edu
+    orcid: "https://orcid.org/0000-0002-7342-7000"
+license: Apache-2.0
+url: "https://broccolito.github.io/pyptr/"
+repository-code: "https://github.com/Broccolito/pyptr"
+keywords: [agents, llm, jupyter, mcp, claude, openai, gemini, ollama, reproducible-research]

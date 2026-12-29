@@ -1,0 +1,139 @@
+"""The documentation site. Run: uv run python dev/docs.py build | card | check."""
+
+from __future__ import annotations
+
+import html
+import json
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CARD = "assets/social-card.png"
+LINES = ("LLM agents in your", "live Python session")
+
+
+def project(root: Path = ROOT) -> dict:
+    """The [project] table of pyproject.toml."""
+    return tomllib.loads((root / "pyproject.toml").read_text())["project"]
+
+
+def build(root: Path = ROOT) -> None:
+    """Build site/, finish the head of each page and write llms.txt."""
+    site = root / "site"
+    # Without --clean a page from the cache hides a failed example, which --strict does not count as a warning.
+    command = [sys.executable, "-m", "zensical", "build", "--clean", "--strict"]
+    done = subprocess.run(command, cwd=root, stderr=subprocess.PIPE, encoding="utf-8")
+    sys.stderr.write(done.stderr)
+    if done.returncode or "markdown_exec: " in done.stderr:
+        sys.exit("The site was not built.")
+    info = project(root)
+    for page in site.rglob("index.html"):
+        page.write_text(finish(page.read_text(), info), encoding="utf-8")
+    (site / "llms.txt").write_text(llms(root), encoding="utf-8")
+
+
+def about(page: str) -> tuple[str, str, str]:
+    """The title, description and canonical address of a built page."""
+    found = (
+        re.search(pattern, page)
+        for pattern in (r"<title>(.*?)</title>", r'name="description" content="(.*?)"', r'rel="canonical" href="(.*?)"')
+    )
+    title, description, url = (html.unescape(match[1]) if match else "" for match in found)
+    return title, description, url
+
+
+def finish(page: str, info: dict) -> str:
+    """Add the social tags and, on the home page, JSON-LD; adjust tables, short code and the repository link."""
+    title, description, url = about(page)
+    home = info["urls"]["Homepage"]
+    tags = {
+        "og:site_name": info["name"],
+        "og:type": "website",
+        "og:title": title,
+        "og:description": description,
+        "og:url": url,
+        "og:image": home + CARD,
+        "og:image:alt": f"The pyptr mark beside the words {' '.join(LINES)}",
+    }
+    head = "".join(f'<meta property="{name}" content="{html.escape(text)}">\n' for name, text in tags.items())
+    head += '<meta name="twitter:card" content="summary_large_image">\n'
+    if url == home:
+        data = {
+            "@context": "https://schema.org",
+            "@type": "SoftwareSourceCode",
+            "name": info["name"],
+            "description": description,
+            "version": info["version"],
+            "url": home,
+            "codeRepository": info["urls"]["Repository"],
+            "programmingLanguage": "Python",
+            "license": "https://www.apache.org/licenses/LICENSE-2.0",
+            "author": {
+                "@type": "Person",
+                "name": info["authors"][0]["name"],
+                "@id": "https://orcid.org/0000-0002-7342-7000",
+            },
+            "keywords": [
+                "large language models",
+                "AI agents",
+                "Model Context Protocol",
+                "reproducible research",
+            ],
+        }
+        head += f'<script type="application/ld+json">{json.dumps(data)}</script>\n'
+    page = page.replace("</head>", head + "</head>", 1).replace("<table>", '<table tabindex="0">')
+    page = page.replace(' data-md-component="source"', "")  # the theme's script asks api.github.com for its star count
+    return re.sub(r"<code>(?=(?:&#?\w+;|[^<&\n]){1,32}</code>)", '<code class="short">', page)
+
+
+def llms(root: Path = ROOT) -> str:
+    """The home page, then one line per reference entry and per guide, from the built pages."""
+    site = root / "site"
+    parts = [(site / "index.md").read_text().strip()]
+    index, guides = ["# Package index"], ["# Guides"]
+    for entry in tomllib.loads((root / "zensical.toml").read_text())["project"]["nav"]:
+        ((group, pages),) = entry.items()
+        if isinstance(pages, str):
+            continue
+        lines = []
+        for path in pages:
+            folder = site / path.removesuffix(".md")
+            title, description, url = about((folder / "index.html").read_text())
+            title = title.removesuffix(" - pyptr")
+            if group == "Reference":
+                entries = re.findall(r"^- `.+?`: .+$", (folder / "index.md").read_text(), re.M)
+                index += [f"## [{title}]({url}index.md)", "\n".join(entries)]
+            else:
+                lines.append(f"- [{title}]({url}index.md): {description}")
+        if lines:
+            guides += [f"## {group}", "\n".join(lines)]
+    return "\n\n".join(parts + index + guides) + "\n"
+
+
+def card() -> None:
+    """Draw docs/assets/social-card.png: the mark, two lines and the address."""
+    import matplotlib
+    from PIL import Image, ImageDraw, ImageFont
+
+    assets = ROOT / "docs/assets"
+    image = Image.new("RGB", (1200, 630), "#f3f1ec")
+    mark = Image.open(assets / "logo.png").convert("RGBA")
+    image.paste(mark, (82, (630 - mark.height) // 2), mark)
+    draw = ImageDraw.Draw(image)
+    font = Path(matplotlib.get_data_path(), "fonts/ttf/DejaVuSansMono.ttf")
+    address = project()["urls"]["Homepage"].removeprefix("https://").rstrip("/")
+    for text, baseline, size in ((LINES[0], 278, 50), (LINES[1], 348, 50), (address, 438, 28)):
+        draw.text((544, baseline), text, fill="#1c1e22", font=ImageFont.truetype(font, size), anchor="ls")
+    image.save(ROOT / "docs" / CARD, optimize=True)
+
+
+def check() -> None:
+    """Run the documentation tests."""
+    sys.exit(subprocess.call([sys.executable, "-m", "pytest", "tests/test_docs.py"], cwd=ROOT))
+
+
+if __name__ == "__main__":
+    {"build": build, "card": card, "check": check}[sys.argv[1]]()

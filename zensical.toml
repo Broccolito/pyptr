@@ -1,0 +1,76 @@
+[project]
+site_name = "pyptr"
+site_url = "https://broccolito.github.io/pyptr/"
+site_description = "A coding agent inside your Python session, with Claude, OpenAI, Gemini, Ollama and your MCP servers. It works on objects in memory and records the Python code it runs."
+site_author = "Wanjun Gu"
+repo_url = "https://github.com/Broccolito/pyptr"
+copyright = "Apache License 2.0"
+exclude_docs = "/assets/figures/README.md"
+extra_css = ["assets/brand.css"]
+nav = [
+  { "Home" = "index.md" },
+  { "Get started" = ["guide/getting-started.md", "guide/why-peter.md"] },
+  { "Ask Peter" = [
+    "guide/models.md",
+    "guide/system-one.md",
+    "guide/console.md",
+    "guide/jupyter.md",
+    "guide/configuration.md",
+  ] },
+  { "Build workflows" = ["guide/replay.md", "guide/teams.md", "guide/harnesses.md", "guide/tools-and-apps.md"] },
+  { "Extend" = ["guide/skills-plugins.md", "guide/mcp.md", "guide/extending.md"] },
+  { "Understand" = ["guide/execution.md", "guide/tokens.md", "guide/security.md"] },
+  { "Reference" = [
+    "reference/ask-peter.md",
+    "reference/harnesses.md",
+    "reference/setup.md",
+    "reference/discovery.md",
+    "reference/recording.md",
+    "reference/sessions.md",
+    "reference/results.md",
+    "reference/agent-code.md",
+    "reference/extension.md",
+    "reference/cli.md",
+  ] },
+  { "Cheat sheet" = "cheatsheet.html" },
+  { "Changelog" = "changelog.md" },
+]
+
+[project.theme]
+logo = "assets/logo.svg"
+favicon = "assets/favicon.svg"
+font = false
+features = ["content.code.copy", "navigation.footer", "navigation.sections", "search.highlight", "toc.follow"]
+
+[[project.theme.palette]]
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle = { icon = "lucide/moon", name = "Switch to dark" }
+
+[[project.theme.palette]]
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle = { icon = "lucide/sun", name = "Switch to light" }
+
+[project.markdown_extensions]
+attr_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.snippets.check_paths = true
+pymdownx.superfences.relaxed_headers = true
+
+[project.plugins.search]
+
+[project.plugins.markdown-exec]
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["src"]
+options = { docstring_style = "google", show_root_heading = true, show_root_full_path = false, show_source = false, separate_signature = true, show_signature_annotations = true }
+
+[project.plugins.llmstxt.sections]
+Guides = ["index.md", "guide/*.md"]
+Reference = ["reference/*.md"]

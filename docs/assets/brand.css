@@ -1,0 +1,133 @@
+/* The palette of the logo: ink, cream, gold (System 1) and blue (System 2). Gold is never text on a light ground. */
+:root,
+[data-md-color-scheme="default"] {
+  --ink: #1c1e22;
+  --paper: #ffffff;
+  --cream: #f3f1ec;
+  --muted: #4a4e55;
+  --rule: #d8d4ca;
+  --accent: #3b6894;
+  --s1: #d9a53a;
+  --s2: #4f81b6;
+}
+
+[data-md-color-scheme="slate"] {
+  --ink: #efede7;
+  --paper: #1c1e22;
+  --cream: #26292e;
+  --muted: #a8a59d;
+  --rule: #3b3e44;
+  --accent: #6a9bd0;
+  --s1: #e0b04a;
+  --s2: #6a9bd0;
+}
+
+/* The theme's own variables. */
+[data-md-color-scheme] {
+  --md-default-bg-color: var(--paper);
+  --md-default-fg-color: var(--ink);
+  --md-default-fg-color--light: var(--muted);
+  --md-default-fg-color--lighter: var(--rule);
+  --md-default-fg-color--lightest: var(--cream);
+  --md-primary-fg-color: var(--paper);
+  --md-primary-bg-color: var(--ink);
+  --md-primary-bg-color--light: var(--muted);
+  --md-accent-fg-color: var(--accent);
+  --md-accent-fg-color--transparent: var(--cream);
+  --md-accent-bg-color: var(--paper);
+  --md-typeset-a-color: var(--accent);
+  --md-typeset-color: var(--ink);
+  --md-typeset-table-color: var(--rule);
+  --md-typeset-table-color--light: var(--cream);
+  --md-typeset-mark-color: var(--cream);
+  --md-code-bg-color: var(--cream);
+  --md-code-fg-color: var(--ink);
+  --md-code-hl-color: var(--accent);
+  --md-code-hl-color--light: var(--rule);
+  --md-code-hl-comment-color: var(--muted);
+  --md-code-hl-generic-color: var(--muted);
+  --md-code-hl-variable-color: var(--ink);
+  --md-code-hl-operator-color: var(--ink);
+  --md-code-hl-punctuation-color: var(--ink);
+  --md-code-hl-function-color: var(--ink);
+  --md-code-hl-name-color: var(--ink);
+  --md-code-hl-string-color: var(--accent);
+  --md-code-hl-keyword-color: var(--accent);
+  --md-code-hl-constant-color: var(--accent);
+  --md-code-hl-number-color: var(--accent);
+  --md-code-hl-special-color: var(--accent);
+  --md-text-font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --md-code-font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+/* Header, headings and links. */
+.md-header {
+  background-color: var(--paper);
+  border-bottom: 1px solid var(--rule);
+  box-shadow: none;
+}
+
+[data-md-color-scheme="slate"] .md-logo img {
+  content: url("logo-dark.svg");
+}
+
+[data-md-color-scheme] .md-typeset :is(h1, h2, h3) {
+  color: var(--ink);
+}
+
+.md-code__button {
+  color: var(--muted);
+}
+
+.md-typeset .mark {
+  float: right;
+  width: 6rem;
+}
+
+/* Keywords in bold, so that they differ from strings in the same blue. */
+.highlight :is(.k, .kc, .kd, .kn, .kr, .kt, .ow) {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Short inline code stays on one line (dev/docs.py marks it). */
+.md-typeset code.short {
+  white-space: nowrap;
+}
+
+/* Wide tables scroll and take the focus. */
+.md-typeset :is(table, pre, code):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Home: each lead point under its figure. */
+.md-typeset .points ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 1.5rem 2rem;
+  margin: 1.5rem 0;
+}
+
+[dir] .md-typeset .points li {
+  margin: 0;
+  list-style: none;
+}
+
+.points li::before {
+  display: block;
+  aspect-ratio: 240 / 108;
+  margin-bottom: 0.6rem;
+  background: var(--figure) center / contain no-repeat;
+  content: "";
+}
+
+.points li:nth-child(1) { --figure: url("figures/point-live.svg"); }
+.points li:nth-child(2) { --figure: url("figures/point-agents.svg"); }
+.points li:nth-child(3) { --figure: url("figures/point-record.svg"); }
+.points li:nth-child(4) { --figure: url("figures/point-coach.svg"); }
+
+[data-md-color-scheme="slate"] .points li:nth-child(1) { --figure: url("figures/point-live.svg#dark"); }
+[data-md-color-scheme="slate"] .points li:nth-child(2) { --figure: url("figures/point-agents.svg#dark"); }
+[data-md-color-scheme="slate"] .points li:nth-child(3) { --figure: url("figures/point-record.svg#dark"); }
+[data-md-color-scheme="slate"] .points li:nth-child(4) { --figure: url("figures/point-coach.svg#dark"); }

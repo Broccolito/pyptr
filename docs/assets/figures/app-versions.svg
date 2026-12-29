@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 128" width="468" height="230.4" id="dark">
+<title>Versions of an app</title>
+<desc>Diagram: two versions of an app file, each served in turn from the Python session</desc>
+<style>
+svg{--ink:#1c1e22;--bg:#fff;--s1:#d9a53a;--s2:#4f81b6}
+:target{--ink:#efede7;--bg:#1c1e22;--s1:#e0b04a;--s2:#6a9bd0}
+.bg{fill:var(--bg)}
+.ln,.dash{fill:none;stroke:var(--ink);stroke-width:1;stroke-linecap:round;stroke-linejoin:round}
+.dash{stroke-dasharray:3 2.5}
+.dot{fill:var(--ink)}
+.s1{fill:var(--s1)}
+.s2{fill:var(--s2)}
+text{fill:var(--ink);font:500 8px "IBM Plex Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+.t{font:600 8.5px system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.n{fill-opacity:.75;font:7.5px system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+[pathLength]{stroke-dasharray:1}
+.a1,.a2,.a3,.a4,.a5,.a6,.a7{animation:d .7s .2s linear both}
+.a2{animation-delay:1s}.a3{animation-delay:1.8s}.a4{animation-delay:2.6s}
+.a5{animation-delay:3.4s}.a6{animation-delay:4.2s}.a7{animation-delay:5s}
+:is(.a1,.a2,.a3,.a4,.a5,.a6,.a7)[marker-end]{animation-name:d,m}
+@keyframes d{from{opacity:0;stroke-dashoffset:1}}
+@keyframes m{from,99%{marker-end:none}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<defs><marker id="h" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="ln" d="M1.5 1 5 3 1.5 5"/></marker></defs>
+<rect class="bg" x="0" width="260" height="128"/>
+<rect class="ln" x="0.5" y="4.5" width="44" height="18" rx="2"/>
+<text x="9" y="16.5">app.py</text>
+<text class="n" x="50" y="16.5">working copy</text>
+<rect class="ln" x="170.5" y="4.5" width="89" height="115" rx="3"/>
+<text class="t" x="178" y="17">Python session</text>
+<text x="178" y="32">survey</text>
+<path class="ln a1" pathLength="1" d="M6 23V56.5H12" marker-end="url(#h)"/>
+<text class="a1" x="14" y="37">peter.app("survey-view")</text>
+<g class="a2"><rect class="ln" x="14.5" y="46.5" width="72" height="20" rx="2"/><text class="t" x="20" y="59">v001/</text><text x="50" y="59">app.py</text></g>
+<path class="ln a3" pathLength="1" d="M89 56.5H179" marker-end="url(#h)"/>
+<text class="n a3" x="129" y="52" text-anchor="middle">served</text>
+<g class="a3"><rect class="ln" x="182.5" y="46.5" width="70" height="66" rx="2"/><text class="t" x="217.5" y="78" text-anchor="middle">app</text><text x="217.5" y="90" text-anchor="middle">127.0.0.1</text></g>
+<path class="ln a3" pathLength="1" d="M192 36V43" marker-end="url(#h)"/>
+<path class="ln a4" pathLength="1" d="M6 56.5V102.5H12" marker-end="url(#h)"/>
+<text class="n a4" x="14" y="82">edit app.py, call it again</text>
+<g class="a5"><rect class="ln" x="14.5" y="92.5" width="72" height="20" rx="2"/><text class="t" x="20" y="105">v002/</text><text x="50" y="105">app.py</text></g>
+<path class="ln a6" pathLength="1" d="M89 102.5H179" marker-end="url(#h)"/>
+<text class="n a6" x="129" y="98" text-anchor="middle">served instead</text>
+<text class="n a7" x="14" y="124">each version is kept</text>
+</svg>

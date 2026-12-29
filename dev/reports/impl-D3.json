@@ -1,0 +1,40 @@
+{
+ "files": [
+  "dev/figures.py",
+  "tests/test_figures.py",
+  "docs/assets/figures/README.md",
+  "docs/assets/figures/point-live.svg",
+  "docs/assets/figures/point-agents.svg",
+  "docs/assets/figures/point-record.svg",
+  "docs/assets/figures/point-coach.svg",
+  "docs/assets/figures/pipe-fork.svg",
+  "docs/assets/figures/decision-threshold.svg",
+  "docs/assets/figures/settings-layers.svg",
+  "docs/assets/figures/mcp-two-ways.svg",
+  "docs/assets/figures/app-versions.svg",
+  "docs/assets/figures/coach-loop.svg",
+  "docs/assets/figures/one-turn.svg"
+ ],
+ "code_lines": 412,
+ "tests_passed": 24,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "All 11 figures are in docs/assets/figures/. The hand-written drawings, titles, alt texts and captions live in dev/figures.py, which adds the shared style and writes the SVGs and README.md. A test keeps the folder equal to the script's output.\n\ngptr's geometry, weights, type sizes, timing and :target switch are kept. Changes:\n- Muted text is ink at 75% opacity, because gptr's greys are not in R21.\n- The notebook replaces the script in point-record.\n- app-versions is redrawn: the app runs inside the Python process on live objects, with no data snapshot.\n- settings-layers shows model, mode and max_turns, because pyptr has no default budget. I checked its resolution against _config.\n- Two view boxes grew: app-versions to 260x128, one-turn to 260x158.\n\nI looked at Chrome renders of every figure in its final state: light, dark (#dark) and 358 px wide (a 390 phone). The finished animation was checked on coach-loop and point-agents only; other finals were rendered with reduced motion. point-agents was relabelled after the phone render and rechecked at normal size in both colours.\n\nSite behaviour, as in gptr's extra.js:\n- Set the img fragment to #dark when the dark switch is on.\n- Unless reduced motion is asked for, reload each figure once (add ?view before the fragment) when 60% is visible.\n- Point aria-describedby at the caption.",
+ "needs_from_others": [
+  "D1: a small script for the figures: the #dark fragment follows the light/dark switch, and each figure replays once when 60% visible (IntersectionObserver, ?view), not under prefers-reduced-motion. docs/assets had no .js file when I looked.",
+  "D1 and page writers: use the alt text and caption from docs/assets/figures/README.md. Give images max-width:100%; height:auto. Home figures go in a two-column grid that stacks on narrow screens.",
+  "D1: the figures have an opaque background, #fff in light and #1c1e22 in dark, so the page background must be the same (brand.css already sets the dark one)."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Over budget: dev/figures.py has 412 non-blank lines against 200. About 240 of them are SVG drawing lines; the rest is the shared style, the texts and about 40 lines of Python.",
+  "coach-loop and point-coach follow brief 13 (two coaches, probes, a composer, a final run checked by code). C12 is not built. If it drops the composer or the probes, or runs rounds itself, these figures and captions need an edit.",
+  "pipe-fork (the fork reads the first session's names), point-record (replay) and mcp-two-ways (text and images returned through pyptr mcp) follow the contract and briefs. B1, C6 and C8 are not built, so I could not check them against code.",
+  "White (#fff) is the light background. R21 mentions white only as a surface for the text accent and does not list it as a palette colour."
+ ],
+ "defects_fixed": [],
+ "parity_lines": [
+  "Figures: gptr has 4 home and 14 article figures; pyptr has 4 home and 7 article figures (fork, decision threshold, settings layers, MCP two ways, app versions, coach loop, one turn). The others are left out to keep the documentation short.",
+  "The app figure shows an app on the live objects of the same process; gptr's shows a snapshot of the data in a separate R process."
+ ]
+}

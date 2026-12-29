@@ -1,0 +1,43 @@
+{
+ "files": [
+  "dev/docs.py",
+  "zensical.toml",
+  "docs/assets/brand.css",
+  "tests/test_docs.py"
+ ],
+ "code_lines": 337,
+ "tests_passed": 83,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "defects_fixed": [
+  "A failing executed example was published. A ```python exec=\"on\" block that raises left `zensical build --strict` at exit code 0, with the traceback (local paths included) in the page and in its .md copy. A second build took the page from the cache and printed no warning at all. `build` now runs with --clean and stops on markdown-exec's error. Test: test_a_broken_page_stops_the_build.",
+  "The theme's script asked api.github.com for the repository's star count on each visit. `finish` now removes the attribute that starts it, and the CSS that hid the counts is gone. Chrome's network log shows no request to that host, while a control page with the attribute restored does make it.",
+  "Docstring headings showed private paths such as `pyptr._redact.redact`. With show_root_full_path = false they read `redact`.",
+  "The example runner silently skipped indented examples (in lists) and ones tagged `py` or `python3`, and it misread nested fences and fences with trailing spaces. The fence pattern now handles these, and an unknown language tag fails a test.",
+  "llms.txt took every bullet of a reference page as an index entry. It now takes only \"- `name`: summary\" lines.",
+  "The 32-character no-wrap rule counted HTML entities as several characters, so short code containing <, > or & could still wrap. It now counts what the reader sees."
+ ],
+ "notes": "I read the contract, brief 16 part B, brief 21 section a and all files of the unit. Navigation, guide descriptions, reference groups, page heads, deploy workflow and Why Peter match the briefs.\n\nAdded 13 tests: hostile fences, failing examples, broken builds, docstring rendering, only public names used in the pages, voice (no `<details>`, badges or emoji), citation author, and HTML escaping.\n\nBy hand I confirmed that strict mode stops on a missing page, anchor, image, snippet, docstring target or link reference. `card` reproduces the committed PNG byte for byte. In Chrome I checked the home page and a page with a rendered docstring, in light, dark and at 390 px.\n\nBuild: zensical 1 to 3 s when the machine allows, up to 8.5 s under load; site/ is 2.2 MB. The test file took 11 s, and 29.5 s at a load average near 200, so it can pass the contract's 20 s on a busy machine.\n\nLines: docs.py 118, brand.css 111, zensical.toml 68, docs.yml 40.\n\nNo example runs yet: all are `python no-run` until `from pyptr import peter` works.",
+ "needs_from_others": [
+  "All unit owners or the integrator: 44 docstrings in src/pyptr use the heading `Example:`. The docstring parser only knows `Examples:`, so each would appear as a purple <details> box with the code in nested quotes. Replacing `Example:` with `Examples:` in one docstring rendered it correctly in light and dark. Do this before the reference pages take docstrings.",
+  "Reference writers: use the private path in `:::` lines (`::: pyptr._redact.redact`). I expect lazy exports in pyptr/__init__.py will not resolve as `pyptr.redact`; not tested.",
+  "Integrator: `pyptr.__all__` must match the reference lists exactly (names starting with an underscore are ignored).",
+  "Integrator: a version bump must also change CITATION.cff and the top heading of docs/changelog.md; the tests say so.",
+  "Maintainer: set the repository's Pages source to GitHub Actions, then start the docs workflow by hand to deploy.",
+  "Guide writers: tag fences python, ipython, text, bash, json, toml, yaml or markdown. Mark examples that need a live model `python no-run`. A ```text block right after a runnable block must equal its output.",
+  "C5, C6, C8, C9, C12: README already states behaviour of setup, record, replay, export, serve, the three plugin install lines, the chat and coach; check it against the finished code."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "README and the home page describe the finished library, but `from pyptr import peter` fails today, there is no PyPI release and no pyptr.brxt. Decide before pushing or deploying.",
+  "The docs workflow has not run on GitHub, and the versions of upload-pages-artifact and deploy-pages (v4) were not checked online.",
+  "Zensical 0.1.8 is fixed only by uv.lock; pyproject.toml has no version bound.",
+  "dev/docs.py edits Zensical's HTML by pattern and recognises a failed example by the text `markdown_exec: `. A new Zensical or markdown-exec version could change either; the tests would catch it.",
+  "`zensical serve` previews lack the changes `build` makes, so a local preview still asks GitHub for the star count."
+ ],
+ "parity_lines": [
+  "gptr's launch video on the home page: dropped, there is no pyptr recording to show.",
+  "gptr's `dev/release/precompute.R`, `check-docs.R` and `check-examples.R`: replaced by `dev/docs.py` and `tests/test_docs.py`.",
+  "gptr's help topics (`?gptr_security`, `?gptr_egress`, `?gptr_options`): guide pages Security and privacy, and Configuration."
+ ]
+}

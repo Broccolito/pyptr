@@ -1,0 +1,33 @@
+{
+ "files": [
+  "dev/figures.py",
+  "tests/test_figures.py"
+ ],
+ "code_lines": 402,
+ "tests_passed": 48,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "defects_fixed": [
+  "tests/test_figures.py read every file in docs/assets/figures as UTF-8, so a Finder .DS_Store (which git ignores) would make it raise. It now skips dotfiles and still reports stale files. Checked by putting a binary .DS_Store there: the suite passes.",
+  "Nothing tied the figures to the behaviour they show. New tests run the settings figure's values through _config, run the threshold figure's inputs through _system1.decide with the fake provider (with and without min_confidence=0.8, and the 0.1 to 0.9 band), parse each code label that contains (, = or | as Python, and check that the animation steps are contiguous. All pass, so the figures were already right.",
+  "Simplified dev/figures.py: ten of eleven figures repeated a left edge of 0. It is now a default, which removes 10 lines. The generated SVGs and README are byte-identical."
+ ],
+ "notes": "No drawing needed a change: the SVGs and README.md are as the first engineer left them.\n\nChecked in Chrome:\n- All 11 figures at a phone's 358 px content width in light, and in dark with the animation finished. At site size I viewed the home figures in light and dark, four article figures in light and three in dark.\n- The finished animation against the reduced-motion render of every figure: only small differences, which I take to be antialiasing.\n- Measured text boxes: no text overlaps another text, and no line crosses text except the intended strike-throughs in settings-layers. With a much wider sans font (Verdana), 'its own names' in pipe-fork touches its box; nothing else collides.\n\nI compared ten figures with gptr's originals by diff; app-versions is a redraw and was checked against _app.py instead. The changes are Python content, the R21 colours and the geometry changes already reported. The fork, coach and MCP captions agree with briefs 02, 13 and 10 and contract R20.\n\nThe tests now import pyptr._config and pyptr._system1, so changing the default mode, max_turns or the confidence rule fails here until the figure is updated.",
+ "needs_from_others": [
+  "D1: brand.css shows the home figures as CSS backgrounds on li::before, so they have no alternative text and do not replay when they come into view. Use img elements with the alt text from docs/assets/figures/README.md, or accept both losses knowingly.",
+  "D1: the figures are opaque (#fff in light, #1c1e22 in dark), so the page background must match.",
+  "Page writers: no guide page places the seven article figures yet. Take the alt text and caption from docs/assets/figures/README.md, use max-width:100% and height:auto, and add #dark to the address in the dark scheme."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Over budget: 402 non-blank lines against 200. Most of them are the hand-written SVG drawings; the rest is the shared style, the texts and about 40 lines of Python. Going lower means dropping figures.",
+  "coach-loop and point-coach follow brief 13 and C12 is not built. If it drops the probes or the composer, both figures and captions need an edit.",
+  "pipe-fork (B1), point-record (C6) and mcp-two-ways (C8) could be checked only against the contract and briefs, not against code.",
+  "app-versions shows peter.app(\"id\") with an app.py file, which is the case that keeps versions. Per _app.py, an app object passed directly is served without a version, so the page around the figure should say so.",
+  "Rendering was checked in Chrome on macOS only, not in Safari or Firefox."
+ ],
+ "parity_lines": [
+  "Figures: gptr has 4 home and 14 article figures (18 files in vignettes/figures, some for topics pyptr covers in text); pyptr has 4 home and 7 article figures (fork, decision threshold, settings layers, MCP two ways, app versions, coach loop, one turn).",
+  "The app figure shows an app on the live objects of the same process; gptr's shows a snapshot of the data in a separate R process."
+ ]
+}

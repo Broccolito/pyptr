@@ -1,0 +1,35 @@
+{
+ "files": [
+  "docs/cheatsheet.html",
+  "docs/assets/pyptr-cheatsheet.pdf",
+  "dev/cheatsheet.py",
+  "src/pyptr/data/agent.md",
+  "tests/test_cheatsheet.py"
+ ],
+ "code_lines": 94,
+ "tests_passed": 14,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Built: the two-page sheet (16 panels, 8 columns), its PDF, the print/check script, and the agent sheet (618 of 800 tokens). 14 tests pass, 2 skip: rows run offline (no kernel yet) and slash commands (no console yet). code_lines counts dev/cheatsheet.py only.\n\nChecked by eye: PDF pages, 1500 light, 1280 dark, 390 both. The light/dark button works both ways against a small Zensical test build with two palettes. In a throwaway stub every offline row ran except two that failed because of the stub; session, team, record and harness calls were stubbed, so those rows are unproven.\n\nChoices:\n- The logo is inline SVG with the shipped geometry, so `pdf` copies no logo.\n- Footers hold real values, which `pdf` rewrites.\n- `check` ignores Chrome's exit code: under load Chrome finishes, then exits 2.\n- `{expr}` (R3), `init()`, `usage(by=)` and `peter.r` are left out because the contract lacks them.\n- Slash commands follow wave C9's list where it differs from brief 11 (`/usage`, `/quit`; no `/cost`, `/env`, `/tools`, `/calls`, `/retry`).\n- The coach row carries data-kind: it starts processes and paid runs.",
+ "needs_from_others": [
+  "B3: peter.help() without an argument should read data/agent.md; its spec names data/prompts/help.md, which would be a second copy.",
+  "C9: keep the command names on the sheet: help model mode plan status usage compact clear resume fork doc export skills agents mcp permissions undo redo rewind goal loop setup quit, and approval keys y a p n. The command test searches src/pyptr/_console for them.",
+  "C11: agents= takes a dict of name to pyptr.agent(...) (north-star example 6; the C11 spec shows only names), and a bundled skill is called high-performance-python.",
+  "C12: rules={\"never\": [{\"rule\", \"why\"}]} (brief 13; the C12 spec says 'forbid'), Harness.save(\"units.yaml\") and pyptr.tailor(\"units.yaml\").",
+  "C6: record(False) stops recording, export(src, dst), until= takes a function of the session, at most 5 rounds.",
+  "C8: pyptr.serve() returns a handle with stop(); `pyptr mcp` works with `claude mcp add pyptr -- pyptr mcp`.",
+  "Integrator: once `from pyptr import peter` works, run tests/test_cheatsheet.py; the row test then runs every row without data-kind. Run `python dev/cheatsheet.py pdf` after each version or page change."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "No test notices when the committed PDF is older than the page; only its page count is checked. The docs workflow should run `python dev/cheatsheet.py pdf` before the site build.",
+  "The Chrome test starts Chrome three times: 34 s here at a load average near 290, over the contract's 20 s, because Chrome is slow to exit under load.",
+  "mypy is clean on dev/cheatsheet.py. The test file has 14 mypy errors (mostly optional matches); the repository runs mypy on src/pyptr only.",
+  "Rows for the console, Jupyter, teams, harnesses, replay and serve describe units not built yet; they follow the contract and unit specs and may need edits after integration.",
+  "The sheet's site links (guide/getting-started/, guide/harnesses/, guide/security/, reference/ask-peter/) depend on the pages unit D1 is writing."
+ ],
+ "parity_lines": [
+  "Cheat sheet: the gptr sheet's rows for gptr_init(), {name} interpolation, gptr_doc(sync=), format = \"peter\" exports, usage by agent, peter$py() and tool presets have no row, because the pyptr contract has no such call or option.",
+  "Harness folder output (gptr_tailor(dir=)) is replaced on the sheet by one readable file, h.save(path)."
+ ]
+}

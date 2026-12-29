@@ -1,0 +1,571 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pyptr cheatsheet</title>
+<meta name="description" content="Agents in your Python session with pyptr, a coding agent that lives inside Python: setup, the console, peter() calls, System 1 and System 2 models, providers, permissions, recorded notebooks and replay, tools, MCP, teams and coached harnesses.">
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<script>
+  // The site's own light switch: the same storage key and value; light by default.
+  const paletteKey = new URL(".", location).pathname + ".__palette";
+  let dark = false;
+  try { dark = JSON.parse(localStorage.getItem(paletteKey)).color.scheme === "slate"; } catch {}
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+</script>
+<style>
+:root {
+  --ink: #1c1e22; --paper: #ffffff; --cream: #f3f1ec; --muted: #4a4e55; --rule: #d8d4ca;
+  --accent: #3b6894; --fast: #d9a53a; --deep: #4f81b6;
+  --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --gap: 12px; --fig: 1;
+  color-scheme: light;
+}
+@media screen {
+  :root[data-theme="dark"] {
+    --ink: #efede7; --paper: #1c1e22; --cream: #26292e; --muted: #a8a59d; --rule: #3b3e44;
+    --accent: #6a9bd0; --fast: #e0b04a; --deep: #6a9bd0;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html { background: var(--paper); }
+body { margin: 0; color: var(--ink); background: var(--paper); font: 14px/1.45 var(--sans); }
+a { color: var(--accent); }
+code, dt { font-family: var(--mono); }
+code { font-size: 0.9em; }
+dt { overflow-x: auto; }
+
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; max-width: 1480px; margin: 0 auto;
+  padding: 10px 20px; border-bottom: 1px solid var(--rule); }
+.bar a { text-decoration: none; }
+.bar .home { color: var(--ink); font: 600 17px var(--mono); }
+.bar button { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; }
+.spacer { flex: 1; }
+
+.sheet { max-width: 1480px; margin: 0 auto; padding: 28px 20px 32px; }
+.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+h1 { margin: 0; font: 300 2.2em/1.1 var(--sans); letter-spacing: -0.01em; }
+h1 b { white-space: nowrap; font-weight: 700; font-size: 0.6em; letter-spacing: 0.05em; vertical-align: 0.14em; }
+.head p { max-width: 76em; margin: 6px 0 0; color: var(--muted); text-wrap: balance; }
+.head .logo { width: 64px; flex: none; height: auto; }
+.cols { columns: 3 340px; column-gap: 32px; }
+.col { display: contents; }
+.panel { margin: 0 0 calc(2.5 * var(--gap)); }
+dt, dd, tr, figure, .panel p { break-inside: avoid; }
+h2, h3, dt { break-after: avoid; }
+h2 { margin: 0; padding-bottom: 3px; border-bottom: 1.5px solid var(--ink);
+  font: 600 1.2em/1.25 var(--sans); color: var(--accent); }
+h3, th { font: 600 0.8em/1.3 var(--sans); letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink); }
+h3 code { text-transform: none; letter-spacing: 0; }
+h3 { margin: calc(1.5 * var(--gap)) 0 0; }
+.panel p, figure, table { margin: var(--gap) 0 0; }
+.panel h3 + p, h3 + table, h3 + dl > dt:first-child { margin-top: 0.3em; }
+.panel dl + p { margin-top: calc(1.5 * var(--gap)); }
+.panel p, figcaption { color: var(--muted); }
+figcaption { margin-top: 0.3em; }
+p code, dd code, td code, figcaption code { white-space: nowrap; }
+p, dd, figcaption, td { text-wrap: pretty; }
+dl { margin: 0; }
+dt { margin-top: var(--gap); white-space: pre; font-size: 0.9em; line-height: 1.4; }
+dd { margin: 0.15em 0 0; color: var(--muted); }
+dt b { font: 700 1.06em/1 var(--sans); margin-right: -0.06em; }
+dt i { font-style: normal; color: var(--muted); }
+table { width: 100%; border-collapse: collapse; }
+td, th { padding: 2px 10px 2px 0; text-align: left; vertical-align: top; border-top: 1px solid var(--rule); }
+th { padding: calc(1.5 * var(--gap)) 0 0.3em; border: 0; }
+td:first-child { width: 1%; white-space: nowrap; }
+td:last-child { padding-right: 0; color: var(--muted); }
+figure svg { display: block; width: 100%; max-width: 360px; height: auto; }
+.foot { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-top: 4px; padding-top: 6px;
+  border-top: 1px solid var(--rule); color: var(--muted); font-size: 0.85em; }
+
+.s1 { fill: var(--fast); }
+.s2 { fill: var(--deep); }
+.box { fill: var(--cream); stroke: var(--ink); stroke-width: 1; }
+.edge { fill: none; stroke: var(--ink); stroke-width: 1; }
+.t { fill: var(--ink); font: 600 calc(9.5px * var(--fig)) var(--sans); }
+.tm { fill: var(--ink); font: 500 calc(8.6px * var(--fig)) var(--mono); }
+.tl { fill: var(--muted); font: calc(8.3px * var(--fig)) var(--sans); }
+.fn { font: 700 calc(9.1px * var(--fig)) var(--sans); }
+
+@media (min-width: 1460px) {
+  .cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 28px; }
+  .col { display: block; }
+}
+@media (max-width: 700px) {
+  body { font-size: 13.5px; }
+  .cols { columns: 1; }
+  h1 { font-size: 1.7em; }
+  .head .logo { width: 48px; }
+  .bar .site, .foot .spacer { display: none; }
+}
+@media (max-width: 359px) { dt { white-space: pre-wrap; } }
+
+@page { size: 11in 8.5in; margin: 0; }
+@media print {
+  :root { --gap: 6.67px; --fig: 1.11; }
+  body { font-size: 8pt; line-height: 13.33px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .bar { display: none; }
+  .sheet { width: 11in; height: 8.5in; max-width: none; margin: 0; padding: 0.25in 0.3in 0.22in;
+    display: flex; flex-direction: column; overflow: hidden; break-after: page; }
+  .sheet:last-child { break-after: auto; }
+  .head { margin-bottom: 0.1in; }
+  .head p { max-width: none; text-wrap: pretty; }
+  .head .logo { width: 0.6in; }
+  .cols { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / repeat(4, minmax(0, 1fr));
+    column-gap: 0.16in; columns: auto; }
+  .col { display: block; }
+  td { padding-top: 0; padding-bottom: 0; }
+  dt { line-height: 12.22px; overflow: visible; }
+  dd { margin-top: 0; }
+  .panel:last-child { margin-bottom: 0; }
+  .foot { margin-top: 0; }
+  a { text-decoration: none; }
+}
+</style>
+</head>
+<body>
+<nav class="bar" aria-label="Site">
+  <a class="home" href="./">pyptr</a>
+  <a class="site" href="reference/ask-peter/">Reference</a>
+  <a class="site" href="guide/getting-started/">Guides</a>
+  <span class="spacer"></span>
+  <a href="assets/pyptr-cheatsheet.pdf" download>Download PDF</a>
+  <button type="button" id="theme">Dark</button>
+</nav>
+
+<main>
+<section class="sheet">
+  <header class="head">
+    <div>
+      <h1>Agents in your Python session with pyptr <b>:: CHEATSHEET</b></h1>
+      <p><code>peter()</code> runs language model agents in your running Python process, on objects already in memory,
+        with the model you choose. pyptr reads as a grammar for Peter, after Peter Naur and Peter Cathcart Wason. In the
+        spirit of Naur's readable language definitions, pyptr records sessions as runnable notebooks; Wason's work with
+        Jonathan Evans inspires its System 1 and System 2 roles.</p>
+    </div>
+    <svg class="logo" viewBox="0 0 189 140" role="img" aria-label="pyptr logo"><polyline points="20,20 72,70 20,120" fill="none" stroke="var(--ink)" stroke-width="26" stroke-linecap="square"/><rect class="s1" x="99" y="70" width="16" height="50"/><rect class="s2" x="127" y="20" width="60" height="100"/></svg>
+  </header>
+  <div class="cols">
+    <div class="col">
+      <section class="panel">
+        <h2>How it works</h2>
+        <figure>
+          <svg viewBox="0 0 240 92" role="img" aria-label="peter() sends the prompt and context from the Python process to a model, and runs the Python code the model asks for back in the process.">
+            <defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 8 4 0 8z" fill="var(--ink)"/></marker></defs>
+            <rect class="box" x="1" y="6" width="94" height="80" rx="3"/>
+            <text class="t" x="9" y="21">Python process</text>
+            <text class="tm" x="9" y="38">cars</text>
+            <text class="tm" x="9" y="50">fit</text>
+            <text class="tm" x="9" y="62">fig</text>
+            <text class="tl" x="9" y="78">full objects</text>
+            <rect class="box" x="183" y="6" width="56" height="80" rx="3"/>
+            <text class="t" x="191" y="21">model</text>
+            <rect class="s1" x="196" y="50" width="5" height="16"/>
+            <rect class="s2" x="206" y="34" width="22" height="32"/>
+            <path class="edge" d="M98 32H179" marker-end="url(#arrow)"/>
+            <text class="tl" x="139" y="27" text-anchor="middle">prompt + context</text>
+            <text class="tm" x="139" y="51" text-anchor="middle"><tspan class="fn">peter</tspan>()</text>
+            <path class="edge" d="M180 64H99" marker-end="url(#arrow)"/>
+            <text class="tl" x="139" y="76" text-anchor="middle">Python code to run</text>
+          </svg>
+          <figcaption>Python uses full objects; models see descriptions, previews and tool output, including data values.</figcaption>
+        </figure>
+        <dl>
+          <dt>print(pyptr.describe(cars))</dt><dd>What a model is shown of an object.</dd>
+          <dt>peter("Say hello.", context="none")</dt><dd>Leaves out your objects. The prompt, instructions and environment still go to the provider.</dd>
+        </dl>
+      </section>
+      <section class="panel">
+        <h2>Set up</h2>
+        <p><a href="#offline">Try it offline</a> needs no key and defines <code>cars</code>, <code>fake</code> and <code>s</code> for both pages.</p>
+        <dl>
+          <dt data-kind="shell">pip install pyptr</dt><dd>Python 3.12 or later. Extras: <code>"pyptr[jupyter]"</code>, <code>"pyptr[app]"</code>, <code>"pyptr[keyring]"</code>.</dd>
+          <dt data-kind="person">pyptr.setup()</dt><dd>Choose a provider, allow sending it prompts and session context, enter its key (hidden).</dd>
+          <dt data-kind="service">pyptr.setup("openai", ack=True,
+  key="~/keys/openai.txt")</dt><dd>The same with nobody to ask: a key file, and <code>ack</code> for your consent.</dd>
+          <dt data-kind="shell">pyptr setup openai --ack</dt><dd>From a shell. Without consent, an unattended call to a remote provider fails.</dd>
+          <dt>pyptr.providers()
+pyptr.models("gpt")</dt><dd>Routes, and what each still needs; search the offline model catalogue.</dd>
+          <dt>pyptr.config(model="sonnet",
+  scope="user")</dt><dd>Without <code>scope</code>, for this process only.</dd>
+          <dt>pyptr.trust()</dt><dd>Use this project's settings, instructions, skills, plugins, MCP servers and <code>.env</code>.</dd>
+        </dl>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="panel" id="offline">
+        <h2>Try it offline</h2>
+        <dl>
+          <dt>import pandas as pd, pyptr
+from pyptr import peter
+cars = pd.DataFrame({"mpg": [21, 19, 10],
+  "wt": [2.6, 3.2, 5.4]})
+fake = pyptr.fake([
+  {"name": "python", "args": {"code":
+    "r = cars.mpg.corr(cars.wt)"}},
+  "Heavier cars use more fuel."])
+s = peter("Correlate mpg and wt as r.",
+  cars, model=fake)
+r</dt><dd>No key or network: a scripted model. The code ran in your namespace, so <code>r</code> exists; <code>s.text</code> is the second reply.</dd>
+        </dl>
+      </section>
+      <section class="panel">
+        <h2>Ask Peter from Python</h2>
+        <dl>
+          <dt>run = peter("Fit mpg ~ wt as fit.", cars)</dt><dd>Prompt, then data. <code>fit</code> stays in your namespace.</dd>
+          <dt>run.text; run.value; run.objects</dt><dd>Answer; <code>peter.ret()</code> value; new or rebound names.</dd>
+          <dt>peter("Count the rows.", cars,
+  returns=int).value</dt><dd>The type the returned object must have.</dd>
+          <dt>peter("Summarize.", cars, max_turns=10,
+  budget={"cost": 0.5})</dt><dd>By default 50 model requests and no cost limit.</dd>
+        </dl>
+      </section>
+      <section class="panel">
+        <h2>One session, many turns</h2>
+        <figure>
+          <svg viewBox="0 0 240 58" role="img" aria-label="Three calls add turns to one session and one namespace.">
+            <rect class="box" x="1" y="2" width="74" height="20" rx="3"/>
+            <text class="tm" x="38" y="12" text-anchor="middle" dominant-baseline="middle"><tspan class="fn">peter</tspan>("A")</text>
+            <rect class="box" x="83" y="2" width="74" height="20" rx="3"/>
+            <text class="tm" x="120" y="12" text-anchor="middle" dominant-baseline="middle"><tspan class="fn">s</tspan>("B")</text>
+            <rect class="box" x="165" y="2" width="74" height="20" rx="3"/>
+            <text class="tm" x="202" y="12" text-anchor="middle" dominant-baseline="middle">s | "C"</text>
+            <path class="edge" d="M38 22V34M120 22V34M202 22V34"/>
+            <rect class="box" x="1" y="34" width="238" height="22" rx="3"/>
+            <text class="tl" x="8" y="48">one session, one namespace</text>
+            <text class="tm" x="232" y="48" text-anchor="end">fit, res, fig</text>
+          </svg>
+        </figure>
+        <dl>
+          <dt>run | "Store the residuals as res."
+run("Check the fit.", model="gpt:high")</dt><dd>More turns of one session; the second form takes options.</dd>
+          <dt>b = run.fork()
+b("Try a log model.")</dt><dd>Branch: its own new names, the same objects.</dd>
+          <dt>pyptr.last(); pyptr.sessions()</dt><dd>The latest session; the stored ones. <code>pyptr.resume()</code> reopens one.</dd>
+        </dl>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="panel">
+        <h2>The console</h2>
+        <dl>
+          <dt data-kind="person">session = peter()</dt><dd>Chat on your objects. In a shell: <code>pyptr</code>.</dd>
+        </dl>
+        <h3>Input syntax at <code>peter&gt;</code></h3>
+        <table>
+          <tr><td><code>Fit mpg on wt.</code></td><td>A prompt for the session</td></tr>
+          <tr><td><code>!cars.head()</code></td><td>Run Python; show the model</td></tr>
+          <tr><td><code>!!x = 2</code></td><td>The same, not shown to Peter</td></tr>
+          <tr><td><code>```py … ```</code></td><td>Fenced Python, as with <code>!</code></td></tr>
+          <tr><td><code>""" … """</code></td><td>A multi-line prompt</td></tr>
+          <tr><td><code>line \</code></td><td>Continue on the next line</td></tr>
+          <tr><td><code>@notes.md</code></td><td>Point Peter to a file</td></tr>
+          <tr><td><code>@cars</code></td><td>Attach an object</td></tr>
+          <tr><th colspan="2">Slash commands</th></tr>
+          <tr><td><code>/help [name]</code></td><td>Commands, input and keys</td></tr>
+          <tr><td><code>/model</code> <code>/mode</code></td><td>Show or switch either</td></tr>
+          <tr><td><code>/status</code> <code>/usage</code></td><td>Session; tokens and cost</td></tr>
+          <tr><td><code>/compact</code></td><td>Summarize the older turns</td></tr>
+          <tr><td><code>/clear</code></td><td>New chat, same objects</td></tr>
+          <tr><td><code>/resume [id]</code></td><td>List or reopen sessions</td></tr>
+          <tr><td><code>/fork</code></td><td>Branch the session</td></tr>
+          <tr><td><code>/doc</code> <code>/export</code></td><td>The recording; a plain script</td></tr>
+          <tr><td><code>/skills</code> <code>/agents</code></td><td>List what Peter can use</td></tr>
+          <tr><td><code>/mcp [serve]</code></td><td>Servers; serve this session</td></tr>
+          <tr><td><code>/&lt;name&gt;</code></td><td>Your own prompt template</td></tr>
+          <tr><td><code>/permissions</code></td><td>Show or change rules</td></tr>
+          <tr><td><code>/undo</code> <code>/redo</code></td><td>Undo or redo a turn</td></tr>
+          <tr><td><code>/rewind [k]</code></td><td>Keep turns 1 to k</td></tr>
+          <tr><td><code>/goal</code> <code>/loop</code></td><td>Rounds until met; until done</td></tr>
+          <tr><td><code>/setup [name]</code></td><td>Provider and default model</td></tr>
+          <tr><td><code>/quit</code></td><td>Leave; return the session</td></tr>
+        </table>
+        <h3>While an answer runs</h3>
+        <p>Enter steers: Peter reads your text before its next step. Tab queues a follow-up. Ctrl-C stops the run and keeps your draft; twice at an empty prompt, it leaves. Completion opens after <code>/</code> <code>@</code> <code>$</code> (skills) and <code>peter.</code></p>
+        <p>Approvals: <b>[y]</b>es, <b>[a]</b>lways (session), <b>[p]</b> always (project), <b>[n]</b>o; <code>n &lt;text&gt;</code> says what to do instead. After <code>/plan</code>: <b>[a]</b>uto, <b>[e]</b>dits, <b>[m]</b>anual, <b>[k]</b>eep planning.</p>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="panel">
+        <h2>System 1 and System 2</h2>
+        <figure>
+          <svg viewBox="0 12 240 76" role="img" aria-label="A System 1 decision model returns one typed value per input; a System 2 conversational model runs an agent and returns a session.">
+            <rect class="s1" x="10.5" y="18" width="5" height="16"/>
+            <text class="t" x="32" y="23">System 1</text>
+            <text class="tl" x="32" y="34">typed decision</text>
+            <path class="edge" d="M102 27H122" marker-end="url(#arrow)"/>
+            <text class="tm" x="128" y="24">True "lung" 1.88</text>
+            <text class="tl" x="128" y="35">one per input, with .prob</text>
+            <rect class="s2" x="2" y="52" width="22" height="32"/>
+            <text class="t" x="32" y="65">System 2</text>
+            <text class="tl" x="32" y="76">agent with tools</text>
+            <path class="edge" d="M102 69H122" marker-end="url(#arrow)"/>
+            <text class="tm" x="128" y="66">Session</text>
+            <text class="tl" x="128" y="77">.text, .value, .objects</text>
+          </svg>
+          <figcaption>Jev, or Clef on this computer, answers each input once. Chat models work in turns with tools.</figcaption>
+        </figure>
+        <h3>System 1: typed decisions</h3>
+        <dl>
+          <dt data-kind="person">pyptr.setup("jev")</dt><dd>Needs a TypeSafe key. The calls below without <code>model=</code> then use it.</dd>
+          <dt>texts = ["Randomized trial.",
+  "Cohort study."]
+rct = peter("Is this an RCT?", texts,
+  model="jev")</dt><dd>Yes when P(yes) reaches <code>threshold=0.5</code>.</dd>
+          <dt>rct.prob; sum(rct)</dt><dd>P(yes) for each text; how many are yes.</dd>
+          <dt>peter("Which tissue?", "Hepatocyte",
+  choices=["liver", "lung", "other"])</dt><dd>One label per input: a <code>str</code>.</dd>
+          <dt>peter("How severe?", "Mild pain.",
+  levels=["low", "mid", "high"])</dt><dd>A <code>float</code>: the expected level, counted from 0.</dd>
+          <dt>heavy = peter("Is this car heavy?", cars,
+  model="jev")
+cars[heavy]</dt><dd>One answer per row, on the same index.</dd>
+          <dt>peter("Is this an RCT?", texts,
+  model="jev", min_confidence=0.8)</dt><dd>Less sure: <code>NoAnswer</code>, or <code>uncertain=</code>.</dd>
+          <dt>if run("Did it succeed?", model="jev"):
+  print("fitted")</dt><dd>Judge the last answer; adds no turn.</dd>
+          <dt>peter("Is this an RCT?", texts,
+  model="emulate:haiku")</dt><dd>A chat model decides; probabilities uncalibrated.</dd>
+        </dl>
+        <h3>System 2: agents</h3>
+        <dl>
+          <dt>peter("Plan an mpg analysis.", cars,
+  model="opus", thinking="high")</dt><dd><code>off</code>, <code>low</code>, <code>medium</code>, <code>high</code> or <code>max</code>; also <code>"opus:high"</code>.</dd>
+        </dl>
+      </section>
+    </div>
+  </div>
+  <footer class="foot">
+    <span>pyptr <span data-fill="version">0.1.0</span> · Apache License 2.0</span>
+    <span class="spacer"></span>
+    <span><a href="https://broccolito.github.io/pyptr/">broccolito.github.io/pyptr</a> · Updated <span data-fill="month">2026-12</span></span>
+  </footer>
+</section>
+
+<section class="sheet">
+  <div class="cols">
+    <div class="col">
+      <section class="panel">
+        <h2>Models and providers</h2>
+        <figure>
+          <svg viewBox="17 0 240 38" role="img" aria-label="A model reference is provider slash model id, with an optional colon and thinking level.">
+            <text class="tm" x="18" y="11" style="font-size: 10px" textLength="204" lengthAdjust="spacingAndGlyphs">"anthropic/claude-sonnet-5-5:high"</text>
+            <path class="edge" d="M25 16v4h52v-4M85 16v4h100v-4M193 16v4h22v-4"/>
+            <text class="tl" x="51" y="31" text-anchor="middle">provider</text>
+            <text class="tl" x="135" y="31" text-anchor="middle">model id</text>
+            <text class="tl" x="204" y="31" text-anchor="middle">thinking</text>
+          </svg>
+          <figcaption>Aliases: <code>"sonnet"</code>, <code>"opus"</code>, <code>"haiku"</code>, <code>"gpt"</code>, <code>"gemini"</code>, <code>"flash"</code>, <code>"jev"</code>. A provider alone means its default model.</figcaption>
+        </figure>
+        <table id="routes">
+          <tr><td><code>anthropic/…</code></td><td><code>ANTHROPIC_API_KEY</code></td></tr>
+          <tr><td><code>openai/…</code></td><td><code>OPENAI_API_KEY</code></td></tr>
+          <tr><td><code>google/…</code></td><td><code>GEMINI_API_KEY</code></td></tr>
+          <tr><td><code>openrouter/…</code></td><td><code>OPENROUTER_API_KEY</code></td></tr>
+          <tr><td><code>azure/…</code></td><td><code>AZURE_OPENAI_API_KEY</code>, <code>AZURE_OPENAI_ENDPOINT</code></td></tr>
+          <tr><td><code>bedrock/…</code></td><td><code>AWS_BEARER_TOKEN_BEDROCK</code> or an AWS key pair; <code>AWS_REGION</code></td></tr>
+          <tr><td><code>typesafe/…</code></td><td><code>TYPESAFE_API_KEY</code></td></tr>
+          <tr><td><code>ollama/…</code></td><td>Local server; also <code>lmstudio</code>, <code>llamacpp</code>, <code>vllm</code></td></tr>
+          <tr><td><code>claude-code</code></td><td>Your login: <code>claude auth login</code></td></tr>
+          <tr><td><code>codex</code></td><td>Your login: <code>codex login</code></td></tr>
+        </table>
+        <dl>
+          <dt data-kind="template">pyptr.setup("lab",
+  url="https://HOST/v1")</dt><dd>Your own OpenAI-compatible server, then <code>"lab/MODEL"</code>.</dd>
+        </dl>
+      </section>
+      <section class="panel">
+        <h2>Permissions and trust</h2>
+        <table id="modes">
+          <tr><td><code>plan</code></td><td>Reads only; the answer is a plan</td></tr>
+          <tr><td><code>manual</code></td><td>Asks before code that is not read-only</td></tr>
+          <tr><td><code>edits</code></td><td>As manual; file edits in the project run</td></tr>
+          <tr><td><code>auto</code></td><td>Default; critical acts and secrets ask</td></tr>
+          <tr><td><code>yolo</code></td><td>Asks before the most destructive acts</td></tr>
+        </table>
+        <dl>
+          <dt>peter("Clean the data.", cars,
+  mode="plan")("Go ahead.", mode="auto")</dt><dd>Plan first, then run the plan.</dd>
+          <dt>pyptr.permissions(ask="sh(git push*)",
+  deny="write(data/raw/**)",
+  scope="session")</dt><dd>Rules: deny beats ask beats allow.</dd>
+          <dt>print(pyptr.risk("shutil.rmtree('out')"))</dt><dd>From 0 (reads) to 4 (critical); runs nothing.</dd>
+          <dt>run.rewind()</dt><dd>Undo one step: names, objects changed in place, files. What it cannot restore is named. Limits: <code>pyptr.config(undo={"turns": 20})</code>.</dd>
+        </dl>
+        <p>With nobody to ask, what would ask is refused. Advisory, not a sandbox: compiled code and other processes are not watched.</p>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="panel">
+        <h2>Record, replay and export</h2>
+        <p>Every session is a notebook in <code>.pyptr/sessions/</code>: prompts, answers, the code that ran and its output. It is a plain file you own; anyone can run it again, with no server or store.</p>
+        <figure>
+          <svg viewBox="0 0 240 34" role="img" aria-label="Choose a file, run a prompt, then replay the recorded code without a model.">
+            <rect class="box" x="1" y="1" width="66" height="27" rx="3"/>
+            <rect class="box" x="87" y="1" width="66" height="27" rx="3"/>
+            <rect class="box" x="173" y="1" width="66" height="27" rx="3"/>
+            <text class="tm" x="34" y="14.5" text-anchor="middle" dominant-baseline="middle">record()</text>
+            <text class="tm" x="120" y="14.5" text-anchor="middle" dominant-baseline="middle">peter()</text>
+            <text class="tm" x="206" y="14.5" text-anchor="middle" dominant-baseline="middle">replay()</text>
+            <path class="edge" d="M69 14.5h15m-4-3 4 3-4 3M155 14.5h15m-4-3 4 3-4 3"/>
+          </svg>
+        </figure>
+        <dl>
+          <dt>s.notebook; pyptr.recordings()</dt><dd>This session's notebook; those of the project.</dd>
+          <dt>pyptr.record("analysis.ipynb")
+fake = pyptr.fake(fake.script)
+peter("Correlate wt and mpg as r.",
+  cars, model=fake)
+pyptr.record(False)</dt><dd>Also record where you choose: <code>.ipynb</code>, <code>.py</code> or <code>.qmd</code>. Page 1's fake starts over.</dd>
+          <dt>pyptr.replay("analysis.ipynb")</dt><dd>Run the recorded code here, in order, with no model call. <code>live=True</code> asks the model again.</dd>
+          <dt>pyptr.export("analysis.ipynb", "corr.py")</dt><dd>A plain script of the code that ran.</dd>
+          <dt data-kind="shell">PYPTR_REPLAY=replay python analysis.py</dt><dd>A script with <code>peter()</code> calls, after one recorded run: each call is answered from the recording.</dd>
+          <dt>peter("Raise R2; peter.ret() it.", cars,
+  until=lambda s: s.value &gt; 0.9)</dt><dd>Rounds until the test holds, at most 5. A sentence works too, judged by a model; so do <code>"/goal …"</code> and <code>"/loop …"</code> prompts.</dd>
+        </dl>
+      </section>
+      <section class="panel">
+        <h2>Jupyter</h2>
+        <dl>
+          <dt data-kind="jupyter">%load_ext pyptr
+%peter Which cars are outliers?</dt><dd>Ask in one line; each prompt continues the notebook's session.</dd>
+          <dt data-kind="jupyter">%%peter mode="plan", thinking="high"
+Compare a linear and a log model.</dt><dd>A cell as the prompt; options as in a call.</dd>
+        </dl>
+        <p>Approvals open in the input box. The stop button pauses: Enter continues, text steers, <code>stop</code> ends.</p>
+      </section>
+      <section class="panel">
+        <h2>Learn more</h2>
+        <dl>
+          <dt>peter.search("mcp server")
+print(peter.help("sql"))</dt><dd>Search helpers, skills and MCP tools; read the help of one, as Peter does.</dd>
+        </dl>
+        <p>Guides: <a href="https://broccolito.github.io/pyptr/guide/getting-started/">start</a>, <a href="https://broccolito.github.io/pyptr/guide/harnesses/">harnesses</a>, <a href="https://broccolito.github.io/pyptr/guide/security/">security</a>; <a href="https://broccolito.github.io/pyptr/reference/ask-peter/">reference</a>.</p>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="panel">
+        <h2>Tools, files and apps</h2>
+        <p>Helpers for the code Peter writes, and for yours.</p>
+        <dl>
+          <dt>peter.write("notes.md", "n = 10\n")
+peter.read("notes.md", limit=40)
+peter.grep("n =", glob="*.md")
+peter.find("*.md"); peter.ls()</dt><dd>Write, read, search and list.</dd>
+          <dt>peter.edit("notes.md", [{"oldText":
+  "n = 10", "newText": "n = 20"}])</dt><dd>Replace exact text, all edits or none.</dd>
+          <dt>peter.sh(["python", "--version"])
+job = peter.bg(["python", "--version"])
+job.status; pyptr.jobs()</dt><dd>Run a program, or start one in the background; it does not get your keys. A string runs in the shell.</dd>
+          <dt>peter.sql("SELECT avg(mpg) FROM cars")</dt><dd>DuckDB on the frames in memory, by name.</dd>
+          <dt>pyptr.artifacts()</dt><dd>Apps Peter built with <code>peter.app()</code>. They run on this computer on your live objects; <code>pyptr.artifacts("ID", version=2)</code> goes back to a version.</dd>
+        </dl>
+      </section>
+      <section class="panel">
+        <h2>Skills, plugins and MCP</h2>
+        <dl>
+          <dt>pyptr.skills(); pyptr.plugins()</dt><dd>What is installed; also <code>pyptr.agents()</code>.</dd>
+          <dt>peter("Speed up this code.",
+  skills=["high-performance-python"])</dt><dd>Load a skill with the prompt.</dd>
+          <dt data-kind="template">peter("Report units.", plugins=["./lab"])</dt><dd>Use a plugin folder of a trusted project.</dd>
+          <dt data-kind="service">pyptr.mcp_add("docs",
+  url="http://127.0.0.1:8000/mcp")
+pyptr.mcp("docs", tools=True)</dt><dd>Or <code>command=</code>, <code>args=</code>. Servers set up in Claude Code or Codex are found too.</dd>
+          <dt data-kind="template">peter.mcp.SERVER.TOOL(query="…")</dt><dd>MCP tools are Python functions.</dd>
+          <dt>server = pyptr.serve()
+server.stop()</dt><dd>Let Claude Code, Codex or Biorouter work in this live session. What needs approval is refused.</dd>
+          <dt data-kind="shell">claude mcp add pyptr -- pyptr mcp</dt><dd>Connect it; <code>codex mcp add</code> takes the same.</dd>
+          <dt>@pyptr.tool
+def shout(text: str) -&gt; str:
+  "Upper-case a text."
+  return text.upper()</dt><dd>Give Peter a tool. Also <code>hook</code>, <code>command</code>, <code>provider</code>.</dd>
+        </dl>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="panel">
+        <h2>Teams, fan-outs, background</h2>
+        <p>Model requests run together; code runs one call at a time, on the same live objects.</p>
+        <dl>
+          <dt>team = peter("Review.", cars, agents={
+  "stats": pyptr.agent(model="opus"),
+  "code": pyptr.agent(model="gpt")})
+team.members["stats"].text</dt><dd>Named roles, each with its own model.</dd>
+          <dt>peter("Count the rows; peter.ret() it.",
+  [cars, cars.head(2)], parallel=2)</dt><dd>One sub-agent per element, two at a time.</dd>
+          <dt>pyptr.parallel(["Plot wt.", "Plot mpg."])</dt><dd>Different prompts at once, or sessions made with <code>run=False</code>.</dd>
+          <dt>job = peter("Count the rows.", cars,
+  background=True)
+job.wait()</dt><dd>Returns at once. An approval waits for <code>wait()</code>; <code>job.steer("…")</code>, <code>job.cancel()</code>, <code>await job</code>.</dd>
+          <dt>pyptr.usage(team)</dt><dd>Tokens and cost, its members included.</dd>
+        </dl>
+        <p>Peter starts sub-agents the same way: <code>peter("…")</code> in its own code reads your objects, keeps its new names to itself and returns text and live objects.</p>
+      </section>
+      <section class="panel">
+        <h2>Tailor and coach a harness</h2>
+        <dl>
+          <dt>h = pyptr.tailor(peter, mode="auto",
+  note="Report units.")</dt><dd>A peter of your own: fixed arguments and a note.</dd>
+          <dt>h = pyptr.tailor(h, rules={"never": [
+  {"rule": "write(data/raw/**)",
+   "why": "Raw data stays as it is."}]})</dt><dd>A rule that refuses in every mode.</dd>
+          <dt>h("Describe cars.", cars).text</dt><dd>Call it like <code>peter</code>.</dd>
+          <dt data-kind="service">x = [1, 2, 3]
+h = pyptr.coach("peter.ret() the mean.",
+  x, harness=h,
+  check=lambda r: r.value == 2)</dt><dd>Runs the task in separate processes, revises the guidance and keeps a revision only when the check passes. The result can be coached again.</dd>
+          <dt>h.save("units.yaml")
+h = pyptr.tailor("units.yaml")</dt><dd>One file you can read, share and load.</dd>
+        </dl>
+        <p>Coaching changes guidance and rules, never the model. Kept means your check passed, not better results on new data.</p>
+      </section>
+    </div>
+  </div>
+  <footer class="foot">
+    <span>pyptr <span data-fill="version">0.1.0</span> · Apache License 2.0</span>
+    <span class="spacer"></span>
+    <span><a href="https://broccolito.github.io/pyptr/">broccolito.github.io/pyptr</a> · Updated <span data-fill="month">2026-12</span></span>
+  </footer>
+</section>
+</main>
+
+<script>
+  // Bold the called function (and pyptr's own names) and soften comments, as on Posit's cheatsheets.
+  const escape = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+  document.querySelectorAll("dt").forEach((el) => {
+    let depth = 0;
+    el.innerHTML = el.textContent.replace(
+      /("[^"]*")|(\s+# .*)|([A-Za-z_][\w.]*(?=\())|[^]/g,
+      (match, string, note, name) => {
+        if (match === "(") depth++;
+        if (match === ")") depth--;
+        if (note) return "<i>" + escape(note) + "</i>";
+        if (name && (depth === 0 || /^(peter|pyptr)\b/.test(name))) return "<b>" + escape(name) + "</b>";
+        return escape(match);
+      });
+  });
+  const button = document.getElementById("theme");
+  const show = () => {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    button.textContent = dark ? "Light" : "Dark";
+  };
+  show();
+  button.addEventListener("click", () => {
+    dark = !dark;
+    show();
+    const scheme = dark ? "slate" : "default";
+    const value = { index: Number(dark), color: { media: "None", scheme, primary: "custom", accent: "custom" } };
+    try { localStorage.setItem(paletteKey, JSON.stringify(value)); } catch {}
+  });
+</script>
+</body>
+</html>

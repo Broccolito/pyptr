@@ -1,0 +1,45 @@
+{
+ "files": [
+  "zensical.toml",
+  "dev/docs.py",
+  "docs/index.md",
+  "docs/changelog.md",
+  "docs/guide/ (16 pages; why-peter.md written in full, the others title, description and headings)",
+  "docs/reference/ (10 pages)",
+  "docs/assets/brand.css",
+  "docs/assets/social-card.png",
+  "README.md",
+  "CITATION.cff",
+  ".github/workflows/docs.yml",
+  "tests/test_docs.py"
+ ],
+ "code_lines": 345,
+ "tests_passed": 70,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Site builds with `--strict` and no warnings: Zensical 1.2 to 2.5 s, `dev/docs.py build` 2 to 4.5 s, site/ 2.2 MB. Checked in Chrome: light, dark, and 390 px wide. The workflow has not been run on GitHub.\n\nLines: docs.py 116, brand.css about 120, zensical.toml 68, docs.yml 40.\n\nChoices:\n- docs/index.md includes README.md through snippet markers, so the text exists once.\n- `build` finishes the HTML after Zensical: social tags, JSON-LD (home only), focusable tables, unwrapped short code. `zensical serve` lacks these.\n- llms.txt combines the home page's Markdown, the reference lists and the guide descriptions, linking to each page's `.md` copy.\n- Reference pages must keep one line per name, \"- `name`: summary\"; llms.txt and the tests read them. Records are grouped under Extension API, errors under Results.\n- Keywords are bold in the same blue as strings: R21 has no second text colour for light backgrounds.\n- `check` runs tests/test_docs.py.\n- Sidebar navigation only.\n- Home shows D3's four figures through CSS; the cheat sheet is linked.\n\nEvery example is still `python no-run`, so the runner is proven only on a sample page. The public-name test reads CONTRACT section 4 plus the classes in _types.py and _errors.py until `pyptr.__all__` exists.",
+ "needs_from_others": [
+  "Integrator: `pyptr.__all__` must match the reference lists exactly (underscore names ignored); names left out or added fail test_every_public_name_is_in_exactly_one_reference_group.",
+  "Integrator: a version bump must also change CITATION.cff and the top heading of docs/changelog.md; the tests say so.",
+  "Maintainer: set the repository's Pages source to GitHub Actions, then start the docs workflow by hand to deploy.",
+  "C8: README gives brief 10's three install lines and says pyptr.brxt is in the latest GitHub release; both must hold at release.",
+  "C6: README uses record(\"analysis.ipynb\"), replay(\"analysis.ipynb\"), live=True and export(\"analysis.ipynb\", \"analysis.py\").",
+  "C12: README's coach check is a function of a run with an `.objects` dict, and README says a harness saves to one readable file.",
+  "C9: README says the chat opens the setup when no default model is set, and that /exit leaves.",
+  "Guide writers: mark examples that need a live model `python no-run`; a ```text block right after a runnable block must equal its output."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "The theme's script asks api.github.com for the repository's star count on each visit, because repo_url is set. I hid the counts with CSS, but the request remains; removing it means dropping repo_url or overriding the theme.",
+  "README describes the finished library while the kernel is unfinished. It says to install from GitHub until the first release is on PyPI, but not that `from pyptr import peter` fails today. Decide before pushing.",
+  "Zensical is 0.1.x and fixed only by uv.lock; pyproject.toml has no version bound, and I may not edit that file.",
+  "The versions of upload-pages-artifact (v4) and deploy-pages (v4) were not checked online.",
+  "dev/docs.py finds the title, description and `<table>`/`<code>` tags with regular expressions on Zensical's HTML; a theme change could break them. The head and llms.txt tests would catch it."
+ ],
+ "defects_fixed": [],
+ "parity_lines": [
+  "gptr's launch video on the home page: dropped, there is no pyptr recording to show.",
+  "gptr's `dev/release/precompute.R`, `check-docs.R` and `check-examples.R`: replaced by `dev/docs.py` and `tests/test_docs.py`.",
+  "gptr's help topics (`?gptr_security`, `?gptr_egress`, `?gptr_options`): guide pages Security and privacy, and Configuration."
+ ]
+}

@@ -1,10 +1,246 @@
-<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Broccolito/pyptr/main/docs/assets/logo-wordmark-dark.svg"/><img src="https://raw.githubusercontent.com/Broccolito/pyptr/main/docs/assets/logo-wordmark.svg" height="72" alt="pyptr"/></picture>
+# pyptr <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Broccolito/pyptr/main/docs/assets/logo-dark.svg"/><img src="https://raw.githubusercontent.com/Broccolito/pyptr/main/docs/assets/logo.svg" align="right" width="120" height="89" alt="pyptr logo"/></picture>
 
-pyptr is a coding agent, like Claude Code or Codex, that lives inside your Python session.
-It is the Python counterpart of [gptr](https://github.com/Broccolito/gptr).
+> **Status:** under construction. The first release is not on PyPI yet; until it is, this page describes the
+> interface being built, and `pip install pyptr` does not work.
 
-It is being built. The design is in [dev/DESIGN.md](dev/DESIGN.md).
+<!-- --8<-- [start:intro] -->
+pyptr is a coding agent, like Claude Code or Codex, that lives inside your Python session. It works
+with the model you choose (Claude, OpenAI, Gemini, a private OpenAI-compatible endpoint, a local
+Ollama model, or a Claude Code or Codex login) and the MCP servers you add, under its own permission
+and privacy settings. The agent analyzes objects already in memory and creates Python objects that you
+can inspect, reuse or modify.
+<!-- --8<-- [end:intro] -->
 
-## License
+<!-- --8<-- [start:points] -->
+- **Work with live Python objects.** Continue an analysis across prompts using the same data and
+  intermediate results.
+- **Use agents or typed decisions.** Conversational models return an agent session; decision models
+  return yes/no answers, labels or scores, with probabilities, that `if` and `for` can use.
+- **Keep a record you can rerun.** Every session is a Jupyter notebook that you own. Anyone with the
+  data and packages can run it again, with no server, no account and no model.
+- **Improve the agent on your own task.** Models revise the agent's instructions from runs of your
+  task; pyptr keeps only revisions that pass its checks and any of yours, round after round.
+<!-- --8<-- [end:points] -->
 
-Apache License 2.0.
+<!-- --8<-- [start:body] -->
+## Installation
+
+pyptr requires Python 3.12 or later and has no compiled code.
+
+```bash
+pip install pyptr
+```
+
+Until the first release is on PyPI, install the development version:
+
+```bash
+pip install "git+https://github.com/Broccolito/pyptr"
+```
+
+Optional extras: `pyptr[jupyter]` for work in notebooks, `pyptr[app]` for apps on your live objects,
+`pyptr[images]` for large images, and `pyptr[keyring]` to keep keys in the system's credential store.
+
+## Connect a model
+
+Choose one of the following routes before running the examples.
+
+**API key.** Name a provider. pyptr asks for the key, hidden while you type, checks it with the
+provider and saves the default model:
+
+```python no-run
+import pyptr
+
+pyptr.setup("anthropic")
+```
+
+**Existing CLI login.** Install and sign in to Claude Code or Codex outside Python, then open the chat:
+
+```python no-run
+from pyptr import peter
+
+peter()
+```
+
+With no default model set, the chat opens the setup, which lists the CLI logins beside the other
+routes. Enter `/exit` to return to Python.
+
+**Local Ollama model.** Start Ollama and install a chat model that supports tool calls, then name it:
+
+```python no-run
+pyptr.setup("ollama/qwen3:1.7b")
+```
+
+pyptr does not install Ollama or download models. A workflow remains local only when every model and
+tool it uses is local.
+
+The first use of a remote provider asks for your consent, because prompts, project instructions,
+descriptions and previews of your objects, and tool output go to it. For unattended runs, give consent
+beforehand from the shell:
+
+```bash
+pyptr setup anthropic --key ~/keys/anthropic.txt --ack
+```
+
+See [Models](https://broccolito.github.io/pyptr/guide/models/) for every route and
+[Security and privacy](https://broccolito.github.io/pyptr/guide/security/) for what each provider
+receives.
+
+## Run an analysis
+
+With a model configured, ask for a task and continue the same agent session:
+
+```python no-run
+import pandas as pd
+from pyptr import peter
+
+cars = pd.read_csv("cars.csv")
+session = peter("Fit mpg on wt in cars and store the model as fit.", cars)
+session("Store the residuals of fit as res. Which cars have the largest?")
+session.text
+fit
+```
+
+The second call adds a turn to the same conversation and reuses `fit`. `session | "..."` does the same.
+The returned objects have different roles:
+
+| Object | What it contains |
+|---|---|
+| `session` | The agent conversation, status and usage |
+| `session.text` | The latest text answer |
+| `session.value` | The Python object the agent chose as its result, if any |
+| `fit` | The fitted model, available in your namespace |
+
+Agent code runs in your Python process. Python computes on the full objects, while the model receives
+size-limited descriptions, previews and tool output that may include data values.
+
+In the default `auto` mode, agent code runs without asking, except critical actions (such as deleting
+files outside the project or changing pyptr's own configuration) and reads of registered secrets, which
+ask for approval. `manual` asks before every change and `yolo` asks even less; choose one with
+`pyptr.config(mode="manual", scope="user")` or `/mode` in the chat. The check is advisory and is not a
+sandbox; see [Security and privacy](https://broccolito.github.io/pyptr/guide/security/).
+
+## Record and replay an analysis
+
+pyptr records every session as a notebook in `.pyptr/sessions/`: your prompts, the answers, and the code
+that ran with its outputs. To keep one beside your analysis, choose the file first:
+
+```python no-run
+pyptr.record("analysis.ipynb")
+session = peter("Fit mpg on wt in cars and store the model as fit.", cars)
+session("Summarize the residuals in fit.")
+```
+
+The record is a plain file that you review, version and share like any other notebook. In a new Python
+session, replay the recorded code:
+
+```python no-run
+pyptr.replay("analysis.ipynb")
+```
+
+Replay makes no model call. It executes the recorded Python code, including its side effects, and
+requires that code's input data, files and packages. `live=True` asks the model again, and
+`pyptr.export("analysis.ipynb", "analysis.py")` writes a plain script. See
+[Record, replay and export](https://broccolito.github.io/pyptr/guide/replay/).
+
+## Return typed decisions
+
+A decision model returns one answer per input: yes or no, a label selected with `choices`, or a score
+defined by `levels`. This example uses hosted Jev, which `pyptr.setup("jev")` connects:
+
+```python no-run
+abstracts = [
+    "We randomized 200 adults to drug or placebo.",
+    "We followed 5000 nurses for 20 years.",
+]
+is_rct = peter("Is this a randomized trial?", abstracts, model="jev")
+[text for text, yes in zip(abstracts, is_rct) if yes]
+pyptr.prob(is_rct)
+```
+
+`pyptr.prob()` returns the model's probability of yes for each abstract. It does not establish the
+probability that a classification is correct.
+
+Local Clef models provide typed decisions through Ollama. pyptr calls typed decision models **System 1**
+and conversational agents **System 2**. See
+[Typed decisions](https://broccolito.github.io/pyptr/guide/system-one/) for scores, uncertainty and
+calibration.
+
+## A peter of your own
+
+`pyptr.tailor()` builds a harness, which you call exactly like `peter()`, with fixed arguments, your own
+hard rules and coaching (a note, skills, a review). `pyptr.coach()` improves the coaching by running
+your task in separate Python processes and keeps a change only when the new run passes pyptr's checks
+and your `check`. Rules and coaching never loosen permission checks. A `pyptr.coach()` call runs your
+task several times and takes minutes.
+
+```python no-run
+auto_peter = pyptr.tailor(peter, mode="auto")
+slope_peter = pyptr.coach(
+    "Regress mpg on wt in cars; store the slope as b.",
+    cars,
+    harness=auto_peter,
+    check=lambda run: isinstance(run.objects.get("b"), float),
+)
+slope_peter("Regress mpg on hp in cars; store the slope as b.", cars)
+```
+
+The result is a harness too, so `pyptr.coach(..., harness=slope_peter)` coaches it again on your next
+task: recursive self-improvement, limited to the coaching. A harness saves to one readable file. See
+[Harnesses and coaching](https://broccolito.github.io/pyptr/guide/harnesses/).
+
+## Work from Claude Code, Codex or Biorouter
+
+Serve your session, and Claude Code, Codex or Biorouter work in it through pyptr, on the same objects:
+
+```python no-run
+pyptr.serve()
+```
+
+Then install pyptr's plugin in Claude Code or Codex, or its extension in Biorouter, `pyptr.brxt` from the
+[latest release](https://github.com/Broccolito/pyptr/releases/latest):
+
+```bash
+claude plugin marketplace add Broccolito/pyptr && claude plugin install pyptr@pyptr
+codex plugin marketplace add Broccolito/pyptr && codex plugin add pyptr@pyptr
+biorouter extension install pyptr.brxt
+```
+
+Every call passes your permission settings, and pyptr records the code that runs. With
+`mode="manual"` the other agent can only read. See
+[MCP](https://broccolito.github.io/pyptr/guide/mcp/).
+
+## Learn more
+
+Start with [Getting started](https://broccolito.github.io/pyptr/guide/getting-started/); its examples
+run offline with a scripted model.
+
+| To | Read |
+|---|---|
+| Build your own peter and improve it on your task | [Harnesses and coaching](https://broccolito.github.io/pyptr/guide/harnesses/) |
+| Chat, use commands and steer a running agent | [Console](https://broccolito.github.io/pyptr/guide/console/) |
+| Work in notebooks | [Jupyter](https://broccolito.github.io/pyptr/guide/jupyter/) |
+| Set defaults, scopes and permissions | [Configuration](https://broccolito.github.io/pyptr/guide/configuration/) |
+| Call MCP servers, or serve your session | [MCP](https://broccolito.github.io/pyptr/guide/mcp/) |
+| Look up a function | [Reference](https://broccolito.github.io/pyptr/reference/ask-peter/) and [cheat sheet](https://broccolito.github.io/pyptr/cheatsheet.html) |
+
+## Why Peter?
+
+pyptr reads "py peter": a grammar for Peter, your agent in Python. The name honors two Peters. Peter
+Naur edited the ALGOL 60 report, which defined the language's syntax in a readable grammar notation now
+called Backus-Naur Form; in that spirit, pyptr records sessions as runnable documents. Peter Cathcart
+Wason studied human reasoning, and his dual-process account with Jonathan Evans inspires pyptr's
+System 1 and System 2, names for software roles that imply nothing about human cognition. See
+[Why Peter?](https://broccolito.github.io/pyptr/guide/why-peter/) for the history and sources.
+
+## License and acknowledgments
+
+pyptr is licensed under the Apache License 2.0. Third-party notices are in
+[NOTICE](https://github.com/Broccolito/pyptr/blob/main/NOTICE). It is the Python counterpart of the R
+package [gptr](https://github.com/Broccolito/gptr).
+
+pyptr was inspired by Mario Zechner's 'pi' coding agent. The tool descriptions, edit guidelines and
+prompt-template grammar are derived from 'pi', the model catalog from models.dev and the secret patterns
+from gitleaks, and the System 1 emulation prompt follows TypeSafe AI's system-one-adapter-python. All
+four are MIT-licensed. Anthropic, OpenAI, Google, TypeSafe AI, Ollama and the vendors of the command-line
+tools are third-party services; pyptr is not affiliated with or endorsed by them.
+<!-- --8<-- [end:body] -->

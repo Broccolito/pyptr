@@ -571,7 +571,8 @@ Texts the model sees (system prompt, tool descriptions, mode blocks, refusals, n
 
 1. Python 3.12 or later (decided after prototype 17). `from __future__ import annotations`. Full type hints. `ruff check`, `ruff format` and
    `mypy` clean on your files. Google-style docstrings on public names (what it does, args, returns, raises, one
-   example); one line on private ones; no comment that repeats the code.
+   example under the heading `Examples:`, the plural, which is the one the documentation parser knows); one line on
+   private ones; no comment that repeats the code.
 2. Smallest design that gives the feature. No option, class, wrapper or branch without a user-visible need. No
    backwards compatibility, no placeholders, no dead code. Stay inside your line budget; say so if you cannot.
 3. Import heavy modules inside the functions that need them: `httpx2`, `rich`, `prompt_toolkit`, `yaml`, `asyncio`.

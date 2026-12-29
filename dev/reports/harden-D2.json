@@ -1,0 +1,43 @@
+{
+ "files": [
+  "docs/cheatsheet.html",
+  "docs/assets/pyptr-cheatsheet.pdf",
+  "dev/cheatsheet.py",
+  "src/pyptr/data/agent.md",
+  "tests/test_cheatsheet.py"
+ ],
+ "code_lines": 98,
+ "tests_passed": 16,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "defects_fixed": [
+  "agent.md told the agent to run pyptr.setup(\"openai\"). The contract and brief 09 say model code calls peter.setup(name), which asks through the run's own front end; pyptr.setup defaults to terminal prompts. The sheet now says peter.setup with only the name, and a test holds it.",
+  "agent.md used pyptr.parallel without importing pyptr. R2 puts only `peter` into the namespace, so the line would raise NameError after `from pyptr import peter`. Added `import pyptr`, with a test.",
+  "Column 2.4 had no spare room (751 of 751 px) and overflowed with Arial and Courier New widths (757 of 751), which match the Liberation fonts used on Linux. Shortened the usage row and the closing permissions paragraph. The PDF test now also checks those font widths.",
+  "print_pdf deleted the committed PDF before starting Chrome, so a failed print lost it. It now prints to a temporary folder and copies on success; tested.",
+  "Chrome's slow exit came from the keychain, not only from load as the report said. With the tests' temporary HOME each run took about 12.5 s and exited 2; with --use-mock-keychain about 5 s and exit 0. The PDF test went from 40-56 s to 11.7 s with one more Chrome run, and the wrong explanation in the docstring is corrected.",
+  "The offline row test would have left session settings, permission rules and a registered tool behind for later tests once the kernel exists. It now isolates _config._session and the registry tables."
+ ],
+ "notes": "Final run: 16 passed, 2 skipped (row execution needs the kernel; slash commands need the console). tests/test_docs.py also passes.\n\nAdded a test that binds calls on the sheet, in its meanings and in agent.md to the signatures of the built functions. For rows with data-kind, which never run, it is the only check.\n\nBy hand in a scratch project I ran the offline rows whose units exist against the real code: describe, models, providers, config, trust, permissions, risk, file and process helpers, and decisions with a scripted model, including emulate:. All behaved as the sheet says. The mode table agrees with _gate.POLICY_TEXT.\n\nLooked at the first version's PDF pages, 1500 px dark, 1280 px light and most of the page at 390 px in both themes: no overlap, clipping or poor contrast. After the edits I reprinted the PDF and looked at page 2 again.\n\nDropped from the sheet for room: \"unknown, never 0\" on the usage row and \"the run goes on\" in the permissions paragraph.\n\nThe logo is inline, so `pdf` has nothing to copy beside the page; I kept that choice. The agent sheet is 625 of 800 tokens. dev/cheatsheet.py is 98 code lines, clean in ruff and mypy.",
+ "needs_from_others": [
+  "B3: peter.help() without an argument should read data/agent.md; its spec names data/prompts/help.md, a second copy. peter.setup(what) must exist as a member, since the agent sheet names it.",
+  "C9: keep the slash commands and approval keys printed on the sheet; the command test searches src/pyptr/_console for them.",
+  "C11: agents= must accept a dict of name to pyptr.agent(...), and the bundled skill must be called high-performance-python.",
+  "C12: rules={\"never\": [{\"rule\", \"why\"}]} (brief 13; the C12 spec says 'forbid'), Harness.save(\"units.yaml\") and pyptr.tailor(\"units.yaml\").",
+  "C6: record(False) stops recording, export(src, dst), until= takes a function of the session, at most 5 rounds.",
+  "C8: pyptr.serve() returns a handle with stop().",
+  "Integrator: when `from pyptr import peter` works, run tests/test_cheatsheet.py, which then executes every row without data-kind. Run `python dev/cheatsheet.py pdf` after each version or page change."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Rows for the kernel, console, Jupyter, teams, harnesses, record and replay, and serve are checked against the contract and unit specs only, because those units do not exist yet.",
+  "No test notices when the committed PDF is older than the page. The docs workflow neither prints nor checks it.",
+  "The Linux fit was simulated with Arial and Courier New on this Mac, not run on Linux. Column 2.1 had 3 px spare in that simulation before I shortened it by a line.",
+  "Not fixed, outside this unit: _gate.check_tool(\"read\") and check_code allowed reading a .env file in auto mode in my probe, while the sheet and POLICY_TEXT say secrets ask. The probe project was under the temporary folder, which may explain it; the owner of A3 should check it in an ordinary project.",
+  "A profile_default/ folder sits untracked in the repository root. This unit did not make it."
+ ],
+ "parity_lines": [
+  "Cheat sheet: the gptr sheet's rows for gptr_init(), {name} interpolation, gptr_doc(sync=), format = \"peter\" exports, usage by agent, peter$py() and tool presets have no row, because the pyptr contract has no such call or option.",
+  "Harness folder output (gptr_tailor(dir=)) is replaced on the sheet by one readable file, h.save(path)."
+ ]
+}

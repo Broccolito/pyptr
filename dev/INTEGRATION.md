@@ -78,3 +78,32 @@ Decisions and loose ends for the integration steps (M1 after wave B, final after
   `refcheck=False` during a call because undo holds a reference; very deep expressions (about 150 chained calls) are
   refused.
 - [ ] `_lane._marked` is used by the gate and the evaluator: make it public (`_lane.marked`).
+
+## From the documentation units D1 to D3 (28 Dec)
+
+- [ ] Docstrings: 60 or so use the heading `Example:`; the documentation parser (griffe, Google style) knows only
+  `Examples:`. Replace mechanically across `src/pyptr` before the reference pages take docstrings. The contract's rule 1
+  now says `Examples:`.
+- [ ] `README.md` carries a status note under its heading (under construction, not on PyPI). Remove it with the first
+  release. README and the home page describe the finished library: check every statement against the finished code
+  (setup, record, replay, export, serve, the three plugin install lines, the chat, coach).
+- [ ] `pyptr.__all__` must match the reference lists exactly; reference pages use the private path in `:::` lines unless
+  lazy exports resolve (test it). A version bump also changes `CITATION.cff` and the top heading of `docs/changelog.md`.
+- [ ] Pages: set the repository's Pages source to GitHub Actions and start `docs.yml` by hand once the guides are
+  written. Check the action versions in `docs.yml` (upload-pages-artifact, deploy-pages) online. Bound `zensical` in
+  `pyproject.toml` (0.1.x is pinned only by `uv.lock`).
+- [ ] Home figures are CSS backgrounds in `brand.css`: no alternative text and no replay when they come into view. Use
+  `img` elements with the alt text of `docs/assets/figures/README.md`. The seven article figures are not placed yet.
+- [ ] When `from pyptr import peter` works: run `tests/test_cheatsheet.py` (it then executes every row) and
+  `python dev/cheatsheet.py pdf`; nothing notices a PDF older than the page.
+- [ ] `peter.help()` with no argument reads `src/pyptr/data/agent.md` (one copy; B3's spec names `data/prompts/help.md`).
+- [ ] A test leaves `profile_default/` (an IPython profile) in the repository root: find it (likely
+  `tests/test_evaluate.py`, which sets `IPYTHONDIR` to the working directory) and make it use a temporary folder.
+
+## Security finding, 28 Dec: secret files could be read without a question
+
+Found by the cheat-sheet tester and confirmed by the orchestrator in an ordinary project: in auto mode the gate allowed
+reading `.env` and key files through every route (read tool, grep, `open`, `cat`), and in every mode it treated files
+under `~/.ssh` as level 0 reads, although `POLICY_TEXT` says every mode but yolo asks before reading a secret. Only the
+environment-variable case was implemented and tested. Fix and two independent test passes: workflow
+`wf_ffe26098-2ff` (script `pyptr-gate-secret-reads`). The comprehensive review must re-check this rule on Linux.
