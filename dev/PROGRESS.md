@@ -62,61 +62,69 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | Wave B (B1 loop, session, gateway; B2 prompt, compaction; B3 tools surface) | built, hardened, committed (45160f5) |
 | Milestone M1: north-star examples of brief 15 pass offline on the fake provider | done (197a2da); tester running |
 | Rest of wave C | all built, hardened and pushed (197a2da) |
-| Integration: `__init__.py` exports, `cli.py`, `dev/PARITY.md`, full suite, ruff, mypy, import time | after C |
-| Optimization pass (import time, per-call overhead, evaluator and undo cost) | after integration |
-| Live matrix: Bedrock models, Claude Code, Codex, Jev, an Ollama model if one is pulled | then |
-| By hand: terminal (tmux), Jupyter (JupyterLab in Chrome), GUI (Positron or VS Code notebook), screenshots reviewed | then |
-| Comprehensive review (several lenses, adversarial verify) and one fix round | then |
-| Docs site, guides, examples, user and agent cheat sheets, README, llms.txt | scaffold D1, cheat sheet D2, figures D3 built, hardened, pushed; guides and reference pages after M1 |
-| CI (GitHub Actions: test matrix, lint, docs deploy), release notes | `ci.yml` green on Ubuntu 3.12 to 3.15 and macOS 3.13 (commit b911631); docs deploy and release notes last |
+| Integration: `__init__.py` exports, `cli.py`, `dev/PARITY.md`, full suite, ruff, mypy, import time | done (`158a90a`) |
+| Documentation rulings (233 edits, glossary, agent cheat sheet) | done (`0e1f9d6`) |
+| Simplification and speed pass, 11 lanes | done (`f1d02f5`); the line goal was not reached, see `dev/reports/harden-O*.json` |
+| Live matrix: Bedrock models, Claude Code, Codex, the institution's endpoint, Jev | done once (`dev/reports/live-*.json`); rerun on the final code after the fix round |
+| By hand: terminal (tmux), JupyterLab, jupyter console, IPython, nbconvert, VS Code, Positron, command line, MCP, undo | done: 8 lanes, each reviewed (`dev/reports/hands-on.json`, patches in `dev/reports/hands-on/`, 143 pictures in `.cache/hands-on-shots/`, not in Git) |
+| Comprehensive review: 22 lenses, a critic, 8 more lenses, every finding checked | done but for lens X8 (`dev/reports/review.json`): 414 confirmed (22 blockers, 217 should, 175 nice), 3 refuted |
+| Rulings on what changes the public surface, the scope or the gate's promises | 133 done (`dev/reports/rulings.json`): 63 do, 40 do differently, 26 leave, 4 for the maintainer; 24 of the second round running |
+| ONE fix round | running (below) |
+| CI (GitHub Actions: test matrix, lint, docs deploy), release notes | `ci.yml` green on Ubuntu 3.12 to 3.15 and macOS 3.13 (`10ec353`); docs deploy and release notes last |
 
-## Now running and next steps (written 10:20 PST, 29 Dec; replace this section at each milestone)
+## Now running and next steps (written 12:00 PST, 29 Dec; replace this section at each milestone)
 
-origin/main is `10ec353`, all six CI jobs and the docs build green: the simplification pass (`f1d02f5`) plus one test
-made independent of the Python version (`10ec353`). Before it: `9ee1cb4`, `3ccd46f` (Python 3.12 fix), `0e1f9d6`
-(documentation rulings), `158a90a` (integration). Nothing in src/, tests/ or docs/ is being edited now.
+origin/main is `ab4a2bd`: code as in `10ec353` (all six CI jobs and the docs build green), plus the reports and work
+lists of the fix round. From here on src/, tests/ and docs/ are being edited by the fix round; nothing of it is
+committed yet.
 
-Running (all read-only for the repository; all from commit `f1d02f5`):
+Running:
 
-1. `wf_d6f742b9-6b7` hands-on round, lanes H1 to H8 of `dev/units/hands-on.json`, each followed by a reviewer.
-   Patches are files under `<scratchpad>/hands/<lane>/patches/` (corrected ones under `<lane>-review/patches/`).
-2. `wf_dcd93c40-4d3` comprehensive review: 22 reviewers, each finding checked independently; then a critic and a
-   second round over the gaps. At 10:00: 323 findings confirmed (15 blockers, 163 should, 145 nice), 2 refuted;
-   the platform lens and the test lens were still being checked.
-3. `wf_d820967b-eca` rulings: four rulers (public API and contract; scope: simplicity and parity; what the gate
-   promises; secrets, trust and privacy) decide do, do_differently, leave or ask_maintainer for the 133 findings that
-   need a decision before code changes; an editor reconciles them. Its `rulings` list goes to
-   `dev/reports/rulings.json` (a list of rulings, each with the finding's id).
-4. `wf_27f04e03-b17` ledger triage: four engineers check the open items of all earlier reports against the current
-   code and against the review; what is still open goes to `dev/reports/ledger.json` (one list of entries).
+1. `wf_99bb1e16-978` the fix round (script `pyptr-fix-round-wf_4c05d920-217.js` in the session's workflow scripts).
+   27 lanes by file (`LANES` in `dev/fixes.py`; files, test files and batches of each lane in
+   `dev/reports/fix-items/lanes.json`), 56 batches, 794 item slots. Each batch: an engineer (test first, own files
+   only), then an independent tester who repeats every reproduction and runs the lane tests on Python 3.13 and 3.12;
+   what the tester leaves open goes back to an engineer once and is checked again. All in the one checkout, nothing
+   committed by agents. Requests between lanes are JSON files under `<scratchpad>/fixround/needs/<lane>/`.
+   Not in this workflow: lane F0 (contract, design and parity documents; `fix-items/F0.json`), the late list
+   (`fix-items/late.json`) and the four items for the maintainer (`fix-items/ask.json`).
+2. `wf_dcd93c40-4d3` the review: only lens X8 (do the core security and state tests notice a broken promise) and its
+   check are left.
+3. `wf_d585637a-dbd` rulings for 24 findings of the second round (ids in `dev/reports/late-ids.json`).
 
-Then: `python3 dev/fixes.py collect <review transcript dir> <hands-on transcript dir>` (writes
-`dev/reports/review.json` and `hands-on.json`; a first, partial `review.json` is already there and untracked), then
-`python3 dev/fixes.py lanes` (writes `dev/reports/fix-items/F0.json` to `F13.json`, `left.json`, `ask.json`). Findings
-of the review's second round that need a ruling: rule them the same way (rerun the rulings script with their ids) or
-decide them by the principles in that script. Then ONE fix round, a new workflow script: lanes F1 to F11 own the
-files of O1 to O11 (`LANES` in `dev/fixes.py`), F13 owns packaging, CI and the test infrastructure, all at once,
-each a fixer then a tester (Opus), each given its item file; then F12 (documents) with the document requests of the
-code lanes; then one integrator (F0 items, whole suite on Python 3.13 and 3.12 in clean copies, IN THE FOREGROUND,
-ruff, format, mypy, strict docs build) and an independent verifier. Lanes run only their own test files; nobody but
-the integrator runs the whole suite. Rules for every brief: stop processes by PID only; no shell background jobs for
-tests; never the real system credential store (`scope="keyring"`) in a probe; items in `ask.json` are not changed.
+When 2 and 3 end: `python3 dev/fixes.py collect <review dir> <hands-on dir>`; add the late rulings to
+`dev/reports/rulings.json` (take `rule:R5`, `rule:R6` and the editor's changes from the journal, as was done for the
+first 133); `python3 dev/fixes.py lanes` (the lane lists do not move: late ids and lens X8 go to `late.json`).
 
-After that, in order (each step starts from the commit of the step before):
+When the fix round ends, a second workflow:
+- per lane, what is left: requests of other lanes still in `<scratchpad>/fixround/needs/<lane>/` (not in `done/`),
+  `needs_from_others` of the reports, the testers' `new_defects` and still open points, and the late list split by
+  lane; engineer then tester as before;
+- F12 with the `docs_requests` of all code lanes; F0 with their `contract_changes`, CONTRACT section 3 and PARITY;
+- one integrator: whole suite on Python 3.13 and 3.12 in clean copies, IN THE FOREGROUND, one process, ruff, format,
+  mypy, strict docs build; then an independent verifier.
+Then my own clean-copy run on both Pythons, commit, push, CI green.
 
-1. Done: the simplification pass (`f1d02f5`). Running: the hands-on round and the comprehensive review (above).
-2. ONE fix round by file-ownership lane, then one integrator who runs everything (clean copy, Python 3.12 and 3.13,
-   foreground), commit, CI green.
-3. Final checks: battery rerun on every live route with the final code (`dev/live/battery.py`, routes and key
-   aliases as in `dev/reports/live-*.json`), a short hands-on smoke of terminal and JupyterLab, visual check of the
-   site, cheat sheet and logo, re-check of the secret rule on Linux (CI or Docker).
-4. Release preparation: Pages deploy (the maintainer must set the Pages source to GitHub Actions), release notes,
+Rules in every brief: stop processes by PID only; tests in the foreground; offline; never the real system credential
+store (`scope="keyring"`); never stash, reset, add or commit; items in `ask.json` are not changed.
+
+After that, in order:
+
+1. Final checks: a whole-suite run in shuffled order, battery rerun on every live route with the final code
+   (`dev/live/battery.py`, routes and key aliases as in `dev/reports/live-*.json`), a short hands-on smoke of terminal
+   and JupyterLab, visual check of the site, cheat sheet and logo, re-check of the secret rule on Linux.
+2. Release preparation: Pages deploy (the maintainer must set the Pages source to GitHub Actions), release notes,
    README status note removed, repository topics. Publishing to PyPI stays the maintainer's step.
-Open questions for the maintainer are at the end of `dev/INTEGRATION.md`.
 
-Machine notes (09:25 PST, 29 Dec): free disk about 67 GB, swap near 70 GB from all work on the machine; weekly plan usage 8% after the reset; before that, 48% at
-23:15 PST, reset 06:00 PST on 29 Dec. Never stash or reset the working tree while agents run: their files are
-uncommitted. Commit only finished units; a push cancels the CI run before it.
+For the maintainer (nothing of it blocks the work): `dev/reports/fix-items/ask.json` (4: pickled copies of
+`peter.app()` versions; the code line target, 27,000 against 15,000 in DESIGN.md; publishing 0.1.0 to PyPI before any
+announcement because the plugin files already name the package; switching on private vulnerability reporting),
+`dev/reports/ledger-ask.json` (19), and the end of `dev/INTEGRATION.md`.
+
+Machine notes (12:00 PST, 29 Dec): free disk about 55 to 95 GB, load 50 to 80 from all work on the machine; weekly
+plan usage was 8% at 09:25. Never stash or reset the working tree while agents run: their files are uncommitted.
+Commit only finished units; a push cancels the CI run before it. A Python 3.12 environment on this source is at
+`<scratchpad>/fix/venv312`.
 
 ## How each build unit is run
 
