@@ -33,3 +33,14 @@ Decisions and loose ends for the integration steps (M1 after wave B, final after
 - History is append-only; Thinking blocks (also empty ones) and `Message.meta["phase"]` go back unchanged.
 - Turns that ended in error or aborted are left out of requests.
 - Overflow is recognised from `Message.error` text; `request.session_id` is always set.
+
+## Continuous integration (added 28 Dec)
+
+- `.github/workflows/ci.yml`: tests on Ubuntu with Python 3.12 to 3.15 and on macOS with 3.13, ruff and mypy. Green at
+  commit b911631 (1,223 tests). Its first run found one Linux-only defect: the edit tool's diff had uneven context, which
+  GNU patch reads as an anchor to the start or end of the file. Fixed in `_tools/files.py::_diff`.
+- [ ] Windows: not tested anywhere yet. The console prototype cannot work there as written (`Vt100Input`, `os.killpg`,
+  SIGTSTP), so the chat uses the plain mode. Add a Windows job after integration, find what fails (signals, hard links,
+  process groups, paths), then either fix or state the limits in the docs. Until then the classifier says OS Independent:
+  correct it if Windows is not supported.
+- [ ] Docs job (`.github/workflows/docs.yml`, unit D1) deploys only when started by hand until the guides are written.
