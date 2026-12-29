@@ -124,3 +124,27 @@ environment-variable case was implemented and tested. Fix and two independent te
 - [ ] Sizes over budget: A2 1,434/1,100.
 - [ ] `profile_default/` appeared once in the repository root at 22:00 PST (an IPython profile). The A2 tests do not
   recreate it; watch for it after the full suite and after the Jupyter unit's tests.
+
+## From the kernel units B1 to B3 (28 Dec)
+
+- [ ] BLOCKER (`_lane.py`): sub-agents that run code deadlock when agent code starts them from another thread
+  (`ThreadPoolExecutor().submit(peter, "sub")`) or after an `await` in a `peter.aio()` run: `agent_code()` waits for
+  `EXEC_LOCK`, which the outer agent code holds. B1's implementer cured both cases in a scratch patch with a context
+  variable holding the lock to take (default `EXEC_LOCK`; `agent_code()` takes it, sets a new `RLock` for what runs
+  inside, resets it after; `person()` sets it back to `EXEC_LOCK`). Decide the rule, implement it in `_lane.py`, and add
+  the tests that would hang today (with a watchdog). Check Jupyter cells that await.
+- [ ] `_workspace.environment_block()` looks up installed package versions for each new session (about 60% of a
+  one-answer call): cache per process.
+- [ ] `_app._root()` creates `.pyptr/sessions` when only the path is wanted (a prompt preview leaves a folder behind):
+  offer the path without creating it.
+- [ ] `_gate.mode_text` always says that actions needing approval are refused; with `noninteractive_ask="stop"` the run
+  ends instead.
+- [ ] `tests/test_session.py::test_nothing_is_left_behind` failed once after `test_loop` and `test_gateway` (order
+  dependence or a session briefly held): find the cause.
+- [ ] B3: streamed output holds a second print for 0.05 s until the next print or the end (a "starting step 2" line can
+  stay hidden during a long computation): flush on a timer or drop the hold. `_tools/__init__.py` uses `files._pairs`.
+- [ ] B2: a reply that ends in a refusal is asked for once more (brief 03 says no); text inside data could imitate a
+  pyptr block in `<attached>` (escape it); the checkpoint's file list covers the file tools only.
+- [ ] Sizes over budget: B1 1,887/1,700, B3 806/700. B2 is within budget (613/800).
+- [ ] Speed targets not shown under load: dispatch overhead median 0.65 ms (target 0.3), turn overhead 1.1 to 1.5 ms wall.
+  Measure on a quiet machine in the optimization pass.

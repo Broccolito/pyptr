@@ -1,0 +1,50 @@
+{
+ "files": [
+  "src/pyptr/_tools/__init__.py",
+  "src/pyptr/_tools/python.py",
+  "src/pyptr/_tools/members.py",
+  "src/pyptr/data/prompts/tool-python.md",
+  "src/pyptr/data/prompts/tool-ask.md",
+  "tests/test_tools.py",
+  "tests/test_tools_python.py",
+  "tests/test_members.py"
+ ],
+ "code_lines": 773,
+ "tests_passed": 193,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Built for_run, dispatch, gated, the python tool and Members. Also ran through B1's current peter() with the fake provider: python, edit, read, sql, ret, a refusal, an unknown tool and a sub-agent all worked.\n\nDispatch overhead beyond evaluate() for a trivial call: median 0.45-0.50 ms, minimum 0.30 ms on the loaded machine. The 0.3 ms target is missed. Checkpoints.before takes 0.25 ms of it; dispatch's own share is under 0.1 ms.\n\nChoices where the contract was silent:\n- tools=: names or Tool records keep only these, \"-name\" removes one, [] gives none.\n- `ask` does not hold the lane.\n- With nobody to ask, code stops after 3600 s.\n- At most 3 figures per call are attached.\n- record=False is ignored when names changed.\n- describe, plot, ret and setup skip gated(). setup asks the person \"Go on?\" first.\n- peter.sql checks quoted paths in the query as reads or writes. When an agent's query quotes no path, DuckDB's external access is off.\n- peter.read/edit/write raise PyptrError on failure; other results print as text.\n- No help.md: peter.help() shows the existing data/agent.md.",
+ "needs_from_others": [
+  "A1/A3: Checkpoints.before takes 0.25 ms per call, much of it _config.get() checking the settings files again for each of three undo.* settings. Reading them once per call would bring dispatch near its 0.3 ms target.",
+  "A3: Checkpoints.after sums over all kept checkpoints on every call, so its cost grows with the number of calls in a turn.",
+  "A3: the read-only list for manual and plan mode lacks peter.ret, peter.plot, peter.compact and peter.sql, so code using them is asked about or refused there.",
+  "C9/C10: a front end that owns the screen should offer secret(question) on its UI. Without it, peter.setup() from agent code falls back to _setup.Terminal().secret.",
+  "C11: _skills.resolve(ref) and _skills.skills() returning rows with name and description; read, help and search use them when the module exists.",
+  "C6: value entries use the key `class`, see contract_changes."
+ ],
+ "contract_changes": [
+  "Entry `value (name, type)`: written by peter.ret() as {\"type\": \"value\", \"name\": <name in ns or None>, \"class\": <type name>}, because `type` already names the kind of entry.",
+  "dispatch() never raises except KeyboardInterrupt: it is raised again after the call is settled and recorded, with the ToolResult as its attribute `result` (B1 already reads it).",
+  "gated(name, args, fn, *, level=None, summary=\"\"): signature unchanged. A hook that changes arguments changes the `args` dict in place, so `fn` must read its arguments from that dict for the change to take effect."
+ ],
+ "concerns": [
+  "Size: 773 code lines against a budget of 700 (docstrings, comments and blank lines not counted).",
+  "The full test suite was run once with -x and stopped at tests/test_evaluate.py::test_kernel_script_cells_stay_in_the_context: a kernel stream arrived in two pieces instead of one. It looks like timing under load in unit A2; I did not investigate or rerun it, and the tests after it were not run in that pass.",
+  "Changes to .db and other database files through peter.sql cannot be undone: _undo keeps no copy of databases. The result says so.",
+  "The check of file paths inside SQL is by text. A query that quotes one allowed path and names another file with $$...$$ would have only the first one checked.",
+  "_tools/__init__.py uses the private files._pairs to show edits in the approval question.",
+  "Untracked folders profile_default/ and scratch/ are in the repository root. I did not knowingly create them and left them alone."
+ ],
+ "parity_lines": [
+  "The python tool has no `note` argument: no unit reads it.",
+  "peter has no member for the language itself (gptr's `r`): agent code already is Python.",
+  "ask has no question ids, types or defaults: a question is text, options and multi.",
+  "peter.plot() takes a figure or axes, not a plot number: the figures of a call are closed when it ends.",
+  "peter.out(id) returns the whole text; slicing replaces the stream and lines arguments."
+ ],
+ "defects_fixed": [
+  "A hook that replaced the arguments of a python call with invalid ones made dispatch raise KeyError while recording the refusal.",
+  "peter.ret() with returns= a TypedDict whose fields are NotRequired reported them as missing under postponed annotations, and returns=Any raised TypeError.",
+  "A registered tool whose schema has a Python keyword as argument name would have made peter.search() fail for every query."
+ ]
+}

@@ -1,0 +1,69 @@
+{
+ "files": [
+  "src/pyptr/_prompt.py",
+  "src/pyptr/_compact.py",
+  "src/pyptr/data/prompts/system.md",
+  "src/pyptr/data/prompts/compact.md",
+  "tests/test_prompt.py",
+  "tests/test_compact.py"
+ ],
+ "code_lines": 613,
+ "tests_passed": 72,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Independent test of B2. I checked the code against the contract and briefs 01, 03 and 04, and Anthropic's documentation for the rule that reasoning is refused after a change to what came before it; the documentation supports the implementer's design. I fixed 12 defects and added 19 tests (72 pass in about 2.3 s). ruff is clean on the four Python files; mypy is clean on the two modules. The prompt texts in data/prompts are unchanged.\n\nSizes from preview() with B3's real for_run and a stub gateway: system prompt 661 tokens with Shiny installed and no decision model, tools 871, first message 267 with a small workspace and two attached objects. With 5,000 names and 300 turns, turn_blocks took 14 ms and request 0.19 ms on the loaded machine.\n\nChoices:\n- Growth since the last compaction is a fifth of the current model's limit, not that of the model that was compacted.\n- After an overflow, the window counts as at most the size of the conversation that overflowed.\n- The summary may use the smallest of 8,192 tokens, the model's own maximum and a quarter of the window.\n- A summary written by another model gets no reasoning blocks.\n- A removed HTML comment leaves its line break.",
+ "defects_fixed": [
+  "A tool result with empty content was dropped from the request after its call had been marked as answered, so the call went out with no result, which providers refuse. Found by reading; test_an_empty_result_still_answers_its_call.",
+  "A compaction before the next request (resumed session, or tools changed for a new call) sent reasoning that Anthropic answers with HTTP 400. That error matches the 'too long' pattern, so the retry would have summarized only the newer half. The check now runs wherever messages are prepared; test_no_reasoning_is_sent_that_the_service_would_refuse.",
+  "The summary request to small_model could carry reasoning whose prefix nobody had checked. It now carries none; same test.",
+  "After a rewind, new reasoning was dropped until the conversation grew past its old length, because the stored position was not reduced; test_reasoning_after_a_rewind_is_kept.",
+  "Overflow recovery did nothing for a model with an unknown small window: 20,000 kept tokens covered the whole conversation, so the answer was 'nothing to compact'; test_an_overflow_shows_that_the_window_is_small.",
+  "After switching to a model with a smaller window, compaction still waited for the growth computed for the larger one. A server that cuts input silently would have lost context; test_a_smaller_model_does_not_wait_for_the_growth_of_a_larger_one.",
+  "The summary asked for 8,192 tokens whatever the model allows. The OpenAI and Google adapters pass that on unchanged, so a model with a smaller maximum could refuse it; test_the_summary_is_no_longer_than_the_model_can_write.",
+  "A registered secret in system= or in a registered 'system' block went unredacted into the prompt and the session header; test_a_secret_in_the_added_text_is_not_sent.",
+  "An error in the skills, agents or MCP catalog would have ended the user's call. The block is now left out with a notice, as for registered blocks; test_a_catalog_that_fails_is_left_out.",
+  "A configured system1 model without a key was still offered to the model as working; test_a_decision_model_without_a_key_is_not_offered.",
+  "Instruction files: @file lines were ignored in files with Windows line ends; a removed working directory raised an error when PYPTR_PROJECT_ROOT was set; removing comments took 11.6 s on a 64 KB text of unclosed '<!--'. Tests for all three, without a time check for the last.",
+  "Two smaller ones: a name removed by another thread while changes were listed raised KeyError, and a provider that ended without a reply gave a notice with no reason. Tests for both."
+ ],
+ "needs_from_others": [
+  "All needs of the implementer's report still hold. Those below are new or changed.",
+  "B1: call compact(run, reason=\"overflow\") after a provider overflow error, with exactly that reason. It makes the kept part small enough when the window is unknown.",
+  "B1: session.state['prompt'] also holds 'compacted', 'tools' and 'sealed' (this unit's own). On resume and fork set only {'system': ...}, as _session.py does now.",
+  "B1: _store.py had no visible handling of the 'compact' entry when I looked at 22:30 (file still being written). On resume, message_from_json(entry['message']) must be appended at its place in session.messages.",
+  "B1: _session._closed() stops at the summary message when peter.compact() ran inside a tool call that is still open, so a fork made in that call includes the open call. It then gets the synthetic result, so nothing breaks.",
+  "B1: check the mode before preview() uses it, or export a check: pyptr.prompt(mode='bad') raises KeyError from _gate.mode_text."
+ ],
+ "contract_changes": [
+  "No signature of section 3 changed.",
+  "The 'compact' entry has one more key: {'type': 'compact', 'summary', 'first_kept', 'tokens_before', 'message'}; 'message' is to_json of the message the model reads from then on.",
+  "Added in _prompt, used by _compact: positions(messages) -> list[int]; visible(messages) -> list[Message]; sendable(messages, at, run, model) -> list[Message]; specs(run, model) -> list[ToolSpec]; recording(session) -> Path | None; memory(session) -> dict[str, Any]; notice(session, text, level='info') -> None; tag(kind, text, /, **attributes) -> str | None; within(lines, budget) -> Iterator[str]; as_blocks(blocks) -> list[Text]",
+  "Added in _compact: limit(model: ModelInfo) -> float; context_tokens(run: Run) -> int; estimate(message: Message) -> int",
+  "Session.state keys: state['prompt'] (this unit) and state['attached'] (dict[str, Any], set by the gateway)."
+ ],
+ "concerns": [
+  "Nothing has run against the real loop and gateway (_loop.py and _gateway.py did not exist yet) or a live model. I put a compacted conversation through the Anthropic message builder only, by hand; OpenAI, Google and Bedrock were not checked that way.",
+  "The system prompt is over the 600-token target when Shiny is installed (661 with a temporary artifacts path), and longer with the System 1 line. The shared core is 599.",
+  "preview() and system_prompt() create .pyptr/sessions when Shiny is installed, because _app._root() does. A preview should leave nothing behind; _app could offer the path without creating it.",
+  "An instruction file whose text is one very long line (over about 16,000 tokens) is left out whole, with a note in its place, because files are cut at line ends.",
+  "When the older part is a single message too long to summarize, the retry sends no history. The checkpoint then holds only the user's messages, the file list and the workspace.",
+  "The limit of 90 images also waits for a fifth of regrowth after a compaction, so a session with many very small images could still reach a provider's image limit.",
+  "A reply that ends in a refusal is asked for once more; brief 03 says it should not be.",
+  "Text inside data (a cell or a column name) could imitate a pyptr block in <attached>; it is not escaped. The gate does not depend on these blocks.",
+  "_gate.mode_text always says that actions needing approval are refused; with noninteractive_ask='stop' the run ends instead (A3).",
+  "The file list in the checkpoint covers the read, edit and write tools only, not files that python code changed."
+ ],
+ "parity_lines": [
+  "Prompt presets (minimal, standard, readonly, extended) and tools.presets: dropped. There is one prompt, and tools= chooses the tools.",
+  "SYSTEM.md and APPEND_SYSTEM.md: dropped. system= adds text to the prompt, and AGENTS.md or .pyptr/PETER.md holds standing instructions.",
+  "system= as a named list that replaces prompt sections: dropped. It adds text.",
+  "The guided working_style section for local models: dropped.",
+  "/compact <focus>: the focus text is dropped, because compact() takes no text.",
+  "Compactor plugins and the before-compaction hook: dropped.",
+  "Checkpoint lists of objects with their code and of recorded decisions: dropped. The fresh workspace block and the notebook hold them.",
+  "AGENTS.override.md and CLAUDE.local.md: not read.",
+  "Instruction files changed during a session: read again at the next compaction, not sent as an update block.",
+  "Untrusted project instructions: not sent at all. gptr sends them marked trusted=\"false\" when a person is there.",
+  "Cache lifetime, cold compaction and prefix check settings: dropped."
+ ]
+}

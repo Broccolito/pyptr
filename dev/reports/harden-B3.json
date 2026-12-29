@@ -1,0 +1,72 @@
+{
+ "files": [
+  "src/pyptr/_tools/__init__.py",
+  "src/pyptr/_tools/python.py",
+  "src/pyptr/_tools/members.py",
+  "src/pyptr/data/prompts/tool-python.md",
+  "src/pyptr/data/prompts/tool-ask.md",
+  "tests/test_tools.py",
+  "tests/test_tools_python.py",
+  "tests/test_members.py"
+ ],
+ "code_lines": 806,
+ "tests_passed": 238,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "defects_fixed": [
+  "Security: agent code could read a secret file through peter.sql without a question. In auto mode, with a person who says no, `CREATE TABLE x AS SELECT * FROM read_text('.env')`, `COPY (SELECT ... read_text('.env')) TO 'o.csv'`, `read_text('.e*')` and `'a.csv', read_text($$.env$$)` all ran with 0 approvals. Now each named file, globs expanded, is checked for reading and, for a query that changes something, also for writing. DuckDB is then limited to those files (allowed_paths, enable_external_access=false), so no other spelling opens a file. Nine hostile queries are tests.",
+  "peter.sql(query, 'a.duckdb') answered from an in-memory frame when a name in the caller's namespace equalled a table of the file (gave 9 instead of 5), and INSERT into that table failed. With a database, only its own tables and those given by keyword are used now.",
+  "peter.sql on a folder or an unreadable database file would have hit an unassigned variable (UnboundLocalError; found by reading, not reproduced before the fix). It now gives DuckDB's error, and the folder case is a test.",
+  "dispatch() raised, though the contract says never. Reproduced with `true` as an anyOf option, enum: 5, minItems: \"2\", required: null, no schema at all, very deeply nested arguments, an exception whose str() fails, and a hook result whose repr() fails. All are error results now, and `true` as a schema works.",
+  "One registered tool with `true` as a property schema made peter.search() fail for every query (AttributeError).",
+  "A tool_end hook that answered with a text turned a failed result into a success (is_error False) and dropped its details and terminate flag. They are kept now.",
+  "A member or tool called by agent code with a dict that has tuple keys, or that contains itself, raised TypeError or ValueError from json.dumps before the tool ran.",
+  "null for an optional array argument became [null]. It counts as left out now.",
+  "\"5\" for a schema type [\"null\", \"integer\"] was refused.",
+  "peter.setup() from agent code took \"y\", \"Yes\" and \" YES \" as a no.",
+  "timeout NaN or infinity switched off the limit for unattended code. Values that are not positive and finite are ignored now.",
+  "In plan mode the model was told \"[Names added: y]\" for names that are thrown away.",
+  "peter.ret(None) recorded the name `__doc__`. Names starting with _ are not used, and the search survives threads that change the namespace.",
+  "Arguments of every member call were turned into text for a question even when nobody was asked, for example the repr of whole data frames. This happens only for a question now.",
+  "peter.help(\"pyptr.x\") showed the member peter.x instead.",
+  "A registered tool that returned text and an image lost the image when called as peter.<tool>().",
+  "Docstring headings are `Examples:` as contract rule 1 asks."
+ ],
+ "notes": "I checked the unit against CONTRACT sections 3 and 5 and the hand-offs, probed it with stand-ins and with B1's real peter() on the fake provider (sub-agent, returns=, plan mode, compaction, secrets in the jsonl, function scope), then fixed what failed. Tests went from 193 to 238. ruff and mypy are clean.\n\nDispatch overhead beyond evaluate() for `1 + 1`: median 0.65 ms, minimum 0.21 ms, at a load average of about 85. The 0.3 ms target is not shown to be met. I did not profile it again.\n\nChoices where the contract is silent:\n- From agent code, peter.sql opens only files whose names stand in quotes in the query. https:// and s3:// addresses are refused by DuckDB, and I expect extensions that DuckDB would have to load (Excel, spatial) to fail too (not tested). A person's own call is not limited.\n- `./*` in a query includes hidden files, so it asks when a .env is there.\n- A hook that answers tool_end with a text replaces only the text; one that answers with a ToolResult replaces everything.\n- peter.compact() still compacts at once inside the call, as the brief says and B2 tests.",
+ "needs_from_others": [
+  "B1: what hooks and listeners print during a member call lands in the output the model reads (a tool_start hook that prints gave \"HOOK ls\" in the python result). Session.emit should call them outside the evaluator's capture; doing it there covers all events, also those of sub-agents.",
+  "A3: check_tool() builds repr(dict(args)) for every registered or MCP member call, also when nothing is asked. That is slow for large arguments, and it raises when an object's repr fails.",
+  "A1: when two tool_end hooks both answer with a text, the second gets a str as event.result, not a ToolResult, because emit() puts the raw answer into the event.",
+  "A1/A3 (from the implementer, not re-measured): Checkpoints.before is most of the dispatch overhead, because _config.get() checks the settings files again for each undo.* setting.",
+  "A3 (from the implementer): Checkpoints.after sums over all kept checkpoints on every call; the read-only list for manual and plan mode lacks peter.ret, peter.plot, peter.compact and peter.sql.",
+  "A3: undo of a folder that peter.sql wrote (COPY with PARTITION_BY) reports \"not restored (Directory not empty)\".",
+  "C9/C10: a front end that owns the screen should offer secret(question) on its UI; without it peter.setup() uses _setup.Terminal().secret.",
+  "C11: _skills.resolve(ref) and _skills.skills() returning rows with name and description.",
+  "C6: the `value` entry uses the key `class`, see contract_changes."
+ ],
+ "contract_changes": [
+  "Entry `value (name, type)`: written by peter.ret() as {\"type\": \"value\", \"name\": <name in ns or None>, \"class\": <type name>}, because `type` already names the kind of entry.",
+  "dispatch() never raises except KeyboardInterrupt: it is raised again after the call is settled and recorded, with the ToolResult as its attribute `result` (B1 reads it).",
+  "gated(name, args, fn, *, level=None, summary=\"\"): signature unchanged. A hook that changes arguments changes the `args` dict in place, so `fn` must read its arguments from that dict."
+ ],
+ "concerns": [
+  "Size: 806 code lines against a budget of 700 (773 before; the SQL file check and the failure paths added the rest).",
+  "tests/test_session.py::test_nothing_is_left_behind (B1) failed once when run after test_loop and test_gateway, then passed in 3 runs alone, 2 of its file and 7 of the same combination. I did not find the cause, and cannot rule out that something in this unit briefly holds a session.",
+  "I did not run the full test suite. Besides this unit's files I ran the loop, gateway, session, prompt, compact, app, MCP, cheat sheet, gate, files, search and output tests; all passed except the one failure above.",
+  "For SQLite files, ATTACH with a name that has no dot or slash, or that is put together in the query, is not checked by the gate.",
+  "peter.sql with an open connection from agent code checks only the quoted paths; the connection itself is not limited.",
+  "Changes to database files through peter.sql cannot be undone; the result says so.",
+  "Streamed output: a second print within 0.05 s of the first is shown only at the next print or at the end of the call, so a \"starting step 2\" line can stay hidden during a long computation.",
+  "A Ctrl-C that arrives after the code has ended but before its entry is written leaves that call out of the recording.",
+  "If a tool or hook is broken in the way the last safety net catches, no tool_end event is sent for that call.",
+  "_tools/__init__.py uses the private files._pairs to show edits in the approval question."
+ ],
+ "parity_lines": [
+  "The python tool has no `note` argument: no unit reads it.",
+  "peter has no member for the language itself (gptr's `r`): agent code already is Python.",
+  "ask has no question ids, types or defaults: a question is text, options and multi.",
+  "peter.plot() takes a figure or axes, not a plot number: the figures of a call are closed when it ends.",
+  "peter.out(id) returns the whole text; slicing replaces the stream and lines arguments.",
+  "peter.sql() from agent code opens only the files the query names in quotes, and no web addresses."
+ ]
+}

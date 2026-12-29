@@ -1,0 +1,64 @@
+{
+ "files": [
+  "src/pyptr/_prompt.py",
+  "src/pyptr/_compact.py",
+  "src/pyptr/data/prompts/system.md",
+  "src/pyptr/data/prompts/compact.md",
+  "tests/test_prompt.py",
+  "tests/test_compact.py"
+ ],
+ "code_lines": 610,
+ "tests_passed": 53,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Built both modules; importing them loads no heavy package. B1's kernel did not exist yet, so tests use stand-in Session and Run objects.\n\nSizes (`_text.tokens` estimates): core system prompt 599 tokens, 645 with the Shiny line. A typical first turn's blocks: 214 (environment 128, workspace 38, mode 48), plus 80 for a described data frame.\n\nHow it works:\n- `session.messages` stays complete. Compaction appends one message with `meta {\"kind\": \"summary\", \"first_kept\": n}`, and `request()` projects from it. Truncating the list therefore undoes a compaction too.\n- After compaction the model reads fresh first blocks and the checkpoint in one message, then the kept tail (20,000 tokens or a tenth of the window).\n\nChoices:\n- Untrusted instruction files are never sent (R18). Brief 03 would send them flagged.\n- One instruction file per folder, AGENTS.md before CLAUDE.md. An `@file` include is a line of its own.\n- On Anthropic and Bedrock routes, reasoning from before a compaction or a tool change is dropped. Anthropic's documentation says newer models can answer 400 otherwise.\n- The summary may use 8,192 tokens, not 2,048, because reasoning counts too.\n- Compaction also starts above 90 images or 20 MB of images.\n- `small_model` is used only when local, from the run's provider or consented, and large enough.\n- A failed compaction waits for 20% growth before the next try.",
+ "needs_from_others": [
+  "B1: for the first message use first_blocks(run) + turn_blocks(run); for later prompts turn_blocks(run) alone. Put the blocks before the prompt in the same user message: Message('user', [*blocks, Text(prompt), *images], meta={'kind': 'prompt'}). The prompt must be the last Text block, because compaction reads it from there.",
+  "B1: before each run set session.state['attached'] = {name: object} for the context objects of the call. turn_blocks empties it.",
+  "B1: write system_prompt(session) into the header. On resume set session.state['prompt'] = {'system': header['system']} and nothing else.",
+  "B1: give a fork its own state: {'prompt': {'system': <the same text>}}. It must not share the parent's inner dict.",
+  "B1: on resume turn a 'compact' entry into message_from_json(entry['message']) and append it at its place in session.messages. Do not cut the list. first_kept is an index into session.messages, so the rebuilt list needs the same positions.",
+  "B1: rewind truncates session.messages. After that the next turn sends the environment and workspace again by itself.",
+  "B1: emit run_end through session.emit after every run, also failed ones. The namespace baseline is retaken there by a session.on('run_end') listener.",
+  "B1: the summary is a user message at the end of session.messages, so skip meta kind 'summary' when looking for the last prompt or deciding whether an answer is finished.",
+  "B1: compact() returns nothing. When it did something there is a 'compact' event and a new last message, so after an overflow resend only then.",
+  "B1: session.compact() between runs needs a Run with session, ui.can_ask, guard.mode, provider, model, thinking, tools and cancel.",
+  "B3: peter.compact() calls _compact.compact(run, reason='agent'). It is safe in the middle of a python call.",
+  "B3: for_run(run) is also called by preview() with a stand-in run that has session, ui, guard, provider and model only.",
+  "C1: with budget-type thinking (thinking type 'enabled'), an open tool loop whose last assistant message has no thinking block may be refused. This can happen after a compaction or when tools change. I did not check it; consider leaving the thinking field out in that case.",
+  "C11: _skills.catalog(session) and _team.catalog(session) return text without tags; B2 wraps it in <skills> and <agents>.",
+  "C12: a registered prompt block is wrapped in <name>; characters other than letters, digits, _ and - in the name become _.",
+  "Integrator: export pyptr.prompt as _prompt.preview. It reads the option names from the signature of _gateway.Peter.__call__."
+ ],
+ "contract_changes": [
+  "No signature of section 3 changed.",
+  "The 'compact' entry has one more key: {'type': 'compact', 'summary', 'first_kept', 'tokens_before', 'message'}; 'message' is to_json of the message the model reads from then on.",
+  "Added in _prompt, used by _compact: positions(messages) -> list[int]; visible(messages) -> list[Message]; sendable(messages, at, run, model) -> list[Message]; specs(run, model) -> list[ToolSpec]; recording(session) -> Path | None; memory(session) -> dict[str, Any]",
+  "Added in _compact: limit(model: ModelInfo) -> float; context_tokens(run: Run) -> int; estimate(message: Message) -> int",
+  "Session.state keys: state['prompt'] (this unit) and state['attached'] (dict[str, Any], set by the gateway)."
+ ],
+ "defects_fixed": [],
+ "concerns": [
+  "Nothing was run against the real kernel (_loop, _session, _store and _gateway were still missing) or a live model. preview() was run once by hand with B3's for_run as it stood at 22:16 and a stub gateway.",
+  "A resumed or forked session drops earlier reasoning on Anthropic and Bedrock routes, because it cannot know whether the tools are the same as before.",
+  "The conditional helper lines take the system prompt over 600 tokens: 645 to 661 with Shiny installed (the artifacts path is written in full), and more with the System 1 line.",
+  "Calling system_prompt() or preview() with Shiny installed creates .pyptr/sessions, because _app._root() does.",
+  "_gate.mode_text always says that actions needing approval are refused. With noninteractive_ask='stop' the run ends instead, so that sentence is not true there (A3).",
+  "The first call of first_blocks took about 0.2 to 0.5 s on this loaded machine, nearly all of it in _workspace.environment_block (platform.platform) and the MCP configuration files. Later turns took 0.6 ms, request() 0.07 ms and due() 0.16 ms in one measurement.",
+  "The file list in the checkpoint covers the read, edit and write tools only, not files that python code changed.",
+  "Whether a failed summary request was too long is judged by a short pattern (HTTP 400 or 413, 'too long', 'context', 'token'). Another error that matches costs one more request."
+ ],
+ "parity_lines": [
+  "Prompt presets (minimal, standard, readonly, extended) and tools.presets: dropped. There is one prompt, and tools= chooses the tools.",
+  "SYSTEM.md and APPEND_SYSTEM.md: dropped. system= adds text to the prompt, and AGENTS.md or .pyptr/PETER.md holds standing instructions.",
+  "system= as a named list that replaces prompt sections: dropped. It adds text.",
+  "The guided working_style section for local models: dropped.",
+  "/compact <focus>: the focus text is dropped, because compact() takes no text.",
+  "Compactor plugins and the before-compaction hook: dropped.",
+  "Checkpoint lists of objects with their code and of recorded decisions: dropped. The fresh workspace block and the notebook hold them.",
+  "AGENTS.override.md and CLAUDE.local.md: not read.",
+  "Instruction files changed during a session: read again at the next compaction, not sent as an update block.",
+  "Untrusted project instructions: not sent at all. gptr sends them marked trusted=\"false\" when a person is there.",
+  "Cache lifetime, cold compaction and prefix check settings: dropped."
+ ]
+}

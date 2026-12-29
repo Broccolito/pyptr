@@ -1,0 +1,59 @@
+{
+ "files": [
+  "src/pyptr/_loop.py",
+  "src/pyptr/_session.py",
+  "src/pyptr/_store.py",
+  "src/pyptr/_gateway.py",
+  "src/pyptr/_ui.py",
+  "tests/conftest.py",
+  "tests/test_loop.py",
+  "tests/test_session.py",
+  "tests/test_store.py",
+  "tests/test_gateway.py",
+  "tests/test_ui.py"
+ ],
+ "code_lines": 1887,
+ "tests_passed": 191,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Built the agent loop, Session, jsonl store with resume, peter() and the plain and quiet front ends. The 2 skipped tests need _team and _notebook. No heavy module is imported.\n\nSpeed at machine load about 80: a turn beyond provider and tool costs 0.57 ms CPU, 1.1 to 1.5 ms wall. new_session() takes 0.03 ms. A whole one-answer call takes about 15 ms wall, mostly environment_block().\n\nChoices where the contract was silent:\n- A refused call is taken back completely; last() stays unchanged.\n- Settings such as budget and max_turns hold for one call; tools, system and thinking stay with the session.\n- pyptr.wait() raises nothing for a run that failed; session.wait() does.\n- Steered messages have meta kind \"steer\"; only the loop's reminders use \"operator\".\n- Entries of a sub-agent go to its root session's file with a \"session\" key.\n- A misspelt option raises only for words over 3 letters, since xs= is not ns=.\n- /goal and /loop count only as a literal in the call.\n- run=False with agents=, parallel= or until= is refused.\n- In agent code, stream() is collected first and aio() runs in the foreground.\n- Rewinding a parent restores files a sub-agent changed, but not objects changed in place only by its code.",
+ "needs_from_others": [
+  "BLOCKER, owner of _lane.py: sub-agents that run code deadlock when agent code starts them from another thread. Reproduced twice with a 15 s watchdog: ThreadPoolExecutor().submit(peter, 'sub'), and peter('sub') after an `await` in a peter.aio() run (Jupyter cells that await should hit the same path, not tested). agent_code() waits for EXEC_LOCK, which the outer agent code holds. Tried fix, which cured both when patched in from a scratch script: a ContextVar `inner` with default EXEC_LOCK; agent_code() acquires inner.get(), sets inner to a new threading.RLock() inside the block, and resets it before releasing. person() should then set it back to EXEC_LOCK, so background sessions started by agent code use the main lock (this last part was not tried).",
+  "Owner of _workspace.py: environment_block() looks up installed package versions again for each new session, about 60% of a one-answer call in the profile. Caching _installed() per process would remove most of it.",
+  "C6 _notebook: recorder(session) must return a function that takes each entry as written, header first. Entries of a sub-agent carry a 'session' key with its id. A recorder that raises is dropped with a notice.",
+  "C6 _loops: run_loop(kind, prompt, until=, options=) gets options = {'session': an already built session with nothing queued, plus the per-call options given: budget, max_turns, timeout, returns, context, quiet, images, background}. Pass those options again on every round.",
+  "C6 _replaying: lookup() is called only for top-level calls without session=, with config 'replay' already overridden by the replay= argument. frame_key is the co_filename of the caller.",
+  "C11 _team: data arrives as a dict of name to object; options always has 'ns', and 'background': True when asked. Use _session.new_session(ns=, parent=, kind=, ...) for members.",
+  "C9 _console and C10 _jupyter: _ui.pick() looks for `ui(session)` in _jupyter, then _console, after FRONTENDS. The console also needs run(session); _jupyter.shown(session) is used for display."
+ ],
+ "contract_changes": [
+  "Peter.aio(self, prompt, *data, **options) -> Coroutine  (a plain def that returns a coroutine, so that the caller's names are captured at the call; `await peter.aio(...)` is unchanged)",
+  "_loop.Run(session, ui=None, *, steps=None, loop=None); Run.events(), Run.begin(), Run.compact(), Run.rows, Run.nested, Run.returned, Run.loop",
+  "_loop.consent(provider: Provider, model: ModelInfo, ui: UI) -> None",
+  "_session.new_session(*, ns, model=None, mode=None, parent=None, kind='chat', **settings) -> Session",
+  "_session.wait(sessions: Iterable[Session], timeout: float | None = None) -> list[Session]",
+  "_session.Input(kind, text, images=[], name=''); Session.put(item); Session.go(*, steps=None, background=False, loop=None); Session.events(); Session.configure(options) -> Callable[[], None]; Session.root; Session.runs; Session.used",
+  "_ui.pick(session: Session | None) -> UI; _ui.ChildUI(parent: UI); _ui.PlainUI(*, can_ask=True); _ui.safe(text) -> str",
+  "_store.read(path) -> Stored; _store.remember(session); _store.live; _store.spent",
+  "jsonl additions: message has `copied` (fork); compact has `message`; rewind has `messages` (cut index); settle has `model` and `usage` rows; header has `name` and `thinking`; model has `thinking`; entries of a sub-agent have `session`"
+ ],
+ "concerns": [
+  "The deadlock in _lane.py (first item of needs_from_others) hangs the user's process until Ctrl-C. No test in the suite covers it, because such a test would hang now; add one with the fix.",
+  "1887 code lines against a budget of 1700 (docstrings and comments not counted).",
+  "Turn overhead is under 1 ms in CPU time but was 1.1 to 1.5 ms in wall time on the loaded machine. Measure again on a quiet one.",
+  "A message that arrives in the instant between the loop's last look at its queue and the end of the run stays queued and is sent with the next call.",
+  "Agent code on a thread that does not hold the lane and that waits for a background session needing to run code would still block, also after the proposed fix in _lane.py (from reading the code, not tested).",
+  "System 1 calls outside a session: I did not test whether they show up in pyptr.usage().",
+  "Tests use the fake provider only. Real providers, a live Jupyter kernel, Windows and a real terminal were not tried; terminal questions were tested with scripted input.",
+  "My first draft of test_loop.py had a scripted model call that deletes the home folder, to test the gate's refusal. The permission check blocked the command before it ran. The test now writes one small file in manual mode instead, so this unit does not cover refusal of a critical deletion."
+ ],
+ "defects_fixed": [
+  "Every sub-agent call failed: the code tested `if parent` on a Session, which refuses truth tests.",
+  "A session listener whose matcher did not match returned False on tool_start, which the registry treats as a refusal, so the call was blocked.",
+  "wait() on a background session put its approval question back to the background session itself, so the person was never asked and it hung.",
+  "background= was silently dropped for agents=, parallel= and until=.",
+  "Waiting for a session cancelled while it was asking something raised Cancelled instead of returning.",
+  "Secrets were checked text by text for each file entry; one check per entry cut most of the recording cost.",
+  "The docstring of tools= said that tools are added; naming tools keeps only those."
+ ]
+}
