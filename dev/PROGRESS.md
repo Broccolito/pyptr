@@ -105,8 +105,13 @@ whole suite, ruff, mypy, wheel installed in a fresh environment, `dev/CONTRACT.m
 without touching the working tree: `git write-tree`, `git archive <tree> | tar -x -C <scratch>`, then
 `PYTHONPATH=src <repo>/.venv/bin/python -m pytest` there).
 
-As soon as K1's implementation has reported (public names and the `pyptr` command exist): launch the documentation
-lanes G1 to G9 with the build workflow and `spec: "dev/units/docs-guides.json"` (titles in the file).
+Documentation lanes G1 to G9 are running since 02:20 PST in workflow `wf_71e7b04c-62a` (spec
+`dev/units/docs-guides.json`): every guide and reference page, worked use cases under `docs/examples/`, the
+changelog, `llms.txt`, `SECURITY.md`. K1's implementation is in the working tree (91 public names, the `pyptr`
+command; whole suite 5,021 tests with 8 failing at joins that M3 settles). The M3 spec is `dev/units/m3.json`:
+launch it with the build workflow when `wf_1f1d1120-248` (K lanes) and `wf_ae38e16e-445` (live) have ended and the
+live result is saved as `dev/reports/live-*.json`. The parity lanes P1 to P8 are done (100 items closed, 29 need the
+kernel, 6 left with a reason); their files cannot be committed without the kernel lanes' (they use the new names).
 
 After that, in order: battery rerun on every route with the final code; hands-on tests in a real terminal (tmux), in
 JupyterLab and Notebook in a browser, and in an IDE, with screenshots; simplification and optimization pass (units
