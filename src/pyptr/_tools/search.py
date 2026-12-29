@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from pyptr import _config, _gate
 from pyptr._tools.files import MAX_BYTES, decode, resolve, visible
 
 MAX_LINE = 500  # characters of a matched line that are shown
@@ -348,7 +349,8 @@ def grep(
 ) -> Matches:
     """Search the lines of files with a regular expression.
 
-    Skips what git ignores, links, binary files and files over 20 MB.
+    Skips what git ignores, links, binary files, files over 20 MB, and files that hold keys, such as `.env`, unless
+    `path` names them or their folder.
 
     Args:
         pattern: A Python regular expression.
@@ -380,7 +382,10 @@ def grep(
     root, shown = _start(path)
     single = os.path.isfile(root)
     found = Matches()
-    large = links = slow = 0
+    large = links = slow = secret = 0
+    real = os.path.realpath(root)
+    places = _gate._Places(_config.project_root())
+    named = single or places.secret(real)  # the gate asked about it
     unreadable: list[str] = []
     end = time.monotonic() + TOTAL_SECONDS
     for file in [root] if single else _walk(root, True, unreadable):
@@ -392,6 +397,9 @@ def grep(
         full = os.path.join(root, file)
         if not single and os.path.islink(full):  # it could lead to a file outside the folder
             links += 1
+            continue
+        if not named and places.secret(os.path.join(real, file)):
+            secret += 1
             continue
         try:
             with open(full, "rb") as f:
@@ -420,6 +428,8 @@ def grep(
         found.notes.append(f"Some lines truncated to {MAX_LINE} chars. Use read tool to see full lines")
     if large:
         found.notes.append(f"{large} file(s) larger than 20MB skipped")
+    if secret:
+        found.notes.append(f"{secret} file(s) that may hold secrets skipped; name one as the path to search it")
     if links:
         found.notes.append(f"{links} link(s) not followed")
     if unreadable:

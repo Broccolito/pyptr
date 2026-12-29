@@ -1,0 +1,54 @@
+{
+ "files": [
+  "src/pyptr/_console/__init__.py",
+  "src/pyptr/_console/chat.py",
+  "src/pyptr/_console/commands.py",
+  "src/pyptr/_console/complete.py",
+  "src/pyptr/_console/composer.py",
+  "src/pyptr/_console/grammar.py",
+  "src/pyptr/_console/markdown.py",
+  "src/pyptr/_console/plain.py",
+  "src/pyptr/_console/render.py",
+  "tests/ptyterm.py",
+  "tests/test_console_render.py",
+  "tests/test_console_chat.py",
+  "tests/test_console_commands.py"
+ ],
+ "code_lines": 1915,
+ "tests_passed": 148,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Built: run(), ui(), the live input line (Composer), Plain for pipes, dumb terminals and Windows, Inline for one call, one Renderer for all three, and the slash commands. Tests use prompt_toolkit's pipe input and real pseudo-terminals (Python and IPython REPL, suspend, resize, breakpoint).\n\nChoices where the contract was silent:\n- run() returns None when no prompt was sent.\n- /undo goes back a whole turn, and asks first when something cannot be restored. /redo brings back objects, files and messages. /rewind can take code or conversation alone.\n- `!code` runs without the gate (it is the person's own). It is recorded as a `code` entry with \"by\": \"user\", and Peter gets at most 300 tokens of it with the next prompt. `!!code` is not told to him, but is recorded.\n- @file only points to the file; @object attaches it; $skill asks Peter to read it.\n- Ctrl-O or /calls n unfolds calls.\n- Prompt templates are slash commands.\n- Background sessions ask while the chat is idle.\n- History is redacted, mode 0600, in the pyptr home folder.\n- As at the Python prompt, an empty line ends an indented `!` block.\n\n`import pyptr._console` loads no heavy module. chat, render, markdown, composer and complete import rich or prompt_toolkit at their top, and are imported only inside functions.",
+ "needs_from_others": [
+  "_undo/_session: a public session.rewind(turn=) and redo that also restore messages; /undo and /redo now use _starts, checkpoints.places and _store.cut_to",
+  "_ui._as_person, _gateway._undone, _gateway._part, _tools.members._Ask, _session.Session._questions/_run/_names, _store._COUNTS: used from outside, make them public or keep them stable",
+  "_loop._route: pass the front end's own Ask to _setup.setup(); the chat now runs setup itself before each prompt",
+  "_loop: the elapsed time of a tool call includes the time the person took to answer an approval",
+  "_compact: session.compact(focus) if /compact should take a focus",
+  "_prompt: the environment block says 'Front end: Python script' inside the chat",
+  "_mcp/server: _connect() reports 'script' when served from the chat; the chat calls server.drain() about twice a second while idle",
+  "_skills: `$name` completion and mentions use skills() rows with a `name` key; templates() become slash commands"
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Budget exceeded: 1915 code lines against 1500 (docstrings, comments and blank lines not counted). The largest are composer (about 425), render (about 380), chat (about 370) and commands (about 300).",
+  "Windows plain mode is written but not tested.",
+  "mypy is clean on src/pyptr/_console. The new test files, which the project's mypy setting does not cover, have a few annotation errors.",
+  "tests/test_cheatsheet.py has two failures that do not come from this unit: test_every_row_runs_offline (ConfigError from _system1) and test_the_printed_sheet_fits (timed out after 120 s). test_slash_commands_are_the_consoles passes.",
+  "The first-run setup is tested only with a stubbed setup(). When the claude CLI is installed, a chat without a default model picks that route and asks for consent at the first prompt.",
+  "/mcp serve was not tested end to end from the chat, only that the idle chat calls server.drain().",
+  "The line in progress is rendered again for every delta, so one paragraph of several thousand words without a line break streams slowly (3000 words took several seconds).",
+  "On a terminal with only 16 colours the gold mark can look red."
+ ],
+ "defects_fixed": [
+  "Prototype: the diff view would have hidden a removed line that starts with '-- ' (shown as '--- ') as if it were a file header, also in an approval; only the real header is dropped now",
+  "Prototype: code blocks were highlighted again from the start for every line; the context is now bounded to 60 lines",
+  "Figures are never written over an existing file in the session folder"
+ ],
+ "parity_lines": [
+  "Not carried over from R: the pause menu, `{name}` interpolation in prompts, /retry, /env, /tools, /checkpoints, the OSC 11 background probe, the type_ahead setting, and inlining the text of an @file",
+  "/cost and /context of R are /usage and /status (/cost is an alias of /usage)",
+  "`?` at an approval shows all of a detail that was cut",
+  "/calls [n] is new: it shows the last calls in full where Ctrl-O is not available"
+ ]
+}

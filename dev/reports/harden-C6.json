@@ -1,0 +1,76 @@
+{
+ "files": [
+  "src/pyptr/_notebook.py",
+  "src/pyptr/_replaying.py",
+  "src/pyptr/_loops.py",
+  "tests/test_notebook.py",
+  "tests/test_replaying.py",
+  "tests/test_loops.py"
+ ],
+ "code_lines": 1128,
+ "tests_passed": 159,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Independent test of C6. I read the contract, the briefs and the code, then wrote probes. They found the defects listed, all fixed. Regression tests raised the unit from 137 to 159 tests. The gateway, session and store tests also pass; I did not run the full suite.\n\nOther checks after the fixes:\n- 15,783 random texts with HTML and math went through JupyterLab 4.7's own math step, and none stayed live. That step ran in Node, with markdown-it standing in for JupyterLab's renderer. No browser was used.\n- A Ctrl-C at every line of the recorder left no lost or repeated entry.\n- 2,700 random .py and .qmd round trips, each with an undo, kept the code.\n- A script run in two processes replayed without asking the model.\n\nChoices where the contract was silent:\n- defang escapes all HTML in a text that also holds math marks ($, \\\\( or \\begin), so HTML inside its code shows as &lt;.\n- Only /loop takes a leading number of rounds. \"/goal 2x faster\" is a goal.\n- replay() of a script or notebook puts its folder on sys.path while it runs.\n- A record() file that is the running session's own notebook is written once.\n\nFor a few seconds my probe file tests/test_zz_c6probe.py was in tests/, outside my unit. It is removed.",
+ "defects_fixed": [
+  "defang let live HTML through between math marks. Example: '$ `\\n$ <img src=x onerror=x()> $\\n` $'. JupyterLab takes math out before it looks for code; its own function left 16 of 15,783 random texts live, and a dollar-math plugin (as in VS Code) left 4. Now 0 for both.",
+  "A Ctrl-C while an entry was recorded made the session hand it over again. The message count went wrong, so an undo would mark the wrong cells; the prompt cell was written twice; a leaked lock could hang the session. Now the Ctrl-C waits for the end of the entry, and an entry that comes twice is skipped.",
+  "Deadlock: a listener of the 'no longer written' notice that called record() hung the session, because the notice was sent while the lock was held.",
+  "Reading a .py recording took exponential time on a code line with many '#>' (0.8 s at 22 repeats, a hang at 40).",
+  "prompt_hash took quadratic time on long runs of spaces (8 s for 50,000).",
+  "The /goal judge got the condition with its secret, although the prompt itself is redacted. The until= sentence is now redacted too.",
+  "'/goal 2x faster loading' was read as 2 rounds of the goal 'faster loading'.",
+  "Replay: a sub-agent called a second time (s = peter('A'); s('B')) lost the objects of its second turn and did not see names that the parent had added since.",
+  "Replay: a sub-agent of a sub-agent was not found; replay mode raised ReplayError.",
+  "Sub-agents started from threads could take the same recorded turn; finding and counting turns is now locked. Found by reading, not reproduced; a thread test was added.",
+  "record(session.notebook) wrote each cell of that session twice, so a replay ran the code twice.",
+  "The import line was left out when a prompt or answer in the file held the text 'from pyptr import peter'.",
+  "A recording saved in notebook format 4.4 (no cell ids) failed with KeyError in replay().",
+  "A damaged notebook raised AttributeError instead of ConfigError.",
+  ".py and .qmd: control characters in string literals were dropped, so a replay gave other values ('\\x1b[0m' became '[0m').",
+  ".py: code whose last line starts with '#>' was cut as if it were output, and '#~ ' inside strings was removed.",
+  "export() of a prompt with a NUL character wrote a script that Python cannot compile.",
+  "A line break in a file name could open a code block in the note about that file and end inside the diff.",
+  "recordings(), and any call in replay mode without a file, created .pyptr/sessions just by looking.",
+  "replay() of a script in another folder could not import the modules beside it.",
+  "Up to 64 old states of a growing recording stayed in memory; now one state per file. Found by reading.",
+  "The judge's evidence block could be closed by '</ Evidence>', and its last part could be cut a second time."
+ ],
+ "needs_from_others": [
+  "B1 (_session._flush): a listener or hook on 'notice' that calls session.append() while an entry is being saved ends the run with IndexError: the inner flush empties _unwritten and the outer popleft() fails. Reproduced.",
+  "A1 (_config): accept `runs` in the `budget` setting; peter(..., until=f, budget={\"runs\": 2}) raises ConfigError. It is now the only way to set the rounds of /goal and until=.",
+  "A1 (_config): add \"record_outputs\": 200 to DEFAULTS (lines kept per output, 0 = none). Until then the constant 200 applies.",
+  "B3 (_tools/python.py): add \"done\": result.n_done to the `code` entry. Without it, statements that ran before a call was stopped or refused are recorded only as Markdown, and a replay leaves them out.",
+  "B1 (_gateway._replayed): apply the options of the call (quiet, name, model, tools) to the session that play() returns.",
+  "C11 (_team): agents= and parallel= calls never reach _replaying.lookup, so they are not replayed.",
+  "Integrator: export record, recordings, export and replay from pyptr; pyptr.record raised AttributeError when I last ran it.",
+  "C10 (_jupyter): keep using _notebook.defang for live cells; it now covers the math case."
+ ],
+ "contract_changes": [
+  "New store entry, appended by _loops: {\"type\": \"verdict\", \"turn\": int, \"verdict\": \"met\" | \"not_met\" | \"impossible\", \"reason\": str, \"text\": str}",
+  "_replaying, used by _notebook and _loops: place(prompt: str) -> dict[str, Any]; restart() -> None; tell(session: Session, ui: UI, type: str, **data: Any) -> None; played: ContextVar[Recording | None]",
+  "_notebook uses _config.sessions_dir(create=False), which the integration work has added but not yet committed"
+ ],
+ "concerns": [
+  "1,128 code lines by my count, against a budget of 1,000; it was 1,067 by the implementer's count. The fixes added lines, and I found no simplification that wins them back.",
+  "Replayed code runs without the execution lock. If a background session runs code at the same time, both can swap the pyplot figure table. Taking the lock could hang a replay that starts a background sub-agent.",
+  "A replay runs the code of the file without the permission gate and repeats its side effects.",
+  "A session.append() in a notice listener can end a run (see B1).",
+  "Two notebook cells with the same source and prompt both replay the latest turn. After a kernel restart, a new cell with the same prompt as a recorded cell that has not run yet gets that cell's answer.",
+  "Nothing locks a record() file between processes; two that write at the same moment can lose cells.",
+  "With replay=\"live\" and background=True the recorded caller is a library file, so replay mode without a chosen file does not find that turn.",
+  "In a .py recording, a '# %%' line inside a string gets one more '#': replay() restores it, running the file as plain Python does not.",
+  "The cost of the last judge request of a loop reaches the session file only with the next run.",
+  "export() keeps peter() calls that the model's code made; the script then asks a model.",
+  "defang escapes HTML only; remote images written in Markdown still load.",
+  "The implementer ran `ruff format` on tests/test_gate.py and tests/test_mcp_server.py. I did not check those two files.",
+  "Quarto and VS Code were not run."
+ ],
+ "parity_lines": [
+  "pyptr does not write agent code into the script you are running; gptr does.",
+  "Loops repeat turns of one session. gptr's document loop, which edits the code above the call, has no counterpart.",
+  "export() works on recordings only, not on scripts with peter() calls, and has the format \"python\" only.",
+  "Loops do not run in the background.",
+  "Secrets in recorded code are redacted; they are not rewritten as environment lookups."
+ ]
+}

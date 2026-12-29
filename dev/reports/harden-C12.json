@@ -1,0 +1,83 @@
+{
+ "files": [
+  "src/pyptr/_harness.py",
+  "src/pyptr/_coach.py",
+  "src/pyptr/_child.py",
+  "src/pyptr/data/prompts/coach-common.md",
+  "src/pyptr/data/prompts/coach-composer.md",
+  "src/pyptr/data/prompts/coach-domain.md",
+  "src/pyptr/data/prompts/coach-procedure.md",
+  "tests/test_harness.py",
+  "tests/test_coach.py"
+ ],
+ "code_lines": 1394,
+ "tests_passed": 141,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Tests went from 89 to 141; ruff and mypy are clean, and test_gateway.py and test_loop.py also pass. Prompt files are unchanged. Code grew from 1313 to 1394 lines (docstrings excluded), still over the 1000 budget: I fixed defects and did not cut features.\n\nOne intermediate run had about eight extra failures while other agents were rewriting kernel files. They passed on rerun with no related change of mine.\n\nRule 7 (secrets): I briefly added a `_providers.key_for()` read to `_coach.py` to hand session-only keys to trials. It broke the rule, so I removed it before finishing; it only ran in tests. The original `os.environ[...]` copy of the key is gone too: trials now use `child_env(keep=names)`. The cost is listed under concerns.\n\nChoices where the contract is silent: a yes/no check must pass for a change to be kept; YAML files with aliases are refused; a required file is looked for in at most about 50,000 files, skipping .git, .venv, node_modules and .pyptr; relative read/write deny and ask rules, and the harness's never rules, also apply to the real project during trials; a trial cannot run a script from its scratch folder.",
+ "defects_fixed": [
+  "Confirmed by probe: an integer of more than 4300 digits made json.dumps fail and lost the whole trial result. It is now described.",
+  "Confirmed by probe: a YAML file with a recursive alias raised RecursionError, and an alias bomb took 6.5 s. Files with aliases are refused (0.01 s).",
+  "Confirmed by probe: a Harness could be changed through its list arguments (h.args['tools'].append, or the caller's own list). Plain values are now copied.",
+  "Confirmed by probe: save() redacted the YAML text, so a secret in system= became a list on load. Values are now redacted before dumping.",
+  "Confirmed by probe: the load warning raised ValueError for a NumPy array argument.",
+  "Confirmed by probe: a run continued with step() forgot which requirements were met.",
+  "Confirmed by probe: a refused call (misspelt option) dropped the session's fixed system prompt.",
+  "Confirmed by probe: copy.deepcopy and pickle of a Harness failed.",
+  "Confirmed by probe: tailor(h, skills=[]) kept the named skills.",
+  "Confirmed by probe: np.str_, string arrays and Counter came back as descriptions, and table index names were lost.",
+  "Harness.aio was missing although the contract says a harness is called like peter; added and tested.",
+  "An invalid glob in made='file:**x' raised in the finish hook, and the search walked the whole project. It is now a bounded walk (9 pattern tests).",
+  "A change that fails a yes/no check could be kept (nothing passed before, or a tie at 0 with shorter coaching).",
+  "The error text of the check reached the coach model and could reveal the expected answer.",
+  "The judge of a sentence check was told 'did not pass' before it had judged.",
+  "A coach provider that raised, or gave no message, lost the best harness found so far.",
+  "Coach requests reused the same session ids across coach() calls, so a CLI route could resume an older conversation.",
+  "The fence refused harmless commands that only mention an interpreter ('grep python notes.txt'). It now looks at the programs that run, and also refuses scripts in the scratch folder and reads of the Claude Code and Codex login files.",
+  "Programs started by trial code in their own process group outlived the trial; they are now killed. Tested with 'sleep 600'.",
+  "An unreadable file left by a trial raised PermissionError and ended coach().",
+  "Relative permission rules such as read(private/**) did not protect the real project during trials.",
+  "Skills of the project were not available in trials. Checked that the test fails without the fix.",
+  "Bedrock trials with an AWS key pair did not get their credentials.",
+  "Duplicate, empty or non-text focus, non-integer k, rounds below 1, and keep= of every part are refused before any run; labels of custom focuses could collide.",
+  "repr() of a harness printed history text raw, so a file could send terminal escapes.",
+  "By reading, without a test of its own: coach(harness=path) never showed the load warning; project instruction files now pass the same path check as in _prompt; a notice gives the number of runs and coach requests before the start; a blocked start carries a hint."
+ ],
+ "needs_from_others": [
+  "pyptr/__init__.py: export tailor, coach and Harness (not there when last checked).",
+  "_gateway._OPTIONS: accept `harness`.",
+  "Replay key must include the harness id.",
+  "_tools/proc.py: spawn and kill are public now and used here, so the aliases _spawn and _kill can go. A public name for _stop_all is still wanted.",
+  "Public names for _gateway._bind and _Call, _prompt._read, _project_files and _allowed, _gate._inside, _simple and _program, _store._clean, _cli.LIMIT, and Session._queue.",
+  "_redact or _auth: a sanctioned way to give a child process a key that only this Python process knows. Contract rule 7 forbids doing it in _coach.",
+  "README: say that check= runs in the person's own process, and that a yes/no check must pass for a change to be kept."
+ ],
+ "contract_changes": [
+  "Carried over from the implementer: tailor takes mode, model, tools and the other fixed arguments through **fixed.",
+  "Carried over from the implementer: coach(...) has defaults for its options, and a check function runs in the parent process.",
+  "Carried over from the implementer: `python -m pyptr._child JOB RESULT`, with JOB as JSON plus a pickle of shared objects, and RESULT as JSON that is never unpickled.",
+  "Added, to meet the contract: Harness.aio(self, /, prompt: Any, *data: Any, **options: Any) -> Coroutine[Any, Any, Any]"
+ ],
+ "concerns": [
+  "Size: 1394 code lines against a budget of 1000. Getting there means dropping features, which is the maintainer's choice.",
+  "A key known only to this process (session-scope login, load_env(set_env=False), or a trusted project's .env) does not reach a trial, so such a trial can fail for lack of a key. See needs_from_others.",
+  "The key variables of the harness's own model are in the environment of each trial, because the trial needs them.",
+  "The fence is a policy and not a sandbox. Programs that detach fully from the trial's process tree (double fork) are not found by the cleanup.",
+  "A YAML file of thousands of nested brackets is refused, but slowly: 4 s for 5000 and 19 s for 20000. Not fixed.",
+  "Tools that the person registered are not available in trials.",
+  "Runs side by side can each use what is left of the budget, so a call can exceed it; the docstring says so.",
+  "Pandas extension types are not kept exactly: Int64 with NA comes back as float, time zone dates and categoricals as descriptions.",
+  "Settings are in the job file in a temporary folder. A test checks that the API keys in the environment are not.",
+  "Not tested: real providers, the Claude Code and Codex plan routes, and Windows, where kill_below finds nothing because it needs ps.",
+  "The two test files took about 50 s at the start on the loaded machine; I did not time the final run. The 20 s aim is probably not met.",
+  "Other agents were changing kernel files during this work, so run both test files again after the merge."
+ ],
+ "parity_lines": [
+  "gptr_tailor() -> pyptr.tailor(): same parts (note, skills, review, rules, fixed arguments), saved as YAML",
+  "calling a harness like peter() -> Harness(...), and Harness.aio(...) for await",
+  "gptr_coach() -> pyptr.coach(): parallel or sequential, k, rounds, focus, keep, budget",
+  "judge -> check= as a function or a sentence; there is no blind judge",
+  "keep and history -> the same; each round is in Harness.history",
+  "replay -> a coach() call is not recorded for replay"
+ ]
+}

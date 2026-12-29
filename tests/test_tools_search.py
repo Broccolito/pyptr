@@ -385,3 +385,17 @@ def test_grep_from_several_threads():
         thread.join()
     assert [len(r) for r in results] == [100] * 6
     assert all(r == results[0] for r in results)
+
+
+def test_grep_leaves_out_files_that_hold_keys(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for name in (".env", "deploy/prod.env", "server.pem", ".aws/config", "config.txt"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text("API_TOKEN_EXAMPLE=abc123")
+    everything = grep("API_TOKEN")
+    assert [m.file for m in everything] == ["config.txt"]
+    assert "4 file(s) that may hold secrets skipped" in str(everything)
+    assert "1 file(s) that may hold secrets skipped" in str(grep("API_TOKEN", glob="*.pem"))
+    assert "skipped" not in str(grep("API_TOKEN", glob="*.txt"))
+    for path in (".env", ".aws", "deploy/prod.env"):  # named: the gate asks about it
+        assert "abc123" in str(grep("API_TOKEN", path)), path

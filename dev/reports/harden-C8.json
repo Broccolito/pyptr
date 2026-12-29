@@ -1,0 +1,56 @@
+{
+ "files": [
+  "src/pyptr/_mcp/server.py",
+  "src/pyptr/_mcp/bridge.py",
+  "dev/plugins.py",
+  "tests/test_mcp_server.py",
+  "tests/test_mcp_bridge.py"
+ ],
+ "code_lines": 1021,
+ "tests_passed": 76,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "defects_fixed": [
+  "records() crashed on two kinds of bad record file. serve-9999999999.json raised OverflowError from os.kill, and \"tools\": [5] raised AttributeError. One such file would have stopped serve(), the sessions tool and every bridge call. Any unreadable record is now skipped.",
+  "Served code could stop the server through a handle in the namespace. `s._handle.stop()` switched the server to answering 503, then the gate refused deleting the record, so a dead server stayed listed. ServerHandle.stop() now refuses model code before it changes anything.",
+  "The bridge process stayed alive after its client had gone when the code did not stop. Two cases were still running after 30 s: a loop that swallows interrupts, and a non-daemon thread. It now exits 10 s after the client closes the stream.",
+  "inspect showed a secret stored as bytes: db_password = b'hunter2bytes' was printed in full. Bytes under a secret-looking name are now hidden, as text already was.",
+  "A result for invalid arguments did not name the session it came from, which R20 requires of every result. It now does.",
+  "The bridge declared `session` as type [\"integer\", \"null\"]. From memory, some clients and model APIs reject or misread a list of types; I tested none. It is now plain integer, and an explicit null is still accepted.",
+  "HTTP answers go out in two writes, which on Linux can delay the body by about 40 ms (Nagle's algorithm with delayed acknowledgement). Nagle is now off for the server. This is a precaution: macOS showed no delay and Linux was not measured.",
+  "The bridge called os.getcwd() at start, which raises in a deleted folder. It now adds \"\" to sys.path instead.",
+  "The Biorouter bundle would have included hidden files such as .DS_Store from src/. They are now left out."
+ ],
+ "contract_changes": [
+  "None to serve(), dispatch() or main().",
+  "ServerHandle.stop() raises PermissionDenied when model code calls it.",
+  "As the implementer reported: pyptr._mcp.server also offers drain() -> None and records() -> list[dict[str, Any]], and the discovery record has the extra field host."
+ ],
+ "needs_from_others": [
+  "Kernel (_gate): please confirm this fix and add a test. The first use of tempfile inside agent code hung the process: Guard.places called tempfile.gettempdir() inside the audit hook while tempfile held its lock. It also hung a plain peter() run, for example on `import tempfile; tempfile.mkdtemp()`. _gate.py changed at 23:48 while I was testing, and two of the cases that hung now pass. A test needs a fresh process, because pytest has already used tempfile.",
+  "Kernel (_session.open, line 603): Path.cwd() raises a bare FileNotFoundError when a session's first call happens in a deleted folder. A served python call then answers with JSON-RPC error -32603.",
+  "Console (_console/commands.py, `/mcp serve`): it calls serve(ns=...) without a mode, so a chat in manual mode is served in the configured mode, usually auto. Brief 1.2 (D-335) wants the chat's mode passed; yolo must become auto, because serve() refuses yolo.",
+  "Integrator: run `uv run dev/plugins.py` and commit /.claude-plugin/marketplace.json and /.agents/plugins/marketplace.json. The README install lines need both.",
+  "Integrator: cli.py must send `pyptr mcp` to pyptr._mcp.bridge.main(argv after 'mcp') and exit with its result. Add src/pyptr/__main__.py, and export serve from pyptr._mcp.server.",
+  "Release: attach dist/pyptr.brxt and dist/SHA256SUMS. The Claude Code and Codex plugins run `uvx pyptr@<version> mcp`, so they need that version on PyPI.",
+  "Kernel (_loop): a public way to run one tool call without a model. server._python uses the private Run._call, _add, _answer_call and _settle."
+ ],
+ "concerns": [
+  "Size: 1021 code lines without docstrings, against a budget of 900.",
+  "The two test files took about 30 s when timed on this loaded machine, before I added 15 tests; the guideline is 20 s. They start real kernels, prompts and bridge processes.",
+  "When a client cancels or disconnects, code already sent to the user's session runs on until its limit (280 s by default) or the person's Ctrl-C. Brief 2.9 accepts this.",
+  "inspect has no time limit that interrupts the main thread. A describer or repr that hangs holds the prompt until the person presses Ctrl-C.",
+  "Compiled code that keeps the GIL, such as a runaway regular expression, still keeps the bridge process alive after its client has gone. Only a signal from the client ends it.",
+  "Restarting the server on a port that is already taken stops the old server before the error is raised, so nothing is served afterwards.",
+  "inspect hides secrets by the object's own name only: {'password': '...'} inside a dict is shown, because _describe shows it.",
+  "A cancellation that reaches the bridge before its own namespace has registered the call is lost, so that code runs to its end unanswered.",
+  "Not tested: Windows, Linux, `biorouter extension install`, and served code during a Jupyter cell that awaits."
+ ],
+ "notes": "I checked serve(), dispatch(), the seven tools, the discovery record, the bridge and the plugin files against R19, R20 and the briefs. The design holds and the signatures match the contract. I fixed nine points and added 15 test cases.\n\nThe new tests cover:\n- odd code: lone surrogates, null bytes, exit, input, very long output, Unicode;\n- twelve clients at once with the same request id, each call running exactly once;\n- a waiting call that must not run after stop;\n- a deleted working folder;\n- hostile record files and malformed messages on the bridge's input;\n- proxy variables, which must not receive the token;\n- a bridge whose code does not stop.\n\nAfter the first call, python and inspect took about 5 ms and 1 ms over HTTP; status took under 1 ms.\n\nWhile testing I ran one script from the repository root by mistake. I removed what it left there: an empty file `on` and three session recordings under .pyptr/sessions. The untracked folder scratch/ at the root is not mine, so I left it.",
+ "parity_lines": [
+  "gptr's bridge has 3 tools (sessions, inspect, r); pyptr has 7 (status, inspect, python, history, sessions, steer, setup_guide).",
+  "gptr's inspect runs read-only R code; pyptr's inspect describes objects by name and runs no code from the client.",
+  "The gptr bridge is a separate standard-library package; pyptr's bridge is the package itself (`pyptr mcp`), with a namespace of its own when no session is served.",
+  "gptr's server handle prints configuration snippets for other clients; pyptr has none, because `pyptr mcp` finds the session and its token by itself."
+ ]
+}

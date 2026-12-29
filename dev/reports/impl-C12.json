@@ -1,0 +1,59 @@
+{
+ "files": [
+  "src/pyptr/_harness.py",
+  "src/pyptr/_coach.py",
+  "src/pyptr/_child.py",
+  "src/pyptr/data/prompts/coach-common.md",
+  "src/pyptr/data/prompts/coach-composer.md",
+  "src/pyptr/data/prompts/coach-procedure.md",
+  "src/pyptr/data/prompts/coach-domain.md",
+  "tests/test_harness.py",
+  "tests/test_coach.py"
+ ],
+ "code_lines": 1313,
+ "tests_passed": 89,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Built tailor()/Harness, coach() and the trial process. Importing the modules loads no heavy library.\n\nRules and the finish reminders run through registry hooks. Never-rules also bind sub-agents; the note reaches team members but not other sub-agents. Coaching skills are written to temporary files that the prompt names.\n\nA trial starts in an empty temporary project, with the instruction files of a trusted project in its prompt. A fence policy refuses writes outside its folder, installs, shells and interpreters. The result is JSON, never unpickled by the parent. Session files and coach replies go to .pyptr/sessions/coach-<time>-<id>/.\n\nChoices where the contract was silent:\n- The score to beat is the mean of the starting runs.\n- A final run must finish, deliver as much, meet requirements, and stay at risk level 2 or that of the starts.\n- Equal score: only shorter coaching is kept.\n- If all starts pass a yes/no check (or none is given) and there is no coaching, no coach model is called.\n- If every start fails, coach() raises an error.\n- A System 1 check that cannot be judged stops the call and returns the best harness so far.\n- A harness file this process wrote needs no trust.\n- One history entry per round.\n\nProcess note: a bad edit of mine deleted part of _coach.py; I restored it from the session transcript and re-ran everything.",
+ "needs_from_others": [
+  "Integrator: export tailor, coach and Harness from src/pyptr/__init__.py.",
+  "B1: accept `harness` in _gateway._OPTIONS (or in Peter.aio/_split), so that Harness.aio can exist; today a harness has __call__ and stream but no aio.",
+  "C6: put session.settings['harness'].id into the replay key, so that a recording made with one harness is not replayed for another; decide whether coach() calls are recorded (now they are not, and replay='replay' raises ReplayError).",
+  "A-unit of _tools/proc: public names for _spawn, _kill and _stop_all, which coach and _child use; ideally one tree kill that also finds programs in process groups of their own (now _coach._kill_tree, which uses ps).",
+  "B1: _child and _coach also use the private names _gateway._bind, _gateway._Call, _prompt._read, _prompt._project_files, _gate._inside and _providers._cli.LIMIT; keep them or give them public names.",
+  "D1: README lines on coach need two additions: check= as a function runs in the person's process, and without check= an uncoached harness whose starting run passes comes back unchanged."
+ ],
+ "contract_changes": [
+  "tailor(x=peter, *, rules=None, note=None, skills=None, review=None, coaching=None, dir=None, **fixed) -> Harness: mode, model and tools are taken through **fixed, so that an explicit None drops a fixed value while leaving it out keeps it. Calls are written the same way.",
+  "coach(*objects_and_prompt, harness=peter, check=None, coach=None, k=1, strategy='parallel', focus=('procedure', 'domain'), rounds=1, budget=None, keep=None) -> Harness: defaults filled in. keep names parts of the coaching that must not change.",
+  "A check function runs in the parent process on the decoded result, not in a child: lambdas cannot be sent to another process. Agent code may give check= only as a sentence.",
+  "python -m pyptr._child JOB RESULT: JOB is JSON and points to a shared pickle with the fixed arguments and objects. RESULT holds no path of the session file; the parent collects that file itself."
+ ],
+ "concerns": [
+  "Size: 1313 code lines against a budget of 1000. The largest parts are the validation of coaching and rules, and the JSON form of values, arrays and tables.",
+  "Without check=, or with a yes/no check that already passes, coach() changes nothing on an uncoached harness, because equal scores keep the shorter coaching. This follows the unit text strictly; gptr kept any passing change.",
+  "The fence and the risk levels are checks inside the trial process, not an operating-system sandbox; code that defeats the gate defeats them too.",
+  "Trials start in an empty folder, so a task that reads project files by relative path does not find them; objects must be passed in.",
+  "Only the API key of the harness's own model is passed to a trial. Sub-agents on another provider work only if that key is stored by pyptr.setup().",
+  "The effective settings, which can include provider headers, are in the job file in a private temporary folder that is removed at the end of the call. A hard kill of the parent would leave that folder behind.",
+  "Not tested: real providers, the Claude and Codex plan routes (coach requests without tools, two at a time, plan-limit stop), notebooks, and Windows, where the tree kill relies on taskkill.",
+  "Test time was 28 to 68 seconds of wall time on the loaded machine (about 18 s CPU), above the 20 s aim, because many tests start real Python processes.",
+  "Kernel files were changing while I worked; tests/test_gateway.py and tests/test_loop.py passed with my modules present, and I did not run the rest of the suite."
+ ],
+ "defects_fixed": [
+  "Hooks failed on every harness session because a Session has no truth value; now compared with None.",
+  "Members of a team did not get the note of the harness; they do now.",
+  "A check that raised an error was invisible in the history; the error is now kept with the run.",
+  "The evidence for the coach held the whole environment and skills listing of each run; now only what was asked.",
+  "A round stopped by Ctrl-C or a budget lost its runs from the history, and an improvement already found in it; both are kept now."
+ ],
+ "parity_lines": [
+  "gptr_tailor(): tailor(); a harness saves to one YAML file with Harness.save() and loads with tailor(path), in place of gptr's folder. dir= writes harness.yaml into a folder as well.",
+  "gptr_coach(): coach(); prompt texts are gptr's with the names changed. rounds= repeats from the best harness so far and is new.",
+  "The blind judge among several passing results is dropped: code picks the highest score, then the shorter coaching.",
+  "surface= (parts that may change) became keep= (parts that must stay).",
+  "gptr's $record and $report became Harness.history, plus the session files and coach replies in .pyptr/sessions/coach-*/.",
+  "A coach() call is not recorded for replay; gptr recorded the resulting coaching in the document.",
+  "A starting run that already passes with no coaching ends the call at once; gptr went on and kept any passing change."
+ ]
+}

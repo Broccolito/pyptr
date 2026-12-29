@@ -1,0 +1,53 @@
+{
+ "files": [
+  "src/pyptr/_jupyter.py",
+  "tests/test_jupyter.py"
+ ],
+ "code_lines": 317,
+ "tests_passed": 59,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "I checked the unit against the contract and the brief, added 11 tests, and fixed 8 defects. The code is about 317 lines of the 500 budget; the report before mine said 298, perhaps counted differently.\n\nI also ran it in JupyterLab 4.7 in headless Chrome, which the implementer had not done. These worked:\n- text, folds and a figure; an injected `<script>` and `onerror` had no effect\n- an approval and a question through the `ask` tool\n- 30 calls in one cell, giving 40 outputs\n- pause and steer\n- a second stop press that shows one line, `stopped`\n\nA probe with the fake kernel covered a background sub-agent asking while its parent's model writes; it worked.\n\nChoices where the contract was silent:\n- The limit of 40 displays counts for the whole cell, not for each run. Past the limit every further run still adds one display.\n- While a question is open nothing else is drawn, so the parent's text waits for the answer. A steer does not wait.\n- After a run has ended, its front end refuses questions instead of asking them.",
+ "defects_fixed": [
+  "A question of the model with a blank line in it left its HTML block, and the rest was read as Markdown. Evidence: `Which?\\n\\n![x](http://evil)` rendered as an `<img>`, which a browser loads. Test: test_a_question_with_blank_lines_is_no_markdown.",
+  "Text between two dollar signs in titles, approval lines and shared displays became a formula in JupyterLab. Evidence, seen in Chrome: the title `test $A < $B` was shown as `test A < B` in a MathJax element, so an approval could misstate a shell command. Test: test_dollars_are_no_formula.",
+  "A question asked from another thread, such as by a background sub-agent through its parent's front end, was overwritten by the parent's streaming text while its input box stayed open. Drawing and asking now share one lock. Evidence: the test fails when the lock is taken out. Test: test_a_question_stays_visible_until_it_is_answered.",
+  "Found by reading: a sub-agent that asked after its parent's run had ended opened a box for a finished cell. The wait had no end and held the lock that every later question needs. It is now refused. Test: test_nobody_answers_after_the_run.",
+  "Found by reading: after a stopped question in `%%peter`, the redraw brought back only the last run, so earlier answers of `until=` or of the chat vanished. Test: test_a_stop_keeps_what_the_cell_showed_before.",
+  "The limit of 40 displays held per run, so a cell with many `peter()` calls passed JupyterLab's 50 outputs. 40 one-answer runs now make 60 displays instead of 80. Test: test_many_runs_in_one_cell_share_the_displays.",
+  "Found by reading: `session.cancel()` from another thread had no effect while an input box was open. Test: test_cancel_ends_a_question.",
+  "Found by reading: a tab or a no-break space typed at the pause reached `steer()`, which raised, and the event being shown was lost. Blank text now continues the run. Test: test_blanks_are_no_steer."
+ ],
+ "needs_from_others": [
+  "A2 `_evaluate._statements` (code read, still open): a stop press just before a call's code starts sets `pressed`, and `_Stop` is raised even when the person then presses Enter to continue. Fix proposed by the implementer: `if self.pressed: self.pressed = False; signal.raise_signal(signal.SIGINT)`, then `if self._why: raise _Stop`. Add a test with it.",
+  "B1 `_gateway._chat` or C9 `_console.run`: in a kernel cell call `_jupyter.chat(session)` instead of the terminal chat. Until then neither `peter()` in a cell nor `%peter` alone opens the notebook's chat.",
+  "Integrator: export `load_ipython_extension` from `pyptr/__init__.py`, so that `%load_ext pyptr` works. It is not there yet.",
+  "B1 `_loop.Run._route`: `setup()` is called with the default `Terminal`, which uses `input()` and `getpass` in a notebook. Pass an Ask built on `run.ui`, as `_tools.members._Ask` does.",
+  "B1 `_ui.pick(None)`: it never tries `_jupyter.ui`, so consent for a System 1 call or for coaching in a notebook does not use the cell's input box.",
+  "B1 `_ui.ChildUI`: forward `secret(question)` to the parent's front end.",
+  "B3: make `_tools._detail(name, args)` public.",
+  "C6: keep `_notebook.fence(text, language)`, and decide whether `defang` also neutralises remote images (see concerns).",
+  "B1 `_gateway`: `/goal` and `/loop` count only as a literal in the call, so `%peter /loop ...` is sent as an ordinary prompt. Let a front end say that the person typed it."
+ ],
+ "contract_changes": [
+  "_jupyter.chat(session: Session) -> Session | None  (new: the loop of `peter()` in a cell; None when nothing was asked)",
+  "_jupyter.NotebookUI(session: Session, shell: Any, parent: dict[str, Any]), subclass of _ui.PlainUI, with secret(question: str) -> str | None  (new)",
+  "_jupyter.Stopped(KeyboardInterrupt)  (new; shows one line, `stopped`)",
+  "session.state[\"jupyter\"] = (message id of the cell's execution, session.turns)  (what shown() compares)"
+ ],
+ "concerns": [
+  "Remote images in the model's Markdown (`![](http://...)`) are still loaded by the browser, so injected text could send data out in an address. `defang` handles only HTML. This is the most important open point and belongs to C6.",
+  "Until the `_evaluate` fix, a stop press just before a call's code starts ends the run even if the person presses Enter to continue. No test covers it.",
+  "Not run: VS Code (only a forged cell id), Colab, Notebook 7, JupyterHub, ipykernel 6, Windows.",
+  "In a shared display, a model text that leaves a code fence open shows the next fold as plain code. Seen in JupyterLab: safe, but ugly.",
+  "The fold of the `ask` tool has raw JSON as its title. The preview comes from the tools unit.",
+  "A replayed turn of a session that goes on may show its answer twice in the cell, because `Session.follow()` does not take over `state[\"jupyter\"]`. Read in the code, not run.",
+  "`await peter.aio(...)` streams nothing in a cell; the answer appears when the session is the cell's last line.",
+  "`NotebookUI` overrides internals of `PlainUI` (`_approve`, `_ask`, `_line`, `_read`), so a change to those in `_ui.py` has to keep `tests/test_jupyter.py` passing.",
+  "Runs in subshell cells cannot be paused, because signals reach only the main thread."
+ ],
+ "parity_lines": [
+  "Notebook front end: `%%peter`, `%peter`, folded tool calls, approvals in the input box and a pausing stop button. No direct gptr counterpart; the R package lives in the R console and RStudio.",
+  "Pause menu of gptr (steer, follow-up, continue, abort, background): in Jupyter one box, where Enter continues, text steers and `stop` ends the run. No follow-up or background choice there."
+ ]
+}

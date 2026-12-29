@@ -1,0 +1,53 @@
+{
+ "files": [
+  "src/pyptr/_mcp/server.py",
+  "src/pyptr/_mcp/bridge.py",
+  "dev/plugins.py",
+  "plugins/pyptr/.claude-plugin/plugin.json",
+  "plugins/pyptr/.codex-plugin/plugin.json",
+  "plugins/pyptr/manifest.json",
+  "plugins/pyptr/skills/pyptr-live-python/SKILL.md",
+  "plugins/pyptr/assets/icon.png",
+  "tests/test_mcp_server.py",
+  "tests/test_mcp_bridge.py"
+ ],
+ "code_lines": 1009,
+ "tests_passed": 61,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Built serve(), the shared dispatch(), the stdio bridge, one plugin folder for three hosts, and dev/plugins.py. Served code was tested in real Jupyter, IPython, both plain prompts and a blocking script.\n\nChoices where the contract was silent:\n- Served python calls form one recorded session. pyptr.last() returns it, and the person can continue or rewind it.\n- A second serve() returns the same handle. Changed options restart the server, and options left out keep their value, above all the mode.\n- yolo is never served: a configured yolo becomes auto, an explicit one is refused.\n- inspect hides text stored under secret-looking names, because the gate does not.\n- steer notes are marked as from an extension, not from the user.\n- The bridge never changes session by itself. If its session ends, it refuses and lists the others.\n- Started outside any project (home, or the Biorouter extension folder), the bridge takes the only served session.\n- A forwarded call is sent once. A lost answer says the code may have run.\n- Records carry the host name, so a shared home folder does not lose another computer's record.\n\nIn a scratch copy with scratch config folders, `claude plugin marketplace add/install` and `codex plugin marketplace add/add` both worked. The Biorouter bundle was unpacked and its entry point answered, but `biorouter extension install` was not run.",
+ "needs_from_others": [
+  "Integrator: run `uv run dev/plugins.py` once and commit /.claude-plugin/marketplace.json and /.agents/plugins/marketplace.json. They are outside my files, and both README install lines need them. Run it again at each version change; `--check` fits CI.",
+  "Integrator: src/pyptr/cli.py must send `pyptr mcp` to pyptr._mcp.bridge.main(argv after 'mcp') and exit with its result.",
+  "Integrator: add src/pyptr/__main__.py; setup_guide names `<python> -m pyptr setup ...` as the fallback.",
+  "Integrator: export serve from pyptr._mcp.server.",
+  "Release: attach dist/pyptr.brxt and dist/SHA256SUMS. The Claude Code and Codex plugins start `uvx pyptr@<version> mcp`, so they work only once that version is on PyPI.",
+  "Kernel (_loop): a public way to run one tool call without a model. server._python uses the private Run._call, _add, _answer_call and _settle, and sets session._run.",
+  "Kernel (_tools.for_run): building a Run may connect to MCP servers with direct exposure, although a served call uses only python.",
+  "setup unit: `pyptr setup <provider> --key <file> --ack` must work as setup_guide describes it."
+ ],
+ "contract_changes": [
+  "None to serve(), dispatch() or main(). Additions other units may use: pyptr._mcp.server.drain() -> None, which _console/chat.py already calls, and records() -> list[dict[str, Any]].",
+  "The discovery record has one field beyond brief 2.8: host."
+ ],
+ "concerns": [
+  "Size: 1009 code lines against a budget of 900; about 100 of them are tool definitions and texts for the model.",
+  "The two test files take about 30 s on this loaded machine, above the 20 s guideline, because they start real kernels, prompts and bridge processes.",
+  "If a client cancels or disconnects, code already forwarded to the user's session runs on until its limit or the person's Ctrl-C. The bridge's own namespace does stop.",
+  "On the plain prompt, a plot window that takes over the input hook after serve() makes python and inspect report busy.",
+  "In Jupyter, a cell suspended at a top-level await leaves the loop free, so served code could run in between. Not tested.",
+  "Served calls print nothing on the person's screen; they appear in the history and recording.",
+  "Windows was not tested. There, record privacy rests on the profile folder, because owner and mode checks are skipped.",
+  "The .brxt bundle has no uv.lock, so its dependencies are resolved at first start.",
+  "An early version of my bundle test wrote the two marketplace files at the repository root. I removed them, and the test now works on a copy."
+ ],
+ "defects_fixed": [
+  "Truth-testing a Session raised TypeError when looking for the running session; it is now compared with None.",
+  "`/mcp serve` in the chat would have restarted a server begun with mode=\"manual\" in the looser configured mode; options left out now keep their value.",
+  "Two HTTP clients using the same request id overwrote each other's cancel event; calls are now tracked by event."
+ ],
+ "parity_lines": [
+  "gptr's bridge has 3 tools (sessions, inspect, r); pyptr has 7 (status, inspect, python, history, sessions, steer, setup_guide).",
+  "The gptr bridge is a separate standard-library package; pyptr's bridge is the package itself (`pyptr mcp`), with a namespace of its own when no session is served."
+ ]
+}

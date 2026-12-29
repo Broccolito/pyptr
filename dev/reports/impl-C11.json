@@ -1,0 +1,57 @@
+{
+ "files": [
+  "src/pyptr/_team.py",
+  "src/pyptr/_skills.py",
+  "src/pyptr/_plugins.py",
+  "src/pyptr/data/agents/explorer.md",
+  "src/pyptr/data/agents/reviewer.md",
+  "src/pyptr/data/skills/high-performance-python/SKILL.md",
+  "src/pyptr/data/skills/pyptr-orchestration/SKILL.md",
+  "tests/test_team.py",
+  "tests/test_skills.py",
+  "tests/test_plugins.py"
+ ],
+ "code_lines": 1155,
+ "tests_passed": 131,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Teams, agent definitions, skills, prompt templates and plugins are built. The 131 passes are my three test files only, and their fixtures add the missing kernel hook (first item under needs). I also ran nine kernel test files: 9 tests failed there (see concerns).\n\nChoices where the contract was silent:\n- `agents=\"name\"` or one Agent gives a plain Session, which may run in the background. A list or dict gives a Team, foreground only.\n- A member's requests run on its own thread; its code runs on the caller's thread through the team's Lane.\n- If some members fail, the team keeps the others, and status and reason name the failed ones. If none finishes, the first member's error is raised, with the team as `.session`.\n- With several members, code that visibly changes a shared object in place is refused (brief 14). This is read from the code text, so it is advisory.\n- parallel= binds each element as `item`; table rows arrive as one-row tables.\n- PlainUI shows only the team's notices. Other front ends get every event, with `member` in its data.\n- Plugins load for the whole process at the first session. A failed one is rolled back and reported once.\n- Built-in templates `explain` and `review` are constants in _skills.py, because data/prompts holds kernel texts.",
+ "needs_from_others": [
+  "KERNEL HOOK, required: in _loop.Run.__init__, inside `with self.active():` and before `_tools.for_run(self)`, add `if prepare := optional(\"_plugins\", \"prepare\"): self._notices += prepare(session)`. Make the same call in _prompt.preview() before its tools are collected. Without it, plugins load only for agents=/parallel= calls and skills= is neither checked nor put into the prompt.",
+  "Owners of tests/test_prompt.py and tests/test_compact.py: 6 tests assert exact block lists such as [environment, workspace, mode]. They now also get `skills` and `agents`, because _skills and _team exist. Update the expected lists.",
+  "pyptr/__init__: export parallel, agent, agents, Team (_team), skills (_skills) and plugins (_plugins).",
+  "C9/C10 front ends: an event with `member` in event.data belongs to that sub-agent of a team; one without it belongs to the team. Notices about members also carry `member`.",
+  "_gateway: _count, _bind, _free, _images, _undone, _OPTIONS and _SYSTEM1 are used by _team although they are private. Please keep them or make them public. _count counts a team as one level of depth, so with subagents.max_depth=2 a team member still cannot start a sub-agent.",
+  "_session: a `cls=` argument for new_session() would replace the `session.__class__ = Team` assignment. A factory for the Run would allow teams in the background, in stream() and in aio().",
+  "_registry: a plugin replaces a user's entry of the same name; it probably should not.",
+  "data/COPYRIGHTS: check that it covers the prompt-template grammar taken from Pi (MIT), used in _skills.py."
+ ],
+ "contract_changes": [
+  "_plugins.prepare(session: Session) -> list[str]  (new; the kernel hook, returns notice texts)",
+  "_plugins.load(wanted: Iterable[str] = ()) -> None  (new)",
+  "_plugins.folders(kind: str) -> Iterator[_skills.Place]  (new; used by _skills and _team)",
+  "_skills.templates() -> dict[str, Template]; Template(name, description, hint, text, source) with .expand(args: str = \"\") -> str  (new; the console already uses it)",
+  "_team.Agent: frozen dataclass returned by agent(); fields name, description, model, mode, tools, skills, system, max_turns, thinking, returns",
+  "run_team(...) and parallel(...) keep the signatures of the contract"
+ ],
+ "concerns": [
+  "Nine tests in the kernel files I ran fail. Six (5 in test_prompt.py, 1 in test_compact.py) are the new skills/agents blocks described under needs. The other three do not look caused by this unit, but I did not check them without my files: test_members::test_a_registered_tool_is_a_member (pyptr.registry is now a function), test_cheatsheet::test_every_row_runs_offline (a System 1 call on a session without data), and test_cheatsheet::test_the_printed_sheet_fits (Chrome timed out at 120 s; load average was about 100 earlier).",
+  "The real path from a run to _plugins.prepare() is untested until the kernel hook exists. My test fixture calls it from a wrapper around _tools.for_run.",
+  "The refusal of in-place changes by parallel members reads names in the code. It misses aliases (y = xs; y.append(1)), function calls that mutate their argument, and exec. It is not a guarantee.",
+  "Calls with agents= or parallel= are never replayed from a recording: _gateway.start() sends them to run_team before it looks for a replay.",
+  "Whether a single agent called inside a function writes its new names back is decided by comparing the names in `ns` with those of the calling frame, because run_team is not told whether ns= was given.",
+  "Plugin rollback covers the registry, _providers._registered, defined agents and the plugin's extension modules. Describers, pre-image copiers and other side effects of plugin code are not taken back.",
+  "An unstarted session passed to parallel() becomes a sub-agent: names it assigns stay in its own layer and no longer reach the namespace it was made with."
+ ],
+ "defects_fixed": [],
+ "parity_lines": [
+  "gptr agent(export=) is not ported: take objects from team.members[name].objects.",
+  "gptr agent(backend=\"worker\", preset=, objects=) and on_error are not ported.",
+  "gptr's ban on writes outside a child's environment becomes a namespace layer per member plus an advisory refusal of visible in-place changes.",
+  "gptr.subagents.max_tasks is replaced by the kernel's limit of nested peter() calls in one evaluation (20).",
+  "The shiny-bslib skill is not ported here; it belongs to C13.",
+  "gptr's skill reference files (single-cell, parallel-and-pipelines) are condensed into the one SKILL.md of high-performance-python.",
+  "Plugins: MCP servers and hooks in a manifest are not imported (the listing says so). The manifest key extension.entry, the resources_discover event, reload and .pyptr/extensions/*.py are not ported. Extensions use the ordinary pyptr functions (tool, command, hook) instead of an API object.",
+  "The /<plugin> dispatcher command for a Claude bundle is not ported; its commands are /<plugin>:<command>."
+ ]
+}

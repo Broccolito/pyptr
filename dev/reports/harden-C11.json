@@ -1,0 +1,76 @@
+{
+ "files": [
+  "src/pyptr/_team.py",
+  "src/pyptr/_skills.py",
+  "src/pyptr/_plugins.py",
+  "src/pyptr/data/agents/explorer.md",
+  "src/pyptr/data/agents/reviewer.md",
+  "src/pyptr/data/skills/high-performance-python/SKILL.md",
+  "src/pyptr/data/skills/pyptr-orchestration/SKILL.md",
+  "tests/test_team.py",
+  "tests/test_skills.py",
+  "tests/test_plugins.py"
+ ],
+ "code_lines": 1203,
+ "tests_passed": 154,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "defects_fixed": [
+  "Security: model code could get a plugin run in the person's process. `peter(\"x\", plugins=\"/tmp/evil\", agents=...)` was refused, but the folder was remembered and the person's next session ran its code. Reproduced: a marker file written by the planted extension appeared. A refused request is now forgotten.",
+  "After a team ended, its members stayed bound by the ban on in-place changes: `team[0](\"append 2 to xs\")` was refused as if it still ran in parallel. The listener is now removed when the team ends.",
+  "The check for shared objects refused ordinary polars code: `df.sort('a')`, which gives a new table, was blocked. It also missed `d |= {...}` and `set.add()`, which did change the person's dict and set. Methods that copy in some libraries are now judged by the object's type.",
+  "`until=` together with agents= or parallel= was silently ignored. It now raises ConfigError.",
+  "Going on with a team inside a function did not write assigned variables back to the function (contract R2). It does now. A single agent called with ns=dict(globals()) at the top of a script would have been treated as called from a function; that is excluded by the same rule.",
+  "An unknown name in skills= ended only when every member had failed, after the team was recorded. It now raises before anything runs.",
+  "A bad path in a plugin manifest (`\"skills\": \"a\\u0000b\"`) or an unreadable plugins folder raised out of every peter() call. Both are now skipped, as are an unreadable ~/.claude and settings paths such as `~nobody/x`.",
+  "A relative path in the setting `plugins` was resolved against the working directory instead of the project root (brief 14, lesson 6).",
+  "Ctrl-C while a plugin loaded left its providers and agents behind. Everything is now rolled back and the plugin loads again next time.",
+  "An agent file with an unknown mode (`mode: paln`) ran in the caller's looser mode. The file is now left out, and agents() says why.",
+  "An agent file with an empty `tools:` or `tools: '*'` got no tools at all; it now gets all. `-write` in a file works as it does in tools=.",
+  "agents() said \"Not used:\" about files that are used but lose one tool. The wording is corrected.",
+  "The skills/ folder of a Claude plugin was dropped when its manifest named another folder. Both are used now (brief 2.7).",
+  "pyptr.parallel() raised TypeError for a generator of prompts; it now takes any iterable. It also loads plugins= before it looks for skills.",
+  "Ctrl-C between starting a member's thread and noting it could leave that thread running. It is noted before it starts (found by reading, not reproduced)."
+ ],
+ "notes": "Independent test of C11. The design holds: code runs one call at a time on the calling thread, members ask their models concurrently, and failures, cancellation, budgets, usage, recording and nested teams worked under every test I tried. I found and fixed 15 defects, listed separately; the one that matters most let model code plant a plugin that ran at the person's next session.\n\nThe 154 passes are the unit's three test files (131 before). They include a real SIGINT, cancelling one member, teams started from the model's own threads, depth 2, 12 members recorded once each, hostile paths and reports, and 8 threads reading skills. ruff and mypy are clean.\n\nThe kernel hook is still missing, so my tests call _plugins.prepare() through a fixture, not through a real run.\n\nChoices where contract and brief were silent:\n- An unknown mode in an agent file leaves the file out, because it may have been a strict one.\n- A wrong skill name in one member stops the whole team before it starts.\n- An empty `tools: []` in a file also means all tools.\n\nFan-outs cost about 10 ms CPU per member on a loaded machine (2,000 members: 19 s), the same as one peter() call; most of it is building the first prompt.",
+ "needs_from_others": [
+  "KERNEL HOOK, required, still not in _loop.py: in Run.__init__, inside `with self.active():` and before `_tools.for_run(self)`: `if prepare := optional(\"_plugins\", \"prepare\"): self._notices += prepare(session)`. The same call is needed in _prompt.preview() before its tools are collected. Without it, plugins load only for agents= and parallel= calls, and skills= on an ordinary call is neither checked nor put into the prompt.",
+  "pyptr/__init__: export parallel, agent, agents, Team (_team), skills (_skills) and plugins (_plugins). None of them is in _PUBLIC yet.",
+  "C9/C10 front ends: an event with `member` in event.data belongs to that sub-agent; one without it belongs to the team. No renderer uses it yet, so several answers would run into each other.",
+  "_gateway: _count, _bind, _free, _images, _undone, _OPTIONS and _SYSTEM1 are used by _team although private. Make them public or keep them. If run_team were told the home function of the call, _team._home() could go.",
+  "_gateway: calls with agents= or parallel= are never answered from a recording. With replay=\"replay\" they raise ReplayError; with \"auto\" they ask the model again on every run. Decide or document.",
+  "A3 gate: _CONTROL protects .pyptr/plugins and .pyptr/agents, but not .pyptr/skills or .pyptr/prompts, whose texts later sessions read. Read from the pattern, not tested. Decide whether writing there should ask.",
+  "_registry: a plugin replaces a user's entry of the same name; it probably should not.",
+  "data/COPYRIGHTS: check that it covers the prompt-template grammar taken from Pi (MIT), used in _skills.py."
+ ],
+ "contract_changes": [
+  "parallel(items: Mapping[str, str | Session] | Iterable[str | Session], *, max_active: int | None = None, **options: Any) -> Team  (was Sequence)",
+  "_plugins.prepare(session: Session) -> list[str]  (new; the kernel hook, returns notice texts)",
+  "_plugins.load(wanted: Iterable[str] = ()) -> None  (new)",
+  "_plugins.folders(kind: str) -> Iterator[_skills.Place]  (new; used by _skills and _team)",
+  "_skills.pin(session: Session) -> None  (new; checks skills= and raises ConfigError)",
+  "_skills.templates() -> dict[str, Template]; Template(name, description, hint, text, source) with .expand(args: str = \"\") -> str  (new; the console uses it)",
+  "_team.Agent: frozen dataclass returned by agent(); fields name, description, model, mode, tools, skills, system, max_turns, thinking, returns",
+  "run_team(prompt, data, *, agents, parallel, options) keeps the signature of the contract"
+ ],
+ "concerns": [
+  "The kernel was being edited while I tested. In my last look at them, two tests of other units failed: test_prompt::test_the_system_prompt_is_the_shipped_text_within_its_budget (625 tokens, limit 600) and test_compact::test_hostile_text_goes_through_unchanged (closing tags are now escaped). Neither involves this unit. One combined run also showed five or more failures in test_session::test_a_part_that_is_broken_does_not_stop_a_call; the same command passed minutes later, and I did not find the cause.",
+  "That a report's text cannot end its block early now depends on the escaping just added to _prompt.tag(). A test in test_team.py covers it.",
+  "The refusal of in-place changes reads names in the code. It misses aliases, calls that mutate their argument, methods of the user's own classes such as sort() or update(), and exec. It is advisory.",
+  "An agent file's `disallowedTools` (Claude) is ignored without a word, so such an agent can still use write and edit. Its mode is what restricts it.",
+  "In prompt templates a single quote opens a quoted word, as the brief says, so `/explain why doesn't it merge` loses its apostrophe.",
+  "Plugin rollback covers the registry, providers, defined agents and the plugin's extension modules. Describers, pre-image copiers and other side effects are not taken back.",
+  "A folder plugin's manifest is read once per process. A change is seen after a restart, or by naming a plugin that failed in plugins=.",
+  "1,203 code lines against a budget of 1,200."
+ ],
+ "parity_lines": [
+  "gptr agent(export=) is not ported: take objects from team.members[name].objects.",
+  "gptr agent(backend=\"worker\", preset=, objects=) and on_error are not ported.",
+  "gptr's ban on writes outside a child's environment becomes a namespace layer per member plus an advisory refusal of visible in-place changes.",
+  "gptr.subagents.max_tasks is replaced by the kernel's limit of nested peter() calls in one evaluation (20).",
+  "The shiny-bslib skill is not ported here; it belongs to C13.",
+  "gptr's skill reference files (single-cell, parallel-and-pipelines) are condensed into the one SKILL.md of high-performance-python.",
+  "Plugins: MCP servers and hooks in a manifest are not imported (the listing says so). The manifest key extension.entry, commands given as a mapping, the resources_discover event, reload and .pyptr/extensions/*.py are not ported. Extensions use the ordinary pyptr functions (tool, command, hook) instead of an API object.",
+  "The /<plugin> dispatcher command for a Claude bundle is not ported; its commands are /<plugin>:<command>."
+ ]
+}

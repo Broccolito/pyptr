@@ -1,0 +1,55 @@
+{
+ "files": [
+  "src/pyptr/_notebook.py",
+  "src/pyptr/_replaying.py",
+  "src/pyptr/_loops.py",
+  "tests/test_notebook.py",
+  "tests/test_replaying.py",
+  "tests/test_loops.py"
+ ],
+ "code_lines": 1067,
+ "tests_passed": 137,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "The three modules and their tests are done; 67 code lines over the 1000 budget. I accidentally ran `ruff format` on all of tests/; see the first concern.\n\nChoices where the contract was silent:\n- Each cell says what it is in `metadata.pyptr`. Readers use that, never the text.\n- A turn is found by prompt hash and ordinal, preferring the same caller and cell; the latest recording wins. In a notebook, a turn made by another cell that ran in this kernel is never used, so two cells with the same prompt both get asked. An edited cell is found again after a kernel restart.\n- `replay` mode without a bound file searches the project's sessions made by the same script or notebook.\n- Unfinished turns are not replayed: auto asks the model, replay raises.\n- Replayed code runs without the permission gate. `replay()`'s docstring says so.\n- Loops run 5 rounds by default; `/loop 3x ...` sets the number. The budget covers the whole loop. /goal and /loop also stop after a round without a tool call.\n- The /goal judge is the session's own model, without tools. An `until=` sentence uses `small_model`, or else the session's model.\n- Verdicts are stored as `verdict` entries and replayed.",
+ "needs_from_others": [
+  "A1 (_config): accept `runs` in the `budget` setting. It takes only tokens, cost and turns, though `_usage.BUDGET_KINDS` has `runs`, so `peter(..., until=f, budget={\"runs\": 2})` raises ConfigError. My test of that limit calls `run_loop` directly.",
+  "A1 (_config): add `\"record_outputs\": 200` to DEFAULTS (lines kept per output, 0 = none). Until then the constant 200 applies.",
+  "B1 (_gateway.start): `background=True` with a literal /goal or /loop is dropped silently, because it is only put back for agents=, parallel= and until=. Pass it on, so that run_loop can refuse it.",
+  "B3 (_tools/python.py): add `\"done\": result.n_done` to the `code` entry. Without it, the statements that did run before a call was stopped or refused are recorded only as Markdown, and a replay leaves them out.",
+  "B1 (_gateway._replayed): apply the call's options (model, tools, name, quiet and so on) to the session that `play()` returns. A steer queued on a replayed session starts a live run in `wait()`.",
+  "C11 (_team): agents= and parallel= calls never reach `_replaying.lookup`, so they are not replayed.",
+  "Integrator: export `peter`, `record`, `recordings`, `export` and `replay` from `pyptr`. Recorded notebooks contain `from pyptr import peter`, which fails today; my tests patch the name in.",
+  "Owner of _compact or skills: tests/test_compact.py::test_the_older_part_becomes_a_summary fails, because a `skills` context block now comes where the test expects `workspace`. It does not come from my unit."
+ ],
+ "contract_changes": [
+  "New store entry, appended by _loops: {\"type\": \"verdict\", \"turn\": int, \"verdict\": \"met\" | \"not_met\" | \"impossible\", \"reason\": str, \"text\": str}",
+  "_replaying, used by _notebook and _loops: place(prompt: str) -> dict[str, Any]; restart() -> None; tell(session: Session, ui: UI, type: str, **data: Any) -> None; played: ContextVar[Recording | None]"
+ ],
+ "concerns": [
+  "I broke the rule not to edit files outside my unit. One command passed `tests/` to `ruff format`, which rewrote tests/test_gate.py and tests/test_mcp_server.py (both at 23:14:22). Only the layout can have changed. I had no copy of the earlier text and others were editing, so I did not try to restore them. Their owners should re-read both files before editing further.",
+  "1067 code lines against a budget of 1000.",
+  "A replay runs the code of the file without the permission gate and repeats its side effects, so a recording from someone else should be read first.",
+  "Two notebook cells with identical source and prompt both replay the latest turn.",
+  "In auto mode, after a kernel restart, a new cell with the same prompt as a recorded cell that has not run yet gets that cell's recorded answer.",
+  "Nothing locks a record() file between processes. Two processes writing the same file can lose cells.",
+  "defang escapes HTML only; remote images written in Markdown syntax still load.",
+  "The notice about an undone turn is shown only when a front end is active. A quiet script skips the turn silently.",
+  "Quarto itself was not run. The .qmd tests check the text and the round trip only.",
+  "Jupyter: one recorded notebook was run with nbclient, and finding calls by cell was tested in an in-process IPython shell. VS Code was not tested.",
+  "`_app._root()` creates .pyptr/sessions through the system prompt even when recording is off.",
+  "A redo has no store entry, so a redone cell stays marked as undone in the notebook."
+ ],
+ "defects_fixed": [
+  "A broken record() file stopped the next call in auto mode with ConfigError. Now the model is asked, a notice is shown, and the session's own notebook goes on.",
+  "In auto mode, a second notebook cell with the same prompt was answered with the first cell's recording.",
+  "Undoing a turn in a .qmd file could turn off a chunk that the person had added after the answer."
+ ],
+ "parity_lines": [
+  "pyptr does not write agent code into the script you are running; gptr does.",
+  "Loops repeat turns of one session. gptr's document loop, which edits the code above the call, has no counterpart.",
+  "export() works on recordings only, not on scripts with peter() calls, and has the format \"python\" only.",
+  "Loops do not run in the background.",
+  "Secrets in recorded code are redacted; they are not rewritten as environment lookups."
+ ]
+}
