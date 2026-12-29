@@ -99,7 +99,7 @@ def _below(top: Path) -> list[Path]:
     """The folders and Python files in a folder by name; none when it cannot be read."""
     try:
         found = [x.resolve() for x in sorted(top.iterdir()) if x.name[0] not in "._"]
-        return [x for x in found if x.is_dir() or x.suffix == ".py"]
+        return [x for x in found if os.path.isdir(x) or x.suffix == ".py"]
     except (OSError, RuntimeError):
         return []
 
@@ -214,7 +214,11 @@ def _extensions(plugin: _Plugin) -> list[Path]:
 
 
 def _code(path: Path) -> list[Path]:
-    return [path] if os.path.isfile(path) else sorted((path / "extensions").glob("*.py"))
+    """The Python files of a plugin; none when the folder cannot be read, which glob() raises for on Python 3.12."""
+    try:
+        return [path] if os.path.isfile(path) else sorted((path / "extensions").glob("*.py"))
+    except OSError:
+        return []
 
 
 def _used() -> list[_Plugin]:
@@ -346,7 +350,7 @@ def _installed(name: str) -> Path | None:
         paths = [Path(x["installPath"]).resolve() for x in installs]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
-    return next((path for path in paths if path.is_dir()), None)
+    return next((path for path in paths if os.path.isdir(path)), None)
 
 
 def _load(plugin: _Plugin) -> None:

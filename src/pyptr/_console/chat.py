@@ -46,10 +46,12 @@ class Printed:
 
     def __init__(self, write: Callable[[str, str], None]) -> None:
         self.write, self.tail = write, ""
+        self._lock = threading.RLock()  # threads print at once, and a signal handler may print in the middle
 
     def add(self, text: str) -> None:
-        *rows, self.tail = (self.tail + text).split("\n")
-        self.write("".join(self._row(row) + "\n" for row in rows), self._row(self.tail) if self.tail else "")
+        with self._lock:
+            *rows, self.tail = (self.tail + text).split("\n")
+            self.write("".join(self._row(row) + "\n" for row in rows), self._row(self.tail) if self.tail else "")
 
     def end(self) -> None:
         if self.tail:

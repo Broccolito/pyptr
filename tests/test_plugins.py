@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import py_compile
 import subprocess
 import sys
@@ -205,6 +206,12 @@ def test_a_manifest_that_cannot_be_used(isolated, manifest, problem):
     assert problem in row("lab")["error"] and row("lab")["state"] == "failed"
 
 
+file_modes = pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0, reason="needs file modes: root and Windows read a closed file"
+)
+
+
+@file_modes
 def test_what_cannot_be_read_stops_nothing(isolated):
     names = ["a\0b", "x" * 5000, "\ud800"]
     plugin(user(isolated) / "lab", {"skills": names}, prompts__weigh_md="Weigh $1.")
@@ -219,6 +226,45 @@ def test_what_cannot_be_read_stops_nothing(isolated):
         assert peter("Go", ns={}, model=fake(["ok"])).text == "ok" and row("closed")["state"] == "failed"
     finally:
         (user(isolated) / "closed").chmod(0o700)
+
+
+@file_modes
+@pytest.mark.parametrize("before", [False, True])
+@pytest.mark.parametrize("closed", ["lab", "lab/extensions", "lab/extensions/a.py"])
+def test_each_part_that_cannot_be_read_stops_nothing(isolated, closed, before):
+    plugin(user(isolated) / "lab", extensions__a_py=TOOL.format(name="count_mice"))
+    plugin(user(isolated) / "other", extensions__a_py=TOOL.format(name="count_rats"))
+    if before:
+        peter("Go", ns={}, model=fake(["ok"]))
+        assert row("lab")["state"] == "loaded"
+    path = user(isolated) / closed
+    path.chmod(0)
+    try:
+        with pytest.raises(PermissionError):
+            os.listdir(path) if path.is_dir() else path.read_bytes()
+        assert peter("Go", ns={}, model=fake(["ok"])).text == "ok"
+        # Closing a file does not change it: what was loaded from it stays.
+        assert row("lab")["state"] == ("loaded" if before and closed.endswith(".py") else "failed")
+        assert row("other")["state"] == "loaded"
+    finally:
+        path.chmod(0o700)
+
+
+@file_modes
+def test_places_in_a_closed_folder_stop_nothing(isolated, tmp_path):
+    """A link in the plugin folder, and a plugin that Claude Code installed."""
+    plugin(user(isolated) / "lab", extensions__a_py=TOOL.format(name="count_mice"))
+    far = plugin(tmp_path / "closed/far", extensions__a_py="")
+    (user(isolated) / "link").symlink_to(far)
+    listed = {"plugins": {"far@shop": [{"installPath": str(far)}]}}
+    write(isolated.parent / "home/.claude/plugins/installed_plugins.json", json.dumps(listed))
+    far.parent.chmod(0)
+    try:
+        with _config.override(plugins=["far"]):
+            assert peter("Go", ns={}, model=fake(["ok"])).text == "ok"
+        assert row("lab")["state"] == "loaded"
+    finally:
+        far.parent.chmod(0o700)
 
 
 def test_ctrl_c_while_a_plugin_loads(isolated):

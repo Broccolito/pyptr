@@ -12,7 +12,7 @@ import threading
 import pytest
 
 from pyptr import _config, _console, _registry, _session, _store
-from pyptr._console.chat import Chat, captured
+from pyptr._console.chat import Chat, Printed, captured
 from pyptr._console.commands import _COMMANDS, names
 from pyptr._console.complete import TriggerCompleter, triggered
 from pyptr._console.grammar import mentions
@@ -593,6 +593,27 @@ threads = [threading.Thread(target=rows, args=(n,)) for n in range(8)]
 [t.start() for t in threads]; [t.join() for t in threads];"""
     text = chat().type("!" + code)
     assert text.count("row") == 1600
+
+
+def test_a_thread_prints_after_the_one_before_it():
+    inside, go, shown = threading.Event(), threading.Event(), []
+
+    def write(rows: str, live: str) -> None:
+        inside.set()
+        go.wait(10)
+        shown.append((rows, live))
+
+    printed = Printed(write)
+    first, second = (threading.Thread(target=printed.add, args=(text,)) for text in ("a", "b\n"))
+    first.start()
+    assert inside.wait(10)
+    inside.clear()
+    second.start()
+    assert not inside.wait(0.2)  # it waits: the row in progress is not its own yet
+    go.set()
+    first.join()
+    second.join()
+    assert shown == [("", "    a"), ("    ab\n", "")]
 
 
 def test_what_other_code_writes(isolated):

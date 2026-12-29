@@ -1,0 +1,352 @@
+{
+ "unit": "fix312",
+ "fix": {
+  "causes": [
+   {
+    "failure": "tests/test_plugins.py::test_what_cannot_be_read_stops_nothing on Python 3.12 (PermissionError). It failed on macOS too, on the first run.",
+    "root_cause": "_plugins._code() lists the extensions with Path.glob(). On 3.12, glob() first calls is_dir() on its start folder, and that raises PermissionError when a folder above it is closed. From 3.13 on, glob() gives nothing instead. load() calls _stamp() and so _code() for each plugin it already knows, outside any try, so the error ended the call. Two probes in the same loader had the same fault, on 3.12 and 3.13: is_dir() in _below(), where one link into a closed folder hid every plugin beside it, and is_dir() in _installed(), which is outside its try.",
+    "user_impact": "On 3.12, a plugin folder that becomes unreadable stopped every peter() call. On 3.12 and 3.13, one link into a closed folder made all plugins of that place disappear without a word, and a plugin of Claude Code in a closed folder, named in the setting `plugins`, was looked up with a probe that raises."
+   },
+   {
+    "failure": "tests/test_console_commands.py::test_threads_that_print, now and then (1601 rows, not 1600)",
+    "root_cause": "A real race in the console, not in the test's count. Printed.add() in src/pyptr/_console/chat.py reads the row in progress (self.tail), joins the new text to it, and writes the rest back, with no lock. on_output runs on the thread that printed, so two threads could use the same tail twice or overwrite each other's. The write to the terminal that follows was not guarded either. I saw it 5 times in 3,900 runs: 1601 twice, 1584 once and 1399 twice. It happened on 3.12 and on 3.13. The agent's own output (_tools/python.py, _Stream) already has such a lock.",
+    "user_impact": "When a person's own code (`!code`) printed from several threads, rows on the screen could be repeated, mixed or lost, up to 201 of 1600 here. From the code, the recorded output does not go through this path; I did not test that."
+   }
+  ],
+  "changes": [
+   {
+    "file": "src/pyptr/_plugins.py",
+    "what": "_code() returns no files on an OSError. _below() and _installed() use os.path.isdir(), which is False for what cannot be read on every Python version."
+   },
+   {
+    "file": "src/pyptr/_console/chat.py",
+    "what": "Printed.add() holds an RLock while it changes the row in progress and writes. It is an RLock so that a signal handler that prints in the middle does not block itself."
+   },
+   {
+    "file": "tests/test_plugins.py",
+    "what": "New test_each_part_that_cannot_be_read_stops_nothing: closes the plugin folder, its extensions folder, and a file in it, each before and after the plugin was loaded. It first asserts that this process really gets PermissionError, and that another plugin still loads. New test_places_in_a_closed_folder_stop_nothing: a link into a closed folder, and a plugin installed by Claude Code. These two and the existing test are skipped only for root and on Windows, with a reason that says so. The existing test had no such mark; its assertions are unchanged."
+   },
+   {
+    "file": "tests/test_console_commands.py",
+    "what": "New test_a_thread_prints_after_the_one_before_it: holds one thread inside the write and checks that a second one waits. It does not depend on luck. test_threads_that_print is unchanged."
+   }
+  ],
+  "runs": [
+   {
+    "command": "pytest tests/test_plugins.py::test_what_cannot_be_read_stops_nothing, before the fix",
+    "python": "3.12",
+    "platform": "macOS, uid 501",
+    "passed": 0,
+    "failed": 1,
+    "failures": [
+     "test_what_cannot_be_read_stops_nothing: PermissionError from _code() by way of load() and _stamp()"
+    ]
+   },
+   {
+    "command": "test_threads_that_print in loops of 300, one alone and then 12 at once, before the fix (3.12 part)",
+    "python": "3.12",
+    "platform": "macOS",
+    "passed": 2096,
+    "failed": 4,
+    "failures": [
+     "1584 rows",
+     "1601 rows",
+     "1601 rows",
+     "1399 rows"
+    ]
+   },
+   {
+    "command": "test_threads_that_print, the 6 loops of 300 on 3.13 in the same batch, before the fix",
+    "python": "3.13",
+    "platform": "macOS",
+    "passed": 1799,
+    "failed": 1,
+    "failures": [
+     "1399 rows"
+    ]
+   },
+   {
+    "command": "pytest tests/test_plugins.py tests/test_console_commands.py, new tests with the src fixes taken out",
+    "python": "3.12",
+    "platform": "macOS",
+    "passed": 103,
+    "failed": 5,
+    "failures": [
+     "test_what_cannot_be_read_stops_nothing",
+     "test_each_part_that_cannot_be_read_stops_nothing[lab-False]",
+     "test_each_part_that_cannot_be_read_stops_nothing[lab-True]",
+     "test_places_in_a_closed_folder_stop_nothing",
+     "test_a_thread_prints_after_the_one_before_it"
+    ]
+   },
+   {
+    "command": "pytest tests/test_plugins.py tests/test_console_commands.py, new tests with the src fixes taken out",
+    "python": "3.13",
+    "platform": "macOS",
+    "passed": 106,
+    "failed": 2,
+    "failures": [
+     "test_places_in_a_closed_folder_stop_nothing",
+     "test_a_thread_prints_after_the_one_before_it"
+    ]
+   },
+   {
+    "command": "pytest tests/test_plugins.py tests/test_console_commands.py, with the fixes",
+    "python": "3.12",
+    "platform": "macOS",
+    "passed": 108,
+    "failed": 0,
+    "failures": []
+   },
+   {
+    "command": "pytest tests/test_plugins.py tests/test_console_commands.py, with the fixes",
+    "python": "3.13",
+    "platform": "macOS",
+    "passed": 108,
+    "failed": 0,
+    "failures": []
+   },
+   {
+    "command": "test_threads_that_print, 6 loops of 600, with 6 more on 3.13 at the same time, after the fix",
+    "python": "3.12",
+    "platform": "macOS",
+    "passed": 3600,
+    "failed": 0,
+    "failures": []
+   },
+   {
+    "command": "test_threads_that_print, 6 loops of 600, with 6 more on 3.12 at the same time, after the fix",
+    "python": "3.13",
+    "platform": "macOS",
+    "passed": 3600,
+    "failed": 0,
+    "failures": []
+   },
+   {
+    "command": "uv run --python 3.12 pytest -q -p no:cacheprovider -o addopts=\"\" --timeout 900 (whole suite, one process)",
+    "python": "3.12",
+    "platform": "macOS",
+    "passed": 5198,
+    "failed": 0,
+    "failures": []
+   },
+   {
+    "command": "The same whole suite in Docker python:3.12, as a non-root user, on a copy of the worktree (9 tests skipped)",
+    "python": "3.12",
+    "platform": "Linux",
+    "passed": 5189,
+    "failed": 0,
+    "failures": []
+   },
+   {
+    "command": "pytest -rs tests/test_plugins.py in the same container as root, to see the skip reason (8 skipped: 'needs file modes: root and Windows read a closed file')",
+    "python": "3.12",
+    "platform": "Linux, root",
+    "passed": 30,
+    "failed": 0,
+    "failures": []
+   }
+  ],
+  "same_pattern_elsewhere": [
+   "src/pyptr/_auth.py:423 (_project_key): file.is_file() on .pyptr/.env and .env. SEEN on 3.12 and 3.13: with the project's .pyptr closed, peter() itself stops with PermissionError. The most important one here: it is the same kind of failure as (1).",
+   "src/pyptr/_undo.py:1049 (_clear): shared.glob('*') is outside the suppress. SEEN on 3.12 when called directly with .pyptr or .pyptr/sessions closed. A whole call with sessions closed went well, because sessions then go to a temporary folder.",
+   "src/pyptr/_undo.py:798 (Checkpoints.keep): folder.glob('*'), the same as line 1049. From reading, 3.12.",
+   "src/pyptr/_mcp/server.py:735 (records): (home/'serve').glob(...). SEEN on 3.12 with ~/.pyptr or the home folder closed; an empty list is expected.",
+   "src/pyptr/_system1.py:866 (_files): folder.glob('??/*.json') is outside the suppress. SEEN on 3.12 with .pyptr closed. It serves the clearing of the cache.",
+   "src/pyptr/_redact.py:361 (scrub without a path): place.exists(). SEEN on 3.12 and 3.13 with .pyptr closed.",
+   "src/pyptr/_redact.py:363, 368 and 373 (scrub of a path): exists() and is_file(). SEEN at 363 (path in a closed folder) and 373 (folder that can be listed but not entered) on 3.12 and 3.13. One such file ends the whole scan, where a file that cannot be read is meant to be passed over.",
+   "src/pyptr/_console/complete.py:72 (_files): p.is_dir() is outside the try. SEEN on 3.12 and 3.13: a link into a closed folder, or a folder that can be listed but not entered, raises while the person types a path.",
+   "src/pyptr/_coach.py:819 (_files): path.is_file() is outside the suppress. SEEN on 3.12 and 3.13 with a folder that can be listed but not entered.",
+   "src/pyptr/_console/chat.py:328 (_welcome): (root/'.pyptr').is_dir(). From reading, 3.12 and 3.13: raises when the working folder itself cannot be entered.",
+   "src/pyptr/_skills.py:172 and 174 (markdown): does not raise, but one is_file() that fails empties the whole place. SEEN on 3.12 and 3.13: one link into a closed folder hid the readable .md files beside it (agents and prompts).",
+   "src/pyptr/_plugins.py:101 (_below): x.resolve() raises RuntimeError on 3.12 for a link to itself. It is caught, but the list is then empty. SEEN on 3.12: one such link hides all plugins of that folder; on 3.13 it does not. This is not about permissions, so I left it.",
+   "src/pyptr/_notebook.py:813 (is_open) and 759, src/pyptr/_loops.py:341, src/pyptr/_setup.py:836, src/pyptr/_harness.py:452, src/pyptr/_config.py:344: Path.resolve() raises RuntimeError on 3.12 for a link to itself. I saw resolve() raise; I did not run these callers.",
+   "src/pyptr/_store.py:391 (find): given.is_file(). SEEN on 3.12 and 3.13: PermissionError where the code means to say 'No stored session matches'.",
+   "src/pyptr/_notebook.py:494 (read) and 861 (record): is_file() and is_dir(). SEEN on 3.12 and 3.13: PermissionError where a ConfigError is meant. Lines 235, 309, 342, 867 and 923 (exists()) are of the same kind, from reading.",
+   "src/pyptr/_replaying.py:237 (_find): file.exists() on the bound recording. From reading, 3.12 and 3.13: raises when its folder is closed later.",
+   "src/pyptr/_loops.py:383 (changed): self.file.is_file(). From reading, 3.12 and 3.13.",
+   "src/pyptr/_setup.py:838 (load_env): file.is_file(). SEEN on 3.12 and 3.13: PermissionError where a ConfigError is meant.",
+   "src/pyptr/_config.py:811 (trust): is_dir(). SEEN on 3.12 and 3.13: PermissionError where a ConfigError is meant.",
+   "src/pyptr/_app.py:263 and 507: is_file() on page.html and app.py. From reading, 3.12 and 3.13: raises when the folder of an artifact is closed.",
+   "src/pyptr/_store.py:256 and src/pyptr/_notebook.py:885: glob() on the sessions folder. From reading, 3.12: only when that folder can be written but not entered, since sessions_dir() otherwise uses a temporary one.",
+   "src/pyptr/_tools/proc.py:122, src/pyptr/_tools/search.py:331, src/pyptr/_tools/members.py:397: is_dir() and exists(). SEEN on 3.12 and 3.13: PermissionError instead of FileNotFoundError. The error is arguably the more honest one, so this may be fine as it is."
+  ],
+  "notes": "Both failures were reproduced, and both are fixed. Nothing is committed. ruff check, ruff format --check and mypy are clean.\n\nThe pathlib probes exists(), is_dir() and is_file() raise PermissionError on 3.13 as well as on 3.12; only 3.14 and later give False. Path.glob() is the part that differs between 3.12 and 3.13. So a green CI on 3.13 does not show that the places in the list are safe.\n\nIn the list, SEEN means that I ran it in a temporary folder on macOS on 3.12 and 3.13. 'From reading' means that I did not run it.\n\nA plugin file that is closed after it was loaded stays loaded, because closing a file changes neither its time nor its size. The new test states this.\n\nNot done: I did not run 3.14 or 3.15, and I ran only the two changed test files on 3.13, not the whole suite. I did not look up which 9 tests the Linux run skipped. In that run the user was not root, so the condition that skips the new plugin tests did not hold.\n\nOne small limit of the new lock: if the person's code forks while another thread is printing, a print in the child could wait for ever. Python's own locks have the same limit.\n\nAll my processes and the container are gone. The Docker image python:3.12 that was pulled is still there, as are the worktree's .venv312 and .venv313."
+ },
+ "verify": {
+  "causes": [
+   {
+    "failure": "(1) tests/test_plugins.py::test_what_cannot_be_read_stops_nothing on Python 3.12",
+    "root_cause": "The report's cause is confirmed. Path.glob() in _plugins._code() raises PermissionError on 3.12 when a folder above is closed; on 3.13 it gives nothing. load() reaches it through _stamp(), outside any try. With the new tests on the old source, 5 tests fail on 3.12 and 2 on 3.13, as the report says.",
+    "user_impact": "On 3.12, a plugin folder that cannot be read stopped every peter() call."
+   },
+   {
+    "failure": "(2) tests/test_console_commands.py::test_threads_that_print, now and then",
+    "root_cause": "The report's cause is confirmed from the code. Printed.add() reads and rewrites the row in progress without a lock, on the threads that print. The fix is a real one: it puts a lock around that step and the write after it. The count in the old test is unchanged. I found no lock order that can block: nothing called inside the new lock comes back to an outer one. I did not reproduce the wrong count on the old code; the new test that does not depend on luck fails there and passes now.",
+    "user_impact": "Rows printed by several threads of a person's own code could be repeated, mixed or lost on the screen."
+   },
+   {
+    "failure": "Linux whole suite, my first run only: test_coach.py::test_nothing_is_left_behind_by_a_run, test_tools_proc.py::test_timeout_kills_the_tree, test_tools_proc.py::test_jobs_are_killed_at_exit",
+    "root_cause": "A fault of my container, not of pyptr. Its first process was `sleep`, which never collects dead programs. Killed programs stayed as zombies, and the tests saw them as alive; `ps` showed the zombies. With `docker run --init` all three pass.",
+    "user_impact": "None on a normal system. From reading, in a container without an init process a killed program also stays as a zombie."
+   },
+   {
+    "failure": "Linux whole suite, both runs: tests/test_public.py::test_import_loads_nothing_heavy_and_is_quick (0.069 s, then 0.053 s; the limit is 0.05 s of CPU time)",
+    "root_cause": "The speed of the machine, not this change. The Mac had a load average of about 280 from other work. In 60 imports of each, taken in turn, the old source took 0.0425 s at least and 0.0501 s in the median, and the fixed source 0.0423 s and 0.0524 s. Both were often over the limit (32 and 38 of 60). Alone, the test passed 7 of 10 times.",
+    "user_impact": "None. The test has little room on a slow or busy machine."
+   }
+  ],
+  "changes": [],
+  "runs": [
+   {
+    "command": "pytest -q -p no:cacheprovider --timeout 120 -rs (whole suite, one process, Docker python:3.12 without --init, on a copy, 9 skipped). The summary line was not printed (-q twice); passed = 5198 tests, as counted in the second run, less 9 and 4",
+    "python": "3.12.16",
+    "platform": "Linux arm64, uid 1000",
+    "passed": 5185,
+    "failed": 4,
+    "failures": [
+     "tests/test_coach.py::test_nothing_is_left_behind_by_a_run (zombie, container without init)",
+     "tests/test_public.py::test_import_loads_nothing_heavy_and_is_quick (0.069 s, limit 0.05 s)",
+     "tests/test_tools_proc.py::test_timeout_kills_the_tree (zombie)",
+     "tests/test_tools_proc.py::test_jobs_are_killed_at_exit (zombie)"
+    ]
+   },
+   {
+    "command": "pytest -q -p no:cacheprovider --timeout 120 -rsf --junitxml=... (whole suite, one process, the same with docker run --init, 9 skipped: 6 need a browser, 3 need another file system)",
+    "python": "3.12.16",
+    "platform": "Linux arm64, uid 1000",
+    "passed": 5188,
+    "failed": 1,
+    "failures": [
+     "tests/test_public.py::test_import_loads_nothing_heavy_and_is_quick (0.0527 s, limit 0.05 s)"
+    ]
+   },
+   {
+    "command": "pytest tests/test_public.py::test_import_loads_nothing_heavy_and_is_quick, 10 times",
+    "python": "3.12.16",
+    "platform": "Linux arm64, uid 1000",
+    "passed": 7,
+    "failed": 3,
+    "failures": [
+     "the CPU time limit of 0.05 s, 3 times"
+    ]
+   },
+   {
+    "command": "pytest tests/test_plugins.py --timeout 120, 50 times (38 tests each, none skipped)",
+    "python": "3.12.16",
+    "platform": "Linux arm64, uid 1000",
+    "passed": 1900,
+    "failed": 0,
+    "failures": []
+   },
+   {
+    "command": "pytest tests/test_console_commands.py --timeout 120, 50 times (70 tests each, none skipped)",
+    "python": "3.12.16",
+    "platform": "Linux arm64, uid 1000",
+    "passed": 3500,
+    "failed": 0,
+    "failures": []
+   },
+   {
+    "command": "test_threads_that_print and test_a_thread_prints_after_the_one_before_it, 8 loops of 40 at once (320 runs of 2 tests)",
+    "python": "3.12.16",
+    "platform": "Linux arm64, uid 1000",
+    "passed": 640,
+    "failed": 0,
+    "failures": []
+   },
+   {
+    "command": "pytest tests/test_plugins.py tests/test_console_commands.py, the new tests on the OLD source",
+    "python": "3.12",
+    "platform": "macOS",
+    "passed": 103,
+    "failed": 5,
+    "failures": [
+     "test_what_cannot_be_read_stops_nothing",
+     "test_each_part_that_cannot_be_read_stops_nothing[lab-False]",
+     "test_each_part_that_cannot_be_read_stops_nothing[lab-True]",
+     "test_places_in_a_closed_folder_stop_nothing",
+     "test_a_thread_prints_after_the_one_before_it"
+    ]
+   },
+   {
+    "command": "pytest tests/test_plugins.py tests/test_console_commands.py, the new tests on the OLD source",
+    "python": "3.13",
+    "platform": "macOS",
+    "passed": 106,
+    "failed": 2,
+    "failures": [
+     "test_places_in_a_closed_folder_stop_nothing",
+     "test_a_thread_prints_after_the_one_before_it"
+    ]
+   },
+   {
+    "command": "The OLD test_what_cannot_be_read_stops_nothing on the OLD source, as root",
+    "python": "3.12.16",
+    "platform": "Linux arm64, root",
+    "passed": 0,
+    "failed": 1,
+    "failures": [
+     "test_what_cannot_be_read_stops_nothing: root can read the closed folder"
+    ]
+   },
+   {
+    "command": "uv run --python 3.13 pytest tests/test_plugins.py",
+    "python": "3.13.18",
+    "platform": "macOS",
+    "passed": 38,
+    "failed": 0,
+    "failures": []
+   },
+   {
+    "command": "uv run --python 3.13 pytest tests/test_console_commands.py",
+    "python": "3.13.18",
+    "platform": "macOS",
+    "passed": 70,
+    "failed": 0,
+    "failures": []
+   },
+   {
+    "command": "uv run --python 3.13 pytest tests/test_isolation.py",
+    "python": "3.13.18",
+    "platform": "macOS",
+    "passed": 2,
+    "failed": 0,
+    "failures": []
+   }
+  ],
+  "same_pattern_elsewhere": [
+   "src/pyptr/_plugins.py:165 and 219 (_read, _code): NOT a crash, but a plugin is loaded in half. When only its extensions/ folder is closed (mode 0 or 0o100) and it also has prompts, the prompts load, its Python code does not, the state is `loaded`, and nobody is told. If that code adds a hook that guards something, the guard is missing. SEEN on 3.12 and 3.13, and exactly the same before this fix, so the fix neither made nor widened it. It deserves a fix of its own: an extensions/ folder that is there but cannot be listed should be the plugin's error.",
+   "src/pyptr/_app.py:291 and 328, src/pyptr/_coach.py:420: glob() outside any handling of errors. From reading: on 3.12 it can raise when a folder above is closed. Not in the engineer's list.",
+   "I did not run the 22 entries of the engineer's own list again; by their report the most important is src/pyptr/_auth.py:423, where a closed .pyptr of the project stops peter() on 3.12 and 3.13."
+  ],
+  "notes": "Verdict: both fixes are correct, small and at the root. I changed nothing. No whole-suite run on Linux was fully green here: the last one had 5188 passed, 9 skipped and 1 failed. The one failure is the time limit for the import, which the old source also misses on this busy machine. The three other failures of the first run came from my container.\n\nPlugins: the loader keeps its protections. A plugin that cannot be read at all gets the state `failed` and the person gets a notice; its text says that the plugin has no skills or extensions, not that it cannot be read. If the whole plugins folder is closed, its plugins vanish without a notice, as the existing test expects. Trust does not use the changed probes: gated_files() marks a file it cannot read as `unreadable`, which counts as a change and ends the trust. A link into a closed folder is passed over without a notice.\n\nTests: the engineer put a skip mark for root and Windows on the existing test test_what_cannot_be_read_stops_nothing. Strictly, that is a new skip. As root the old test fails anyway, because root can read the closed folder, so no check is lost; Windows I did not test. In my runs as a normal user nothing in the two files was skipped.\n\nConsole: Printed.end() looks at the row in progress outside the lock. From reading, a thread that is still printing when the code ends could cause one extra empty row, no lost text. I left it. The report's note on fork while a thread prints is right in principle; I did not test it.\n\nruff check and mypy (71 files) are clean. `ruff format --check src tests` is clean (154 files). `ruff format --check` on the whole tree reports 34 files, all under docs/ and dev/ (Markdown and three scripts); this change touches none of them. The report called it clean without naming the folders. CI does not run the format check.\n\nNot the same as CI: my Linux was Debian on arm64 in Docker, not ubuntu-latest. I made a new Git repository in the copy, as a checkout would have. I did not run 3.14 or 3.15, or the whole suite on 3.13.\n\nNothing is committed or pushed. My container and my temporary files are gone. The image python:3.12 was there before and is still there."
+ },
+ "needs_from_others": [
+  "I did not run the 22 entries of the engineer's own list again; by their report the most important is src/pyptr/_auth.py:423, where a closed .pyptr of the project stops peter() on 3.12 and 3.13.",
+  "src/pyptr/_app.py:263 and 507: is_file() on page.html and app.py. From reading, 3.12 and 3.13: raises when the folder of an artifact is closed.",
+  "src/pyptr/_app.py:291 and 328, src/pyptr/_coach.py:420: glob() outside any handling of errors. From reading: on 3.12 it can raise when a folder above is closed. Not in the engineer's list.",
+  "src/pyptr/_auth.py:423 (_project_key): file.is_file() on .pyptr/.env and .env. SEEN on 3.12 and 3.13: with the project's .pyptr closed, peter() itself stops with PermissionError. The most important one here: it is the same kind of failure as (1).",
+  "src/pyptr/_coach.py:819 (_files): path.is_file() is outside the suppress. SEEN on 3.12 and 3.13 with a folder that can be listed but not entered.",
+  "src/pyptr/_config.py:811 (trust): is_dir(). SEEN on 3.12 and 3.13: PermissionError where a ConfigError is meant.",
+  "src/pyptr/_console/chat.py:328 (_welcome): (root/'.pyptr').is_dir(). From reading, 3.12 and 3.13: raises when the working folder itself cannot be entered.",
+  "src/pyptr/_console/complete.py:72 (_files): p.is_dir() is outside the try. SEEN on 3.12 and 3.13: a link into a closed folder, or a folder that can be listed but not entered, raises while the person types a path.",
+  "src/pyptr/_loops.py:383 (changed): self.file.is_file(). From reading, 3.12 and 3.13.",
+  "src/pyptr/_mcp/server.py:735 (records): (home/'serve').glob(...). SEEN on 3.12 with ~/.pyptr or the home folder closed; an empty list is expected.",
+  "src/pyptr/_notebook.py:494 (read) and 861 (record): is_file() and is_dir(). SEEN on 3.12 and 3.13: PermissionError where a ConfigError is meant. Lines 235, 309, 342, 867 and 923 (exists()) are of the same kind, from reading.",
+  "src/pyptr/_notebook.py:813 (is_open) and 759, src/pyptr/_loops.py:341, src/pyptr/_setup.py:836, src/pyptr/_harness.py:452, src/pyptr/_config.py:344: Path.resolve() raises RuntimeError on 3.12 for a link to itself. I saw resolve() raise; I did not run these callers.",
+  "src/pyptr/_plugins.py:101 (_below): x.resolve() raises RuntimeError on 3.12 for a link to itself. It is caught, but the list is then empty. SEEN on 3.12: one such link hides all plugins of that folder; on 3.13 it does not. This is not about permissions, so I left it.",
+  "src/pyptr/_plugins.py:165 and 219 (_read, _code): NOT a crash, but a plugin is loaded in half. When only its extensions/ folder is closed (mode 0 or 0o100) and it also has prompts, the prompts load, its Python code does not, the state is `loaded`, and nobody is told. If that code adds a hook that guards something, the guard is missing. SEEN on 3.12 and 3.13, and exactly the same before this fix, so the fix neither made nor widened it. It deserves a fix of its own: an extensions/ folder that is there but cannot be listed should be the plugin's error.",
+  "src/pyptr/_redact.py:361 (scrub without a path): place.exists(). SEEN on 3.12 and 3.13 with .pyptr closed.",
+  "src/pyptr/_redact.py:363, 368 and 373 (scrub of a path): exists() and is_file(). SEEN at 363 (path in a closed folder) and 373 (folder that can be listed but not entered) on 3.12 and 3.13. One such file ends the whole scan, where a file that cannot be read is meant to be passed over.",
+  "src/pyptr/_replaying.py:237 (_find): file.exists() on the bound recording. From reading, 3.12 and 3.13: raises when its folder is closed later.",
+  "src/pyptr/_setup.py:838 (load_env): file.is_file(). SEEN on 3.12 and 3.13: PermissionError where a ConfigError is meant.",
+  "src/pyptr/_skills.py:172 and 174 (markdown): does not raise, but one is_file() that fails empties the whole place. SEEN on 3.12 and 3.13: one link into a closed folder hid the readable .md files beside it (agents and prompts).",
+  "src/pyptr/_store.py:256 and src/pyptr/_notebook.py:885: glob() on the sessions folder. From reading, 3.12: only when that folder can be written but not entered, since sessions_dir() otherwise uses a temporary one.",
+  "src/pyptr/_store.py:391 (find): given.is_file(). SEEN on 3.12 and 3.13: PermissionError where the code means to say 'No stored session matches'.",
+  "src/pyptr/_system1.py:866 (_files): folder.glob('??/*.json') is outside the suppress. SEEN on 3.12 with .pyptr closed. It serves the clearing of the cache.",
+  "src/pyptr/_tools/proc.py:122, src/pyptr/_tools/search.py:331, src/pyptr/_tools/members.py:397: is_dir() and exists(). SEEN on 3.12 and 3.13: PermissionError instead of FileNotFoundError. The error is arguably the more honest one, so this may be fine as it is.",
+  "src/pyptr/_undo.py:1049 (_clear): shared.glob('*') is outside the suppress. SEEN on 3.12 when called directly with .pyptr or .pyptr/sessions closed. A whole call with sessions closed went well, because sessions then go to a temporary folder.",
+  "src/pyptr/_undo.py:798 (Checkpoints.keep): folder.glob('*'), the same as line 1049. From reading, 3.12."
+ ]
+}
