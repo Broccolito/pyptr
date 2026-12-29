@@ -690,10 +690,16 @@ def _diff(base: str, spans: list[Span], shown: str) -> tuple[str, int]:
     for a, b, c, d in places:
         lead = min(a, c, 3)
         before, after = old_lines[a - lead : b + 4], new_lines[c - lead : d + 4]
-        hunk = list(difflib.unified_diff(before, after, n=len(before) + len(after), lineterm=""))[3:]
-        if hunk:
-            at, to = (a - lead + bool(before)), (c - lead + bool(after))
-            out += [f"@@ -{at},{len(before)} +{to},{len(after)} @@", *hunk]
+        # Three lines of context on each side of a change, as diff writes it: GNU patch reads uneven context as
+        # "this hunk is at the start (or end) of the file".
+        for group in difflib.SequenceMatcher(None, before, after, autojunk=False).get_grouped_opcodes(3):
+            (_, i, _, j, _), (_, _, i2, _, j2) = group[0], group[-1]
+            out.append(f"@@ -{a - lead + i + (i2 > i)},{i2 - i} +{c - lead + j + (j2 > j)},{j2 - j} @@")
+            for tag, i, i2, j, j2 in group:
+                if tag == "equal":
+                    out += [" " + line for line in before[i:i2]]
+                else:
+                    out += ["-" + line for line in before[i:i2]] + ["+" + line for line in after[j:j2]]
     return visible("\n".join(out)), places[0][2] + 1
 
 
