@@ -1,0 +1,672 @@
+{
+ "area": "system1",
+ "rows": [
+  {
+   "feature": "Yes/no question about data",
+   "gptr": "peter(question, x, model=\"jev\") gives a gptr_decision (logical); man/peter.Rd:53, R/s1-route.R:1015",
+   "pyptr": "peter(question, x, model=\"jev\") gives YesNo (an int) or Decisions; _gateway.py:125, _system1.py:1018",
+   "status": "adapted",
+   "note": "Python cannot subclass bool, so the scalar is an int subclass that prints True or False."
+  },
+  {
+   "feature": "Choose one label",
+   "gptr": "choices= character vector, named for descriptions, or factor; gptr_choice",
+   "pyptr": "choices= list, dict with descriptions, Enum, Literal or categorical; Choice is a str with .member; _system1.py:240-308",
+   "status": "adapted",
+   "note": "pyptr takes the native Python forms and refuses true/false-like labels as gptr does."
+  },
+  {
+   "feature": "Score on ordered levels",
+   "gptr": "levels= gives gptr_score, the unrounded zero-based expected level",
+   "pyptr": "levels= gives Score, a float with the same meaning; _system1.py:114, 268",
+   "status": "same",
+   "note": "Same limits (2 to 10, or the model's own limit) and same value."
+  },
+  {
+   "feature": "Decision shape from a Python type",
+   "gptr": "",
+   "pyptr": "returns=bool, an Enum or a Literal; _system1.py:244",
+   "status": "pyptr_only",
+   "note": "returns= alone also picks the configured System 1 model."
+  },
+  {
+   "feature": "Threshold for yes",
+   "gptr": "threshold=0.5, strictly between 0 and 1",
+   "pyptr": "threshold=, same range and default; _system1.py:249",
+   "status": "same",
+   "note": "pyptr also refuses it together with choices or levels, where gptr ignores it."
+  },
+  {
+   "feature": "Minimum confidence",
+   "gptr": "min_confidence= from 0 to 1; low or unknown confidence becomes NA",
+   "pyptr": "min_confidence= gives NoAnswer, or a missing value in a Series; _system1.py:1118",
+   "status": "adapted",
+   "note": "Same rule; Python has no NA for scalars, so NoAnswer stands in."
+  },
+  {
+   "feature": "What an uncertain answer becomes",
+   "gptr": "uncertain= NA, TRUE/FALSE, \"stop\" or function(state, answer)",
+   "pyptr": "uncertain= None, a value of the answer's type, \"stop\" or f(state, answer); _system1.py:1075, 1137",
+   "status": "same",
+   "note": "pyptr also accepts a fixed label or level number; all four forms were run."
+  },
+  {
+   "feature": "Missing answer in control flow",
+   "gptr": "NA; if (NA) is an R error, isTRUE() is the advice",
+   "pyptr": "NoAnswer, whose bool() raises NoAnswerError; .reason says why; _system1.py:121",
+   "status": "adapted",
+   "note": "Same safety: a missing answer is never silently read as no, also in NumPy."
+  },
+  {
+   "feature": "Error that carries all answers",
+   "gptr": "gptr_error_s1_uncertain with index, value, prob and confidence",
+   "pyptr": "NoAnswerError with .answers and .index; _system1.py:1124",
+   "status": "same",
+   "note": "The probabilities are on the answers themselves."
+  },
+  {
+   "feature": "Probability of the answer",
+   "gptr": "gptr_prob(x)",
+   "pyptr": ".prob on an answer or Decisions; pyptr.prob(x) also for a Series; _system1.py:178",
+   "status": "same",
+   "note": "Same meaning for yes/no, choices and scores."
+  },
+  {
+   "feature": "Confidence of the answers",
+   "gptr": "gptr_prob(x, \"confidence\") for any result",
+   "pyptr": ".confidence on each answer; nothing for a pandas or polars result; _system1.py:207",
+   "status": "partial",
+   "note": "A Series result keeps only prob, so confidence of choices is lost."
+  },
+  {
+   "feature": "Probability of every option",
+   "gptr": "gptr_prob(x, \"probabilities\") gives a matrix, one row per input",
+   "pyptr": ".probs dict on each answer; no table, and nothing for a Series result",
+   "status": "partial",
+   "note": "Lists need a comprehension; for pandas or polars inputs the distribution cannot be reached at all."
+  },
+  {
+   "feature": "Answers as a table",
+   "gptr": "as.data.frame(x): value, prob or confidence, and p_<option> columns; R/s1-types.R:409",
+   "pyptr": "to_pandas() and to_numpy() give the plain values only; _system1.py:151-161",
+   "status": "partial",
+   "note": "There is no table with value, confidence and one column per option."
+  },
+  {
+   "feature": "One answer per list or vector element",
+   "gptr": "atomic vector or unnamed list",
+   "pyptr": "list, tuple, range, generator, 1-D array, Series; _system1.py:339",
+   "status": "adapted",
+   "note": "A dict, matrix or other object is one input, as a named list is in R."
+  },
+  {
+   "feature": "One answer per table row",
+   "gptr": "data.frame, one record per row",
+   "pyptr": "pandas or polars DataFrame, one record per row; _system1.py:359",
+   "status": "same",
+   "note": "The pandas index is kept."
+  },
+  {
+   "feature": "Notice that a table was split by row",
+   "gptr": "told once per session (s1_split); R/s1-route.R:965",
+   "pyptr": "",
+   "status": "missing",
+   "note": "Dropped; the shape of the result shows it."
+  },
+  {
+   "feature": "Judge a whole table or list as one input",
+   "gptr": "I(x)",
+   "pyptr": "no wrapper; put it in a dict, {\"table\": df}; _system1.py:366",
+   "status": "partial",
+   "note": "The dict trick works and was run, but no message or guide says so."
+  },
+  {
+   "feature": "Several inputs combined",
+   "gptr": "inputs of one length, length 1 recycled; named inputs keep their names in the request",
+   "pyptr": "same, and pandas indexes must agree; _system1.py:414",
+   "status": "same",
+   "note": "pyptr adds the check that rows with different indexes are not paired."
+  },
+  {
+   "feature": "Free choice of an input's name",
+   "gptr": "any name that is not an argument of peter()",
+   "pyptr": "named_data, but names close to an option are refused; _gateway.py:246",
+   "status": "partial",
+   "note": "judge=, level=, label s=, image=, content= and tool= raise TypeError; name= and context= are taken as options."
+  },
+  {
+   "feature": "Names of the inputs on the answers",
+   "gptr": "names of a vector or row names are kept and printed",
+   "pyptr": "index of a pandas Series or DataFrame is kept; a list has positions",
+   "status": "adapted",
+   "note": "Python lists have no names; pandas is the counterpart."
+  },
+  {
+   "feature": "Judge an agent's session",
+   "gptr": "session |> peter(\"Did it succeed?\", model=)",
+   "pyptr": "peter(session, \"Did it succeed?\", model=); _gateway.py:309, _system1.py:389",
+   "status": "partial",
+   "note": "Works alone; with a further input the leading session is silently left out, and the value line of gptr's state is gone."
+  },
+  {
+   "feature": "Images as decision input",
+   "gptr": ".opts = list(system1_images =) for models that take them; R/s1-route.R:546",
+   "pyptr": "images= is accepted and silently dropped; _gateway.py:322",
+   "status": "missing",
+   "note": "The call returns an answer that never saw the image."
+  },
+  {
+   "feature": "Refuse agent options on a decision call",
+   "gptr": "agents= and parallel= are an error; R/s1-route.R:1023",
+   "pyptr": "agents=, parallel=, tools=, until=, background=, images= are ignored without a word; _gateway.py:322",
+   "status": "partial",
+   "note": "The reverse check, System 1 options on a chat model, is present."
+  },
+  {
+   "feature": "Answers inside mutate/assign",
+   "gptr": "mutate(k = peter(\"Q?\", t, model=))",
+   "pyptr": "df.assign(k=lambda d: peter(\"Q?\", d[\"t\"], model=)); polars with_columns; df.pipe(peter, ...)",
+   "status": "same",
+   "note": "Nullable boolean, categorical or float columns; all three were run."
+  },
+  {
+   "feature": "Filter rows by the answers",
+   "gptr": "df[keep, ], dplyr::filter()",
+   "pyptr": "df[peter(\"Q?\", df[\"t\"], ...)]; a missing answer drops the row",
+   "status": "same",
+   "note": "Works for Series; a Decisions list given as df[answers] raises KeyError, a pandas rule for lists that are not bool."
+  },
+  {
+   "feature": "Row by row with apply",
+   "gptr": "sapply() or rowwise mutate keep logical values",
+   "pyptr": "df[\"t\"].apply(...) gives int64 1/0 for yes/no",
+   "status": "adapted",
+   "note": "Wrap in bool(), or pass the Series in one call; follows from the int subclass."
+  },
+  {
+   "feature": "Probabilities follow slicing and filtering",
+   "gptr": "[, rep, rev, c and dplyr verbs keep them (vctrs methods)",
+   "pyptr": "a slice of Decisions keeps them; a filtered or stored Series does not; _system1.py:189",
+   "status": "partial",
+   "note": "pandas and polars columns hold plain values; pyptr refuses instead of giving wrong numbers and names the workaround."
+  },
+  {
+   "feature": "Combine two results",
+   "gptr": "c() keeps probabilities and combined calibration",
+   "pyptr": "+ gives a plain list whose items keep .prob and .meta",
+   "status": "adapted",
+   "note": "Each Python answer carries its own probability."
+  },
+  {
+   "feature": "Arithmetic, counts and comparison",
+   "gptr": "Ops, Math, Summary, table(), sum()",
+   "pyptr": "int, str and float subclasses; NumPy conversion; _system1.py:167",
+   "status": "adapted",
+   "note": "sum() and comprehensions over a list work."
+  },
+  {
+   "feature": "Printed answers with footer",
+   "gptr": "value (p=..), then model, calibration and date",
+   "pyptr": "same for lists, first 20 shown; one scalar shows its value only; _system1.py:187",
+   "status": "same",
+   "note": "A Series prints as pandas does, without probabilities."
+  },
+  {
+   "feature": "Calibration status",
+   "gptr": "meta$calibrated: TRUE, FALSE or NA, with provenance",
+   "pyptr": "meta[\"calibrated\"]: False when emulated, else None; _system1.py:1012",
+   "status": "same",
+   "note": "In practice gptr also reports native models as unknown."
+  },
+  {
+   "feature": "Record of the call",
+   "gptr": "attr(x, \"meta\"): model, engine, cached, errors, usage, request ids, locality, digest, server version",
+   "pyptr": ".meta: ref, model, question, calibrated, date, cached, errors, requests, usage; a Series has five of these in attrs",
+   "status": "partial",
+   "note": "Digest, locality and request ids are not shown; a Series lacks errors, cached and usage."
+  },
+  {
+   "feature": "Default decision model",
+   "gptr": "system1 setting, else Jev with a key, else a known local Ollama decision model; R/catalog-models.R:935",
+   "pyptr": "system1 setting, else Jev with a key; _providers/__init__.py:347",
+   "status": "partial",
+   "note": "A pulled Clef must be chosen once with pyptr.setup(\"ollama/clef-flash\")."
+  },
+  {
+   "feature": "Leave out model=",
+   "gptr": "model must be named; without it System 1 arguments are an error",
+   "pyptr": "choices, levels, threshold, min_confidence, uncertain or returns pick the configured System 1; _gateway.py:283",
+   "status": "pyptr_only",
+   "note": "A convenience gptr lacks."
+  },
+  {
+   "feature": "Hosted Jev",
+   "gptr": "jev, plus OpenRouter and Vercel routes",
+   "pyptr": "jev, openrouter-jev, vercel-jev; data/providers.json:164-190",
+   "status": "same",
+   "note": "The jev-key, JEV_KEY and JEV_API_KEY aliases exist too (_auth.py:250)."
+  },
+  {
+   "feature": "Local Clef through Ollama",
+   "gptr": "ollama/clef-flash, server 0.35.1 or later, local only",
+   "pyptr": "same, one request at a time per server, digest checked; _system1.py:619, 672",
+   "status": "same",
+   "note": "Read, and tested in the suite against a loopback server; no real Ollama model was used."
+  },
+  {
+   "feature": "Emulation through a chat model",
+   "gptr": "gptr_config(system1=\"emulate:<ref>\") must be set first",
+   "pyptr": "model=\"emulate:<ref>\" or the setting; warns once that it is not calibrated; _system1.py:696, 890",
+   "status": "adapted",
+   "note": "The prefix itself is the opt-in, so one step fewer."
+  },
+  {
+   "feature": "Answer cache",
+   "gptr": "per input, durable in .gptr/, in memory otherwise",
+   "pyptr": "per input, .pyptr/cache/s1, in memory otherwise; _system1.py:763",
+   "status": "same",
+   "note": "A second call sent no request, and equal inputs are asked once."
+  },
+  {
+   "feature": "Replay cached answers without a key",
+   "gptr": "the cache is read before any key is looked up",
+   "pyptr": "resolve() refuses first: No key for Jev; _providers/__init__.py:256, _system1.py:882",
+   "status": "missing",
+   "note": "Fails even with replay=\"replay\" and every answer in the cache."
+  },
+  {
+   "feature": "Commit the answer cache with a project",
+   "gptr": ".gptr/cache/s1 is committed by default; cache_commit setting; R/gptr-config.R:1932",
+   "pyptr": ".pyptr/.gitignore holds * and there is no setting; _config.py:347",
+   "status": "missing",
+   "note": "A clone of the project starts with no answers."
+  },
+  {
+   "feature": "Inspect, prune and clear the cache",
+   "gptr": "gptr_cache(action, kind)",
+   "pyptr": "pyptr.cache.info(), .prune(days=90), .clear(); _system1.py:773-808",
+   "status": "adapted",
+   "note": "Covers System 1 only; days is adjustable."
+  },
+  {
+   "feature": "Replay modes for decisions",
+   "gptr": "replay = auto, replay, live, record",
+   "pyptr": "replay= auto, replay, live, off; ReplayError on a miss; _system1.py:980",
+   "status": "same",
+   "note": "Run for live and for a miss."
+  },
+  {
+   "feature": "Batch scheduling",
+   "gptr": "8 requests at once, order kept, equal inputs once (gptr.s1_max_active)",
+   "pyptr": "same, setting s1_max_active; _system1.py:1022",
+   "status": "same",
+   "note": "Ctrl-C leaves at once and keeps finished answers in both."
+  },
+  {
+   "feature": "Limit on inputs per call",
+   "gptr": "gptr.s1_max_elements, 10000",
+   "pyptr": "setting s1_max_elements, 10000; _system1.py:345",
+   "status": "same",
+   "note": "Both say to split or raise it."
+  },
+  {
+   "feature": "Retry setting",
+   "gptr": "gptr.s1_rounds, 3",
+   "pyptr": "max_attempts and max_retry_delay, shared by all requests; _http.py:345",
+   "status": "adapted",
+   "note": "No separate System 1 knob."
+  },
+  {
+   "feature": "Limit on session text and long texts",
+   "gptr": "gptr.s1_state_max (2000); texts cut at 100,000 characters",
+   "pyptr": "2000 is fixed; long texts are sent whole; _system1.py:392",
+   "status": "adapted",
+   "note": "An oversized text fails visibly at the server instead of being cut."
+  },
+  {
+   "feature": "Some inputs fail",
+   "gptr": "NA plus one warning; details in meta$errors; a single input signals the error",
+   "pyptr": "NoAnswer plus one warning; meta[\"errors\"]; all failed raises; _system1.py:1102",
+   "status": "same",
+   "note": "pyptr also ends a batch after 20 failures in a row that are not about the input."
+  },
+  {
+   "feature": "Cost and tokens of a call",
+   "gptr": "meta$usage with cost; gptr_usage() with a process log",
+   "pyptr": "meta[\"usage\"].cost; pyptr.usage() counts decisions too; _system1.py:1015",
+   "status": "same",
+   "note": "A dated Jev price gave a cost in the run; unknown stays None."
+  },
+  {
+   "feature": "Session pays and budgets hold",
+   "gptr": "decisions by agent code charge the session and its budgets",
+   "pyptr": "same, and budget= works on a single decision call; _gateway.py:311, _system1.py:961",
+   "status": "same",
+   "note": "Each request counts as one turn in both."
+  },
+  {
+   "feature": "Consent before the first remote call",
+   "gptr": "asks once when interactive, else an error",
+   "pyptr": "asks once, else SetupError naming pyptr setup typesafe --ack; _gateway.py:330, _system1.py:991",
+   "status": "same",
+   "note": "The refusal was run; the interactive question was only read."
+  },
+  {
+   "feature": "Secrets removed before sending",
+   "gptr": "question and inputs pass the redactor",
+   "pyptr": "question, inputs, choice notes and levels pass it; _system1.py:255-275, 377",
+   "status": "same",
+   "note": "Neither redacts labels or column names."
+  },
+  {
+   "feature": "Agent uses decisions in its own code",
+   "gptr": "guidance in the prompt; charged to the session; workers inherit settings",
+   "pyptr": "guidance in the prompt when a model is set up, and in a skill; _prompt.py:36, 76",
+   "status": "same",
+   "note": "A scripted agent run did this and was charged."
+  },
+  {
+   "feature": "Decisions from extensions",
+   "gptr": "ctx$decide(question, x, ...)",
+   "pyptr": "call peter() inside a hook or tool",
+   "status": "adapted",
+   "note": "Run inside a run_end hook; no special method is needed."
+  },
+  {
+   "feature": "Decision event for hooks",
+   "gptr": "decision event with model, question, n and summary; R/ext-events.R:56",
+   "pyptr": "",
+   "status": "missing",
+   "note": "EVENTS (_types.py:293) has no decision event."
+  },
+  {
+   "feature": "One-line summary of a batch",
+   "gptr": "\"gptr_decision: 14 TRUE / 6 FALSE\" on screen, in the document block and in the session file",
+   "pyptr": "",
+   "status": "missing",
+   "note": "Dropped on purpose; a list or Series shows itself in a cell, but an assigned batch leaves no trace."
+  },
+  {
+   "feature": "Progress notice",
+   "gptr": "\"System 1 <ref>: 12 uncached inputs (9 requests)\"",
+   "pyptr": "same notice for two or more requests; _system1.py:1003",
+   "status": "same",
+   "note": "Nothing shows how far a long batch has come in either."
+  },
+  {
+   "feature": "Plain factor output",
+   "gptr": "choices as a factor, or .opts = list(output = \"factor\")",
+   "pyptr": "pandas categorical or polars Enum; Decisions.to_pandas(); _system1.py:204",
+   "status": "adapted",
+   "note": "The categorical Series is the Python form of a factor."
+  },
+  {
+   "feature": "Scripted decision model for tests",
+   "gptr": "gptr_fake_provider(type = \"classifier\")",
+   "pyptr": "pyptr.fake(answer, kind=\"decision\"); _providers/fake.py:19",
+   "status": "same",
+   "note": "Takes a value, a list or a function."
+  },
+  {
+   "feature": "Decisions with await",
+   "gptr": "",
+   "pyptr": "peter.aio(question, x, model=\"jev\"); _gateway.py:158",
+   "status": "pyptr_only",
+   "note": "Runs the batch on a thread; read, not run."
+  },
+  {
+   "feature": "Guide to typed decisions",
+   "gptr": "vignettes/system-one.Rmd, a full guide with run examples",
+   "pyptr": "docs/guide/system-one.md holds only headings; a short section in README.md:145",
+   "status": "partial",
+   "note": "The page looks like work in progress."
+  }
+ ],
+ "gaps": [
+  {
+   "title": "Cached decisions cannot be replayed without an API key",
+   "gptr_where": "R/s1-route.R:853-940: the cache is read first, s1_guards() runs only for misses",
+   "pyptr_where": "_system1._route() and _gateway._Call.asking(), through _providers.resolve() (_providers/__init__.py:256)",
+   "why": "A script or notebook whose answers are all recorded stops on another computer or in CI, although nothing would be sent.",
+   "severity": "should",
+   "evidence": "I asked Jev on a loopback server, removed the key and asked again. Both replay=\"auto\" and replay=\"replay\" raised \"No key for Jev. Run pyptr.setup(\\\"jev\\\").\" In gptr the same call without a key reached the replay check, so it needs no key. harden-C4.json lists this as a concern.",
+   "area": "system1",
+   "verified": true,
+   "verifier": "Run against a loopback System 1 server. I asked Jev, then removed the key. replay=None and replay=\"replay\" both raised \"SetupError: No key for Jev\", with 0 requests. A made-up key (\"dummy\") with replay=\"replay\" returned all answers with 0 requests, so only the key check in _providers.resolve() stops it (_status, called from _system1._route). It also breaks recorded notebooks: I recorded an agent run whose code calls peter(..., model='jev'), and pyptr's replay() of that notebook without the key raised \"ReplayError: The code recorded for ... failed: SetupError: No key for Jev\". In gptr, s1_guards() runs only for misses (R/s1-route.R:569, called inside `if (length(miss))`)."
+  },
+  {
+   "title": "The answer cache cannot travel with the project",
+   "gptr_where": "R/gptr-config.R:1932-1939; setting cache_commit; .gptr/cache/s1 is committed by default",
+   "pyptr_where": "_config.project_dir() writes .gitignore with * (_config.py:347); there is no setting",
+   "why": "A colleague who clones the project must pay for every decision again and may get other answers. This weakens the promise of runnable records.",
+   "severity": "should",
+   "evidence": "After a call, .pyptr/.gitignore holds only \"*\". DEFAULTS in _config.py has no cache setting. harden-C4.json says cache_commit was dropped.",
+   "area": "system1",
+   "verified": true,
+   "verifier": "_config.project_dir() (_config.py:339-349) writes .pyptr/.gitignore with \"*\", and there is no setting. The effect is larger than first reported. I recorded a notebook with a decision inside, deleted .pyptr to imitate a clone, and replay() raised \"2 of 2 System 1 answers are not in the cache, and replay calls no model\". So a recorded notebook that uses decisions does not replay from a clone. Partial workaround: the file is written only when absent, so a hand-edited .pyptr/.gitignore stays. I un-ignored cache/s1, git then listed the salt and answers, and a copy of the project in another folder answered with 0 requests. No document says so. gptr commits cache/s1 by default (R/gptr-config.R:88 and 1932)."
+  },
+  {
+   "title": "images= on a decision call is dropped in silence",
+   "gptr_where": ".opts$system1_images, R/s1-route.R:546-562 and R/s1-ollama.R:118-160; other models refuse it by name",
+   "pyptr_where": "_gateway._Call.asking() (_gateway.py:322) and _system1.decide(), SystemOne.decide()",
+   "why": "The user gets a confident answer about an image the model never saw. Clef accepts images, so the capability is also lost. At the least the call must refuse.",
+   "severity": "should",
+   "evidence": "peter(\"Q?\", \"a\", model=decision, images=[...]) returned True (p=0.94), and the request held only {\"input\": \"a\"}.",
+   "area": "system1",
+   "verified": true,
+   "verifier": "peter(\"Q?\",\"b\",model=\"ollama/clef-flash\",images=[bytes]) returned True (p=0.94). The body the server received held only model, state and questions, with no images and no warning. _gateway.py asking() yields only the System 1 names, model and returns. _system1.py never mentions images. pyptr's own brief 07 (lines 30, 36 and 270) says to keep the option and never ignore it."
+  },
+  {
+   "title": "agents=, parallel= and other agent options are ignored on a decision call",
+   "gptr_where": "R/s1-route.R:1023-1033 refuses agents= and parallel= and says why",
+   "pyptr_where": "_gateway._Call.asking(), which passes on only the System 1 names, model and returns",
+   "why": "A mistaken call looks as if it worked. background=True returns no session, and until= does nothing.",
+   "severity": "should",
+   "evidence": "Calls with parallel=2, with agents={...}, with background=True and with tools=, mode=, until= and thinking= all returned plain answers and no message. The same parallel = 2 call in gptr stopped with a clear error.",
+   "area": "system1",
+   "verified": true,
+   "verifier": "Run with the fake decision model: parallel=2, agents={...}, background=True, until=, tools=, mode=\"plan\", thinking=\"high\", timeout=1, system= and run=False each returned a plain YesNo with no message. gptr refuses agents and parallel by name (R/s1-route.R:1033 on). The shipped skill pyptr-orchestration/SKILL.md:61 says these two do not go with decisions, but nothing enforces it. peter.stream() does refuse a decision model clearly."
+  },
+  {
+   "title": "Confidence and option probabilities are out of reach for pandas and polars results",
+   "gptr_where": "gptr_prob(x, \"confidence\") and gptr_prob(x, \"probabilities\"); as.data.frame() with p_<option> columns",
+   "pyptr_where": "_system1.prob() and _series(), which keep only the prob column",
+   "why": "For a table column, the main use, the user cannot see the runner-up label, the spread of a score, or the confidence that min_confidence works on.",
+   "severity": "should",
+   "evidence": "prob() takes no second argument and _kept stores one Series. For a choice Series prob() returned 0.7 for each row, while the list form showed all three probabilities and confidence 0.55.",
+   "area": "system1",
+   "verified": true,
+   "verifier": "prob(series, \"confidence\") raised TypeError: takes 1 positional argument. _series() (_system1.py) keeps only the prob column in _kept, and attrs holds ref, model, calibrated, question and date. Workaround: pass a list, for example df[\"t\"].tolist(). Each answer then has .probs and .confidence, and pd.DataFrame([a.probs for a in answers]) gave one column per option when I ran it. The data is reachable that way, but not from the Series result."
+  },
+  {
+   "title": "Common input names are refused or taken as options",
+   "gptr_where": "peter(..., text = x): any name that is not an argument is an input",
+   "pyptr_where": "_gateway._Call.__init__ (_gateway.py:246-252)",
+   "why": "Named inputs are how a question refers to its parts. Harmless names stop the call, and the message offers an unrelated option.",
+   "severity": "should",
+   "evidence": "judge=x raised \"peter() has no option 'judge'. Did you mean 'budget'?\". The same check catches level, labels, image, choice, names, content, skill, tool and agent. name=\"Bob\" and context=\"text\" were taken as options and gave \"needs an input to judge\".",
+   "area": "system1",
+   "verified": true,
+   "verifier": "Run: judge, level, labels, image, choice, names, content, skill, tool and agent all raised TypeError with a \"Did you mean\" hint (_gateway.py, _Call.__init__). text, document, abstract, title, reference, answer, question and note worked. name=\"Bob\" and context=\"txt\" alone gave \"needs an input to judge\". With another input present, context=\"txt\" was dropped without a word. A dict input, peter(\"Q?\", {\"judge\": ..., \"name\": ...}), works and keeps the names, but the error does not suggest it; it says to pass the object without a name."
+  },
+  {
+   "title": "A leading session is not judged when another input is given",
+   "gptr_where": "R/s1-route.R:357-385 adds the piped session as its own input next to the others",
+   "pyptr_where": "_gateway._Call.asking() (_gateway.py:309), which uses the session only when there is no other data",
+   "why": "\"Does this answer agree with the reference?\" is judged without the answer, and nothing says so.",
+   "severity": "should",
+   "evidence": "peter(session, \"Did it?\", \"extra\", model=decision) sent only {\"input\": \"extra\"}. With the session after the prompt both were sent.",
+   "area": "system1",
+   "verified": true,
+   "verifier": "Run: peter(s, \"Did it?\", \"extra\", model=decision) sent only {\"input\": \"extra\"}. peter(\"Did it?\", s, \"extra\") sent input_1 (the session) and input_2. asking() uses the session as data only when there is no other data. gptr adds it as an extra input labelled session (R/s1-route.R:357-385)."
+  },
+  {
+   "title": "The guide to typed decisions is empty",
+   "gptr_where": "vignettes/system-one.Rmd",
+   "pyptr_where": "docs/guide/system-one.md",
+   "why": "Confidence against probability, uncertain=, batch shape and caching are explained nowhere but in docstrings.",
+   "severity": "should",
+   "evidence": "The file has seven headings and no text. README.md links to it.",
+   "area": "system1",
+   "verified": true,
+   "verifier": "docs/guide/system-one.md has headings only (73 words with front matter). It is not special to this area: all guides but why-peter.md have 34 to 76 words, so this is the whole unwritten guide set. The README (lines 145-165) has a short working section and links to the empty page for scores, uncertainty and calibration."
+  },
+  {
+   "title": "A Series result does not say why an input failed",
+   "gptr_where": "attr(x, \"meta\")$errors on every vector; R/s1-route.R:674",
+   "pyptr_where": "_system1._series(), which copies five fields of meta to attrs",
+   "why": "The user sees <NA> and one warning with the most common reason. A failure and a low confidence look the same, and cached counts and cost are missing.",
+   "severity": "nice",
+   "evidence": "With one failing input, attrs[\"pyptr\"] held only ref, model, calibrated, question and date.",
+   "area": "system1",
+   "verified": true,
+   "verifier": "Run with one failing input in a pandas Series: the result showed <NA>, one warning \"1 of 3 System 1 inputs have no answer (1 with: too long)\", and attrs[\"pyptr\"] without errors, cached or usage. The list form has meta[\"errors\"] = {1: 'too long'} plus cached and usage. The warning gives the most common reason, and pyptr.usage() gives the cost."
+  },
+  {
+   "title": "No automatic use of a local decision model",
+   "gptr_where": "R/catalog-models.R:935-941, catalog_local_classifier()",
+   "pyptr_where": "_providers._default(\"decision\") (_providers/__init__.py:347)",
+   "why": "A user with Clef in Ollama and no Jev key must name it or run setup once.",
+   "severity": "nice",
+   "evidence": "The function tries only typesafe and then raises \"No System 1 model is set up\". The error does name the setup command.",
+   "area": "system1",
+   "verified": true,
+   "verifier": "With clef-flash listed by a loopback Ollama and no Jev key, peter(..., returns=bool) raised \"No System 1 model is set up. Run pyptr.setup(\\\"jev\\\") or pyptr.setup(\\\"ollama/clef-flash\\\")\" (_providers._default tries only typesafe). The message gives the exact cure, and after config(system1=\"ollama/clef-flash\") the same call worked. gptr also uses a local model only when its catalog already holds evidence about it (R/catalog-models.R:897-913)."
+  },
+  {
+   "title": "No stated way to judge a whole table as one input",
+   "gptr_where": "I(x), and the once-only notice in R/s1-route.R:965",
+   "pyptr_where": "_system1._elements() and _states(); the guide",
+   "why": "A user who asks one question about a table gets one paid answer per row and no hint.",
+   "severity": "nice",
+   "evidence": "There is no wrapper in _system1.py. {\"table\": df} gave one answer when run, but no docstring mentions it.",
+   "area": "system1",
+   "verified": true,
+   "verifier": "The capability exists: {\"table\": df} gave one answer. A 3-row table was sent as records and a 60-row table as a short description, the same 50-row rule as gptr's as_state.data.frame. What is missing is a statement of it and the once-only notice that rows are judged one by one. No docstring or guide mentions it."
+  },
+  {
+   "title": "Decisions leave no trace in the session file, the events or the document",
+   "gptr_where": "R/s1-route.R:755-773 (gptr.decision entry, decision event, one-line summary) and R/doc-replay.R:840",
+   "pyptr_where": "_system1.decide() and EVENTS in _types.py:293",
+   "why": "A hook cannot log decisions, and a batch assigned to a variable shows no counts of yes, no and missing.",
+   "severity": "nice",
+   "evidence": "EVENTS printed without a decision event, and _notebook.py, _jupyter.py and _store.py never mention System 1. harden-C4.json says this was dropped on purpose.",
+   "area": "system1",
+   "verified": true,
+   "verifier": "EVENTS (_types.py:293 on) has no decision event, and _notebook.py, _jupyter.py, _store.py and _replaying.py do not mention System 1. The title overstates it. A decision made by the agent is in its recorded code and printed output, in the notebook too. Each request is a row in the session's usage (I saw judge rows beside the chat rows). A batch in a session emits a notice with the count. What is missing is a structured entry or event with the question and the counts of yes, no and missing."
+  },
+  {
+   "title": "A list of answers cannot filter a pandas table directly",
+   "gptr_where": "df[keep, ] works with any System 1 vector",
+   "pyptr_where": "_system1.Decisions, or a line in the guide",
+   "why": "df[answers] fails with a KeyError that does not name the cure. apply() has the same trap, because yes/no becomes 1 and 0.",
+   "severity": "nice",
+   "evidence": "df[peter(\"Q?\", [\"a\", \"b\"], ...)] and a filter through apply() both raised KeyError. answers.to_pandas() or passing the column avoids it.",
+   "area": "system1",
+   "verified": true,
+   "verifier": "df[answers], df.loc[answers] and a filter through apply() raised KeyError. df[np.asarray(answers)] worked, and answers.to_pandas() worked on a table with a default index. Passing the column, df[peter(\"Q?\", df[\"t\"], ...)], also works and is the documented route (CONTRACT.md R9). The error comes from pandas and names no cure, so one line in the guide would do."
+  },
+  {
+   "title": "Consent is asked even when every answer is already cached",
+   "gptr_where": "R/s1-route.R:569-577, s1_guards(), called only when there are misses",
+   "pyptr_where": "_gateway._Call.asking(), which calls _loop.consent() before decide() looks at the cache",
+   "why": "In an interactive session a person must allow sending data for a call that would send nothing, and a \"no\" stops the call.",
+   "severity": "nice",
+   "evidence": "Read, not run: asking() calls _loop.consent(provider, model, ui) whenever ui.can_ask and replay is not \"replay\". The check in _system1._answers() is correctly limited to misses. A fix for the missing-key gap should cover this too.",
+   "area": "system1",
+   "verified": true,
+   "verifier": "found by the second engineer"
+  },
+  {
+   "title": "A judged session does not mention its returned value",
+   "gptr_where": "R/s1-route.R:233-256, as_state.gptr_session(): a line \"Value: name <class>\"",
+   "pyptr_where": "_system1._plain(), the Session branch: status and last answer only",
+   "why": "\"Did the analysis return a result?\" is judged without knowing that there is a value. gptr sends only its name and class, so the loss is small.",
+   "severity": "nice",
+   "evidence": "I set session.value = 42 by hand and asked a fake decision model. The state sent was \"Status: done\\nAnswer: yes\". Passing session.value as a second input is a workaround.",
+   "area": "system1",
+   "verified": true,
+   "verifier": "found by the second engineer"
+  }
+ ],
+ "rows_not_holding": [
+  {
+   "feature": "Replay modes for decisions",
+   "holds": false,
+   "evidence": "The modes work on the computer that holds both key and cache: a hit under replay sent 0 requests and a miss raised ReplayError. The row does not hold in general. Without the key a full hit still raises SetupError, and a recorded notebook with a decision in it does not replay after a clone, because the cache is ignored by Git (see the first two gaps)."
+  }
+ ],
+ "row_checks": [
+  {
+   "feature": "Yes/no question about data",
+   "holds": true,
+   "evidence": "peter(\"Dog?\",\"dog\",model=fake(kind=\"decision\")) gave YesNo True (p=0.94). A list gave Decisions with 0.94, 0.07 and 0.55. threshold=.6 gave True, False, False."
+  },
+  {
+   "feature": "Choose one label / Score on ordered levels",
+   "holds": true,
+   "evidence": "choices gave 'x' with .probs {x:.7,y:.2,z:.1} and confidence .55. returns=Enum gave alpha with .member E.A. levels gave 1.60 (confidence 0.40) for .1/.2/.7."
+  },
+  {
+   "feature": "Minimum confidence, uncertain= and NoAnswer in control flow",
+   "holds": true,
+   "evidence": "min_confidence=.5 turned p=.55 into \"no answer\". bool() of it raised NoAnswerError with the reason. uncertain=function gave False. uncertain=\"stop\" raised an error with .index [2] and all three answers."
+  },
+  {
+   "feature": "Answers inside mutate/assign, one per table row, filter by answers",
+   "holds": true,
+   "evidence": "df.assign, df.pipe(peter, ...) on rows, df[answers] with a missing answer dropped, a categorical column used in groupby, polars with_columns and polars filter all ran and kept the pandas index 10, 20, 30."
+  },
+  {
+   "feature": "Answer cache, with info, prune and clear",
+   "holds": true,
+   "evidence": "On a loopback Jev server: 3 inputs with 2 distinct sent 2 requests, the second call 0, and live 2 again. cache.info() gave the path, 2 answers and 388 bytes; clear() returned the number removed. prune() was only read."
+  },
+  {
+   "feature": "Replay modes for decisions",
+   "holds": false,
+   "evidence": "The modes work on the computer that holds both key and cache: a hit under replay sent 0 requests and a miss raised ReplayError. The row does not hold in general. Without the key a full hit still raises SetupError, and a recorded notebook with a decision in it does not replay after a clone, because the cache is ignored by Git (see the first two gaps)."
+  },
+  {
+   "feature": "Consent before the first remote call",
+   "holds": true,
+   "evidence": "With nobody to ask: SetupError naming pyptr setup typesafe --ack, 0 requests. With a stand-in UI that can ask, and stand-in consent storage: \"no\" raised \"Nothing was sent to Jev\" with 0 requests, \"yes\" sent 1, and the next call did not ask again. Not seen on a real terminal."
+  },
+  {
+   "feature": "Cost and tokens; session pays and budgets hold",
+   "holds": true,
+   "evidence": "meta usage gave 2000 input, 20 output and cost 8.4e-05; a cached call cost 0. pyptr.usage() listed typesafe/jev-latest. An agent's decision calls were charged to its session. budget={\"turns\":5} on 30 inputs raised BudgetExceeded, but after 8 requests (\"7 of 5 used\"), because requests already in flight finish."
+  },
+  {
+   "feature": "Emulation through a chat model",
+   "holds": true,
+   "evidence": "The 11 tests selected by -k \"emulat or uncalib\" in tests/test_system1.py passed. They cover the prefix, calibrated False, the uncalibrated footer, scores and bad replies. My own probe used a wrong reply shape and was refused with a clear ProviderError."
+  },
+  {
+   "feature": "Batch scheduling and limit on inputs",
+   "holds": true,
+   "evidence": "2000 inputs with 2 distinct values sent 2 requests. 10,001 inputs were refused with the setting to raise. 5000 distinct table rows took 0.48 s with the fake. peter.aio() with a decision model returned the answers. Ctrl-C was not tried."
+  }
+ ],
+ "checked_by_running": [
+  "pyptr on the fake provider: yes/no, choices, levels, slices, joining, min_confidence, all uncertain= forms, and partial failures",
+  "pyptr data forms: list, generator, pandas Series and DataFrame, polars Series, assign, filter, apply, pipe, NumPy conversion, empty list, categorical choices",
+  "pyptr prob() on answers, on a filtered Series, and on choice and score Series",
+  "pyptr agent options and images= on decision calls, with the recorded requests inspected",
+  "pyptr judging a session alone, before and after another input",
+  "pyptr Jev adapter against a loopback server with a dummy key: consent refusal, equal inputs asked once, cost, cache hit, replay=\"live\", a replay miss, and cached answers without a key",
+  "pyptr budget on one call, usage totals, a decision made by a scripted agent's code, and a decision inside a run_end hook",
+  "pyptr tests/test_system1.py: 124 tests passed",
+  "gptr on its fake classifier: named vectors, as.data.frame, gptr_prob matrix, dplyr mutate and filter keeping probabilities, refusal of parallel =, and a Jev call without a key in replay mode"
+ ],
+ "not_checked": [
+  "No live call to Jev, OpenRouter, Vercel, Ollama or any chat model",
+  "Ollama and emulation were read and covered by pyptr's own tests, not probed separately",
+  "The interactive consent question was read, not seen on a terminal or in Jupyter",
+  "A full replay in gptr of cached Jev answers without a key: I saw only that the call passes the key stage, and read the code order",
+  "peter.aio() with a decision model was read, not run",
+  "Quality of the probabilities and speed on large batches",
+  "pyptr's source was changing during the audit: _gateway.py and _system1.py had uncommitted edits. I ran the main probes again at the end with the same results",
+  "gptr's bridge and the router plugins, which belong to other areas"
+ ]
+}

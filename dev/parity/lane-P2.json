@@ -1,0 +1,230 @@
+[
+ {
+  "title": "Object sizes can be wrong by a factor of 100 and are not marked as estimates",
+  "gptr_where": "R/utils-size.R env_snap_size(); 'about' mark in R/env-snapshot.R env_fmt_bytes()",
+  "pyptr_where": "src/pyptr/_describe.py _of_items(), _nbytes(), size_text(); also used by _undo.py:311",
+  "why": "The model and the person get a false size in the workspace list and in descriptions. The undo code reads the same number, so its memory limits can misjudge an object.",
+  "severity": "should",
+  "evidence": "A list of 9,999 small arrays and one 80 MB array: nbytes gave 880 KB; with the big array first it gave 8.0 GB. The true size is about 82 MB. gptr's env_snap_size gave 81,839,920 bytes for the same list. Two names for one array in a dict were counted twice (16 MB for 8 MB).",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "Confirmed by running nbytes() on 9,999 one-element arrays plus one 80 MB array: '160 KB' with the big array last, '8.0 GB' with it first. Cause: _describe.py _of_items() samples 100 items and multiplies by n/len(items); size_text() has no 'about' mark. It also harms undo. A list that really holds about 160 MB was claimed as 16 GB. After the agent rebound it, _undo.py:692 counted the false size and pyptr said 'Undo no longer covers keep.append(5) (undo.memory)'. session.rewind() then did not bring back the list or the earlier step. The limit is 1 GB, so nothing should have been dropped. One part of the report no longer holds: two names for one 8 MB array in a dict now give 8.0 MB, because the same object is counted once.",
+  "kind": "gap",
+  "also": [
+   "P1"
+  ]
+ },
+ {
+  "title": "A policy cannot be written with public names",
+  "gptr_where": "gptr_policy(name, check) returns a plain list (R/ext-specs.R:1209)",
+  "pyptr_where": "src/pyptr/_gate.py Verdict (line 109) and _opinion (line 913); export Verdict, or accept a dict such as {\"action\": \"deny\", \"reason\": \"...\"} as hooks do",
+  "why": "The example in the docstring of pyptr.policy uses Verdict, which pyptr does not export. Someone who returns a dict instead locks every write of the session.",
+  "severity": "should",
+  "evidence": "Verdict is not in pyptr.__all__, and docs/reference/extension.md does not list it. A policy that returned {\"action\": \"allow\"} gave 'Permission denied: a policy failed with AttributeError'. The same policy with _gate.Verdict worked.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed. A policy that returned {'action':'allow'}, {'action':'deny','reason':'r'}, 'deny' or False each gave 'Permission denied: a policy failed with AttributeError' (_gate.py _opinion, line 913). One that raised pyptr.PermissionDenied('MY REASON') did deny, but the reason was lost. _gate.Verdict('deny','RAW') worked. Verdict is not in _PUBLIC, and the docstring example of policy() uses it. Partial workaround: a public tool_start hook can block a whole tool call with a dict, but it does not see single operations.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Events that let a hook change the input or answer a permission request are absent",
+  "gptr_where": "R/ext-events.R:15: input, permission_request, session_before_compact, session_before_fork, document_write, decision, subagent_start, subagent_end, model_select, checkpoint and others",
+  "pyptr_where": "src/pyptr/_types.py EVENTS (line 293) and their emit() calls in _loop.py, _gate.py decide(), _system1.py and _team.py",
+  "why": "A plugin cannot rewrite or handle a prompt, answer approvals by its own rules, or follow System 1 decisions. The events of a sub-agent can be told apart only by the session id.",
+  "severity": "nice",
+  "evidence": "pyptr.hook(\"subagent_start\", ...) raised 'There is no event', and the message listed the 18 events. session_start, run_end and notice events do fire for each member.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "True in part. Already covered in another form: answering approvals (a policy that returned Verdict('allow') let a write run in manual mode, which was denied without it); subagent start and end (session_start with reason 'child' and run_end fire for each member, and team notices carry 'member'); compaction and budget events exist. Really absent from the 18 events in _types.py EVENTS: rewriting or handling a prompt (Claude's UserPromptSubmit), cancelling a compaction or fork, document_write, System 1 decisions as an event, model_select, checkpoint. pyptr.hook('subagent_start') raises ConfigError and lists the valid events. An 'input' event is the one worth adding.",
+  "kind": "gap",
+  "also": [
+   "P3",
+   "P5",
+   "K1",
+   "K2"
+  ]
+ },
+ {
+  "title": "No rule can pre-approve a named secret variable",
+  "gptr_where": "R/perm-gate.R:180-194, rule r(secret:NAME), man/gptr_permissions.Rd",
+  "pyptr_where": "src/pyptr/_gate.py: _RULE (170), Rule.allows() (222-226)",
+  "why": "An unattended script whose agent code must read one API key by name can only run in yolo.",
+  "severity": "should",
+  "evidence": "With LAB_API_KEY set, code reading os.environ['LAB_API_KEY'] was refused in auto with nobody there. python(secret:LAB_API_KEY) is an invalid rule; read(LAB_API_KEY), python(category:secret), python(fn:os.environ) and level<=4 were accepted but did not help.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed by running. With LAB_API_KEY set and nobody there, auto refused os.environ['LAB_API_KEY'] and os.getenv(...). python(secret:LAB_API_KEY) is a ConfigError. read(LAB_API_KEY), python(category:secret), python(fn:os.environ,os.getenv), level<=3 and sh(*) were accepted and did not help. _gate.py Rule.allows() (222-226) lifts level 4 only for a read() rule that names a secret file. With a person there, a second call that reads the same variable asked again, and the approval offered no rule (rule=None). dev/briefs/08-permissions.md:68 planned secret:NAME. Not tested: passing the value in as an ordinary object instead.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Model code can change provider keys, region and CLI folders without a question",
+  "gptr_where": "man/gptr_security.Rd and man/gptr_options.Rd (control variables), every mode but yolo asks",
+  "pyptr_where": "src/pyptr/_gate.py: _refusal() 823-824 and _row() 859-860",
+  "why": "Agent code in auto mode can replace the key or endpoint that pyptr's next request uses. This also contradicts POLICY_TEXT, which says changing pyptr's credentials is refused in every mode.",
+  "severity": "should",
+  "evidence": "Run in auto: os.environ['OPENAI_API_KEY']='...' passed and _providers.key_for('openai') then returned that value. AWS_REGION, ANTHROPIC_API_KEY and CODEX_HOME also passed. Only PYPTR_* is refused and HOME asked. key_for() does bind a key to the first address it was used for, which limits the endpoint case.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed by running in auto with nobody there. Setting OPENAI_API_KEY, AWS_REGION and CODEX_HOME all passed, and _providers.key_for('openai') then returned the agent's value. HOME asked and PYPTR_HOME was refused. The code is _refusal() 823-824 and _row() 859-860 in _gate.py. It contradicts contract R18 ('Model code cannot change ... credentials') and POLICY_TEXT line 46. I ran gptr_risk('Sys.setenv(OPENAI_API_KEY=\"x\")') and it gives level 4, control. key_for() binds a key to its first origin (_providers/__init__.py:157-167), which limits the address case only.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Undo of files does not survive the end of the session",
+  "gptr_where": "checkpoint store in .gptr/checkpoints, gptr.checkpoint_days = 30",
+  "pyptr_where": "src/pyptr/_undo.py:869-885 _folder(), _remove()",
+  "why": "After a restart or resume, the files the agent changed can no longer be put back.",
+  "severity": "should",
+  "evidence": "After resume of a session that overwrote keep.txt, checkpoints.list() was empty, rewind() said 'Nothing to undo.' and the new content stayed. The folder is removed by a finalizer. I read gptr's behaviour in its help and did not run it.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed by running. A session overwrote keep.txt. After _store.resume() checkpoints.list() was [], rewind() said 'Nothing to undo.' and the new content stayed. The kept copies are in a random folder that a finalizer removes (_undo.py _folder(), _remove()), and nothing links them to the session id. The chat says 'an earlier process or session made these calls' (commands.py _back()). The contract (R8) does not promise persistence. gptr's 30-day store was read, not run.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No hook can answer an approval, and a policy cannot approve python code in manual mode",
+  "gptr_where": "gptr_hook('permission_request') R/agent-dispatch.R:679-693; gptr_policy() R/ext-specs.R:1192-1195",
+  "pyptr_where": "src/pyptr/_types.py:293 EVENTS, _gate._ask() 1598, check_code() 1450-1498 (never asks the policies about the code itself)",
+  "why": "Teams cannot plug in an automatic reviewer, and a policy cannot look at the code or the tool name and arguments of a call.",
+  "severity": "nice",
+  "evidence": "The event list has no such event. A policy that always returned allow was never called for `x=2` in manual mode, and the call was still refused; for the write tool it was called and allowed it.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed by running. An always-allow policy was not called for x.append(1) in manual mode and the call was refused; for the write tool it was called and allowed it. EVENTS (_types.py:293) has no approval event, so a hook cannot even be told of a question. I rate it lower because the blocking half exists: a tool_start hook saw name and args with the full code, and it can block or change the call. Allow rules can also pre-approve known functions. Only an automatic yes is missing. dev/briefs/08-permissions.md:155 and :304 planned a permission_request hook.",
+  "kind": "gap",
+  "also": [
+   "K2"
+  ]
+ },
+ {
+  "title": "Agent code can rewind another session without a question",
+  "gptr_where": "man/gptr_rewind.Rd: model code may rewind another session only when you approve",
+  "pyptr_where": "src/pyptr/_session.py:460 rewind(), which runs under _gate.trusted()",
+  "why": "The agent can put back the person's objects and files of an earlier session unasked.",
+  "severity": "nice",
+  "evidence": "In auto with nobody there, OTHER.rewind() inside a python call returned restored={'object w': 'restored'}.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed by running in auto with nobody there. OTHER.rewind() inside a python call returned 'object w: restored', and w went from [1, 2] to [1]. OTHER.checkpoints.redo(OTHER.ns) also ran. In manual mode the call was refused because nobody could approve it.",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "The approval does not say that a change cannot be undone",
+  "gptr_where": "R/console-ui.R:358-376 undo_note",
+  "pyptr_where": "src/pyptr/_types.py:316 Approval; _gate._ask() 1598; the limits are known in _undo._save_object()",
+  "why": "In manual mode the person approves a change to a large object without knowing it is final.",
+  "severity": "nice",
+  "evidence": "Approval has tool, summary, reason, detail, level and rule only. For an array above capture_max the note came after the call, in the tool result.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed by running. With undo.capture_max=1000 in manual mode, the Approval for b[0]=1 had only tool, summary, reason, detail, level and rule, and no undo note. After the call the result said 'b was modified without an undo copy (6 MB, larger than undo.capture_max)'.",
+  "kind": "gap",
+  "also": [
+   "K2"
+  ]
+ },
+ {
+  "title": "Edits mode writes AGENTS.md and CLAUDE.md without asking",
+  "gptr_where": "class `instructions` in R/utils-paths.R, used by R/perm-gate.R:55-58",
+  "pyptr_where": "src/pyptr/_gate.py _Places.of() 432-457",
+  "why": "The agent can change its own standing instructions unseen in the mode meant for careful editing.",
+  "severity": "nice",
+  "evidence": "In edits mode, write CLAUDE.md succeeded with no question, while uv.lock and a file outside the project asked.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed by running. In edits mode CLAUDE.md, AGENTS.md and also .pyptr/PETER.md were written with no question, while uv.lock asked. gptr:::path_class('CLAUDE.md') returned 'instructions', and perm_edits_ok() in R/perm-gate.R lets only 'workspace' and 'temp' pass.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "risk() cannot use the live objects and gives text only",
+  "gptr_where": "gptr_risk(code, envir, root) returns flagged rows, categories, paths and sizes",
+  "pyptr_where": "src/pyptr/_gate.py:2060 risk()",
+  "why": "Overwriting an existing object is not shown, and a program must parse the reason strings.",
+  "severity": "nice",
+  "evidence": "risk('df = df.head(2); shutil.rmtree(...)') listed only the delete. The function passes an empty namespace and returns level, label and a list of strings.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed by running. risk() on 'df = df.head(2)' plus shutil.rmtree('build') listed only the delete. The signature is risk(code, *, kind=), it reads with an empty namespace, and Risk holds level, label and a list of strings. The gate itself does use the live namespace (check_code(code, guard, ns)), so only the public helper is limited.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Undo restores files outside the project without asking",
+  "gptr_where": "R/ckpt-files.R:637-645 ckpt_confirm_outside(), used at 711; man/gptr_rewind.Rd",
+  "pyptr_where": "src/pyptr/_session.py rewind(); src/pyptr/_undo.py Journal.undo()",
+  "why": "gptr asks the person for each path outside the project before it puts an old file back. pyptr writes there at once, also when nobody is there or when agent code calls rewind() of another session.",
+  "severity": "nice",
+  "evidence": "In auto with nobody there, agent code overwrote ~/o.txt (temporary home). session.rewind() returned 'file .../home/o.txt: restored' and the old content was back, with no question. The gptr side was read, not run.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "kind": "row_not_holding",
+  "area": "gate",
+  "title": "A row claimed parity but does not hold: Model code cannot change settings, rules, trust, consent, hooks or credentials",
+  "pyptr_where": "",
+  "gptr_where": "",
+  "why": "",
+  "severity": "should",
+  "evidence": "Settings, rules and trust hold: pyptr.config(mode='yolo'), pyptr.trust(), pyptr.permissions(allow=...) and writing .pyptr/settings.json were refused in auto and yolo. Credentials do not hold: os.environ['OPENAI_API_KEY']='...' passed in auto and pyptr then used that key. The row contradicts the gap on provider keys. Consent and hooks were read only.",
+  "verifier": "",
+  "also": []
+ },
+ {
+  "title": "No conversation-only or workspace-only rewind, preview, force or full redo from code",
+  "gptr_where": "gptr_rewind(restore =, preview =, force =, to =)",
+  "pyptr_where": "src/pyptr/_session.py:460 rewind(); _undo.py:747 redo()",
+  "why": "The user cannot see what a rewind would do, keep the objects while dropping the talk, overwrite a conflict, or get the conversation back after a rewind.",
+  "severity": "nice",
+  "evidence": "rewind(preview=True) and rewind(force=True) raise TypeError. session.checkpoints.redo(ns) restored the object and the file but left the turns as they were after the rewind. The chat has the conversation or code choice and a full /redo.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "Partly there under other names. Workspace only: session.checkpoints.rewind(session.ns) removed the object and left the turn (ran). Conversation only: session.fork(k, share=True) gives a session with the shorter talk on the same objects (ran). Preview in part: checkpoints.list() names the objects, files and what is lost per call. Really missing: rewind(preview=True) raises TypeError; there is no force= for a conflict (ran: the later value 99 was kept and named, with no way to override); redo from code brings back objects only, not the talk.",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "README says a client can only read in manual mode, but it can create names",
+  "gptr_where": "README.md and vignettes/mcp.Rmd: in manual mode a client can only read",
+  "pyptr_where": "README.md 'Work from Claude Code, Codex or Biorouter', or the manual mode of served sessions in src/pyptr/_gate.py",
+  "why": "The user is promised something slightly stronger than what holds: another agent can add objects to their namespace.",
+  "severity": "nice",
+  "evidence": "A served session with mode='manual' ran y=1 and y was in the namespace afterwards. The mode text in _gate.py line 55 says manual runs what 'assigns new names', so the behaviour is intended and the README is not exact.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "README.md says: 'With mode=\"manual\" the other agent can only read.' Through the bridge, a session served in manual mode ran y = 1 ('Names added: y'), and a later call returned 1. Changing df and writing a file were refused. _gate.py says manual 'runs what only reads and assigns new names', so the behaviour is intended. Correct the README sentence.",
+  "kind": "gap",
+  "also": [
+   "D"
+  ]
+ },
+ {
+  "title": "No /retry",
+  "gptr_where": "/retry (R/console-commands.R:656)",
+  "pyptr_where": "src/pyptr/_console/commands.py, beside _undo()",
+  "why": "Trying a prompt again takes /undo and typing it again.",
+  "severity": "nice",
+  "evidence": "The chat answered 'Unknown command /retry'.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "The chat answered 'Unknown command /retry. /help lists them.' The console brief (dev/briefs/11-console.md line 88) had marked it keep. /undo prints the old prompt, so it can be sent again by hand.",
+  "kind": "gap",
+  "also": [
+   "P7"
+  ]
+ }
+]

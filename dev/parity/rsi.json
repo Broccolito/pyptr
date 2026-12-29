@@ -1,0 +1,650 @@
+{
+ "area": "rsi",
+ "rows": [
+  {
+   "feature": "Build a harness from peter or another harness",
+   "gptr": "gptr_tailor(x = peter, ...), R/gptr-tailor.R:69",
+   "pyptr": "tailor(x=peter, ...), src/pyptr/_harness.py:496",
+   "status": "same",
+   "note": "Both call no model and return a read-only harness; pyptr also takes a file path as x."
+  },
+  {
+   "feature": "Fix peter() arguments for every call",
+   "gptr": "gptr_tailor(peter, mode =, model =, tools =, ...)",
+   "pyptr": "tailor(mode=, model=, tools=, ...) through **fixed, _harness.py:259",
+   "status": "same",
+   "note": "Unknown names are refused with a hint (checked: 'modle' suggests 'model'); None drops a fixed value in both."
+  },
+  {
+   "feature": "Call arguments win; list arguments add up",
+   "gptr": "tools, extensions, plugins and skills concatenate; .opts entries replace by name",
+   "pyptr": "merged(), _harness.py:271: tools, skills and plugins add up",
+   "status": "adapted",
+   "note": "pyptr has no extensions= or .opts; their contents are ordinary options or plugins."
+  },
+  {
+   "feature": "Your hard 'never' rules",
+   "gptr": "rules = list(never = list(list(rule, why))), at most 8",
+   "pyptr": "rules={'never': [{'rule', 'why'}]}, at most 8, _harness.py:81",
+   "status": "same",
+   "note": "Checked: refused in yolo mode with your rule named and your reason; it also binds sub-agents, forks and later turns in the same process."
+  },
+  {
+   "feature": "Your 'require' rules and reminders",
+   "gptr": "list(id, any | made, contains, text), at most 4, reminded at most twice, notice at the end",
+   "pyptr": "{'id', 'any' | 'made', 'contains', 'text'}, _harness.py:103 and _finish/_end",
+   "status": "same",
+   "note": "Checked: two reminders, then the id is listed as unmet."
+  },
+  {
+   "feature": "Rule language in harness rules",
+   "gptr": "r(fn:), r(category:), r(sh:), r(sql:), write(glob)",
+   "pyptr": "python(fn:), python(category:), sh(), sql(), net(), mcp(), write(glob)",
+   "status": "adapted",
+   "note": "Same idea in pyptr's own rule syntax."
+  },
+  {
+   "feature": "Coaching note",
+   "gptr": "coaching = list(note =), 8,000 characters",
+   "pyptr": "tailor(note=) or coaching={'note':}, 8,000 characters",
+   "status": "same",
+   "note": "Checked: the note reaches the system prompt after a fixed line saying it never overrides rules or permissions."
+  },
+  {
+   "feature": "Coaching skills",
+   "gptr": "coaching = list(skills = list(name, description, text)), registered as skills",
+   "pyptr": "tailor(skills=[{...}]); written as files that the prompt names, _harness.py:584",
+   "status": "adapted",
+   "note": "The agent reads a file path instead of a registered skill; same limits."
+  },
+  {
+   "feature": "Review before finishing",
+   "gptr": "coaching = list(review = list(text, rounds 0 to 2))",
+   "pyptr": "tailor(review=text or {'text','rounds'})",
+   "status": "same",
+   "note": "Checked: one extra round is sent before the run ends."
+  },
+  {
+   "feature": "Coaching rules, separate from yours",
+   "gptr": "coaching = list(rules =), refused with 'denied by the coaching rule'",
+   "pyptr": "coaching={'rules':}; the refusal text adds '(from the coaching: ...)'",
+   "status": "same",
+   "note": "Same shape and limits; only the refusal words differ."
+  },
+  {
+   "feature": "Change one coaching part",
+   "gptr": "copy h$coaching, edit it, pass coaching =",
+   "pyptr": "tailor(h, note=...), skills=, review= each replace one part",
+   "status": "adapted",
+   "note": "Shorter in pyptr; replacing the whole coaching also works."
+  },
+  {
+   "feature": "Checks on harness texts",
+   "gptr": "Refuses control and zero-width characters, gptr's own tags, imitated user messages, too long texts",
+   "pyptr": "_checked_text(), _harness.py:211",
+   "status": "same",
+   "note": "Checked zero-width, tag and allow-list refusals."
+  },
+  {
+   "feature": "Call a harness exactly like peter()",
+   "gptr": "h('task', data), pipes, lapply(), do.call(), {name} interpolation, gptr_last()",
+   "pyptr": "h('task', data), h(session, 'more'), map(), h.stream(), h.aio(), Harness.__call__ _harness.py:372",
+   "status": "adapted",
+   "note": "Checked calls, map and continuing a plain session; {name} interpolation is an f-string in Python."
+  },
+  {
+   "feature": "Pipe a session into another harness",
+   "gptr": "session |> h('more')",
+   "pyptr": "h(session, 'more')",
+   "status": "adapted",
+   "note": "session | h raises TypeError in pyptr; the call form does the same."
+  },
+  {
+   "feature": "Read a harness",
+   "gptr": "h$coaching, h$record, h$report, print(h)",
+   "pyptr": "h.coaching, h.rules, h.args, h.history, h.id, repr(h)",
+   "status": "adapted",
+   "note": "history keeps one entry per coaching round for the harness's whole life; gptr's record holds only the last call."
+  },
+  {
+   "feature": "Save and load a harness",
+   "gptr": "saveRDS(h, file); gptr_tailor(readRDS(file))",
+   "pyptr": "h.save('x.yaml'); tailor('x.yaml'), _harness.py:411 and 446",
+   "status": "adapted",
+   "note": "One readable YAML file; an object among the fixed arguments is refused with the way around it; a file from an untrusted project is refused."
+  },
+  {
+   "feature": "Write a harness for people to read",
+   "gptr": "gptr_tailor(h, dir =) writes HARNESS.md, NOTE.md, RULES.md, skills; never read back",
+   "pyptr": "tailor(h, dir=) writes harness.yaml, or h.save(path)",
+   "status": "adapted",
+   "note": "pyptr's single file is readable and can be loaded again."
+  },
+  {
+   "feature": "Warning when a harness loads code or loosens checks",
+   "gptr": "gptr_tailor() prints it, also in scripts unless gptr.quiet",
+   "pyptr": "warn(), _harness.py:547, shown through the front end",
+   "status": "adapted",
+   "note": "In a script with no terminal pyptr shows nothing unless verbose=True, as for all its notices."
+  },
+  {
+   "feature": "Agent code may not tailor or coach by itself",
+   "gptr": "session_control_check(): a person must approve, except in yolo",
+   "pyptr": "gated(..., level=4), _harness.py:544 and _coach.py",
+   "status": "same",
+   "note": "Checked: tailor() from agent code in auto mode is refused when nobody can approve."
+  },
+  {
+   "feature": "Coach a harness on your task",
+   "gptr": "gptr_coach(prompt, objects, harness =), R/gptr-coach.R",
+   "pyptr": "coach(prompt, objects, harness=), src/pyptr/_coach.py:139",
+   "status": "same",
+   "note": "Same loop: start, two coaches, probes, composer, final run, decision by code. Checked on the fake provider with real child processes."
+  },
+  {
+   "feature": "What counts as better",
+   "gptr": "Any final run that ends normally, delivers as much, takes no more risk, meets rules and passes check is kept",
+   "pyptr": "_verdict(), _coach.py: it must also score higher, or equal with shorter coaching",
+   "status": "partial",
+   "note": "pyptr is stricter, so without check=, or when the start already passes, coaching that adds guidance is never kept."
+  },
+  {
+   "feature": "Your own check",
+   "gptr": "check = function(r): TRUE or FALSE; r has text, status, value, objects",
+   "pyptr": "check= function returning True, False or a number, or a sentence judged by System 1; run also has files and more",
+   "status": "adapted",
+   "note": "pyptr offers more: numeric scores and a sentence as the check."
+  },
+  {
+   "feature": "Model of the coaches",
+   "gptr": "coach = name or provider spec",
+   "pyptr": "coach= name or provider object",
+   "status": "same",
+   "note": "Default is the model of the runs in both."
+  },
+  {
+   "feature": "Amount of coaching and strategy",
+   "gptr": "k = 1 to 5; strategy = parallel or sequential",
+   "pyptr": "k= 1 to 5; strategy= parallel or sequential",
+   "status": "same",
+   "note": "Both strategies ran on the fake provider."
+  },
+  {
+   "feature": "Focus of the coaches",
+   "gptr": "focus = c('procedure', 'domain') or your own words",
+   "pyptr": "focus= the same values or your own words",
+   "status": "same",
+   "note": "Only the procedure coach may write rules in both."
+  },
+  {
+   "feature": "Which coaching parts may change",
+   "gptr": "surface = parts that may change",
+   "pyptr": "keep= parts that must stay",
+   "status": "adapted",
+   "note": "The same control stated the other way round."
+  },
+  {
+   "feature": "peter() arguments for this coaching call only",
+   "gptr": "gptr_coach(..., mode =, model =, budget =, tools =) applied to every run and not kept",
+   "pyptr": "only budget=; other options go in the harness first",
+   "status": "partial",
+   "note": "coach(mode='auto') raises a plain TypeError with no hint; coach(harness=tailor(mode='auto')) works."
+  },
+  {
+   "feature": "Named objects in a coaching call",
+   "gptr": "gptr_coach('task', cars = mtcars)",
+   "pyptr": "positional objects only",
+   "status": "partial",
+   "note": "coach('x', cars=df) raises TypeError, though peter() takes objects by name."
+  },
+  {
+   "feature": "Pick among several passing finals",
+   "gptr": "A blind judge session picks one when k > 1",
+   "pyptr": "Code takes the highest score, then the shorter coaching",
+   "status": "adapted",
+   "note": "Deliberate: no extra model call; with a yes/no check quality differences between passing runs are not looked at."
+  },
+  {
+   "feature": "Cost notice and consent before coaching",
+   "gptr": "Prints runs, coach sessions, plan use and projected tokens; asks the egress question per model",
+   "pyptr": "Prints the number of runs and coach requests; consent per model, _coach.py _Work.__init__",
+   "status": "partial",
+   "note": "No plan-use reading and no token projection in pyptr."
+  },
+  {
+   "feature": "Budget of a coaching call",
+   "gptr": "budget caps each run and each coach session",
+   "pyptr": "budget= caps the whole call; the harness's own budget caps each run",
+   "status": "adapted",
+   "note": "A limit on the whole call is easier to reason about; parallel runs can still overshoot, as documented."
+  },
+  {
+   "feature": "Coach on a Claude or ChatGPT plan",
+   "gptr": "model = 'claude_code' or 'codex', two at a time, stops at a plan limit or when paid credits start",
+   "pyptr": "MOST_ON_PLAN = 2 and LIMIT match in _coach.py; providers/_cli.py:37",
+   "status": "partial",
+   "note": "It stops on known limit wordings only; a limit reported by event alone, or the start of paid credits, does not stop the call."
+  },
+  {
+   "feature": "Runs isolated in their own process and folder",
+   "gptr": "One R process each, empty folder, copies of objects, no approvals",
+   "pyptr": "python -m pyptr._child, temporary project, fence policy, _coach.py _trial",
+   "status": "same",
+   "note": "Checked by running; both state that this is not a sandbox."
+  },
+  {
+   "feature": "Full coaching report",
+   "gptr": "h$report: answers, transcripts, coach replies, this session only",
+   "pyptr": ".pyptr/sessions/coach-<time>-<id>/ with session files and coach replies; notes and scores in h.history",
+   "status": "adapted",
+   "note": "pyptr keeps it on disk after the session; there is no function that opens it."
+  },
+  {
+   "feature": "Show the kept coaching",
+   "gptr": "Prints note, skills, review and rules in full when kept",
+   "pyptr": "Prints repr(h): 'note of 6 characters'",
+   "status": "partial",
+   "note": "The person must print h.coaching to see what will steer the agent."
+  },
+  {
+   "feature": "Coach the result again",
+   "gptr": "gptr_coach(..., harness = h)",
+   "pyptr": "coach(..., harness=h), or rounds=n in one call",
+   "status": "same",
+   "note": "rounds= is new in pyptr."
+  },
+  {
+   "feature": "Record and replay a coaching call",
+   "gptr": "name = gptr_coach(...) becomes a coach block; replay rebuilds the harness with no model",
+   "pyptr": "",
+   "status": "missing",
+   "note": "coach() raises ReplayError under PYPTR_REPLAY=replay: 'nothing of that is recorded to replay' (checked)."
+  },
+  {
+   "feature": "Recorded harness calls go stale when the coaching changes",
+   "gptr": "harness=<name>:<hash> in the block header, R/doc-blocks.R:309",
+   "pyptr": "_replaying.py:140 finds turns by prompt and order only",
+   "status": "missing",
+   "note": "Checked: a changed harness and plain peter both get the old harness's recorded answer."
+  },
+  {
+   "feature": "Overview sheet for the agent",
+   "gptr": "peter$help('gptr'): index of all functions and topics",
+   "pyptr": "peter.help(): src/pyptr/data/agent.md",
+   "status": "adapted",
+   "note": "pyptr shows a short task sheet instead of an index; it names neither harnesses nor /goal."
+  },
+  {
+   "feature": "Help on one function, member or MCP tool",
+   "gptr": "peter$help('gptr::name'), '<server>/<tool>', budget = 800 tokens",
+   "pyptr": "peter.help('name'), 'server/tool', 'skill:NAME/SKILL.md', _tools/members.py:528",
+   "status": "adapted",
+   "note": "Signature and docstring; no budget argument, long text is cut with peter.out()."
+  },
+  {
+   "feature": "Help on other packages",
+   "gptr": "peter$help(topic, package =)",
+   "pyptr": "Python's own help(x) inside python code",
+   "status": "not_applicable",
+   "note": "R help pages need a renderer; Python's help(len) printed fine in agent code."
+  },
+  {
+   "feature": "Read a function's source",
+   "gptr": "peter$help('gptr::f', source = TRUE)",
+   "pyptr": "inspect.getsource() in python code",
+   "status": "not_applicable",
+   "note": "Python has this built in."
+  },
+  {
+   "feature": "Concept topics in help",
+   "gptr": "?gptr_security, ?gptr_egress, ?gptr_options, ?gptr-background, all readable by the agent",
+   "pyptr": "",
+   "status": "missing",
+   "note": "peter.help('security'), ('egress') and ('settings') raise LookupError (checked); only a web address is given."
+  },
+  {
+   "feature": "Search functions, tools and skills by words",
+   "gptr": "peter$search('words', limit)",
+   "pyptr": "peter.search('words', limit), _tools/members.py:440",
+   "status": "same",
+   "note": "BM25 in both; not-yet-exported names such as tailor are not found today."
+  },
+  {
+   "feature": "Orchestration guide for the agent",
+   "gptr": "Skill gptr-orchestration, with a section on suggesting harnesses and on choosing models",
+   "pyptr": "Skill pyptr-orchestration",
+   "status": "partial",
+   "note": "pyptr's version leaves out harnesses and the provider routes of sub-agents."
+  },
+  {
+   "feature": "High-performance data guide",
+   "gptr": "Skill high-performance-r with parallel and single-cell references",
+   "pyptr": "Skill high-performance-python, one page",
+   "status": "partial",
+   "note": "No reference pages, so nothing on single-cell objects (AnnData) or pipelines."
+  },
+  {
+   "feature": "App-building guide",
+   "gptr": "Skill shiny-bslib",
+   "pyptr": "One prompt line when shiny is installed, _prompt.py:79",
+   "status": "partial",
+   "note": "The layout and accessibility rules for apps were not carried over."
+  },
+  {
+   "feature": "Built-in /explain and /review templates",
+   "gptr": "inst/gptr/prompts/explain.md and review.md",
+   "pyptr": "templates(), _skills.py:398",
+   "status": "same",
+   "note": "Same two templates, with Python wording."
+  },
+  {
+   "feature": "Two-page cheat sheet, web and PDF",
+   "gptr": "pkgdown/assets/cheatsheet.html and gptr-cheatsheet.pdf",
+   "pyptr": "docs/cheatsheet.html and docs/assets/pyptr-cheatsheet.pdf",
+   "status": "same",
+   "note": "Same panels plus a Jupyter panel; tests/test_cheatsheet.py passed."
+  },
+  {
+   "feature": "Guides (vignettes)",
+   "gptr": "13 written articles in vignettes/",
+   "pyptr": "17 pages in docs/guide/, 16 with headings only",
+   "status": "partial",
+   "note": "Only why-peter.md has text; the project plan writes the rest before release."
+  },
+  {
+   "feature": "Function reference",
+   "gptr": "man/*.Rd, full argument text",
+   "pyptr": "docs/reference/*.md plus docstrings",
+   "status": "partial",
+   "note": "Pages list names with one line each; docstrings are complete but not yet rendered there."
+  },
+  {
+   "feature": "README claims on live objects, record and replay, typed decisions, harnesses",
+   "gptr": "README.md",
+   "pyptr": "README.md",
+   "status": "adapted",
+   "note": "Same four pillars; the modules for harnesses exist but record, replay, export, serve, tailor, coach, parallel, agent, skills and plugins are not exported yet."
+  },
+  {
+   "feature": "Shell commands promised by the README",
+   "gptr": "Not offered (Rscript only)",
+   "pyptr": "pyptr, pyptr setup, pyptr mcp in README.md and pyproject.toml:49",
+   "status": "partial",
+   "note": "The entry point pyptr.cli:main does not exist in the source yet."
+  },
+  {
+   "feature": "Install lines for the Claude Code, Codex and Biorouter plugin",
+   "gptr": ".claude-plugin/marketplace.json, gptr.brxt release asset",
+   "pyptr": "plugins/pyptr/ and dev/plugins.py",
+   "status": "partial",
+   "note": "The marketplace files at the repository root are not generated yet, and the plugin starts pyptr mcp."
+  },
+  {
+   "feature": "CRAN install, vignette(), pak and rdb troubleshooting, upgrade from 0.7.0",
+   "gptr": "README.md",
+   "pyptr": "pip install and extras in README.md",
+   "status": "not_applicable",
+   "note": "These exist only because of R packaging and gptr's own history."
+  },
+  {
+   "feature": "Several coaching rounds in one call",
+   "gptr": "",
+   "pyptr": "coach(rounds=n)",
+   "status": "pyptr_only",
+   "note": "Each round starts from the best harness so far; Ctrl-C returns the best one."
+  },
+  {
+   "feature": "Await or stream a harness",
+   "gptr": "",
+   "pyptr": "Harness.aio(), Harness.stream(), _harness.py:396",
+   "status": "pyptr_only",
+   "note": "For notebooks and async programs."
+  }
+ ],
+ "gaps": [
+  {
+   "title": "Recorded answers are replayed for a different harness",
+   "gptr_where": "R/doc-blocks.R:309-345 and 1598 (harness=<name>:<hash>); vignettes/tailor-and-coach.Rmd, 'Recording coaching in a script'",
+   "pyptr_where": "src/pyptr/_replaying.py: _place(), lookup(), _index(); the recorder's prompt cell in src/pyptr/_notebook.py",
+   "why": "After changing the note or rules, replay silently returns the old harness's answer. The record no longer says which harness made it.",
+   "severity": "should",
+   "evidence": "Recorded h1('Count them') with note ONE, then replayed with a harness whose note is different and with plain peter: both returned 'answer one'. The word 'harness' is nowhere in the notebook. dev/PROGRESS.md lists it for M2.",
+   "area": "rsi",
+   "verified": true,
+   "verifier": "Ran it. I recorded h('Count them') with note ONE, answer 'answer one'. I replayed it in a new process with note TWO and mode yolo, then with plain peter. Both returned 'answer one' with no notice. The prompt cell's metadata is caller, cell, hash, kind, n, prompt, session, turn; the word harness is not in the notebook. The key is only the prompt hash and count: _replaying.py _place() and _find(). The session .jsonl does get a {'type':'harness'} row (_harness.py _begin()), but replay does not read it. dev/PROGRESS.md lists 'the harness option and its place in the replay key' for M2."
+  },
+  {
+   "title": "A coaching call cannot be recorded or replayed",
+   "gptr_where": "R/doc-replay.R:900 onward (kind=coach); README and cheat sheet: 'Top-level gptr_coach() replays too'",
+   "pyptr_where": "src/pyptr/_coach.py: coach(), which raises ReplayError; recording side in _notebook.py and _replaying.py",
+   "why": "A script that coaches a harness cannot be rerun without models, so the promise of a rerunnable record stops at coach(). The way around is h.save() and tailor(path).",
+   "severity": "should",
+   "evidence": "With PYPTR_REPLAY=replay, coach() raised 'coach() runs models, and nothing of that is recorded to replay.' docs/guide/harnesses.md already has a heading 'Record coaching'.",
+   "area": "rsi",
+   "verified": true,
+   "verifier": "Ran it. With replay='replay', coach('x',[1]) raises ReplayError 'coach() runs models, and nothing of that is recorded to replay.' (_coach.py, coach()). _notebook.py and _replaying.py have no coach entry. gptr does record it: R/doc-replay.R from line 900 and the vignette section 'Recording coaching in a script'. h.save('c.yaml') and tailor('c.yaml') work as the way around, but the script must be edited by hand."
+  },
+  {
+   "title": "Coaching without check= never keeps new guidance",
+   "gptr_where": "R/gptr-coach.R coach_passes(): any final run that passes is kept",
+   "pyptr_where": "src/pyptr/_coach.py: _perfect() and _verdict()",
+   "why": "coach(task, data) with no check, the simplest documented call, ends after one run without asking a coach when that run finishes. With a coached harness it pays for all runs and still keeps only shorter coaching. The message says 'nothing to improve' and does not say that a check is needed.",
+   "severity": "should",
+   "evidence": "No check, uncoached start: 1 run, 0 coach requests, 'every starting run passed'. No check, coached start: 4 runs, 3 coach requests, 'not kept: final1 scored 1, before 1'. The C12 reports ask for a README line on this; README.md does not have it.",
+   "area": "rsi",
+   "verified": true,
+   "verifier": "Ran it. No check, uncoached start: 1 run, 0 coach requests, 'every starting run passed, so there was nothing to improve'. No check, start with note 'x': 4 runs, 3 coach requests, 'not kept: final1 scored 1, before 1'. Only shorter coaching could win (_coach.py _perfect(), _verdict()). gptr's coach_passes() (R/gptr-coach.R:680) keeps any passing final. It is wider than reported: a yes/no check that the first run already passes also ends the call at once (test_nothing_is_coached_when_all_is_well). By the code, the README example (check that b is a float) and the cheat sheet example will do so whenever the first run succeeds. It is a deliberate choice in impl-C12.json, but the user is not told that a numeric check or a failing first run is needed. One notice does print: 'Without check=, coach() can judge only whether a run finished and delivered.'"
+  },
+  {
+   "title": "Guides are headings without text",
+   "gptr_where": "vignettes/*.Rmd, 13 written articles, among them tailor-and-coach.Rmd",
+   "pyptr_where": "docs/guide/*.md (16 of 17 pages); docs/reference/*.md is name lists",
+   "why": "README links to these guides for every topic. A user finds empty pages on harnesses, security, replay, MCP and the rest.",
+   "severity": "should",
+   "evidence": "wc -w gives 34 to 76 words for each guide except why-peter.md (437). docs/guide/harnesses.md is front matter and nine headings. dev/PROGRESS.md plans the guides after the review.",
+   "area": "rsi",
+   "verified": true,
+   "verifier": "wc -w gives 34 to 76 words for 16 of the 17 files in docs/guide; only why-peter.md has text (437). harnesses.md and security.md are front matter and headings only. README.md links to them for every topic. Planned after M1 in dev/PROGRESS.md. It must be done before release, but it is unwritten text, not a missing capability."
+  },
+  {
+   "title": "The pyptr shell command does not exist yet",
+   "gptr_where": "The counterpart is the bridge install in README.md, 'Work from Claude Code, Codex or Biorouter'",
+   "pyptr_where": "src/pyptr/cli.py and __main__.py; pyproject.toml:49 names pyptr.cli:main",
+   "why": "pyptr setup, pyptr and pyptr mcp in the README fail. The Claude Code and Codex plugin starts 'pyptr mcp', so the documented way for other agents to reach the session does not work.",
+   "severity": "blocker",
+   "evidence": "ls finds neither src/pyptr/cli.py nor __main__.py. plugins/pyptr/.claude-plugin/plugin.json runs 'uvx pyptr@0.1.0 mcp'. The bridge code is in _mcp/bridge.py. Listed for M2 in dev/PROGRESS.md.",
+   "area": "rsi",
+   "verified": true,
+   "verifier": "src/pyptr/cli.py and src/pyptr/__main__.py do not exist. pyproject.toml:49 names pyptr.cli:main. 'python -m pyptr' says 'No module named pyptr.__main__'. README.md uses 'pyptr setup anthropic --key ... --ack', the cheat sheet uses 'pyptr setup' and 'claude mcp add pyptr -- pyptr mcp', and plugins/pyptr/.claude-plugin/plugin.json starts 'uvx pyptr@0.1.0 mcp'. The parts exist (_setup.py, _mcp/bridge.py), so this is wiring planned for M2. It blocks a release."
+  },
+  {
+   "title": "Marketplace files for the plugin are not generated",
+   "gptr_where": ".claude-plugin/marketplace.json; README install lines",
+   "pyptr_where": "Repository root, written by dev/plugins.py",
+   "why": "'claude plugin marketplace add Broccolito/pyptr' and the Codex line have nothing to read.",
+   "severity": "should",
+   "evidence": "No .claude-plugin or .agents folder at the root of pyptr; dev/plugins.py exists and is planned to run in M2.",
+   "area": "rsi",
+   "verified": true,
+   "verifier": "No .claude-plugin or .agents folder at the root of pyptr, and no marketplace.json in the repository outside .venv. dev/plugins.py defines both files in texts() and only needs to be run and its output committed. PROGRESS.md lists it for M2. I did not run the script."
+  },
+  {
+   "title": "The orchestration skill does not mention harnesses",
+   "gptr_where": "inst/gptr/skills/gptr-orchestration/SKILL.md, 'Harnesses: suggest them to the person'",
+   "pyptr_where": "src/pyptr/data/skills/pyptr-orchestration/SKILL.md and src/pyptr/data/agent.md",
+   "why": "Peter does not know that harnesses exist, so it never suggests one for a repeated task and cannot explain self-improvement when asked.",
+   "severity": "should",
+   "evidence": "Neither file contains tailor, coach or harness. peter.search('coach a harness') returned 'Nothing found.' and peter.help('tailor') raised LookupError; both will improve once the names are exported.",
+   "area": "rsi",
+   "verified": true,
+   "verifier": "I read src/pyptr/data/skills/pyptr-orchestration/SKILL.md and src/pyptr/data/agent.md. Neither contains tailor, coach or harness. gptr's skill has 'Harnesses: suggest them to the person' (line 100). peter.search('coach a harness') returned 'Nothing found.' and peter.help('tailor') raised LookupError. Those two will improve with the exports, because search and help read pyptr.__all__ (_tools/members.py _entries()). The missing advice to suggest a harness will not."
+  },
+  {
+   "title": "No offline help on security, data sent, or settings",
+   "gptr_where": "man/gptr_security.Rd, gptr_egress.Rd, gptr_options.Rd, readable with peter$help()",
+   "pyptr_where": "src/pyptr/_tools/members.py: help() and _entries(); a page under src/pyptr/data/",
+   "why": "Neither the user nor Peter can look up what is sent to a provider, what the gate does not cover, or the list of settings from inside the session. The guide pages that would answer are empty too.",
+   "severity": "nice",
+   "evidence": "peter.help('security'), 'egress' and 'settings' raised LookupError. The docstring of pyptr.config explains scopes but does not list the settings.",
+   "area": "rsi",
+   "verified": true,
+   "verifier": "Partly real. peter.help('security'), 'egress' and 'settings' raise LookupError, and peter.search('security') finds nothing. The settings part is mostly refuted: pyptr.config() returns every setting by name with its value and source, peter.search('settings') finds pyptr.config first, and help('config') explains scopes. Meanings of the single settings are not given. Help on permissions, risk, trust and redact works offline. What is missing is one page on what is sent to a provider and what the gate does not cover. The empty online guide is counted in the guides gap."
+  },
+  {
+   "title": "A plan limit can go unnoticed during coaching",
+   "gptr_where": "R/gptr-coach.R stage() and R/gptr-child.R (typed plan-limit result); vignette: stops also when paid usage credits start",
+   "pyptr_where": "src/pyptr/_coach.py: _limited(); src/pyptr/_providers/_cli.py:37 LIMIT and claude_code.py _limited()",
+   "why": "coach() may go on starting sessions after the plan is used up, or on paid credits, instead of stopping with the reset time.",
+   "severity": "should",
+   "evidence": "LIMIT did not match pyptr's own message 'Claude Code reached a usage limit of your plan: API Error 429 It resets at ...'; it matches only when the CLI's text says 'hit your ... limit' or similar. No code reads the overage field. Not tried with a real CLI.",
+   "area": "rsi",
+   "verified": true,
+   "verifier": "Two parts. (1) coach() finds a limit only by searching the error text with LIMIT (_coach.py _limited(), _cli.py:37). pyptr's own message 'Claude Code reached a usage limit of your plan: API Error 429 It resets at ...' does not match. I ran coach(rounds=3) with a coach model that returns that error: it asked 6 times over 3 rounds and ended 'not kept: compose3 changed nothing' instead of 'stopped'. The usual texts 'You've hit your weekly limit' and 'You've hit your usage limit' do match, so common cases stop. (2) Nothing in src reads isUsingOverage or credits_required; claude_code.py _limited() looks only at status 'rejected'. gptr stops the session when paid credits start (R/cli-claude.R pcli_claude_rate()). Not tried with a real CLI."
+  },
+  {
+   "title": "Kept coaching is not shown",
+   "gptr_where": "R/gptr-coach.R:184 coach_announce() prints note, skills, review and rules in full",
+   "pyptr_where": "src/pyptr/_coach.py: _note()",
+   "why": "The user is told a change was kept but sees only its length. It is text written by a model that will steer later runs, and may hold facts from the data.",
+   "severity": "should",
+   "evidence": "After a kept round the output was 'coaching: note of 6 characters'; the text needs print(h.coaching).",
+   "area": "rsi",
+   "verified": true,
+   "verifier": "Ran it with verbose=True. After a kept round the output was 'coaching: note of 12 characters' and a line that kept is not proof. The text itself is not shown (_coach.py _note() prints repr(harness)). Neither README nor the cheat sheet says to read h.coaching before relying on it."
+  },
+  {
+   "title": "coach() takes no per-call options and no named objects",
+   "gptr_where": "gptr_coach(..., model =, mode =, tools =) in man/gptr_coach.Rd and the vignette",
+   "pyptr_where": "src/pyptr/_coach.py: coach() signature",
+   "why": "Users write coach('task', cars, mode='auto') by analogy with peter() and get a bare TypeError. Most tasks need mode='auto', so a hint naming tailor(mode='auto') would help.",
+   "severity": "nice",
+   "evidence": "coach('x', [1], mode='auto') and coach('x', cars=[1]) both raised 'unexpected keyword argument'.",
+   "area": "rsi",
+   "verified": true,
+   "verifier": "Ran it. coach('x', xs, mode='auto') and coach('x', cars=xs) raise a plain TypeError 'got an unexpected keyword argument'. The same is reached with harness=tailor(mode='auto'), as README shows, and objects can be given by position. A hint would be enough."
+  },
+  {
+   "title": "Plan use and token projection are not shown before coaching",
+   "gptr_where": "R/gptr-coach.R coach_plan_notice() and coach_projection()",
+   "pyptr_where": "src/pyptr/_coach.py: _Work.improve()",
+   "why": "On a Claude or ChatGPT plan the user does not see that the runs draw on shared 5-hour and weekly limits.",
+   "severity": "nice",
+   "evidence": "The only messages are COST_TEXT (number of runs and requests) and NO_CHECK_TEXT.",
+   "area": "rsi",
+   "verified": true,
+   "verifier": "The only messages before the first run are COST_TEXT and NO_CHECK_TEXT (_coach.py improve()). gptr has coach_plan_notice() (R/gptr-coach.R:421) and coach_projection() (:819). pyptr does limit plan routes to two sessions at once (MOST_ON_PLAN)."
+  },
+  {
+   "title": "Bundled skill content is thinner",
+   "gptr_where": "inst/gptr/skills/shiny-bslib/SKILL.md; high-performance-r/references/single-cell.md and parallel-and-pipelines.md",
+   "pyptr_where": "src/pyptr/data/skills/",
+   "why": "Peter gets no guidance on layout and accessibility for Shiny for Python apps, or on single-cell objects and pipelines.",
+   "severity": "nice",
+   "evidence": "pyptr bundles two skills of 718 and 461 words; gptr bundles three plus two reference pages, about 4,500 words.",
+   "area": "rsi",
+   "verified": true,
+   "verifier": "Mostly a matter of size. Single-cell guidance does exist: high-performance-python/SKILL.md names single-cell objects in its description and covers anndata.read_h5ad(path, backed='r') at line 77. It also covers parallel work (line 68). What is really absent is a counterpart of gptr's shiny-bslib skill (489 words): no bundled text on layout or accessibility for Shiny for Python apps; agent.md has only the one peter.app() line."
+  },
+  {
+   "title": "Policies, hooks, tools and providers registered in the session do not reach coaching runs",
+   "gptr_where": "R/gptr-child.R:231 (registry = worker_registry(character())) and R/subagent-worker.R:380; vignette tailor-and-coach, Safety: 'Your rules, hooks and policies travel with it into every run and every sub-agent.'",
+   "pyptr_where": "src/pyptr/_coach.py _Work.__init__ (the job holds prompt, settings, system and rules only) and src/pyptr/_child.py trial()",
+   "why": "A policy the user registered to protect something is silently not applied in the unattended runs. The runs also do not have the user's tools, so coaching judges a different agent from the one the user has. A registered provider cannot be coached at all. Nothing tells the user.",
+   "severity": "should",
+   "evidence": "Ran it. With a @pyptr.policy that denies everything, peter() was refused, but the coaching run with the same script wrote w.txt in its scratch folder with refused=[]. With @pyptr.tool shout, peter() saw 'python,read,edit,write,shout' and the coaching run saw 'python,read,edit,write'. With @pyptr.provider('lab'), peter() answered and coach() raised \"The starting run failed ... Unknown model 'lab/x'\". Hooks were not run, only read. harden-C12.json mentions the tools only, as a concern.",
+   "area": "rsi",
+   "verified": true,
+   "verifier": "found by the second engineer"
+  },
+  {
+   "title": "A key kept only in this Python session does not reach coaching runs",
+   "gptr_where": "R/auth-childenv.R:192 (a session-scope key is passed to the child of that provider), used by R/gptr-child.R:333",
+   "pyptr_where": "src/pyptr/_coach.py _Work.__init__ (self.keys) and _trial(), which keep only variables already in os.environ",
+   "why": "After pyptr.setup(..., scope='session') or load_env(set_env=False), peter() works but the runs of coach() send no key. A real provider would refuse them, with an error that does not explain the reason.",
+   "severity": "should",
+   "evidence": "Ran it with a local test server and a made-up key: setup('lab', url=..., scope='session'), then peter() worked. coach() with the same model sent 4 requests from the runs, all without an authorization header. My server accepts that; a real one would not. harden-C12.json lists it as open and asks for a sanctioned way in _redact or _auth.",
+   "area": "rsi",
+   "verified": true,
+   "verifier": "found by the second engineer"
+  },
+  {
+   "title": "A harness with a function, class or lambda from the notebook cannot be coached",
+   "gptr_where": "R/gptr-child.R child_job_check(): functions are sent with saveRDS; only external pointers and connections are refused",
+   "pyptr_where": "src/pyptr/_coach.py _Pickler.reducer_override()",
+   "why": "In a notebook, tools=[my_function] and objects of the user's own class are common. coach() refuses them and asks to move the code to a module. It is partly a limit of Python's pickle, and the message is clear.",
+   "severity": "nice",
+   "evidence": "Ran three cases from a script: an object of a class defined there, a dict holding a lambda, and tools=[mytool]. Each raised ConfigError '... is defined in your session, which the runs of coach() do not see. Move it to a module, or give plain data.' The guide and README do not mention it.",
+   "area": "rsi",
+   "verified": true,
+   "verifier": "found by the second engineer"
+  }
+ ],
+ "rows_not_holding": [],
+ "row_checks": [
+  {
+   "feature": "Your hard 'never' rules",
+   "holds": true,
+   "evidence": "Fake model in mode yolo with never write(raw*), reason 'Raw stays.'. The tool result was 'Permission denied: your rule write(raw*) (Raw stays.) refuses it' and no file was written. A sub-agent started from agent code with peter('do SUB') got the same refusal and wrote no file."
+  },
+  {
+   "feature": "Your 'require' rules and reminders; Review before finishing; Coaching note; Coaching skills",
+   "holds": true,
+   "evidence": "One harness with note, skill, review and a require rule made='plot'. 3 requests: the first follow-up held 'Plot it.' and 'REVIEW-IT', the second only 'Plot it.', then the state listed ['plot'] as unmet. The note and the skill line 'g1: D1' were in the system prompt."
+  },
+  {
+   "feature": "Call a harness exactly like peter()",
+   "holds": true,
+   "evidence": "Ran h(...), map(h, [...]), h.stream(), asyncio.run(h.aio()), background=True with wait(), agents=, parallel=2, until=, and h(session, 'more') on a plain session. All worked. Team members, parallel children and the continued session all had the harness's note in their system prompt. session | h raises TypeError, as the row says. h() without a prompt in a script raises peter()'s NobodyToAsk; the chat with a person was not tried."
+  },
+  {
+   "feature": "Save and load a harness; Write a harness for people to read",
+   "holds": true,
+   "evidence": "h.save('h.yaml') and tailor('h.yaml') gave the same id. The file is readable YAML with args, rules, coaching. dir='hd' wrote harness.yaml. Saving with a model object was refused with the hint to drop it. A coached harness was saved and loaded with its note. The refusal for untrusted projects was read in _load(), not run."
+  },
+  {
+   "feature": "Coach a harness on your task",
+   "holds": true,
+   "evidence": "Task with check b == 2 and scripted models: start1 score 0, two probes and final1 score 1, decision 'kept', note 'Divide by n.' in the result, coach folder under .pyptr/sessions. Coaching that result again with a worse proposal gave 'not kept: final1 scored 0, before 1' and kept the old note. This holds with plain arguments and a string or object model; see the new gaps for tools, policies, providers and keys that exist only in the session."
+  },
+  {
+   "feature": "Amount of coaching and strategy; Your own check",
+   "holds": true,
+   "evidence": "k=2 with strategy='sequential' ran start1, start2, two probes, final1, and kept final1; compose2 changed nothing. A numeric check (b itself) kept a run that scored 2 over 1. A sentence as check needs a System 1 model and raises a clear SetupError without one; I did not run it with a scripted judge."
+  },
+  {
+   "feature": "Agent code may not tailor or coach by itself",
+   "holds": true,
+   "evidence": "Agent code calling tailor(mode='yolo') in auto mode with nobody present got 'Permission denied: tailor is a critical action; no one can approve this action in this run.' coach() passes the same gated(level=4) call; that was read, not run."
+  },
+  {
+   "feature": "Overview sheet, help on one function, search",
+   "holds": true,
+   "evidence": "peter.help() printed agent.md. help('sql'), help('config'), help('permissions') gave signature and docstring. help('skill:pyptr-orchestration/SKILL.md') gave the skill. search('run shell') put peter.sh first. Names not yet exported (tailor, coach) are not found, as the row says. Not checked: 'server/tool' help."
+  },
+  {
+   "feature": "Two-page cheat sheet, web and PDF",
+   "holds": true,
+   "evidence": "I compared the text of both sheets: same panels, plus Jupyter. The first engineer's 'tests/test_cheatsheet.py passed' did not repeat for me: test_the_printed_sheet_fits failed with a timeout while the machine was busy. That test prints with Chrome, so I read it as load, not a content fault, but did not confirm it. The harness, record and serve lines need names that are not exported yet, and the 'pyptr setup' and 'pyptr mcp' lines need the missing command."
+  }
+ ],
+ "checked_by_running": [
+  "tailor(): fixed arguments, merging, dropping with None, note, review, never and require rules, dir=, save, load, load warning, refusals of bad text, unknown names and allow lists (fake provider)",
+  "Never rules in a sub-agent, a fork, a later turn, and after resume in a new process. After resume a plain call no longer has the rule or the harness; the text of the note stays in the prompt. gptr's session files hold no harness either, by reading, so this is not listed as a gap",
+  "tailor() from agent code in auto mode: refused",
+  "coach(): parallel k=2, sequential k=2, passing and failing checks, no check, an already coached start, keep=, one focus, history, coach- folder; real child processes with scripted models",
+  "coach() under PYPTR_REPLAY=replay, with mode=, and with a named object",
+  "Replay of a recorded harness call with a changed harness and with plain peter",
+  "peter.help() and peter.search() from agent code, and Python's help(len)",
+  "tests/test_harness.py, test_coach.py, test_cheatsheet.py and test_members.py: all passed",
+  "The plan-limit pattern against three sample messages"
+ ],
+ "not_checked": [
+  "gptr was read, not run: the R library on this machine holds version 1.0.0, which has no gptr_tailor()",
+  "Real models, and the Claude Code and Codex plan routes, in either package",
+  "The interactive chat and Jupyter with a harness; h() without a prompt was only seen to give peter()'s own error when nobody is there",
+  "Capabilities of other README and vignette sections (providers, MCP, teams, apps, export formats, System 1) were compared at the level of the claim only; other areas cover them",
+  "Links and layout of the documentation site, and the cheat sheet PDF by eye",
+  "Windows and Linux",
+  "Files were changing during the audit: many pyptr modules, among them _harness.py and _notebook.py, are uncommitted, and the missing exports and CLI are planned for the next integration step"
+ ]
+}

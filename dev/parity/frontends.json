@@ -1,0 +1,730 @@
+{
+ "area": "frontends",
+ "rows": [
+  {
+   "feature": "Open the chat with peter()",
+   "gptr": "peter() without a prompt, or session |> peter() (R/console-repl.R, man/peter.Rd)",
+   "pyptr": "peter() or peter(session=s) (_gateway.py Call._chat, _console/__init__.py run)",
+   "status": "same",
+   "note": "Both chat in the caller's namespace and return the session on leaving; pyptr returns None when no prompt was sent."
+  },
+  {
+   "feature": "Piped or scripted chat from standard input",
+   "gptr": "peter(.stdin = TRUE)",
+   "pyptr": "_console.run(stdin=) and Plain (_console/plain.py)",
+   "status": "partial",
+   "note": "The line mode works, but no public call reaches it: peter() with a pipe raises NobodyToAsk and the pyptr command does not exist yet."
+  },
+  {
+   "feature": "Shell command for the chat, setup and the bridge",
+   "gptr": "none; Rscript -e is used",
+   "pyptr": "pyptr = pyptr.cli:main (pyproject.toml:49); cli.py is not written",
+   "status": "partial",
+   "note": "This is a pyptr-only idea, but the installed script fails today with ModuleNotFoundError; it is planned for M2."
+  },
+  {
+   "feature": "JSON-lines event stream for programs",
+   "gptr": ".opts = list(frontend = \"jsonl\"), also with .stdin = TRUE (R/console-jsonl.R)",
+   "pyptr": "session.stream()/peter.stream() give Event objects inside Python",
+   "status": "partial",
+   "note": "In-process events exist; there is no JSON lines on stdout for another program and no input side."
+  },
+  {
+   "feature": "Welcome banner and mode in the prompt",
+   "gptr": "repl_banner(), repl_prompt() (R/console-repl.R:1062, 77)",
+   "pyptr": "Chat._welcome, Chat._label (_console/chat.py)",
+   "status": "same",
+   "note": "Version, model, mode, project folder, objects and key hints; the prompt is peter> or peter[mode]>."
+  },
+  {
+   "feature": "First-run provider choice",
+   "gptr": "Welcome menu: Codex CLI, Claude Code CLI, manual, cancel",
+   "pyptr": "Chat.ready() opens setup() when no model is ready; /setup [name] (_console/commands.py)",
+   "status": "adapted",
+   "note": "pyptr runs the full setup in the chat, which goes further than gptr's printed instructions."
+  },
+  {
+   "feature": "Run your own code with ! and !!",
+   "gptr": "!code, !!code, ```r blocks (R/console-repl.R:669)",
+   "pyptr": "!code, !!code, ```py blocks (_console/grammar.py, chat.py execute)",
+   "status": "same",
+   "note": "The note to the model is limited to 300 tokens in both; checked in a piped chat."
+  },
+  {
+   "feature": "Multi-line input",
+   "gptr": "triple quotes, trailing backslash, fences, + continuation",
+   "pyptr": "the same, plus Esc Enter for a new line and bracketed paste (_console/composer.py)",
+   "status": "same",
+   "note": "pyptr has a real multi-line editor, so the paste special cases of R consoles do not apply."
+  },
+  {
+   "feature": "@object and @file mentions",
+   "gptr": "repl_mentions(): attaches objects; adds the first 40 lines of a text file",
+   "pyptr": "Chat._attach (_console/chat.py)",
+   "status": "adapted",
+   "note": "Objects are attached the same way; a file is only named, and the agent reads it itself, which is a recorded design choice."
+  },
+  {
+   "feature": "{name} filled in from the session in a prompt",
+   "gptr": "literal prompts and chat prompts; gptr.interpolate",
+   "pyptr": "",
+   "status": "not_applicable",
+   "note": "Python has f-strings for scripts, and in the chat the agent can read the named object, so braces are sent as text."
+  },
+  {
+   "feature": "Tab completion only after triggers",
+   "gptr": "@, @obj$, peter$, /, ! (R/console-complete.R)",
+   "pyptr": "@, @obj., peter., /, !, and $ for skills (_console/complete.py)",
+   "status": "same",
+   "note": "The triggers match in Python spelling; pyptr adds $skill."
+  },
+  {
+   "feature": "/help",
+   "gptr": "cmd_help",
+   "pyptr": "_help (_console/commands.py)",
+   "status": "same",
+   "note": "Lists commands, input forms and keys, or one command, including added commands and prompt templates."
+  },
+  {
+   "feature": "/exit, /quit, /q",
+   "gptr": "cmd_exit; says how many background sessions still run",
+   "pyptr": "_quit with aliases exit and q",
+   "status": "partial",
+   "note": "Leaving works, but pyptr does not say that background sessions still run."
+  },
+  {
+   "feature": "/model",
+   "gptr": "shows or switches; lists the models of a CLI route",
+   "pyptr": "_model",
+   "status": "partial",
+   "note": "Shows and switches with a check, but does not list the models of Claude Code or Codex."
+  },
+  {
+   "feature": "/mode and /plan",
+   "gptr": "cmd_mode, cmd_plan",
+   "pyptr": "_mode, _plan",
+   "status": "same",
+   "note": "Same five modes; pyptr's /plan also takes a prompt."
+  },
+  {
+   "feature": "/tools",
+   "gptr": "cmd_tools lists direct tools and peter$ members",
+   "pyptr": "",
+   "status": "missing",
+   "note": "There is no command; peter.help() and pyptr.registry() give part of it from Python."
+  },
+  {
+   "feature": "/env [text]",
+   "gptr": "cmd_env describes workspace objects by name filter",
+   "pyptr": "",
+   "status": "missing",
+   "note": "No command; the banner names six objects and @ completion lists them without a description."
+  },
+  {
+   "feature": "/calls [n]",
+   "gptr": "cmd_calls",
+   "pyptr": "_calls, and Ctrl-O for the last call",
+   "status": "same",
+   "note": "pyptr keeps the last 20 calls of the open chat; gptr reads them from the session's messages."
+  },
+  {
+   "feature": "/compact [focus]",
+   "gptr": "cmd_compact with a focus text",
+   "pyptr": "_compact; Session.compact() takes no focus (_session.py:489)",
+   "status": "partial",
+   "note": "Compaction works, but a focus text is silently ignored."
+  },
+  {
+   "feature": "/cost",
+   "gptr": "cmd_cost, by agent",
+   "pyptr": "/usage, alias /cost, by model",
+   "status": "adapted",
+   "note": "Same totals including sub-agents, grouped by model instead of by agent."
+  },
+  {
+   "feature": "/context, the token ledger of the last request",
+   "gptr": "cmd_context and gptr_usage(detail = TRUE)",
+   "pyptr": "",
+   "status": "missing",
+   "note": "/status gives only the share of context left; pyptr.prompt() shows part sizes for a new call, not for the running session."
+  },
+  {
+   "feature": "/status",
+   "gptr": "session, model, mode, document, queue, file",
+   "pyptr": "_status: session, model, mode, context left, notebook, session file",
+   "status": "same",
+   "note": "pyptr shows the queue on its live status row instead and adds the context left."
+  },
+  {
+   "feature": "/clear, /fork",
+   "gptr": "cmd_clear, cmd_fork",
+   "pyptr": "_clear (also /new), _fork",
+   "status": "same",
+   "note": "Objects, model and mode are kept; both ran in a piped chat."
+  },
+  {
+   "feature": "/resume and the list of sessions",
+   "gptr": "/resume [id] lists or resumes",
+   "pyptr": "/resume [id] offers a numbered choice; /sessions lists",
+   "status": "same",
+   "note": "pyptr lets the person pick by number."
+  },
+  {
+   "feature": "/doc",
+   "gptr": "shows or binds the R Markdown, Quarto or R document",
+   "pyptr": "/doc [path] shows or records into a notebook; /export writes a script",
+   "status": "adapted",
+   "note": "The recorded document is a Jupyter notebook, and recording is on by default."
+  },
+  {
+   "feature": "Skills in the chat",
+   "gptr": "/skills, /skill:<name> [request]",
+   "pyptr": "/skills, $name inside a prompt",
+   "status": "adapted",
+   "note": "$name takes the place of /skill:, and several skills can be named in one prompt; /skill:name is unknown."
+  },
+  {
+   "feature": "/mcp and /mcp serve",
+   "gptr": "serve must leave the chat because R has to be idle",
+   "pyptr": "_mcp; serves from a thread while the chat goes on",
+   "status": "adapted",
+   "note": "pyptr keeps the chat open and runs served code between answers."
+  },
+  {
+   "feature": "/permissions",
+   "gptr": "shows or changes the rules of this R process",
+   "pyptr": "_permissions",
+   "status": "same",
+   "note": "Same verbs: allow, ask, deny and remove."
+  },
+  {
+   "feature": "/retry",
+   "gptr": "cmd_retry undoes the last turn and sends its prompt again with its ! notes",
+   "pyptr": "",
+   "status": "missing",
+   "note": "The person must type /undo and then send the prompt again from the history."
+  },
+  {
+   "feature": "/undo, /redo, /rewind",
+   "gptr": "R/ckpt-rewind.R:306",
+   "pyptr": "_undo, _redo, _rewind (_console/commands.py)",
+   "status": "same",
+   "note": "Objects, files and conversation go back, with a menu and a report of what could not be restored."
+  },
+  {
+   "feature": "/checkpoints [all]",
+   "gptr": "ckpt_cmd_checkpoints",
+   "pyptr": "",
+   "status": "missing",
+   "note": "session.checkpoints.list() exists in Python; the chat has no listing, though /rewind alone shows the turns."
+  },
+  {
+   "feature": "/goal and /loop",
+   "gptr": "cmd_rounds and peter(\"/goal ...\")",
+   "pyptr": "_goal, _loop and peter(\"/goal ...\") (_loops.py)",
+   "status": "same",
+   "note": "Five rounds by default; /loop ran correctly in the chat, while in a notebook %peter /loop is sent as an ordinary prompt."
+  },
+  {
+   "feature": "Plugin commands and prompt templates as slash commands",
+   "gptr": "gptr_command(), templates",
+   "pyptr": "pyptr.command(), _skills.templates()",
+   "status": "same",
+   "note": "Both appear in /help and in completion."
+  },
+  {
+   "feature": "Steer and queue while the agent works",
+   "gptr": "Enter steers, Tab queues, Up takes back",
+   "pyptr": "the same keys (_console/composer.py)",
+   "status": "same",
+   "note": "The tests in a pseudo-terminal pass, including drafts that survive questions and stops."
+  },
+  {
+   "feature": "Setting that swaps the Enter and Tab roles",
+   "gptr": "gptr_config(type_ahead = \"follow_up\")",
+   "pyptr": "",
+   "status": "missing",
+   "note": "Left out on purpose; it is a small preference."
+  },
+  {
+   "feature": "Pause and continue a running answer in the terminal",
+   "gptr": "Ctrl-C menu: steer, follow-up, continue, abort, background (R/console-interrupt.R:187)",
+   "pyptr": "Ctrl-C stops the run at once",
+   "status": "partial",
+   "note": "Inside the chat Enter replaces the steer key, but there is no continue or background, and a single peter(\"...\") call at the prompt cannot be steered at all."
+  },
+  {
+   "feature": "Key hints, history and line editing",
+   "gptr": "Ctrl-U, Ctrl-W, R history, gptr.history",
+   "pyptr": "prompt_toolkit keys, history file without secrets, Ctrl-O, Ctrl-D, Ctrl-Z",
+   "status": "adapted",
+   "note": "pyptr keeps its own private history file across chats and has no setting to turn it off."
+  },
+  {
+   "feature": "Live status row and end-of-run line",
+   "gptr": "state, clock, queue, hints; status, model, tokens, cost, context left",
+   "pyptr": "Composer._status, render.status_row",
+   "status": "same",
+   "note": "pyptr also shows tokens and cost while the run goes on."
+  },
+  {
+   "feature": "Compact tool-call rows, with a setting for full rows",
+   "gptr": "compact_calls = TRUE or FALSE",
+   "pyptr": "render.call_rows; no setting",
+   "status": "partial",
+   "note": "The compact rows match, with diffs, errors and saved figures; showing every call in full as it runs is not possible."
+  },
+  {
+   "feature": "Streamed Markdown answer",
+   "gptr": "R/console-render.R",
+   "pyptr": "_console/markdown.py",
+   "status": "same",
+   "note": "Headings, lists, tables, highlighted code and links render, and control characters are made visible."
+  },
+  {
+   "feature": "Thinking text and verbosity levels",
+   "gptr": "gptr.verbose 0 to 3: silent, progress, console, debug with thinking and request lines",
+   "pyptr": "quiet and verbose as on/off settings",
+   "status": "partial",
+   "note": "No front end can show the model's thinking or request lines."
+  },
+  {
+   "feature": "Progress of a team or fan-out",
+   "gptr": "names members with models, counts done, active and pending, keeps their output apart",
+   "pyptr": "start and end notices with counts (_team.py _note)",
+   "status": "partial",
+   "note": "In a terminal the streamed answers of members that run together are mixed word by word."
+  },
+  {
+   "feature": "Approve actions in the terminal",
+   "gptr": "y, a, p, n, n <text>, ?",
+   "pyptr": "Renderer.approve (_console/render.py)",
+   "status": "same",
+   "note": "Same answers, rule offer and five tries; text typed before the question is never taken as the answer."
+  },
+  {
+   "feature": "Questions from the agent",
+   "gptr": "up to four, own words allowed, /skip and /cancel",
+   "pyptr": "numbers, option prefixes or own words; Enter leaves it empty, Ctrl-C stops the run",
+   "status": "adapted",
+   "note": "There are no /skip and /cancel words, but an empty answer does the same for one question."
+  },
+  {
+   "feature": "Menu after a plan",
+   "gptr": "plan_menu(): auto, edits, manual, keep planning",
+   "pyptr": "Chat._after_plan",
+   "status": "same",
+   "note": "pyptr also takes a sentence that says what to change."
+  },
+  {
+   "feature": "Colours, ASCII fallback, dumb terminals",
+   "gptr": "palette, light or dark band, cli.code_theme, TERM=dumb",
+   "pyptr": "fixed palette, ASCII table, Plain for TERM=dumb and Windows",
+   "status": "adapted",
+   "note": "Neither has a theme command; pyptr leaves out the background probe and the code theme option."
+  },
+  {
+   "feature": "Windows consoles",
+   "gptr": "Rterm and Rgui supported with limits",
+   "pyptr": "line mode without live input (chat.py, os.name == \"nt\")",
+   "status": "partial",
+   "note": "On Windows the chat has no steering or completion, and the ledger says Windows is untested."
+  },
+  {
+   "feature": "IDE dialogs, editor buffer edits and viewer",
+   "gptr": "rstudioapi prompts, passwords and document edits (R/console-ui.R:804, R/doc-io.R)",
+   "pyptr": "",
+   "status": "not_applicable",
+   "note": "These exist because of RStudio and Positron; pyptr serves IDEs through notebooks and the integrated terminal."
+  },
+  {
+   "feature": "Run in notebook cells",
+   "gptr": "plain output in IRkernel; recorded blocks are proposed as pending cells",
+   "pyptr": "NotebookUI (_jupyter.py): streamed Markdown, folded calls, figures, run footer",
+   "status": "adapted",
+   "note": "pyptr's notebook display is much richer; it worked in a real ipykernel."
+  },
+  {
+   "feature": "%peter and %%peter magics",
+   "gptr": "none",
+   "pyptr": "_jupyter._magic",
+   "status": "partial",
+   "note": "The magics work once registered, but %load_ext pyptr does nothing because pyptr/__init__.py does not export load_ipython_extension."
+  },
+  {
+   "feature": "Chat inside a notebook cell",
+   "gptr": "peter() opens the chat in IRkernel and reads each input (man/peter.Rd)",
+   "pyptr": "_jupyter.chat exists, but _gateway._chat never calls it",
+   "status": "partial",
+   "note": "peter() and bare %peter print the terminal banner and end at once without asking anything."
+  },
+  {
+   "feature": "Approvals and hidden input in a notebook",
+   "gptr": "readline prompts in the cell; no hidden input",
+   "pyptr": "NotebookUI.approve, ask and secret through the kernel's input box",
+   "status": "adapted",
+   "note": "The call stays open and visible until answered; checked by the unit tests, not in a browser."
+  },
+  {
+   "feature": "Stop button in a notebook",
+   "gptr": "the interrupt only stops the answer",
+   "pyptr": "NotebookUI._pause: Enter continues, text steers, stop ends",
+   "status": "pyptr_only",
+   "note": "gptr cannot pause in Jupyter; in VS Code pyptr's button ends the run."
+  },
+  {
+   "feature": "Session shown as the last value",
+   "gptr": "print.gptr_session: answer and footer",
+   "pyptr": "Session._ipython_display_, __repr__, __str__",
+   "status": "adapted",
+   "note": "A notebook shows the answer once as Markdown; the REPL shows one summary line, and print(s) gives the answer."
+  },
+  {
+   "feature": "Output in a script",
+   "gptr": "under Rscript one progress line per tool on stderr by default",
+   "pyptr": "silent unless pyptr.config(verbose=True), then on stdout",
+   "status": "partial",
+   "note": "A long script run shows nothing by default, and the verbose lines mix with the script's own output."
+  },
+  {
+   "feature": "Answer questions of a background session",
+   "gptr": "gptr_wait() asks; the console notes that sessions wait",
+   "pyptr": "Chat._idle asks in the chat by itself",
+   "status": "adapted",
+   "note": "pyptr brings the question to the open chat without a wait call."
+  },
+  {
+   "feature": "Build and serve an app",
+   "gptr": "peter$app(id, data, title, kind, check, launch), a Shiny app on a snapshot in a child R process",
+   "pyptr": "peter.app(id, app, title=, port=, open=, stop=) (_app.py)",
+   "status": "adapted",
+   "note": "The app runs in a thread on the live objects, so it needs no snapshot and any ASGI app works; Shiny Express files are refused."
+  },
+  {
+   "feature": "Prepare an app without starting it",
+   "gptr": "launch = FALSE, check = FALSE",
+   "pyptr": "",
+   "status": "missing",
+   "note": "peter.app always serves and checks; open=False only keeps the browser closed."
+  },
+  {
+   "feature": "Plain HTML page as an artifact",
+   "gptr": "kind = \"html\" with page.html",
+   "pyptr": "any ASGI object or app.py",
+   "status": "partial",
+   "note": "The agent must wrap the page in a small web application; there is no direct form."
+  },
+  {
+   "feature": "List, open, stop and return to a version",
+   "gptr": "gptr_artifacts(id, open, stop, version)",
+   "pyptr": "pyptr.artifacts(id, open=, stop=, version=)",
+   "status": "same",
+   "note": "All four ran; pyptr's table leaves out disk use, process id and path."
+  },
+  {
+   "feature": "Checks, screenshot and access token of an app",
+   "gptr": "parse, launch, http, session; chromote; gptr_token",
+   "pyptr": "the same four checks; Playwright; pyptr_token",
+   "status": "same",
+   "note": "pyptr also collects JavaScript, output and later request errors in artifact.errors."
+  },
+  {
+   "feature": "Debugger and other output in the chat",
+   "gptr": "none",
+   "pyptr": "breakpoint() borrows the terminal; output of C code and threads goes above the input line (_console/chat.py)",
+   "status": "pyptr_only",
+   "note": "These are extras of the pyptr console."
+  }
+ ],
+ "gaps": [
+  {
+   "title": "%load_ext pyptr does not register the magics",
+   "gptr_where": "No counterpart; gptr's own IDE entry is peter() in the console",
+   "pyptr_where": "src/pyptr/__init__.py: export load_ipython_extension from _jupyter.py, outside __all__",
+   "why": "Without a private import nobody can use %peter or %%peter, the main notebook entry of pyptr (DESIGN D24).",
+   "severity": "blocker",
+   "evidence": "In a real ipykernel, %load_ext pyptr printed 'The pyptr module is not an IPython extension.' After calling _jupyter.load_ipython_extension by hand the magics worked. Listed as open in dev/INTEGRATION.md and dev/PROGRESS.md (M2).",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "In a real ipykernel %load_ext pyptr printed 'The pyptr module is not an IPython extension.' src/pyptr/__init__.py has no load_ipython_extension; the working function is in _jupyter.py, and after calling it by hand %peter and %%peter ran. It is a missing export only, planned in CONTRACT.md:494 and INTEGRATION.md:211, so the fix is one line. It blocks a release because the main notebook entry does not work without a private import."
+  },
+  {
+   "title": "peter() and bare %peter in a cell open the terminal chat, which ends at once",
+   "gptr_where": "man/peter.Rd, 'The interactive console': the chat opens in interactive R or IRkernel",
+   "pyptr_where": "src/pyptr/_gateway.py Call._chat, which always loads _console.run; it should use _jupyter.chat in a kernel cell",
+   "why": "There is no chat in a notebook, though the function for it is written and tested.",
+   "severity": "should",
+   "evidence": "In a real kernel with input allowed, peter(session=...) and %peter printed the terminal banner and 'peter>' and returned; no input request was sent. _jupyter.chat has no caller except its tests. Planned for M2.",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "In a real kernel with input allowed, peter(), peter(session=s) and %peter each printed the terminal banner (with raw colour codes in text/plain) and 'peter>' and returned. No input request was sent. _gateway.py:406-418 always loads _console.run; nothing in _gateway.py names _jupyter. _jupyter.chat(session) called by hand did ask 'you>' and ran the prompt, so only the connection is missing."
+  },
+  {
+   "title": "Answers of team members are mixed word by word in the terminal",
+   "gptr_where": "R/console-render.R (sub-agent records, roster) and print.gptr_session, which prints each child under its own heading",
+   "pyptr_where": "src/pyptr/_console/render.py Renderer._on_text, _on_message and _on_run_end, which ignore event.data['member']; src/pyptr/_team.py _Together._flush, which keeps members apart only for PlainUI",
+   "why": "With agents= or parallel= the live output cannot be read, although the stored results are right.",
+   "severity": "should",
+   "evidence": "Two slowed fake members in a pseudo-terminal gave 'alpha beta alpha beta ...' as one paragraph, a stray 'beta' block and unnamed 'done' lines. One of two tool rows was also lost, but both fakes may use the same call id, so that part may not occur with real models.",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "Two slowed members in a pseudo-terminal gave 'alpha beta one uno two dos three tres four' as one paragraph, then a stray 'quatro', and 'done' lines that name only the model. The lost tool row is also real: with distinct call ids and two different models, the row of the second member still disappeared. Cause seen in an event log: run_end of member aa runs self._open.clear() (_console/render.py:402) while the call of bb is open, so bb's tool_end finds nothing. The same clear is at line 275 for run_start. Teams keep members apart only for PlainUI (_team.py:461)."
+  },
+  {
+   "title": "No working pyptr command, so the piped chat cannot be reached",
+   "gptr_where": "peter(.stdin = TRUE), man/peter.Rd and vignettes/interactive-console.Rmd",
+   "pyptr_where": "src/pyptr/cli.py is missing (pyproject.toml:49 points to it); _gateway.py Call._chat refuses when standard input is not a terminal",
+   "why": "The chat cannot be driven from a pipe, and the documented shell commands pyptr, pyptr setup and pyptr mcp fail.",
+   "severity": "should",
+   "evidence": "Importing pyptr.cli gave 'No module named pyptr.cli'. peter(model=m) with piped input raised NobodyToAsk. _console.run(session) from the private module handled about 35 piped lines well. Planned for M2.",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "src/pyptr/cli.py and __main__.py do not exist. The installed pyptr script ended with \"No module named 'pyptr.cli'\", and python -m pyptr failed too. peter(model=...) with piped input raised NobodyToAsk. _console.run(session) handled about 35 piped lines well. CONTRACT.md:63 gives cli.py to the integrator, so this is unfinished work and not a forgotten feature."
+  },
+  {
+   "title": "No pause, continue or background for a running call",
+   "gptr_where": "R/console-interrupt.R:187 policy_menu; vignette section 'Pause, continue and leave'",
+   "pyptr_where": "src/pyptr/_console/composer.py _sigint, and _console/plain.py Inline, whose steers() is always empty",
+   "why": "Ctrl-C always ends the run. A single peter(\"...\") call in the REPL cannot be steered, resumed after a mistaken Ctrl-C, or sent to the background.",
+   "severity": "nice",
+   "evidence": "In a pseudo-terminal, text typed during a peter(\"work\") call had no effect, and Ctrl-C ended it with status 'aborted'. The C9 report lists the menu as not carried over; brief 11 section 1.11 left the decision open. The Jupyter front end does have pause and continue.",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "True as described: Ctrl-C during a single peter() call in a pseudo-terminal ended it as 'aborted'. But CONTRACT.md:27 (R15) decides 'No pause menu in the console', because Enter steers and Tab queues in the chat, which I saw working. Typed text during a single gptr call at R's prompt does not steer either; there only the pause menu does. What is lost is resuming after a mistaken Ctrl-C and moving a running call to the background. background=True must be chosen before the start. The notebook has pause, continue and steer; I saw 'Enter continues' work."
+  },
+  {
+   "title": "/retry is missing",
+   "gptr_where": "R/console-commands.R cmd_retry",
+   "pyptr_where": "src/pyptr/_console/commands.py, built on _back() and chat.prompt()",
+   "why": "Asking again takes two steps, and the ! notes and skills sent with the prompt are not sent again.",
+   "severity": "nice",
+   "evidence": "/retry answered 'Unknown command /retry'. Brief 11 section 1.5 marked it to keep.",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "/retry answered 'Unknown command /retry'. No other name for it in _console/commands.py. /undo prints the old prompt and the prompt is in the history, so undo, Up, Enter does nearly the same. The ! notes are not sent again: _ran() in _console/chat.py pops them from session.state when the prompt is sent. Brief 11 section 1.5 marks it to keep; the C9 report lists it as not carried over."
+  },
+  {
+   "title": "No token ledger of the last request (/context)",
+   "gptr_where": "R/console-commands.R cmd_context; gptr_usage(detail = TRUE)",
+   "pyptr_where": "src/pyptr/_console/commands.py, with sizes per part from _prompt.py",
+   "why": "The person cannot see which part fills the context (system prompt, tools, messages, objects).",
+   "severity": "should",
+   "evidence": "/context answered 'Unknown command'. /status shows only 'context left 99%'. usage() in _store.py returns totals by model; pyptr.prompt() gives sizes only for a new call. Brief 11 marked /context to keep.",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "/context answered 'Unknown command'. /status shows only 'context left 99%'. _store.usage() (_store.py:380) gives totals by model and has no split by part. pyptr.prompt() gives sizes per part, but only for a new call, not for the conversation that fills the window. gptr has both /context and gptr_usage(detail = TRUE)."
+  },
+  {
+   "title": "No JSON-lines front end for other programs",
+   "gptr_where": "R/console-jsonl.R; .opts = list(frontend = \"jsonl\")",
+   "pyptr_where": "the future src/pyptr/cli.py (brief 11 suggests pyptr --json), using Session.stream() and _types.to_json",
+   "why": "A program in another language cannot drive pyptr or follow its events through a pipe.",
+   "severity": "nice",
+   "evidence": "No json or jsonl front end is in src/pyptr/_console, _ui.py or _gateway.py; only in-process Event objects exist.",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "No such front end in _console, _ui.py or _gateway.py. The pieces exist: json.dumps(to_json(e)) for e in session.stream('go') gave correct lines in a probe, so a user script of a few lines does it. Other programs can also reach the session through the MCP server; /mcp serve gave an address. Brief 11 section 1.1 suggested 'pyptr --json'; the contract does not list it."
+  },
+  {
+   "title": "/compact ignores the focus text",
+   "gptr_where": "R/console-commands.R cmd_compact(args)",
+   "pyptr_where": "src/pyptr/_console/commands.py _compact and src/pyptr/_session.py:489 compact(), which takes no argument",
+   "why": "The person cannot say what the summary must keep, and the text is dropped without a word.",
+   "severity": "nice",
+   "evidence": "Read: _compact never uses args, and Session.compact(self) has no parameter. Both C9 reports ask for session.compact(focus).",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "_console/commands.py _compact never uses args. Session.compact(self) (_session.py:489) and compact(run, *, reason) (_compact.py:120) have no focus parameter. '/compact keep the numbers' was accepted without a word about the text. At least it should say that the text is not used."
+  },
+  {
+   "title": "/env, /tools and /checkpoints are missing",
+   "gptr_where": "R/console-commands.R cmd_env and cmd_tools; R/ckpt-rewind.R:311",
+   "pyptr_where": "src/pyptr/_console/commands.py, using _describe, _registry.listing and session.checkpoints.list()",
+   "why": "The person cannot list described objects, the agent's tools or the undo points from the chat without typing Python after !.",
+   "severity": "nice",
+   "evidence": "All three answered 'Unknown command' in a piped chat. The data exists in the library.",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "All three answered 'Unknown command' in a piped chat. The data is reachable with ! code: pyptr.describe(x), pyptr.registry(), session.checkpoints.list(). /rewind lists the turns that can be gone back to, which covers most of /checkpoints."
+  },
+  {
+   "title": "Scripts show no progress by default",
+   "gptr_where": "gptr.verbose = 1 under Rscript, progress on stderr (man/gptr_options.Rd)",
+   "pyptr_where": "src/pyptr/_ui.py pick() and PlainUI._write, which writes to standard output",
+   "why": "A long unattended run looks frozen, and with verbose=True the lines mix with the script's own output.",
+   "severity": "nice",
+   "evidence": "A script with a fake tool call printed nothing by default. With pyptr.config(verbose=True) the tool line and the answer went through real_stdout().",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "A script with a fake tool call printed only its own line. With pyptr.config(verbose=True) the tool line and the answer went to standard output and stderr stayed empty. _ui.py:42-43 and :107-110. Being quiet in scripts is a fair Python default, but the progress lines should go to stderr so that a script's output can be piped."
+  },
+  {
+   "title": "No way to show thinking or full tool calls as they run",
+   "gptr_where": "gptr.verbose = 3; gptr_config(compact_calls = FALSE)",
+   "pyptr_where": "src/pyptr/_console/render.py and the settings in _config.py DEFAULTS",
+   "why": "A person who wants to watch every line of code or the model's reasoning must press Ctrl-O or use /calls after each call.",
+   "severity": "nice",
+   "evidence": "DEFAULTS has only quiet and verbose. Renderer has no handler for thinking and uses fixed limits OUTPUT_ROWS = 5 and DIFF_ROWS = 12.",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "_config.py DEFAULTS has only quiet and verbose (True or False). render.py has no handler for thinking and fixed limits OUTPUT_ROWS = 5 and DIFF_ROWS = 12. Full code is available after the call with Ctrl-O or /calls n in the chat, and approvals show all with '?'. A single peter() call in a terminal has neither. The notebook shows the full code of each call in a fold."
+  },
+  {
+   "title": "/model does not list the models of Claude Code or Codex",
+   "gptr_where": "R/console-commands.R cmd_model_list",
+   "pyptr_where": "src/pyptr/_console/commands.py _model, using _providers.models(...)",
+   "why": "On a subscription route the person must know the model names already.",
+   "severity": "nice",
+   "evidence": "Read: without arguments _model returns only 'Model: <ref>'. dev/INTEGRATION.md says models(\"claude-code\") can already ask the CLI.",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "/model without arguments printed only 'Model: fake/scripted'; _model() in commands.py returns that line and nothing else. pyptr.models('claude-code') is written to ask the CLI (_providers/__init__.py:399-421), so the list can be had with ! code. The CLI itself was not asked."
+  },
+  {
+   "title": "Leaving the chat does not mention running background sessions",
+   "gptr_where": "R/console-commands.R cmd_exit",
+   "pyptr_where": "src/pyptr/_console/commands.py _quit, with _store.jobs()",
+   "why": "The person may close Python and lose a run that is still working.",
+   "severity": "nice",
+   "evidence": "Read: _quit only sets chat.left. In a probe /quit was silent and a background session started before a second chat was not mentioned.",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "In a pseudo-terminal a background session was running, /quit printed nothing about it, and its status was still 'running' after the chat. _quit only sets chat.left. While the chat is open it does bring the questions of background sessions to the person."
+  },
+  {
+   "title": "No prepared-only app and no plain HTML artifact",
+   "gptr_where": "peter$app(launch = FALSE), peter$app(kind = \"html\"); vignettes/tools-and-artifacts.Rmd",
+   "pyptr_where": "src/pyptr/_app.py app()",
+   "why": "An app cannot be versioned without starting it, and a static page needs a web application around it.",
+   "severity": "nice",
+   "evidence": "app() has no launch, check or kind argument, and _launch always serves and checks. The C13 reports list this as a deliberate change; brief 16 had planned to keep check and launch.",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "peter.app('dash', launch=False) and kind='html' raised TypeError. A small ASGI function serves a page, and it ran with all four checks ok, so HTML is possible with a few more lines. The C13 report records dropping check=, launch= and kind=. The missing data snapshot is a different and larger loss; see new_gaps."
+  },
+  {
+   "title": "A team's answers are not shown in the notebook cell that makes them",
+   "gptr_where": "print.gptr_session prints each child under its own heading; R/console-render.R shows the members' work",
+   "pyptr_where": "src/pyptr/_jupyter.py NotebookUI._end and shown(); src/pyptr/_session.py:280 _ipython_display_; src/pyptr/_team.py:458-464 _flush",
+   "why": "The person runs agents= or parallel= in a notebook and sees only 'done' lines. The display is suppressed because the cell is marked as having shown the answer already, although the members' text was never drawn. The members' tool calls are not shown either.",
+   "severity": "should",
+   "evidence": "Real ipykernel: peter('compare', agents=['explorer','reviewer'], model=pyptr.fake('look here')) as the last line of a cell gave five status lines and no answer. The same team object in the next cell showed both answers. _end sets session.state['jupyter'] for the team, so shown() is true.",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "found by the second engineer"
+  },
+  {
+   "title": "%%peter agents= and parallel= fail as soon as the notebook has a session",
+   "gptr_where": "No magic in gptr; a peter() call with agents starts a new team at any time",
+   "pyptr_where": "src/pyptr/_jupyter.py _magic, which always passes the current session",
+   "why": "The first team cell works and running the same cell again fails. The message speaks of a session that the person never named and does not mention session=None.",
+   "severity": "should",
+   "evidence": "Real ipykernel: the cell %%peter agents=['explorer','reviewer'], model=... ran once; the second run raised 'ConfigError: agents= and parallel= start new sub-agents and cannot go on with a session.' %%peter parallel=2 failed in the same way. With session=None added it worked.",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "found by the second engineer"
+  },
+  {
+   "title": "App versions do not keep their data",
+   "gptr_where": "peter$app(id, data = ...) in R/artifact-app.R and vignettes/tools-and-artifacts.Rmd: each version saves the named objects, and an old version is relaunched on its saved snapshot",
+   "pyptr_where": "src/pyptr/_app.py _publish_file and artifacts(); .pyptr/artifacts/<id>/vNNN/ holds only app.py",
+   "why": "An app cannot be opened again in a new Python session until its objects are made again, and going back to version 1 shows today's data with old code. In gptr a saved app is a reproducible artifact. Serving live objects is a recorded choice (DESIGN D25), but this consequence is not told to the person; an optional data= to keep would close it.",
+   "severity": "should",
+   "evidence": "Version 3 was made with n=5 and version 4 with n=6; artifacts('dash', version=3) served n=6. In a new process artifacts('dash', version=1) raised PyptrError: 'did not start (stage launch): NameError: name 'survey' is not defined'.",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "found by the second engineer"
+  },
+  {
+   "title": "/goal and /loop do not work in the notebook magics",
+   "gptr_where": "R/console-commands.R cmd_rounds; peter(\"/goal ...\") as a literal prompt",
+   "pyptr_where": "src/pyptr/_jupyter.py _magic calls peter(text), which is not a literal, so src/pyptr/_gateway.py:356 does not see a command",
+   "why": "A person who types %peter /goal ... gets one ordinary turn, and the model receives the text '/goal ...'. Nothing says that no loop ran. The first engineer mentioned this only in a note of a row.",
+   "severity": "nice",
+   "evidence": "Real ipykernel: after %peter /loop say hi and %%peter with /loop say hi, the last request of the fake model ended with '/loop say hi' and no round lines appeared. peter('/loop say hi') in a cell did print the round lines.",
+   "area": "frontends",
+   "verified": true,
+   "verifier": "found by the second engineer"
+  }
+ ],
+ "rows_not_holding": [
+  {
+   "feature": "Session shown as the last value",
+   "holds": false,
+   "evidence": "True for one agent: the answer appeared once, a later cell with 's' showed it again, and print(s) gave the text. False for a team: a cell ending in peter('compare', agents=['explorer','reviewer'], model=pyptr.fake('look here')) showed only started, done and the footer. The text 'look here' appeared nowhere. A later cell with the team as its value did show it."
+  },
+  {
+   "feature": "List, open, stop and return to a version of an app",
+   "holds": false,
+   "evidence": "Listing, stopping and version= run, but a version is not restored as in gptr. With survey n=5 I made v3 and with n=6 v4; artifacts('dash', version=3) then served n=6. In a new Python process artifacts('dash', version=1) failed with NameError: name 'survey' is not defined. Only app.py is kept in v001/. Opening a stopped app in the same process while its objects exist does work."
+  }
+ ],
+ "row_checks": [
+  {
+   "feature": "Steer and queue while the agent works",
+   "holds": true,
+   "evidence": "Pseudo-terminal chat: during time.sleep(2) I typed 'use median' + Enter and 'then plot' + Tab. The transcript showed 'steer> use median' and 'next> then plot', the status row said '1 steer queued \u00b7 1 follow-up queued   \u2191 takes it back \u00b7 ctrl-c stop', the agent made one more request, and 'then plot' ran as the next prompt."
+  },
+  {
+   "feature": "Approve actions in the terminal",
+   "holds": true,
+   "evidence": "In /mode manual a write call showed the content, the path, the reason, 'y yes \u00b7 a always (session) \u00b7 p always (project) \u00b7 n no' and the rule. Answer 'a' printed 'allowed write(./w.txt) for this session' and the file was written."
+  },
+  {
+   "feature": "Undo, redo and rewind in the chat",
+   "holds": true,
+   "evidence": "Piped chat: after 'make it', /undo removed the variable total and /redo brought back the value 10. After 'write a file', /undo removed out.txt. /rewind showed the turns and then asked for both, conversation or code. Small flaw: a turn made by /goal is listed with the internal <goal_loop> text over several lines."
+  },
+  {
+   "feature": "/goal and /loop",
+   "holds": true,
+   "evidence": "In a pseudo-terminal chat '/goal be done' with a scripted judge ended with 'the judge says met (it holds)' and 'the goal is met after 1 round'. '/loop say hi' stopped because the round called no tool. peter('/loop say hi') in a cell also looped. The exception in the row's note is confirmed and is listed as a gap: %peter and %%peter send '/loop say hi' to the model as plain text."
+  },
+  {
+   "feature": "Run in notebook cells, with the stop button and approvals",
+   "holds": true,
+   "evidence": "Real ipykernel: %%peter showed the call as a fold with its output, the answer as Markdown and a footer. A matplotlib figure appeared as image/png. An interrupt opened 'Paused. Enter continues, text steers, stop ends the run:'; Enter let the code finish and 'stop' ended the cell with one line. In manual mode 'y' ran the call, and 'no, use 7' refused it and gave the text to the model. This holds for one agent; for a team see the next row. No browser was opened."
+  },
+  {
+   "feature": "Session shown as the last value",
+   "holds": false,
+   "evidence": "True for one agent: the answer appeared once, a later cell with 's' showed it again, and print(s) gave the text. False for a team: a cell ending in peter('compare', agents=['explorer','reviewer'], model=pyptr.fake('look here')) showed only started, done and the footer. The text 'look here' appeared nowhere. A later cell with the team as its value did show it."
+  },
+  {
+   "feature": "List, open, stop and return to a version of an app",
+   "holds": false,
+   "evidence": "Listing, stopping and version= run, but a version is not restored as in gptr. With survey n=5 I made v3 and with n=6 v4; artifacts('dash', version=3) then served n=6. In a new Python process artifacts('dash', version=1) failed with NameError: name 'survey' is not defined. Only app.py is kept in v001/. Opening a stopped app in the same process while its objects exist does work."
+  },
+  {
+   "feature": "Sessions in the chat: /status, /fork, /resume, /clear, /doc and /mcp serve",
+   "holds": true,
+   "evidence": "Piped and pseudo-terminal chats: /fork gave a new id and kept the objects, /clear kept them too, /resume offered a numbered list and '1' went back to the two-turn session. '/doc rec.ipynb' said it records there and the file was made. '/mcp serve' printed an address and the chat went on. I did not connect a client to it."
+  },
+  {
+   "feature": "Answer questions of a background session, plan menu and completion",
+   "holds": true,
+   "evidence": "A background session in manual mode wanted to write a file; the open chat showed the question by itself, 'y' let it finish with status done. In plan mode a plan led to '? Carry out the plan?' with the four choices, and 'k' kept planning. '/mo' + Tab offered mode and model."
+  }
+ ],
+ "checked_by_running": [
+  "tests/test_console_chat.py, test_console_commands.py, test_console_render.py, test_ui.py, test_jupyter.py and test_app.py: all 329 passed (temporary folders, no cache written)",
+  "A piped chat on the fake provider with about 35 inputs: ! and !! code, @ mentions, triple quotes and every slash command except /setup, /resume and /goal with a condition; unknown answers for /context, /tools, /env, /retry, /checkpoints and /skill:",
+  "/loop in the chat, and /loop and /goal without text",
+  "peter() with piped input, and a prompt with {threshold}, which reached the model unchanged",
+  "A script with default output, with verbose=True, and with a team of two agents",
+  "A real ipykernel: %load_ext pyptr, the magics registered by hand, a folded tool call, the session as last value, peter() and bare %peter in a cell",
+  "A pseudo-terminal: one peter(\"...\") call with typing during the run, Ctrl-C, and an approval refused with an instruction",
+  "A pseudo-terminal: two slowed agents at the same time, whose answers were mixed",
+  "peter.app with an ASGI object on live data, and with a Shiny app.py: versions 1 and 2, return to version 1, stop, listing, jobs, checks and screenshots",
+  "Import of pyptr.cli, which fails"
+ ],
+ "not_checked": [
+  "gptr was not run: its behaviour is taken from its code, help pages and vignettes",
+  "RStudio, Positron, JupyterLab, VS Code and Windows were not opened; notebook rendering and the stop button were judged from the code, the tests and kernel messages",
+  "No live model, so nothing about Claude Code or Codex routes in either console",
+  "/goal with a condition and its judge, /setup and /resume in the chat were read but not run",
+  "Colours and layout were read, not compared by eye with gptr",
+  "The console and Jupyter files were uncommitted and other engineers were working, so line numbers and results may change",
+  "The documentation guides for the console, Jupyter and apps in pyptr have only headings so far; they were not judged"
+ ]
+}

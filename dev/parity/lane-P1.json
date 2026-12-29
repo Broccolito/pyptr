@@ -1,0 +1,229 @@
+[
+ {
+  "title": "Object sizes can be wrong by a factor of 100 and are not marked as estimates",
+  "gptr_where": "R/utils-size.R env_snap_size(); 'about' mark in R/env-snapshot.R env_fmt_bytes()",
+  "pyptr_where": "src/pyptr/_describe.py _of_items(), _nbytes(), size_text(); also used by _undo.py:311",
+  "why": "The model and the person get a false size in the workspace list and in descriptions. The undo code reads the same number, so its memory limits can misjudge an object.",
+  "severity": "should",
+  "evidence": "A list of 9,999 small arrays and one 80 MB array: nbytes gave 880 KB; with the big array first it gave 8.0 GB. The true size is about 82 MB. gptr's env_snap_size gave 81,839,920 bytes for the same list. Two names for one array in a dict were counted twice (16 MB for 8 MB).",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "Confirmed by running nbytes() on 9,999 one-element arrays plus one 80 MB array: '160 KB' with the big array last, '8.0 GB' with it first. Cause: _describe.py _of_items() samples 100 items and multiplies by n/len(items); size_text() has no 'about' mark. It also harms undo. A list that really holds about 160 MB was claimed as 16 GB. After the agent rebound it, _undo.py:692 counted the false size and pyptr said 'Undo no longer covers keep.append(5) (undo.memory)'. session.rewind() then did not bring back the list or the earlier step. The limit is 1 GB, so nothing should have been dropped. One part of the report no longer holds: two names for one 8 MB array in a dict now give 8.0 MB, because the same object is counted once.",
+  "kind": "gap",
+  "also": [
+   "P2"
+  ]
+ },
+ {
+  "title": "AnnData size leaves out layers, embeddings and pairwise matrices",
+  "gptr_where": "R/utils-size.R env_snap_size() counts all parts of a Seurat object",
+  "pyptr_where": "src/pyptr/_describe.py, _measured describer for anndata.AnnData (sums X, obs and var only)",
+  "why": "The main single-cell object is reported far too small.",
+  "severity": "should",
+  "evidence": "A stand-in AnnData with X of 0.8 MB and one 8 MB layer was described as 809 KB. The code adds only X, obs and var.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "The AnnData function under _measured in _describe.py sums X, obs and var only. A stand-in with X of 0.8 MB and a layer of 8 MB was described as 'AnnData 1,000 x 100, 800 KB'. The layer's name is listed, but its size is not counted. A real AnnData object was not tested, because the package is not installed.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Changes of working directory, environment variables and options are not reported",
+  "gptr_where": "R/eval-core.R eval_state_diff(); R/eval-format.R eval_tail_lines()",
+  "pyptr_where": "src/pyptr/_evaluate.py _Evaluation.run() and result_text(); Changes in _types.py",
+  "why": "The agent can move the working directory or alter library options, and nobody is told. Later relative paths then fail or point elsewhere.",
+  "severity": "should",
+  "evidence": "Ran os.chdir('sub'), os.environ['FOO_X']='1' and pd.set_option(...) in one call: the result listed only names, and the process stayed in sub. The same kind of code in gptr printed three lines naming the folder, the option and the variable. dev/reports/impl-A2.json also lists this as a difference.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "Ran os.chdir('sub'), os.environ['FOO_X']='1' and pd.set_option() in one call. The tool answered only '[Names added: fit]' and the process stayed in sub. Changes in _types.py has names only, and result_text() in _evaluate.py prints nothing else. gptr prints these lines in R/eval-format.R:64-74. dev/reports/harden-A2.json lists the folder and the variables as a known difference. The working directory is the part that matters most. A chdir that leaves the project is a gate matter (_gate.py:808), but one inside the project passes silently.",
+  "kind": "gap",
+  "also": [
+   "K2"
+  ]
+ },
+ {
+  "title": "No describer for sparse matrices",
+  "gptr_where": "R/env-describe.R gptr_describe.dgCMatrix()",
+  "pyptr_where": "src/pyptr/_describe.py: shape_of, _measured and describe for scipy.sparse",
+  "why": "The workspace list shows no shape, and the model does not learn rows, columns or density of the usual expression matrix.",
+  "severity": "should",
+  "evidence": "A stand-in with scipy's fields gave 'csr_matrix, 1.6 MB' and the raw data, indices and indptr arrays. No scipy name is registered in _describe.py.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "A search of _describe.py finds no scipy name. A stand-in csr_matrix gave 'scipy.sparse._csr.csr_matrix, 1.2 MB' with data, indices, indptr and '_shape: (1000, 2000)'. So the shape does show in describe(), as an internal field, and the size is right. The workspace list has no shape, because shape_of() is empty for it, and density is never given. Real scipy was not tested, because it is not installed.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Lazy tables, datasets and database connections are described by their methods",
+  "gptr_where": "R/env-describe.R gptr_describe.Dataset(), gptr_describe.DBIConnection()",
+  "pyptr_where": "src/pyptr/_describe.py describers for polars.LazyFrame, pyarrow Dataset, DuckDB and sqlite3 connections",
+  "why": "For data kept on disk the model sees no column names and must spend a call to ask.",
+  "severity": "should",
+  "evidence": "describe() of a LazyFrame, a pyarrow FileSystemDataset and a DuckDB connection listed methods only. sqlite3 gave '<sqlite3.Connection object at 0x...>'.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "Checked on real objects. A polars LazyFrame, a pyarrow FileSystemDataset, a DuckDB connection and a DuckDB relation gave method names or internal fields, with no column line. sqlite3 gave '<sqlite3.Connection object at 0x...>'. The connection part is smaller than reported: gptr's DBIConnection describer does not list tables either, it only says which call lists them (R/env-describe.R:727). The missing column names of a LazyFrame and of a dataset are the real loss.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No describer for fitted statistical models",
+  "gptr_where": "R/env-describe.R gptr_describe.lm()",
+  "pyptr_where": "src/pyptr/_describe.py describer for statsmodels results",
+  "why": "An attached regression tells the model nothing about formula, sample size, fit or coefficients.",
+  "severity": "nice",
+  "evidence": "A stand-in RegressionResultsWrapper was described as '136 B, _results: OLSResults'. statsmodels itself is not installed here.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "A stand-in RegressionResultsWrapper was described as '188 B' and '_results: OLSResults'. No statsmodels name is in _describe.py. statsmodels is only looked for in the package list of _workspace.py. pyptr.describer lets a person add one. Real statsmodels was not tested.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Session objects are described by internal fields",
+  "gptr_where": "R/env-describe.R gptr_describe.gptr_session()",
+  "pyptr_where": "src/pyptr/_describe.py or a describer for _session.Session",
+  "why": "A sub-agent's session passed as data costs tokens on internals and does not give model, turns and cost in one line.",
+  "severity": "nice",
+  "evidence": "describe(session) began with id, kind, name, parent, ns, layer, created and ended '... 20 more lines'.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "describe(session) began with id, kind, name, parent, ns, layer, created and used, and ended '... 19 more lines'. Session has a good one-line repr (_session.py:259), for example '<Session se9b991668d | child | done | 1 turn | 4.9k tokens | $0.00 | fake/scripted>', which describe() does not use. The fix is one short describer.",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "Result limits and image size cannot be set by the person",
+  "gptr_where": "options gptr.r_output_tokens, gptr.r_max_images, gptr.plot_width, gptr.plot_height, gptr.plot_res, gptr.r_timeout in man/gptr_options.Rd",
+  "pyptr_where": "src/pyptr/_config.py DEFAULTS; constants in _tools/__init__.py:25, _tools/python.py:16-17, _evaluate.py:51-55",
+  "why": "A person with a small or a very large model cannot lower or raise what one call sends.",
+  "severity": "nice",
+  "evidence": "None of these names is in DEFAULTS; the values are module constants. gptr also halves the text budget when the context fills (R/eval-format.R eval_budget()), which pyptr does not.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "DEFAULTS in _config.py:32 has no name with token, image or plot. The only timeouts are for HTTP. The values are constants: RESULT_TOKENS = 4000 (_tools/__init__.py:25), IMAGES = 3 and UNATTENDED_SECONDS (_tools/python.py:16-17), IMAGE_SIDE and OUTPUT_LIMIT (_evaluate.py). The time limit alone can be set per call with peter(timeout=). The halving of the budget when the context fills (gptr eval_budget()) has no counterpart in _tools/python.py or result_text().",
+  "kind": "gap",
+  "also": [
+   "K1",
+   "K2",
+   "K3"
+  ]
+ },
+ {
+  "title": "New objects are named without class or shape",
+  "gptr_where": "R/eval-core.R eval_objects(): '+ fit <lm length 12>'",
+  "pyptr_where": "src/pyptr/_evaluate.py result_text(); _prompt.py _row() already makes such a line",
+  "why": "The model often needs one more call to confirm what it just made.",
+  "severity": "nice",
+  "evidence": "The python tool answered '[Names added: fit; changed: df]' where gptr answered '+ fit <lm length 12>'.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "The tool answered '[Names added: K, k, fn, x2; changed: df]'. gptr writes '+ name <class shape>' (R/eval-core.R:831). _prompt.py _row() already makes such a line for the next prompt, so the data is at hand.",
+  "kind": "gap",
+  "also": [
+   "K2"
+  ]
+ },
+ {
+  "title": "Environment block does not name missing or broken packages, or a worker limit",
+  "gptr_where": "R/env-probe.R env_probe_render(): 'Not installed (ask before installing)', 'Installed but NOT loadable', 'use <= n workers'",
+  "pyptr_where": "src/pyptr/_workspace.py environment_block(), _installed()",
+  "why": "The model tries imports that fail, and may start one worker per core.",
+  "severity": "nice",
+  "evidence": "The block in a run listed only the installed packages, cores and memory; scipy, seaborn and others that are absent were not mentioned.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "The block that was sent says '16 cores; 137 GB memory' and 'Installed: numpy 2.6.0 (imported), ...'. scipy, seaborn and others that are absent are not named, and there is no advice on workers. The model can partly infer absence from the list. Read in _workspace.py environment_block() and _installed().",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "The person's own statements are not reported at the plain Python prompt",
+  "gptr_where": "R/env-history.R user_log_callback(), 'user ran:' lines",
+  "pyptr_where": "src/pyptr/_workspace.py user_ran(), _cells()",
+  "why": "Outside IPython and Jupyter the agent sees which objects changed but not how.",
+  "severity": "nice",
+  "evidence": "With python -i, y=[1,2,3], y.append(4) and x=5 between two prompts gave '+ y' and '~ x' lines but no 'user ran' line.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "user_ran() in _workspace.py reads only IPython's history and says so. In a real Jupyter kernel it works: the next prompt carried 'user ran: df.loc[0,'a']=99'. From a plain interpreter no such line came. Alone this is small. It matters more with the new gap on in-place edits, because without the statement such an edit is not reported at all.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Nested dicts are described only two levels deep",
+  "gptr_where": "R/env-describe.R gptr_describe.list(), up to four levels",
+  "pyptr_where": "src/pyptr/_describe.py describer for dict",
+  "why": "Deep configuration or JSON data hides its lower levels even when tokens are left.",
+  "severity": "nice",
+  "evidence": "describe({'a':{'b':{'c':{'d':1}}}}) stopped at 'b': dict of 1: 'c' within the default budget of 150.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "describe({'a':{'b':{'c':{'d':1}}}}) gave 'a': dict of 1: 'b', then 'b': dict of 1: 'c', and stopped. The describer for dict in _describe.py adds exactly one inner level. gptr walks four (R/env-describe.R:204).",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "In-place changes of values in data frames and arrays are not noticed, and such code can be left out of the recording",
+  "gptr_where": "R/env-snapshot.R env_diff(): compares address and fingerprint of each object",
+  "pyptr_where": "src/pyptr/_workspace.py _signature(), snapshot(), add_assigned(); used by _prompt.py _changes(), _evaluate.py result_text() and _tools/python.py append()",
+  "why": "The signature of a data frame or array is its shape only, so new values in the same shape look unchanged. The model then works on stale facts after the person edits data at a plain prompt. The agent's own edits through a helper function are not listed. The promise in append() that 'code that changed the person's objects is always recorded' also fails, so a replay of the notebook can give other data.",
+  "severity": "should",
+  "evidence": "Three runs. (1) Plain interpreter: df.loc[0,'a']=99 and v[0]=5 between two prompts gave no '~' line. The same edits in gptr's env_snapshot()/env_diff() returned 'df' 'v' as modified (run with the gptr 1.0.0 copy in dev/.library, not the current source). (2) Agent code 'bump(df)' plus 'v.sort()', where bump sets a column, answered '[no output]'. (3) The same bump(df) with record=False changed df to [0, 0, 0], but the entry had record False and the notebook file does not contain the code. Direct assignments in agent code are found by add_assigned(), so they are fine. A cheap fingerprint of a few sampled values would cover most cases.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "K2",
+   "K3"
+  ]
+ },
+ {
+  "kind": "row_not_holding",
+  "area": "evaluator",
+  "title": "A row claimed parity but does not hold: What the person changed between prompts",
+  "pyptr_where": "",
+  "gptr_where": "",
+  "why": "",
+  "severity": "should",
+  "evidence": "It holds only in part. New and rebound names are reported ('+ w list 1 92 B'). In a plain interpreter, df.loc[0,'a']=99 on a data frame and v[0]=5 on a numpy array were not reported at all: the block listed only the new names. In Jupyter the edit was seen only through the 'user ran:' line; df was not marked as changed. See the new gap.",
+  "verifier": "",
+  "also": []
+ },
+ {
+  "title": "/env, /tools and /checkpoints are missing",
+  "gptr_where": "R/console-commands.R cmd_env and cmd_tools; R/ckpt-rewind.R:311",
+  "pyptr_where": "src/pyptr/_console/commands.py, using _describe, _registry.listing and session.checkpoints.list()",
+  "why": "The person cannot list described objects, the agent's tools or the undo points from the chat without typing Python after !.",
+  "severity": "nice",
+  "evidence": "All three answered 'Unknown command' in a piped chat. The data exists in the library.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "All three answered 'Unknown command' in a piped chat. The data is reachable with ! code: pyptr.describe(x), pyptr.registry(), session.checkpoints.list(). /rewind lists the turns that can be gone back to, which covers most of /checkpoints.",
+  "kind": "gap",
+  "also": [
+   "P5",
+   "P7"
+  ]
+ },
+ {
+  "title": "A wrong timeout= or returns= is accepted, and a bad timeout switches the limit off",
+  "gptr_where": "checked options of peter(), R/gptr-capture.R (I did not run gptr on these values)",
+  "pyptr_where": "src/pyptr/_session.py configure() checks only budget, max_turns, context, quiet and replay; src/pyptr/_evaluate.py:480",
+  "why": "The user believes code is limited or the result is typed, and neither is so. max_turns, context, thinking and tools are checked, so this is an omission.",
+  "severity": "should",
+  "evidence": "timeout=\"a\": the watcher thread died with 'TypeError: unsupported operand type(s) for +: float and str' printed as an ignored exception, and the run ended done. Because that thread enforces the limit, no limit applies. returns=\"zz\": done, value 3, no error.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ }
+]

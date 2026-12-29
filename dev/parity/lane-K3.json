@@ -1,0 +1,150 @@
+[
+ {
+  "title": "Figures beyond the third cannot be fetched",
+  "gptr_where": "R/tool-namespace.R member_plot(which, width, height); note '[plots 4-5 not attached: peter$plot(k)]'",
+  "pyptr_where": "src/pyptr/_tools/members.py plot(); src/pyptr/_tools/python.py run()",
+  "why": "The model has to run the code again to see figure 4. Unnamed figures are already closed.",
+  "severity": "should",
+  "evidence": "Five figures gave '[2 of 5 figures not attached: at most 3 per call.]' with no handle. peter.plot(4) returned the number 4 without an error.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "Five figures in a loop gave three images and '[2 of 5 figures not attached: at most 3 per call.]' with no handle. peter.plot(4) returned 4, and peter.plot() raised 'There is no open figure'. All five PNGs are stored in the session notebook (counted 5), but the read tool shows a notebook's images as '[image/png]' only. Two partial ways out exist: a figure bound to its own name can be shown later (checked: 'fig' in the next call gave the image), and code can decode the notebook's JSON. The message mentions neither. dev/reports/impl-B3.json says the missing plot number is a choice. A hint in the note, or lookup by number from the stored outputs, would close it.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Result limits and image size cannot be set by the person",
+  "gptr_where": "options gptr.r_output_tokens, gptr.r_max_images, gptr.plot_width, gptr.plot_height, gptr.plot_res, gptr.r_timeout in man/gptr_options.Rd",
+  "pyptr_where": "src/pyptr/_config.py DEFAULTS; constants in _tools/__init__.py:25, _tools/python.py:16-17, _evaluate.py:51-55",
+  "why": "A person with a small or a very large model cannot lower or raise what one call sends.",
+  "severity": "nice",
+  "evidence": "None of these names is in DEFAULTS; the values are module constants. gptr also halves the text budget when the context fills (R/eval-format.R eval_budget()), which pyptr does not.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "DEFAULTS in _config.py:32 has no name with token, image or plot. The only timeouts are for HTTP. The values are constants: RESULT_TOKENS = 4000 (_tools/__init__.py:25), IMAGES = 3 and UNATTENDED_SECONDS (_tools/python.py:16-17), IMAGE_SIDE and OUTPUT_LIMIT (_evaluate.py). The time limit alone can be set per call with peter(timeout=). The halving of the budget when the context fills (gptr eval_budget()) has no counterpart in _tools/python.py or result_text().",
+  "kind": "gap",
+  "also": [
+   "P1",
+   "K1",
+   "K2"
+  ]
+ },
+ {
+  "title": "No one-line decision note with recorded code",
+  "gptr_where": "R/tool-r.R r_schema(): argument note, written as '## Decision:'",
+  "pyptr_where": "src/pyptr/data/prompts/tool-python.md and _tools/python.py run()",
+  "why": "The reason for a step is not tied to its cell in the recording; only the model's text around it remains.",
+  "severity": "nice",
+  "evidence": "The python tool's schema has code, record and timeout only.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "data/prompts/tool-python.md has code, record and timeout only. dev/reports/impl-B3.json says it was left out on purpose: 'The python tool has no note argument: no unit reads it.' The model's own text is a cell in the notebook, and code can carry a comment, so little is lost.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "In-place changes of values in data frames and arrays are not noticed, and such code can be left out of the recording",
+  "gptr_where": "R/env-snapshot.R env_diff(): compares address and fingerprint of each object",
+  "pyptr_where": "src/pyptr/_workspace.py _signature(), snapshot(), add_assigned(); used by _prompt.py _changes(), _evaluate.py result_text() and _tools/python.py append()",
+  "why": "The signature of a data frame or array is its shape only, so new values in the same shape look unchanged. The model then works on stale facts after the person edits data at a plain prompt. The agent's own edits through a helper function are not listed. The promise in append() that 'code that changed the person's objects is always recorded' also fails, so a replay of the notebook can give other data.",
+  "severity": "should",
+  "evidence": "Three runs. (1) Plain interpreter: df.loc[0,'a']=99 and v[0]=5 between two prompts gave no '~' line. The same edits in gptr's env_snapshot()/env_diff() returned 'df' 'v' as modified (run with the gptr 1.0.0 copy in dev/.library, not the current source). (2) Agent code 'bump(df)' plus 'v.sort()', where bump sets a column, answered '[no output]'. (3) The same bump(df) with record=False changed df to [0, 0, 0], but the entry had record False and the notebook file does not contain the code. Direct assignments in agent code are found by add_assigned(), so they are fine. A cheap fingerprint of a few sampled values would cover most cases.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "P1",
+   "K2"
+  ]
+ },
+ {
+  "title": "skills= and plugins= do nothing on an ordinary call, and no plugin loads",
+  "gptr_where": "peter(skills =, plugins =) in R/gptr-gateway.R; vignettes/skills-and-plugins.Rmd",
+  "pyptr_where": "src/pyptr/_loop.py:146, Run.__init__, before _tools.for_run(self): call _plugins.prepare(session) and add its notices; the same in _prompt.preview()",
+  "why": "A user who writes peter(\"...\", skills=\"x\") gets a run without the skill and no error. Tools, commands and hooks of a plugin never appear, also those of installed packages and ~/.pyptr/plugins.",
+  "severity": "blocker",
+  "evidence": "Ran on the fake provider: skills=\"nope\" and plugins=\"nope\" both finished with status done, the text of a hidden skill was not in the prompt, and a plugin's tool and command were absent. With prepare() called from a wrapper around _tools.for_run, all of it worked. A search of _loop.py finds no call. tests/test_team.py adds that wrapper itself, so the tests pass. dev/reports/harden-C11.json lists it as a required kernel hook, but dev/INTEGRATION.md does not.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed. _plugins.prepare (src/pyptr/_plugins.py:196) has no caller in src/pyptr. _loop.py never mentions _plugins. The only callers of _plugins.load are _team.py:589 and :642. Ran on the fake provider in a trusted project: skills=\"nope\", plugins=\"nope\" ended with status done. skills=\"hid\" left the skill text out of the request. The tool of .pyptr/plugins/lab was not sent; after _plugins.load() by hand it was. The effect depends on order: skills=\"us\" was ignored before a team call and worked after one, because the team registers the skill_content block. dev/PROGRESS.md:94-95 already lists the hook for M2 (also for _prompt.preview); dev/INTEGRATION.md does not. tests/test_team.py adds the hook in a fixture, so its tests pass without it.",
+  "kind": "gap",
+  "also": [
+   "P5",
+   "K1",
+   "K2"
+  ]
+ },
+ {
+  "title": "tools=[mine] drops the built-in tools and there is no \"+name\"",
+  "gptr_where": "peter(tools = list(add_tool)) adds the tool to one session (vignettes/extending-gptr.Rmd; man/peter.Rd:40)",
+  "pyptr_where": "src/pyptr/_tools/__init__.py _chosen (line 97)",
+  "why": "Adding a tool for one call silently takes python, read, edit and write away.",
+  "severity": "nice",
+  "evidence": "tools=[lookup] sent only lookup to the model; tools=\"+python\" raised 'There is no tool \"+python\"'. The docstring of peter() does say 'The only tools the model gets'.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "The behaviour is confirmed: tools=[lookup] sent only lookup; tools='+python' raised 'There is no tool \"+python\"' with a hint. It is documented ('The only tools the model gets'), and @pyptr.tool adds a tool beside the built-in ones for all sessions. What is missing is only a short way to add one tool for one call without listing python, read, edit and write.",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "skills= and plugins= do nothing on an ordinary call",
+  "gptr_where": "peter(skills =, plugins =), R/gptr-gateway.R, man/peter.Rd",
+  "pyptr_where": "src/pyptr/_loop.py Run.__init__ (before _tools.for_run, line 147) and _prompt.preview() must call _plugins.prepare(session), defined at _plugins.py:196",
+  "why": "The user asks for a skill or a plugin and gets neither, with no message. Plugins found in the project load only when a team call is made.",
+  "severity": "blocker",
+  "evidence": "Ran on the fake provider: skills=\"high-performance-python\" gave a request of the same length (8602 characters) as without it; skills=[\"zzz\"] and plugins=[\"zzz\"] ended as done with no error. grep finds no caller of _plugins.prepare. dev/reports/harden-C11.json:37 lists the hook as required and still missing. gptr refused both unknown names when I ran it.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "Ran on the fake provider: no option, skills=[\"zzz\"], plugins=[\"zzz\"] and skills=\"high-performance-python\" all ended as done; the three calls with an option sent requests of identical size. grep finds only the definition _plugins.py:196 prepare(); _loop.py:147 calls _tools.for_run without it. The code itself works: calling _plugins.prepare(session) directly raised 'There is no skill \"zzz\". There are: high-performance-python, pyptr-orchestration', and a team call with skills=[\"zzz\"] raised the same. So one hook is missing. The prompt still lists the skills, so the model can load one itself, but the user's request is dropped in silence.",
+  "kind": "gap",
+  "also": [
+   "P5",
+   "P6",
+   "K1",
+   "K2"
+  ]
+ },
+ {
+  "title": "The read tool tells the model to use peter.r, which does not exist",
+  "gptr_where": "peter$py is the counterpart in gptr (R/bridge-lang.R:320)",
+  "pyptr_where": "src/pyptr/_tools/files.py:224; the member would belong in _tools/members.py",
+  "why": "Reading an .rds file sends the agent to a missing function. The R bridge promised in dev/DESIGN.md D5 is not there.",
+  "severity": "should",
+  "evidence": "peter.read(\"a.rds\") says: Load it with the python tool, e.g. peter.r(\"readRDS(...)\"). peter.r raises AttributeError. No rpy2 use in src/pyptr.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "Ran peter.read on a binary .rds: 'Load it with the python tool, e.g. peter.r(\"readRDS(...)\")'. peter.r raises AttributeError 'peter has no member r'; dir(peter) has no r; no rpy2 in src/. _tools/files.py:224. dev/DESIGN.md D5 lists r among the members. The wrong hint is a one-line fix; the R bridge itself is the counterpart of peter$py and I would rate it nice.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Background programs cannot take input or be waited on for a line of output",
+  "gptr_where": "peter$bg(stdin = TRUE), job$write(), job$wait(until =)",
+  "pyptr_where": "src/pyptr/_tools/proc.py:187 Job",
+  "why": "The agent cannot drive an interactive program or wait until a server says it is ready without a polling loop.",
+  "severity": "nice",
+  "evidence": "proc.py starts jobs with stdin=DEVNULL; the job's public members are cmd, code, id, kill, name, output, pid, seconds, status and wait(timeout).",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "_tools/proc.py Job.__init__ uses stdin=subprocess.DEVNULL; wait(timeout) has no pattern; there is no write(). The agent's Python code can use subprocess.Popen with pipes or loop over job.output(), so it is convenience.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No offline help on security, data sent, or settings",
+  "gptr_where": "man/gptr_security.Rd, gptr_egress.Rd, gptr_options.Rd, readable with peter$help()",
+  "pyptr_where": "src/pyptr/_tools/members.py: help() and _entries(); a page under src/pyptr/data/",
+  "why": "Neither the user nor Peter can look up what is sent to a provider, what the gate does not cover, or the list of settings from inside the session. The guide pages that would answer are empty too.",
+  "severity": "nice",
+  "evidence": "peter.help('security'), 'egress' and 'settings' raised LookupError. The docstring of pyptr.config explains scopes but does not list the settings.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "Partly real. peter.help('security'), 'egress' and 'settings' raise LookupError, and peter.search('security') finds nothing. The settings part is mostly refuted: pyptr.config() returns every setting by name with its value and source, peter.search('settings') finds pyptr.config first, and help('config') explains scopes. Meanings of the single settings are not given. Help on permissions, risk, trust and redact works offline. What is missing is one page on what is sent to a provider and what the gate does not cover. The empty online guide is counted in the guides gap.",
+  "kind": "gap",
+  "also": []
+ }
+]

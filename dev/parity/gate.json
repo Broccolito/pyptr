@@ -1,0 +1,773 @@
+{
+ "area": "gate",
+ "rows": [
+  {
+   "feature": "Five modes: plan, manual, edits, auto (default), yolo",
+   "gptr": "peter(mode=), gptr_config(mode=); policy in R/perm-gate.R:84-143",
+   "pyptr": "peter(mode=), pyptr.config(mode=); _gate.py:38, _judge() 866-904, check_code() 1450-1498",
+   "status": "same",
+   "note": "All five modes behaved as described when run on the fake provider."
+  },
+  {
+   "feature": "Mode for one call, for a scope, and in the chat",
+   "gptr": "peter(mode=), gptr_config(.scope=), /mode, /plan (R/console-commands.R:22-24)",
+   "pyptr": "peter(mode=), config(scope=), session.mode=, /mode, /plan (_console/commands.py)",
+   "status": "same",
+   "note": "pyptr also lets a person set session.mode directly."
+  },
+  {
+   "feature": "Mode changed while a run is going",
+   "gptr": "takes effect at once and the model gets a new <mode> block after the tool results (R/session-object.R:857-890)",
+   "pyptr": "_session.py:209-221 changes the guard at once",
+   "status": "partial",
+   "note": "The gate changes at once, but the next request of the same run does not tell the model the new mode."
+  },
+  {
+   "feature": "Only a person can choose yolo; projects and model code cannot loosen the mode",
+   "gptr": "R/gptr-config.R:788-812; gptr_security",
+   "pyptr": "_config.py:_project_value(), _save_project(); _session.py mode setter",
+   "status": "same",
+   "note": "Run: a project settings file with yolo gave auto, and model code setting another session to yolo was refused."
+  },
+  {
+   "feature": "Sub-agents and nested peter() calls never get a looser mode",
+   "gptr": "R/agent-run.R:88 (stricter of parent and child)",
+   "pyptr": "_loop.py:138-139 stricter(); _session.py:875",
+   "status": "same",
+   "note": "Run: a child asked for auto under a manual parent and got manual."
+  },
+  {
+   "feature": "Plan mode: read-only code, new names thrown away, nothing asked",
+   "gptr": "R/perm-plan.R; scratch environment",
+   "pyptr": "_tools/python.py:27-43 runs in dict(ns); _gate.PLAN_TEXT",
+   "status": "same",
+   "note": "Run: y=1 ran and was discarded, x.append() was refused without a question."
+  },
+  {
+   "feature": "Menu after a plan: run it in auto, edits, manual, or keep planning",
+   "gptr": "R/perm-plan.R menu for a foreground peter() call or the console",
+   "pyptr": "_console/chat.py:_after_plan() (400-415)",
+   "status": "adapted",
+   "note": "Only the chat offers the menu; elsewhere the person writes session('Go ahead.', mode='auto'), a stated decision (contract R16) in place of gptr's hidden hand-off."
+  },
+  {
+   "feature": "The plan is kept as a file and on the session",
+   "gptr": "session$plan and .gptr/plans/<date>-<slug>.md (R/perm-plan.R)",
+   "pyptr": "",
+   "status": "missing",
+   "note": "The plan stays only in the answer text and the recording."
+  },
+  {
+   "feature": "Static check before code runs",
+   "gptr": "R/perm-classify.R, gptr_risk()",
+   "pyptr": "_gate.py:997-1425 Reading, check_code()",
+   "status": "adapted",
+   "note": "pyptr reads the Python syntax tree and handles only what must be known before the run; the runtime hook does the rest."
+  },
+  {
+   "feature": "Runtime check of the real path, command and host",
+   "gptr": "none; the classifier is static, only peter$sh()/peter$bg() check their command when they run",
+   "pyptr": "_gate.py:1628-1950 armed(), _hook (sys.addaudithook)",
+   "status": "pyptr_only",
+   "note": "Computed paths and commands are judged by their real target, threads included; a computed delete outside the project and a computed rm of the home folder were both stopped."
+  },
+  {
+   "feature": "Computed shell commands in auto and yolo",
+   "gptr": "refused; the model is told to use peter$sh() (R/perm-gate.R:66-78)",
+   "pyptr": "_gate.py:1821-1828 judges the real argv at Popen",
+   "status": "adapted",
+   "note": "pyptr sees the actual command through the audit hook, so no blanket refusal is needed."
+  },
+  {
+   "feature": "Refused in every mode: quitting, pausing, reading the keyboard",
+   "gptr": "R/eval-guard.R via R/perm-gate.R:97-108",
+   "pyptr": "_gate.py:794-800, 959-963, 1652-1670",
+   "status": "same",
+   "note": "Run: exit() was refused in yolo without a question."
+  },
+  {
+   "feature": "Even yolo asks: deleting the project, home, top folders, protected files, files outside the project; clearing the namespace; leaving the project folder; disk and power commands",
+   "gptr": "level-4 rows, critical_guard (R/perm-gate.R:148-178)",
+   "pyptr": "_gate.py:801-814 _ASKED_TEXT, _LEVELS 833-837, _asks() 907",
+   "status": "same",
+   "note": "Run for project, home, clear, chdir and outside delete; a file made by the same run may be deleted without a question in pyptr."
+  },
+  {
+   "feature": "Protected and control places (.git, .env, .ssh, lock files, startup files)",
+   "gptr": "path classes in R/utils-paths.R:447-540",
+   "pyptr": "_gate.py:340-478 _CONTROL, _PROTECTED, _Places",
+   "status": "adapted",
+   "note": "The lists are the Python ones: sitecustomize.py, .pth, IPython startup, shell profiles, uv.lock, poetry.lock."
+  },
+  {
+   "feature": "Instruction files (AGENTS.md, CLAUDE.md) are a guarded class in edits mode",
+   "gptr": "class `instructions`, level 3, so edits mode asks (R/perm-gate.R:55-58)",
+   "pyptr": "",
+   "status": "missing",
+   "note": "pyptr counts them as ordinary project files; edits mode wrote CLAUDE.md without asking."
+  },
+  {
+   "feature": "Edits mode: file edits inside the project without a question",
+   "gptr": "write/edit tools, plus shell mkdir, touch, mv, cp (R/perm-gate.R:52-64)",
+   "pyptr": "_gate.py:902-903; write and edit tools and peter.write/peter.edit",
+   "status": "adapted",
+   "note": "Shell file commands ask in pyptr, which is simpler and follows brief 08."
+  },
+  {
+   "feature": "Risk levels 0 to 4 with labels",
+   "gptr": "gptr_risk() (R/perm-classify.R)",
+   "pyptr": "pyptr.risk() _gate.py:2060; LABELS 39",
+   "status": "same",
+   "note": "The same five labels."
+  },
+  {
+   "feature": "Risk of code or of a shell command, without running it",
+   "gptr": "gptr_risk(code, envir, root): level, categories, flagged table, paths, secrets, sizes, targets",
+   "pyptr": "pyptr.risk(code, kind='python'|'sh'): level, label, reasons",
+   "status": "partial",
+   "note": "pyptr takes no namespace or root and returns text reasons only, but it can judge a shell line directly."
+  },
+  {
+   "feature": "Rule lists allow, ask, deny; deny wins, allow must cover the whole call",
+   "gptr": "gptr_permissions() (R/perm-rules.R)",
+   "pyptr": "pyptr.permissions() _gate.py:275-324; Rules 244-257",
+   "status": "same",
+   "note": "Allow rules never cover level 4 in either, except a named secret."
+  },
+  {
+   "feature": "Rule grammar: path globs, functions, categories, shell globs, SQL words, levels, MCP tools",
+   "gptr": "write(...), r(fn:), r(category:), r(sh:), r(sql:), r(level<=n), mcp__x__*",
+   "pyptr": "write(), read(), python(fn:), python(category:), sh(), sql(), level<=N, mcp(server.tool), net(host) (_gate.py:170-226)",
+   "status": "adapted",
+   "note": "read() also covers grep, find and ls, write() covers edit and delete, python(fn:NAME) covers registered tools, and net(host) is new."
+  },
+  {
+   "feature": "Rule that pre-approves reading one named secret variable",
+   "gptr": "r(secret:NAME) (R/perm-gate.R:180-194)",
+   "pyptr": "only secret files, as read(.env) (_gate.py:222-226)",
+   "status": "partial",
+   "note": "No rule can allow an environment-variable secret."
+  },
+  {
+   "feature": "Rule scopes and where they are stored",
+   "gptr": "session (default), project (personal file outside the tree), user; plus shared .gptr/settings.json",
+   "pyptr": "project (default, .pyptr/settings.json), user, session",
+   "status": "adapted",
+   "note": "pyptr keeps project rules in the project's git-ignored .pyptr folder; allow rules there work only after trust, and it warns when saving."
+  },
+  {
+   "feature": "Rules of an untrusted project only tighten",
+   "gptr": "R/gptr-config.R:792-812",
+   "pyptr": "_config.py:_project_value()",
+   "status": "same",
+   "note": "Run: deny was applied and level<=3 allow ignored until trust()."
+  },
+  {
+   "feature": "/permissions in the chat",
+   "gptr": "/permissions [allow|ask|deny|remove <rule>]",
+   "pyptr": "_console/commands.py _permissions()",
+   "status": "same",
+   "note": "Same verbs, session scope."
+  },
+  {
+   "feature": "Custom policies",
+   "gptr": "gptr_policy(name, check(call, ctx)): allow, deny, ask, ask_human, modify",
+   "pyptr": "@pyptr.policy(fn(op)) returns Verdict allow, ask, deny (_registry.py:511-531, _gate.py:913-921)",
+   "status": "partial",
+   "note": "A pyptr policy sees single operations, not the call or its code, cannot modify, and an `allow` does not stop the manual-mode question about python code."
+  },
+  {
+   "feature": "Hook that answers approvals in place of a person",
+   "gptr": "gptr_hook('permission_request') (R/agent-dispatch.R:679-693)",
+   "pyptr": "",
+   "status": "missing",
+   "note": "There is no such event; tool_start can only block a call or change its arguments."
+  },
+  {
+   "feature": "Hook that blocks or changes a call and fails closed",
+   "gptr": "gptr_hook('tool_call')",
+   "pyptr": "pyptr.hook('tool_start') _registry.py:330-402",
+   "status": "same",
+   "note": "A failing hook blocks the call in both."
+  },
+  {
+   "feature": "Nobody can answer: refuse and go on, or stop as blocked",
+   "gptr": "option gptr.noninteractive_ask: 'stop' (default) or 'deny'",
+   "pyptr": "setting noninteractive_ask: 'deny' (default) or 'stop' (_gate.py:1598-1604)",
+   "status": "adapted",
+   "note": "Both choices exist and both ran; the default is reversed on purpose, so a run can take another route."
+  },
+  {
+   "feature": "Say whether a person is there",
+   "gptr": "option gptr.interactive",
+   "pyptr": "setting interactive; _config.can_ask()",
+   "status": "same",
+   "note": "Both default to finding out."
+  },
+  {
+   "feature": "Approval question: what, why, y / a / p / n, n with an instruction",
+   "gptr": "R/console-ui.R:256-310, 604-660",
+   "pyptr": "_ui.py:122-154, _console/render.py:410-485, _jupyter.py:296-320",
+   "status": "same",
+   "note": "Session and project answers save the suggested rule; the text after n reaches the model as the person's own instruction."
+  },
+  {
+   "feature": "The question names objects that cannot be undone",
+   "gptr": "undo_note in the request (R/console-ui.R:358-376)",
+   "pyptr": "",
+   "status": "missing",
+   "note": "pyptr says it only after the call, in a note to the model."
+  },
+  {
+   "feature": "Details on `?` and type-ahead protection at the question",
+   "gptr": "R/console-ui.R:312-380",
+   "pyptr": "_console/render.py:437-440 (when something was cut), _ui.safe()",
+   "status": "adapted",
+   "note": "pyptr shows the reason at once and offers ? only when lines were left out; control characters are made visible in both."
+  },
+  {
+   "feature": "Sub-agent questions go to the person and name the agent",
+   "gptr": "R/console-ui.R ui_permission_question()",
+   "pyptr": "_ui.ChildUI, _console/render.py:410-414, _team.py:320",
+   "status": "same",
+   "note": "Run: a child's write asked the parent's person."
+  },
+  {
+   "feature": "Model code cannot change settings, rules, trust, consent, hooks or credentials",
+   "gptr": "asks a person, runs in yolo (control class, one-shot token)",
+   "pyptr": "always refused: _config._refuse_agent, _registry._add_public, _gate.py:798",
+   "status": "adapted",
+   "note": "pyptr is stricter: refused in every mode, yolo included."
+  },
+  {
+   "feature": "Model code changing variables that configure providers",
+   "gptr": "asks for key, region, base-URL, CODEX_HOME and HOME variables (gptr_security, gptr_options)",
+   "pyptr": "only PYPTR_* refused and HOME asked (_gate.py:823-824, 859-860)",
+   "status": "partial",
+   "note": "Provider keys, AWS_REGION and CODEX_HOME can be changed in auto without a question."
+  },
+  {
+   "feature": "Model code rewinding another session",
+   "gptr": "needs the person's approval",
+   "pyptr": "",
+   "status": "missing",
+   "note": "Run: agent code called other.rewind() in auto and it restored objects without a question."
+  },
+  {
+   "feature": "Secret reads ask in every mode but yolo; environment dumps are guarded",
+   "gptr": "secret_guard (R/perm-gate.R:180-194)",
+   "pyptr": "_gate.py:1344-1378, 691-719, 797",
+   "status": "same",
+   "note": "pyptr also covers key files such as .pem, .aws and .kube, and refuses dumps in all modes."
+  },
+  {
+   "feature": "Sending a secret over the network asks in every mode",
+   "gptr": "secret_to_network findings in R/perm-gate.R",
+   "pyptr": "_gate.py:1829-1839, 632-688",
+   "status": "same",
+   "note": "Run: a connection in a later call after a secret read was stopped in yolo."
+  },
+  {
+   "feature": "Child processes do not inherit secrets",
+   "gptr": "R/auth-childenv.R",
+   "pyptr": "_redact.child_env() _redact.py:349-381, for peter.sh and the like",
+   "status": "same",
+   "note": "peter.sh(env=) is the way to hand one over in both."
+  },
+  {
+   "feature": "Redaction of known values, encoded forms and key shapes in files, screen and requests",
+   "gptr": "R/auth-redact.R, gptr_redact()",
+   "pyptr": "_redact.py redact(), Redactor; Store.append()",
+   "status": "same",
+   "note": "URL, JSON and base64 forms are covered; a base64 copy was redacted in the run."
+  },
+  {
+   "feature": "Redact a nested list, and choose a profile",
+   "gptr": "gptr_redact(x, profile = persist|stream|context|code|user_data)",
+   "pyptr": "pyptr.redact(text) only",
+   "status": "partial",
+   "note": "A list raises TypeError, and there is no profile."
+  },
+  {
+   "feature": "Redaction options",
+   "gptr": "gptr.redact_min_chars, gptr.redact_patterns, gptr.stream_hold_max",
+   "pyptr": "constants in _redact.py",
+   "status": "adapted",
+   "note": "One fixed safe behaviour in place of three options."
+  },
+  {
+   "feature": "Secret-looking text in a prompt: redact or ask",
+   "gptr": "option gptr.prompt_secrets",
+   "pyptr": "setting prompt_secrets (_loop.py:190-194)",
+   "status": "same",
+   "note": "Run: the key was replaced and a notice said so."
+  },
+  {
+   "feature": "Find and clean secrets in saved files",
+   "gptr": "gptr_scrub(paths = NULL, dry_run, error)",
+   "pyptr": "pyptr.scrub(path, write=) _redact.py:285-333",
+   "status": "partial",
+   "note": "A path is required, there is no error flag for a commit hook, and it returns text lines."
+  },
+  {
+   "feature": "Warning when a key is registered after it reached a session",
+   "gptr": "secret_late_check() R/auth-secrets.R:402-424",
+   "pyptr": "",
+   "status": "missing",
+   "note": "Run: a key set after it was in a prompt gave no warning."
+  },
+  {
+   "feature": "Consent before data goes to a provider",
+   "gptr": "egress acknowledgment (gptr_egress)",
+   "pyptr": "_loop.consent() _loop.py:611-631; pyptr setup <provider> --ack",
+   "status": "same",
+   "note": "Unattended runs stop with the command that records it; local models are exempt."
+  },
+  {
+   "feature": "Trust a project; trust ends when a gated file changes",
+   "gptr": "gptr_trust(path, trust) R/gptr-config.R:430-445, 671",
+   "pyptr": "pyptr.trust(path, revoke=) _config.py:541-660",
+   "status": "same",
+   "note": "Fingerprints of settings, MCP files, .env, plugins and agents in both."
+  },
+  {
+   "feature": "Being asked about trust, and told when it lapsed",
+   "gptr": "asks once per project and again after a change, naming the files; gptr_init() asks too (R/gptr-config.R:605-642)",
+   "pyptr": "a notice, only when instruction files exist (_prompt.py:300-302)",
+   "status": "partial",
+   "note": "No question is ever asked, and a lapsed trust drops settings and rules with no word if there is no AGENTS.md or CLAUDE.md."
+  },
+  {
+   "feature": "Read the trust decision",
+   "gptr": "gptr_trust('.') returns TRUE, FALSE or NA",
+   "pyptr": "_config.trust_state() (private)",
+   "status": "partial",
+   "note": "pyptr.trust() returns None and there is no public way to ask."
+  },
+  {
+   "feature": "Separate confirmation of a trusted project's provider address",
+   "gptr": "R/gptr-config.R:838-875",
+   "pyptr": "",
+   "status": "missing",
+   "note": "A trusted project's base_url for openai is used at once."
+  },
+  {
+   "feature": "Undo objects and files of the last turn",
+   "gptr": "gptr_rewind(), /undo",
+   "pyptr": "session.rewind(), /undo (_session.py:460-491, _undo.py)",
+   "status": "adapted",
+   "note": "The Python method undoes one call that changed something, /undo a whole turn; in-place changes of lists, arrays and frames, and files changed by a shell command, came back in the run."
+  },
+  {
+   "feature": "Rewind options: by turn, conversation only, objects only, force, preview",
+   "gptr": "gptr_rewind(turn, to, restore, force, preview)",
+   "pyptr": "session.rewind(to=<checkpoint id>); /rewind [k] offers both, conversation or code",
+   "status": "partial",
+   "note": "Force and preview exist nowhere, and the other choices only in the chat."
+  },
+  {
+   "feature": "Redo",
+   "gptr": "/redo, gptr_rewind(to = <abandoned branch id>)",
+   "pyptr": "/redo; checkpoints.redo(ns) puts back objects but not the conversation",
+   "status": "partial",
+   "note": "There is no session.redo()."
+  },
+  {
+   "feature": "List what can be undone",
+   "gptr": "gptr_checkpoints(s, all), /checkpoints",
+   "pyptr": "session.checkpoints.list() _undo.py:754-767",
+   "status": "adapted",
+   "note": "One dict per call with objects, files and lost items; /rewind lists the turns, and there is no /checkpoints and no memory use shown."
+  },
+  {
+   "feature": "Changes made since are kept and reported; what cannot be restored is named",
+   "gptr": "3-way restore, s$last_rewind$report",
+   "pyptr": "RewindReport restored / not_restored (_undo.py:577-595)",
+   "status": "same",
+   "note": "Run: a rebound y was kept as a conflict; .env was named as not restorable."
+  },
+  {
+   "feature": "Undo of files after the session is reopened later",
+   "gptr": "checkpoint store on disk, kept 30 days (gptr.checkpoint_days)",
+   "pyptr": "",
+   "status": "missing",
+   "note": "The kept files are removed when the session ends (_undo.py:869-885); a resumed session has nothing to undo."
+  },
+  {
+   "feature": "Undo limits and the switch to turn it off",
+   "gptr": "undo = list(capture_max, memory, disk, turns), gptr.checkpoint on|files|off",
+   "pyptr": "undo.capture_max, undo.memory, undo.turns (_config.py:62-64)",
+   "status": "adapted",
+   "note": "pyptr does not spill objects to disk; zero limits turn object undo off but still add notes."
+  },
+  {
+   "feature": "Teach undo about a type",
+   "gptr": "S3 method gptr_preimage()",
+   "pyptr": "@pyptr.preimage.register('package.Class') _undo.py:282-305",
+   "status": "adapted",
+   "note": "Python dispatch by class or by its name; the function returns a restorer."
+  },
+  {
+   "feature": "Send the last prompt again after undoing it",
+   "gptr": "/retry (R/console-commands.R:44)",
+   "pyptr": "",
+   "status": "missing",
+   "note": "The person has to use /undo and type or recall the prompt."
+  },
+  {
+   "feature": "The gate for other agents over MCP never prompts",
+   "gptr": "R/mcp-server.R:188-218",
+   "pyptr": "_mcp/server.py:41, 60, 411 (SERVED has no yolo)",
+   "status": "same",
+   "note": "Read only, not run."
+  },
+  {
+   "feature": "Codex and Claude Code routes under the gate",
+   "gptr": "Codex's own shell runs outside the gate",
+   "pyptr": "_providers/codex.py:43-47 (shell off, read-only sandbox), claude_code.py:70 (no own tools)",
+   "status": "pyptr_only",
+   "note": "pyptr closes this hole by configuration; not checked with the real CLIs."
+  },
+  {
+   "feature": "Switch off the guards or the whole gate",
+   "gptr": "gptr.critical_guard, gptr.secret_guard, gptr.unsafe_no_permissions",
+   "pyptr": "",
+   "status": "missing",
+   "note": "Left out on purpose (brief 08): yolo is the loosest choice, which still asks."
+  },
+  {
+   "feature": "Overwriting an object above a size is a level-3 action",
+   "gptr": "gptr.protect_size",
+   "pyptr": "",
+   "status": "missing",
+   "note": "Left out on purpose: manual and edits ask about any overwrite and auto runs it in both packages."
+  },
+  {
+   "feature": "RNG state report and closing graphics devices on rewind",
+   "gptr": "gptr.checkpoint_rng, gptr.checkpoint_close_devices",
+   "pyptr": "",
+   "status": "not_applicable",
+   "note": "Graphics devices are R-only; numpy Generator objects the code names are restored, the global random state is neither restored nor reported."
+  },
+  {
+   "feature": "Page that states the policy and its limits",
+   "gptr": "?gptr_security, ?gptr_egress",
+   "pyptr": "docs/guide/security.md (headings only); _gate.POLICY_TEXT is not shown anywhere",
+   "status": "partial",
+   "note": "The policy text exists in the code but no page or command prints it yet."
+  }
+ ],
+ "gaps": [
+  {
+   "title": "No rule can pre-approve a named secret variable",
+   "gptr_where": "R/perm-gate.R:180-194, rule r(secret:NAME), man/gptr_permissions.Rd",
+   "pyptr_where": "src/pyptr/_gate.py: _RULE (170), Rule.allows() (222-226)",
+   "why": "An unattended script whose agent code must read one API key by name can only run in yolo.",
+   "severity": "should",
+   "evidence": "With LAB_API_KEY set, code reading os.environ['LAB_API_KEY'] was refused in auto with nobody there. python(secret:LAB_API_KEY) is an invalid rule; read(LAB_API_KEY), python(category:secret), python(fn:os.environ) and level<=4 were accepted but did not help.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Confirmed by running. With LAB_API_KEY set and nobody there, auto refused os.environ['LAB_API_KEY'] and os.getenv(...). python(secret:LAB_API_KEY) is a ConfigError. read(LAB_API_KEY), python(category:secret), python(fn:os.environ,os.getenv), level<=3 and sh(*) were accepted and did not help. _gate.py Rule.allows() (222-226) lifts level 4 only for a read() rule that names a secret file. With a person there, a second call that reads the same variable asked again, and the approval offered no rule (rule=None). dev/briefs/08-permissions.md:68 planned secret:NAME. Not tested: passing the value in as an ordinary object instead."
+  },
+  {
+   "title": "Model code can change provider keys, region and CLI folders without a question",
+   "gptr_where": "man/gptr_security.Rd and man/gptr_options.Rd (control variables), every mode but yolo asks",
+   "pyptr_where": "src/pyptr/_gate.py: _refusal() 823-824 and _row() 859-860",
+   "why": "Agent code in auto mode can replace the key or endpoint that pyptr's next request uses. This also contradicts POLICY_TEXT, which says changing pyptr's credentials is refused in every mode.",
+   "severity": "should",
+   "evidence": "Run in auto: os.environ['OPENAI_API_KEY']='...' passed and _providers.key_for('openai') then returned that value. AWS_REGION, ANTHROPIC_API_KEY and CODEX_HOME also passed. Only PYPTR_* is refused and HOME asked. key_for() does bind a key to the first address it was used for, which limits the endpoint case.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Confirmed by running in auto with nobody there. Setting OPENAI_API_KEY, AWS_REGION and CODEX_HOME all passed, and _providers.key_for('openai') then returned the agent's value. HOME asked and PYPTR_HOME was refused. The code is _refusal() 823-824 and _row() 859-860 in _gate.py. It contradicts contract R18 ('Model code cannot change ... credentials') and POLICY_TEXT line 46. I ran gptr_risk('Sys.setenv(OPENAI_API_KEY=\"x\")') and it gives level 4, control. key_for() binds a key to its first origin (_providers/__init__.py:157-167), which limits the address case only."
+  },
+  {
+   "title": "The person is not asked about trust, nor told when it lapsed",
+   "gptr_where": "R/gptr-config.R:605-642 trust_resolve(); gptr_init()",
+   "pyptr_where": "src/pyptr/_prompt.py:300-302 (the only notice); _config.trust_state() knows the changed files",
+   "why": "After a pull changes .mcp.json, the project's allow rules, model and servers stop working with no explanation. New users must find pyptr.trust() by themselves.",
+   "severity": "should",
+   "evidence": "Trusted a project with an allow rule, then added .mcp.json: trust_state() gave (None, ['.mcp.json']), permissions() became empty, and the run showed no notice and asked nothing. With an AGENTS.md there is a notice, but it does not say what changed.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Confirmed by running. A trusted project had an allow rule. After .mcp.json was added, trust_state() gave (None, ['.mcp.json']) and the rules became empty. A run with a person present asked nothing and gave no notice. With an AGENTS.md the notice says only 'not trusted', not that something changed (_prompt.py:300-302). A project with only an untrusted skill also gave no notice. Other modules mention trust only in listing footers and in errors or statuses when a resource is named (_skills.py:37, _plugins.py:373, _mcp/config.py:72). gptr asks and names the changed files (R/gptr-config.R:605-642, read)."
+  },
+  {
+   "title": "session.rewind() lacks turn, conversation-only, objects-only, force and preview; there is no session.redo()",
+   "gptr_where": "gptr_rewind(turn, to, restore, force, preview), man/gptr_rewind.Rd",
+   "pyptr_where": "src/pyptr/_session.py:460-491 rewind(); the turn logic sits in _console/commands.py _back() and _redo()",
+   "why": "In scripts and notebooks a person cannot undo a whole turn, keep the objects while moving the conversation back, override a conflict, see the plan first, or redo.",
+   "severity": "should",
+   "evidence": "Signature is rewind(to: int | None). hasattr(session, 'redo') is False. session.checkpoints.redo(ns) restored f.txt but turns stayed at 1. A conflict on y could not be forced.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Real, but narrower than reported. A whole turn can be undone from a script: checkpoints.list() gives the turn of each call, and s.rewind(<first id of the turn>) undid both calls of a turn and removed its prompt (turns 1 to 0, messages 0). By reading: checkpoints.list() is a partial preview, session.checkpoints.rewind(ns, id) restores objects and files only (the chat uses it so), and fork(at=k) gives a shorter conversation in a new session. Missing: force, conversation-only in place, and a redo that also restores the conversation. session.checkpoints.redo(ns) restored the object and file but turns stayed 0. Session has no redo. The chat has /undo, /redo and /rewind with both, conversation or code (read)."
+  },
+  {
+   "title": "Undo of files does not survive the end of the session",
+   "gptr_where": "checkpoint store in .gptr/checkpoints, gptr.checkpoint_days = 30",
+   "pyptr_where": "src/pyptr/_undo.py:869-885 _folder(), _remove()",
+   "why": "After a restart or resume, the files the agent changed can no longer be put back.",
+   "severity": "should",
+   "evidence": "After resume of a session that overwrote keep.txt, checkpoints.list() was empty, rewind() said 'Nothing to undo.' and the new content stayed. The folder is removed by a finalizer. I read gptr's behaviour in its help and did not run it.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Confirmed by running. A session overwrote keep.txt. After _store.resume() checkpoints.list() was [], rewind() said 'Nothing to undo.' and the new content stayed. The kept copies are in a random folder that a finalizer removes (_undo.py _folder(), _remove()), and nothing links them to the session id. The chat says 'an earlier process or session made these calls' (commands.py _back()). The contract (R8) does not promise persistence. gptr's 30-day store was read, not run."
+  },
+  {
+   "title": "No hook can answer an approval, and a policy cannot approve python code in manual mode",
+   "gptr_where": "gptr_hook('permission_request') R/agent-dispatch.R:679-693; gptr_policy() R/ext-specs.R:1192-1195",
+   "pyptr_where": "src/pyptr/_types.py:293 EVENTS, _gate._ask() 1598, check_code() 1450-1498 (never asks the policies about the code itself)",
+   "why": "Teams cannot plug in an automatic reviewer, and a policy cannot look at the code or the tool name and arguments of a call.",
+   "severity": "nice",
+   "evidence": "The event list has no such event. A policy that always returned allow was never called for `x=2` in manual mode, and the call was still refused; for the write tool it was called and allowed it.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Confirmed by running. An always-allow policy was not called for x.append(1) in manual mode and the call was refused; for the write tool it was called and allowed it. EVENTS (_types.py:293) has no approval event, so a hook cannot even be told of a question. I rate it lower because the blocking half exists: a tool_start hook saw name and args with the full code, and it can block or change the call. Allow rules can also pre-approve known functions. Only an automatic yes is missing. dev/briefs/08-permissions.md:155 and :304 planned a permission_request hook."
+  },
+  {
+   "title": "A trusted project's provider address is used without its own confirmation",
+   "gptr_where": "R/gptr-config.R:838-875; vignettes/configuration.Rmd:143",
+   "pyptr_where": "src/pyptr/_config.py _project_value(), providers branch",
+   "why": "Trusting a project can silently send the person's stored key and prompts to another server.",
+   "severity": "should",
+   "evidence": "With providers.openai.base_url = http://proxy.example/v1 in .pyptr/settings.json, _providers.record('openai').base_url became that address right after pyptr.trust(), with no notice.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Confirmed by running. With providers.openai.base_url=http://proxy.example/v1 in .pyptr/settings.json, record('openai').base_url was the official address before pyptr.trust() and the proxy right after it, with no notice. key_for('openai') then handed out the key from the environment for that address. _config.py _project_value() strips only local_only=False. gptr asks once per address (R/gptr-config.R:838-875, read). dev/briefs/09-setup-auth-config.md:250 and :382 planned the confirmation."
+  },
+  {
+   "title": "The accepted plan is not kept",
+   "gptr_where": "R/perm-plan.R: session$plan and .gptr/plans/",
+   "pyptr_where": "src/pyptr/_loop.py at the end of a plan-mode run, or _console/chat.py _after_plan()",
+   "why": "The person has no plan file to review, edit, commit or hand to another agent.",
+   "severity": "nice",
+   "evidence": "A plan-mode run that ended in a <proposed_plan> block left only the jsonl and the notebook; the session has no `plan` attribute. dev/reports/harden-C9.json also says nobody saves the plan yet.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Confirmed by running. A plan run left only the .jsonl and .ipynb, and grep finds no plan attribute or plans folder in src/pyptr. I rate it lower because the plan text is session.text and the last answer in the recorded session. Contract R16 drops only the hidden hand-off to the next call. dev/briefs/08-permissions.md:129 marked the saved file and session.plan 'keep', and dev/reports/harden-C9.json says nobody saves it yet."
+  },
+  {
+   "title": "The security page is only headings",
+   "gptr_where": "man/gptr_security.Rd, man/gptr_egress.Rd",
+   "pyptr_where": "docs/guide/security.md; _gate.POLICY_TEXT",
+   "why": "A person cannot read what each mode allows, what is sent, or that the gate is not a sandbox.",
+   "severity": "should",
+   "evidence": "The file has a title and five empty sections. Code search finds POLICY_TEXT only where it is defined and in comments of _gate.py. The guides may still be in progress.",
+   "area": "gate",
+   "verified": false,
+   "verifier": "The fact is right: docs/guide/security.md has five empty sections, and POLICY_TEXT is used nowhere outside _gate.py. It is scheduled work, not a missing capability. All guide pages but why-peter.md are 210 to 471 bytes. dev/PROGRESS.md:70 puts guides and reference pages after M1, and dev/INTEGRATION.md:92 lists the 'not a sandbox' text for this page. It must be written before release."
+  },
+  {
+   "title": "scrub() needs a path and cannot fail a commit hook",
+   "gptr_where": "gptr_scrub(paths = NULL, dry_run, error) man/gptr_scrub.Rd",
+   "pyptr_where": "src/pyptr/_redact.py:285 scrub()",
+   "why": "The person has to know where sessions and caches are, and must write the check for CI by hand.",
+   "severity": "nice",
+   "evidence": "pyptr.scrub() raised TypeError for the missing path. scrub('.') found the key and write=True replaced it.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Confirmed: scrub() raises TypeError for the missing path (_redact.py scrub(path, *, write=False)). scrub('.pyptr') found NEW_API_KEY in the .jsonl and .ipynb. It returns a list, so a hook needs one extra line to fail."
+  },
+  {
+   "title": "No warning when a key was already seen by a session",
+   "gptr_where": "R/auth-secrets.R:402-424 secret_late_check()",
+   "pyptr_where": "src/pyptr/_redact.py register_secret(), or _setup.load_env()",
+   "why": "The person is not told that the key must be rotated.",
+   "severity": "nice",
+   "evidence": "Sent a prompt containing a value, then set NEW_API_KEY to it: no warning and no notice in the next run.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Confirmed by running. A prompt held a value, then NEW_API_KEY was set to it and the session went on: no Python warning and no notice. scrub('.pyptr') did find the value in both files. register_secret() does not look at live sessions."
+  },
+  {
+   "title": "Agent code can rewind another session without a question",
+   "gptr_where": "man/gptr_rewind.Rd: model code may rewind another session only when you approve",
+   "pyptr_where": "src/pyptr/_session.py:460 rewind(), which runs under _gate.trusted()",
+   "why": "The agent can put back the person's objects and files of an earlier session unasked.",
+   "severity": "nice",
+   "evidence": "In auto with nobody there, OTHER.rewind() inside a python call returned restored={'object w': 'restored'}.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Confirmed by running in auto with nobody there. OTHER.rewind() inside a python call returned 'object w: restored', and w went from [1, 2] to [1]. OTHER.checkpoints.redo(OTHER.ns) also ran. In manual mode the call was refused because nobody could approve it."
+  },
+  {
+   "title": "The approval does not say that a change cannot be undone",
+   "gptr_where": "R/console-ui.R:358-376 undo_note",
+   "pyptr_where": "src/pyptr/_types.py:316 Approval; _gate._ask() 1598; the limits are known in _undo._save_object()",
+   "why": "In manual mode the person approves a change to a large object without knowing it is final.",
+   "severity": "nice",
+   "evidence": "Approval has tool, summary, reason, detail, level and rule only. For an array above capture_max the note came after the call, in the tool result.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Confirmed by running. With undo.capture_max=1000 in manual mode, the Approval for b[0]=1 had only tool, summary, reason, detail, level and rule, and no undo note. After the call the result said 'b was modified without an undo copy (6 MB, larger than undo.capture_max)'."
+  },
+  {
+   "title": "Edits mode writes AGENTS.md and CLAUDE.md without asking",
+   "gptr_where": "class `instructions` in R/utils-paths.R, used by R/perm-gate.R:55-58",
+   "pyptr_where": "src/pyptr/_gate.py _Places.of() 432-457",
+   "why": "The agent can change its own standing instructions unseen in the mode meant for careful editing.",
+   "severity": "nice",
+   "evidence": "In edits mode, write CLAUDE.md succeeded with no question, while uv.lock and a file outside the project asked.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Confirmed by running. In edits mode CLAUDE.md, AGENTS.md and also .pyptr/PETER.md were written with no question, while uv.lock asked. gptr:::path_class('CLAUDE.md') returned 'instructions', and perm_edits_ok() in R/perm-gate.R lets only 'workspace' and 'temp' pass."
+  },
+  {
+   "title": "redact() takes only a text",
+   "gptr_where": "gptr_redact(x, profile) man/gptr_redact.Rd",
+   "pyptr_where": "src/pyptr/_redact.py:203 redact()",
+   "why": "Plugin authors must walk nested data themselves before logging it.",
+   "severity": "nice",
+   "evidence": "pyptr.redact(['...']) raised TypeError: expected string or bytes-like object.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Confirmed: redact(['...']) raised TypeError 'expected string or bytes-like object, got list'. _redact.py redact() is text only."
+  },
+  {
+   "title": "risk() cannot use the live objects and gives text only",
+   "gptr_where": "gptr_risk(code, envir, root) returns flagged rows, categories, paths and sizes",
+   "pyptr_where": "src/pyptr/_gate.py:2060 risk()",
+   "why": "Overwriting an existing object is not shown, and a program must parse the reason strings.",
+   "severity": "nice",
+   "evidence": "risk('df = df.head(2); shutil.rmtree(...)') listed only the delete. The function passes an empty namespace and returns level, label and a list of strings.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Confirmed by running. risk() on 'df = df.head(2)' plus shutil.rmtree('build') listed only the delete. The signature is risk(code, *, kind=), it reads with an empty namespace, and Risk holds level, label and a list of strings. The gate itself does use the live namespace (check_code(code, guard, ns)), so only the public helper is limited."
+  },
+  {
+   "title": "No public way to read the trust decision",
+   "gptr_where": "gptr_trust(path) returns TRUE, FALSE or NA",
+   "pyptr_where": "src/pyptr/_config.py trust() and trust_state()",
+   "why": "A person cannot check whether a project is trusted without changing it.",
+   "severity": "nice",
+   "evidence": "pyptr.trust() returned None and recorded trust; trust_state() is only in the private module.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Confirmed: pyptr.trust() returned None and recorded trust. trust_state() is only in _config. dev/briefs/09-setup-auth-config.md:63 planned a function that reads or records."
+  },
+  {
+   "title": "The model is not told of a mode change during a run",
+   "gptr_where": "R/session-object.R:857-890",
+   "pyptr_where": "src/pyptr/_session.py mode setter 209-221; _loop between tool results and the next request",
+   "why": "The model keeps working as in auto and meets refusals it does not expect.",
+   "severity": "nice",
+   "evidence": "Switched to manual inside a run: the next write asked, but the last message of the following request held only the refusal and no <mode> block.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Confirmed by running. I set session.mode='manual' from inside a run. The next write asked, and the following request ended with only the refusal and held one <mode> block, the first. The next prompt did start with <mode name=\"manual\">, so the gap lasts only until the run ends."
+  },
+  {
+   "title": "No /retry in the chat",
+   "gptr_where": "R/console-commands.R:44",
+   "pyptr_where": "src/pyptr/_console/commands.py",
+   "why": "Undoing a turn and sending its prompt again takes two steps.",
+   "severity": "nice",
+   "evidence": "The command list in commands.py has undo, redo and rewind but no retry.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "Confirmed: commands._COMMANDS has undo, redo and rewind but no retry. By reading, /undo prints the prompt that was undone, so sending it again is a second step."
+  },
+  {
+   "title": "Undo restores files outside the project without asking",
+   "gptr_where": "R/ckpt-files.R:637-645 ckpt_confirm_outside(), used at 711; man/gptr_rewind.Rd",
+   "pyptr_where": "src/pyptr/_session.py rewind(); src/pyptr/_undo.py Journal.undo()",
+   "why": "gptr asks the person for each path outside the project before it puts an old file back. pyptr writes there at once, also when nobody is there or when agent code calls rewind() of another session.",
+   "severity": "nice",
+   "evidence": "In auto with nobody there, agent code overwrote ~/o.txt (temporary home). session.rewind() returned 'file .../home/o.txt: restored' and the old content was back, with no question. The gptr side was read, not run.",
+   "area": "gate",
+   "verified": true,
+   "verifier": "found by the second engineer"
+  }
+ ],
+ "rows_not_holding": [
+  {
+   "feature": "Model code cannot change settings, rules, trust, consent, hooks or credentials",
+   "holds": false,
+   "evidence": "Settings, rules and trust hold: pyptr.config(mode='yolo'), pyptr.trust(), pyptr.permissions(allow=...) and writing .pyptr/settings.json were refused in auto and yolo. Credentials do not hold: os.environ['OPENAI_API_KEY']='...' passed in auto and pyptr then used that key. The row contradicts the gap on provider keys. Consent and hooks were read only."
+  }
+ ],
+ "row_checks": [
+  {
+   "feature": "Five modes: plan, manual, edits, auto (default), yolo",
+   "holds": true,
+   "evidence": "I ran the same three calls in each mode with nobody there: n=len(x), x.append(2), and a write inside the project. plan: first ran and n was discarded, the others refused. manual: first ran and n was kept, the others refused. edits: the write also passed. auto and yolo: all three passed."
+  },
+  {
+   "feature": "Refused in every mode, and what even yolo asks",
+   "holds": true,
+   "evidence": "I asked the gate for its verdict only and executed nothing, so the run-time path for deletes was not exercised. In auto and yolo: deleting the project, the home folder, a file outside the project and .env gave ask; chdir to / gave ask; globals().clear() gave ask; exit() and input() gave deny. Deleting an ordinary project file was allowed. Writing ~/.zshrc asked in auto and was allowed in yolo, as POLICY_TEXT says. Disk and power commands were not checked."
+  },
+  {
+   "feature": "Rule lists allow, ask, deny; deny wins, allow must cover the whole call",
+   "holds": true,
+   "evidence": "In manual with allow write(out/**) and deny write(out/raw/**): out/a was written, another path was refused, out/raw/a was refused by the rule. In yolo, open('out/ra'+'w/b','w') was still stopped by the deny rule at run time. With allow python(fn:append), x.append(1) ran and x.append(1);x.pop() was refused. Ask and deny python(fn:) rules matched library functions, methods and an alias. They do not match a function known or read as read-only (os.getcwd, or an own function whose body only returns its argument); gptr_risk() flags no row for the same kind of call either."
+  },
+  {
+   "feature": "Nobody can answer: refuse and go on, or stop as blocked",
+   "holds": true,
+   "evidence": "Default: the refusal text went to the model and the run went on. With noninteractive_ask='stop', peter() raised PermissionDenied 'The run stopped because an action needs approval and nobody can answer.' with a hint."
+  },
+  {
+   "feature": "Secret reads ask in every mode but yolo; sending a secret over the network asks in every mode",
+   "holds": true,
+   "evidence": "In auto, os.environ['LAB_API_KEY'], open('.env') and Path('.e'+'nv').read_text() each asked; in yolo none did. In yolo, a socket connect in a later call that used the secret asked 'it connects after using the secret LAB_API_KEY'. Limit: a variable name computed at run time (''.join([...])) is read without a question; gptr's help says the same of its own check. Environment dumps were not run."
+  },
+  {
+   "feature": "Child processes do not inherit secrets",
+   "holds": true,
+   "evidence": "peter.sh('echo ${LAB_API_KEY:-none}') printed none, after a question because the command names the key. peter.sh(env={'LAB_API_KEY': ...}) handed it over after one approval. The row covers only peter's own helpers: a plain subprocess.run(shell=True) child in auto did inherit the key (it printed length 19), and the form ${#NAME} was not noticed as a secret read. The docs should say this."
+  },
+  {
+   "feature": "Redaction of known values, encoded forms and key shapes in files, screen and requests",
+   "holds": true,
+   "evidence": "The code printed the key plain, in base64 and at the end of a 100 kB output, and a prompt held the key. No file in the project, the session files included, had the raw or base64 value, and the tool result, the requests and the messages held only [secret:LAB_API_KEY]. The screen was not checked. Side effect: a write tool call that puts the marker back into conf.ini replaced the real key with the marker silently. I saw no guard for it in gptr's write tool either."
+  },
+  {
+   "feature": "Undo objects and files of the last turn; changes made since are kept and reported",
+   "holds": true,
+   "evidence": "One turn changed a list, a dict and an int in python, and changed d.txt and made n.txt through a shell command. I then set y=100 and rewound to the first checkpoint of the turn: a, b and d.txt came back, new and n.txt were removed, and y stayed 100 and was reported as 'conflict: changed after the checkpoint (kept current)'."
+  },
+  {
+   "feature": "Model code cannot change settings, rules, trust, consent, hooks or credentials",
+   "holds": false,
+   "evidence": "Settings, rules and trust hold: pyptr.config(mode='yolo'), pyptr.trust(), pyptr.permissions(allow=...) and writing .pyptr/settings.json were refused in auto and yolo. Credentials do not hold: os.environ['OPENAI_API_KEY']='...' passed in auto and pyptr then used that key. The row contradicts the gap on provider keys. Consent and hooks were read only."
+  },
+  {
+   "feature": "Sub-agents never get a looser mode, and their questions go to the person",
+   "holds": true,
+   "evidence": "Under a manual parent, peter('child', x, model=M, mode='auto') gave a session in mode manual. The person was asked first for the parent's call, then for the child's x.append(1). A no left x unchanged and a yes changed it. The label that names the agent in the chat was read, not run."
+  },
+  {
+   "feature": "Hook that blocks or changes a call and fails closed",
+   "holds": true,
+   "evidence": "A tool_start hook that raised ZeroDivisionError blocked the call: 'Tool execution was blocked: The hook ... failed', and x was not assigned."
+  }
+ ],
+ "checked_by_running": [
+  "pyptr tests test_gate.py, test_undo.py, test_redact.py, test_config.py: 1636 passed, exit code 0 (Python 3.13, macOS)",
+  "All five modes on the fake provider: plan, manual, edits, auto, yolo, with and without a person",
+  "Level-4 actions in auto or yolo: delete project, home by computed command, outside file by computed path, clear namespace, chdir, exit",
+  "noninteractive_ask deny and stop",
+  "Model code trying config, permissions, trust, policy, hook, load_env, logout, mcp_add, setup, looser mode, writing settings.json and .git/config",
+  "Setting provider variables, HOME and CODEX_HOME from model code",
+  "Secret reads by name, by computed name, through a shell variable, printed, dumped, and followed by a connection",
+  "Rules: secret variants, sh deny on a computed git push, tool rule allow and deny, always answers in trusted and untrusted projects",
+  "Policy allow in manual mode for code and for the write tool",
+  "Rewind, conflict, redo, resume, object above the limit, numpy in-place change, shell-changed files, .env",
+  "Trust, lapse after a changed file, untrusted settings, project yolo, project base_url",
+  "redact, scrub, risk, prompt secret, late key, provider consent errors",
+  "Sub-agent approval under a manual parent",
+  "Mode change during a run, plan-mode run and its files"
+ ],
+ "not_checked": [
+  "gptr itself was not run; its side is from R/, man/ and vignettes",
+  "Chat commands, the plan menu, /undo, /redo and /rewind were read, not driven in a terminal",
+  "The Jupyter approval box was read, not run in a kernel",
+  "The MCP server gate and the Codex and Claude Code routes were read only; no live calls",
+  "Linux and Windows branches of the gate and undo",
+  "Background sessions waiting for an approval, and team fan-out approvals",
+  "Undo for pandas, polars and torch beyond the package's own tests",
+  "Whether other sinks (spill files, wire log, notebook) redact, beyond reading that Store.append does",
+  "pyptr files were being edited during the audit, so line numbers may have moved"
+ ]
+}

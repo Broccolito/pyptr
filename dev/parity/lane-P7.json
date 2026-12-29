@@ -1,0 +1,393 @@
+[
+ {
+  "title": "Answers of team members are mixed on the terminal",
+  "gptr_where": "R/console-render.R and vignettes/teams-and-background.Rmd: 'without streaming child conversations'",
+  "pyptr_where": "src/pyptr/_console/render.py Renderer.emit (line 247) and the Jupyter front end: treat events whose data has `member` apart, for example show notices and tool names only",
+  "why": "A person who runs a team at the terminal sees two answers woven into each other word by word, and cannot tell who said what.",
+  "severity": "should",
+  "evidence": "Ran parallel() with two streaming members through _console.render.Renderer: the output read 'ALPHA says one BETA says one two three four two three five four six.' No file of _console, nor _jupyter.py or _ui.py, reads event.data['member'].",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed. Two streaming members through _console.render.Renderer gave 'A0 A1 A2 B0 A3 B1 B2 B3 A4 A5', then a 'done' status line for the first member in the middle of the second one's answer. Renderer.emit (_console/render.py, about line 247) and _jupyter.py _emit (line 166) do not read event.data['member']; I did not run the Jupyter one. _team.py _flush holds events back only for PlainUI. A single child started by agent code is not affected: its text did not reach the front end in my run.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No /tools or /plugins in the chat",
+  "gptr_where": "/tools (R/console-commands.R:346)",
+  "pyptr_where": "src/pyptr/_console/commands.py",
+  "why": "A person cannot see in the chat which tools the model has and which plugins are loaded.",
+  "severity": "nice",
+  "evidence": "commands.names() lists 27 commands, among them skills, agents and mcp, but neither tools nor plugins.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed: commands.names() lists agents, mcp, skills, status and others, but neither tools nor plugins. pyptr.plugins() and pyptr.registry() give the lists in Python. The brief (dev/briefs/14, line 140) marks /tools as keep.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "%load_ext pyptr does not register the magics",
+  "gptr_where": "No counterpart; gptr's own IDE entry is peter() in the console",
+  "pyptr_where": "src/pyptr/__init__.py: export load_ipython_extension from _jupyter.py, outside __all__",
+  "why": "Without a private import nobody can use %peter or %%peter, the main notebook entry of pyptr (DESIGN D24).",
+  "severity": "blocker",
+  "evidence": "In a real ipykernel, %load_ext pyptr printed 'The pyptr module is not an IPython extension.' After calling _jupyter.load_ipython_extension by hand the magics worked. Listed as open in dev/INTEGRATION.md and dev/PROGRESS.md (M2).",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "In a real ipykernel %load_ext pyptr printed 'The pyptr module is not an IPython extension.' src/pyptr/__init__.py has no load_ipython_extension; the working function is in _jupyter.py, and after calling it by hand %peter and %%peter ran. It is a missing export only, planned in CONTRACT.md:494 and INTEGRATION.md:211, so the fix is one line. It blocks a release because the main notebook entry does not work without a private import.",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "peter() and bare %peter in a cell open the terminal chat, which ends at once",
+  "gptr_where": "man/peter.Rd, 'The interactive console': the chat opens in interactive R or IRkernel",
+  "pyptr_where": "src/pyptr/_gateway.py Call._chat, which always loads _console.run; it should use _jupyter.chat in a kernel cell",
+  "why": "There is no chat in a notebook, though the function for it is written and tested.",
+  "severity": "should",
+  "evidence": "In a real kernel with input allowed, peter(session=...) and %peter printed the terminal banner and 'peter>' and returned; no input request was sent. _jupyter.chat has no caller except its tests. Planned for M2.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "In a real kernel with input allowed, peter(), peter(session=s) and %peter each printed the terminal banner (with raw colour codes in text/plain) and 'peter>' and returned. No input request was sent. _gateway.py:406-418 always loads _console.run; nothing in _gateway.py names _jupyter. _jupyter.chat(session) called by hand did ask 'you>' and ran the prompt, so only the connection is missing.",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "Answers of team members are mixed word by word in the terminal",
+  "gptr_where": "R/console-render.R (sub-agent records, roster) and print.gptr_session, which prints each child under its own heading",
+  "pyptr_where": "src/pyptr/_console/render.py Renderer._on_text, _on_message and _on_run_end, which ignore event.data['member']; src/pyptr/_team.py _Together._flush, which keeps members apart only for PlainUI",
+  "why": "With agents= or parallel= the live output cannot be read, although the stored results are right.",
+  "severity": "should",
+  "evidence": "Two slowed fake members in a pseudo-terminal gave 'alpha beta alpha beta ...' as one paragraph, a stray 'beta' block and unnamed 'done' lines. One of two tool rows was also lost, but both fakes may use the same call id, so that part may not occur with real models.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "Two slowed members in a pseudo-terminal gave 'alpha beta one uno two dos three tres four' as one paragraph, then a stray 'quatro', and 'done' lines that name only the model. The lost tool row is also real: with distinct call ids and two different models, the row of the second member still disappeared. Cause seen in an event log: run_end of member aa runs self._open.clear() (_console/render.py:402) while the call of bb is open, so bb's tool_end finds nothing. The same clear is at line 275 for run_start. Teams keep members apart only for PlainUI (_team.py:461).",
+  "kind": "gap",
+  "also": [
+   "P5"
+  ]
+ },
+ {
+  "title": "No pause, continue or background for a running call",
+  "gptr_where": "R/console-interrupt.R:187 policy_menu; vignette section 'Pause, continue and leave'",
+  "pyptr_where": "src/pyptr/_console/composer.py _sigint, and _console/plain.py Inline, whose steers() is always empty",
+  "why": "Ctrl-C always ends the run. A single peter(\"...\") call in the REPL cannot be steered, resumed after a mistaken Ctrl-C, or sent to the background.",
+  "severity": "nice",
+  "evidence": "In a pseudo-terminal, text typed during a peter(\"work\") call had no effect, and Ctrl-C ended it with status 'aborted'. The C9 report lists the menu as not carried over; brief 11 section 1.11 left the decision open. The Jupyter front end does have pause and continue.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "True as described: Ctrl-C during a single peter() call in a pseudo-terminal ended it as 'aborted'. But CONTRACT.md:27 (R15) decides 'No pause menu in the console', because Enter steers and Tab queues in the chat, which I saw working. Typed text during a single gptr call at R's prompt does not steer either; there only the pause menu does. What is lost is resuming after a mistaken Ctrl-C and moving a running call to the background. background=True must be chosen before the start. The notebook has pause, continue and steer; I saw 'Enter continues' work.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "/retry is missing",
+  "gptr_where": "R/console-commands.R cmd_retry",
+  "pyptr_where": "src/pyptr/_console/commands.py, built on _back() and chat.prompt()",
+  "why": "Asking again takes two steps, and the ! notes and skills sent with the prompt are not sent again.",
+  "severity": "nice",
+  "evidence": "/retry answered 'Unknown command /retry'. Brief 11 section 1.5 marked it to keep.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "/retry answered 'Unknown command /retry'. No other name for it in _console/commands.py. /undo prints the old prompt and the prompt is in the history, so undo, Up, Enter does nearly the same. The ! notes are not sent again: _ran() in _console/chat.py pops them from session.state when the prompt is sent. Brief 11 section 1.5 marks it to keep; the C9 report lists it as not carried over.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No token ledger of the last request (/context)",
+  "gptr_where": "R/console-commands.R cmd_context; gptr_usage(detail = TRUE)",
+  "pyptr_where": "src/pyptr/_console/commands.py, with sizes per part from _prompt.py",
+  "why": "The person cannot see which part fills the context (system prompt, tools, messages, objects).",
+  "severity": "should",
+  "evidence": "/context answered 'Unknown command'. /status shows only 'context left 99%'. usage() in _store.py returns totals by model; pyptr.prompt() gives sizes only for a new call. Brief 11 marked /context to keep.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "/context answered 'Unknown command'. /status shows only 'context left 99%'. _store.usage() (_store.py:380) gives totals by model and has no split by part. pyptr.prompt() gives sizes per part, but only for a new call, not for the conversation that fills the window. gptr has both /context and gptr_usage(detail = TRUE).",
+  "kind": "gap",
+  "also": [
+   "K2"
+  ]
+ },
+ {
+  "title": "/compact ignores the focus text",
+  "gptr_where": "R/console-commands.R cmd_compact(args)",
+  "pyptr_where": "src/pyptr/_console/commands.py _compact and src/pyptr/_session.py:489 compact(), which takes no argument",
+  "why": "The person cannot say what the summary must keep, and the text is dropped without a word.",
+  "severity": "nice",
+  "evidence": "Read: _compact never uses args, and Session.compact(self) has no parameter. Both C9 reports ask for session.compact(focus).",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "_console/commands.py _compact never uses args. Session.compact(self) (_session.py:489) and compact(run, *, reason) (_compact.py:120) have no focus parameter. '/compact keep the numbers' was accepted without a word about the text. At least it should say that the text is not used.",
+  "kind": "gap",
+  "also": [
+   "K1",
+   "K2"
+  ]
+ },
+ {
+  "title": "/env, /tools and /checkpoints are missing",
+  "gptr_where": "R/console-commands.R cmd_env and cmd_tools; R/ckpt-rewind.R:311",
+  "pyptr_where": "src/pyptr/_console/commands.py, using _describe, _registry.listing and session.checkpoints.list()",
+  "why": "The person cannot list described objects, the agent's tools or the undo points from the chat without typing Python after !.",
+  "severity": "nice",
+  "evidence": "All three answered 'Unknown command' in a piped chat. The data exists in the library.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "All three answered 'Unknown command' in a piped chat. The data is reachable with ! code: pyptr.describe(x), pyptr.registry(), session.checkpoints.list(). /rewind lists the turns that can be gone back to, which covers most of /checkpoints.",
+  "kind": "gap",
+  "also": [
+   "P1",
+   "P5"
+  ]
+ },
+ {
+  "title": "No way to show thinking or full tool calls as they run",
+  "gptr_where": "gptr.verbose = 3; gptr_config(compact_calls = FALSE)",
+  "pyptr_where": "src/pyptr/_console/render.py and the settings in _config.py DEFAULTS",
+  "why": "A person who wants to watch every line of code or the model's reasoning must press Ctrl-O or use /calls after each call.",
+  "severity": "nice",
+  "evidence": "DEFAULTS has only quiet and verbose. Renderer has no handler for thinking and uses fixed limits OUTPUT_ROWS = 5 and DIFF_ROWS = 12.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "_config.py DEFAULTS has only quiet and verbose (True or False). render.py has no handler for thinking and fixed limits OUTPUT_ROWS = 5 and DIFF_ROWS = 12. Full code is available after the call with Ctrl-O or /calls n in the chat, and approvals show all with '?'. A single peter() call in a terminal has neither. The notebook shows the full code of each call in a fold.",
+  "kind": "gap",
+  "also": [
+   "K2"
+  ]
+ },
+ {
+  "title": "/model does not list the models of Claude Code or Codex",
+  "gptr_where": "R/console-commands.R cmd_model_list",
+  "pyptr_where": "src/pyptr/_console/commands.py _model, using _providers.models(...)",
+  "why": "On a subscription route the person must know the model names already.",
+  "severity": "nice",
+  "evidence": "Read: without arguments _model returns only 'Model: <ref>'. dev/INTEGRATION.md says models(\"claude-code\") can already ask the CLI.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "/model without arguments printed only 'Model: fake/scripted'; _model() in commands.py returns that line and nothing else. pyptr.models('claude-code') is written to ask the CLI (_providers/__init__.py:399-421), so the list can be had with ! code. The CLI itself was not asked.",
+  "kind": "gap",
+  "also": [
+   "P3"
+  ]
+ },
+ {
+  "title": "Leaving the chat does not mention running background sessions",
+  "gptr_where": "R/console-commands.R cmd_exit",
+  "pyptr_where": "src/pyptr/_console/commands.py _quit, with _store.jobs()",
+  "why": "The person may close Python and lose a run that is still working.",
+  "severity": "nice",
+  "evidence": "Read: _quit only sets chat.left. In a probe /quit was silent and a background session started before a second chat was not mentioned.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "In a pseudo-terminal a background session was running, /quit printed nothing about it, and its status was still 'running' after the chat. _quit only sets chat.left. While the chat is open it does bring the questions of background sessions to the person.",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "A team's answers are not shown in the notebook cell that makes them",
+  "gptr_where": "print.gptr_session prints each child under its own heading; R/console-render.R shows the members' work",
+  "pyptr_where": "src/pyptr/_jupyter.py NotebookUI._end and shown(); src/pyptr/_session.py:280 _ipython_display_; src/pyptr/_team.py:458-464 _flush",
+  "why": "The person runs agents= or parallel= in a notebook and sees only 'done' lines. The display is suppressed because the cell is marked as having shown the answer already, although the members' text was never drawn. The members' tool calls are not shown either.",
+  "severity": "should",
+  "evidence": "Real ipykernel: peter('compare', agents=['explorer','reviewer'], model=pyptr.fake('look here')) as the last line of a cell gave five status lines and no answer. The same team object in the next cell showed both answers. _end sets session.state['jupyter'] for the team, so shown() is true.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "P5",
+   "K1"
+  ]
+ },
+ {
+  "title": "%%peter agents= and parallel= fail as soon as the notebook has a session",
+  "gptr_where": "No magic in gptr; a peter() call with agents starts a new team at any time",
+  "pyptr_where": "src/pyptr/_jupyter.py _magic, which always passes the current session",
+  "why": "The first team cell works and running the same cell again fails. The message speaks of a session that the person never named and does not mention session=None.",
+  "severity": "should",
+  "evidence": "Real ipykernel: the cell %%peter agents=['explorer','reviewer'], model=... ran once; the second run raised 'ConfigError: agents= and parallel= start new sub-agents and cannot go on with a session.' %%peter parallel=2 failed in the same way. With session=None added it worked.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "/goal and /loop do not work in the notebook magics",
+  "gptr_where": "R/console-commands.R cmd_rounds; peter(\"/goal ...\") as a literal prompt",
+  "pyptr_where": "src/pyptr/_jupyter.py _magic calls peter(text), which is not a literal, so src/pyptr/_gateway.py:356 does not see a command",
+  "why": "A person who types %peter /goal ... gets one ordinary turn, and the model receives the text '/goal ...'. Nothing says that no loop ran. The first engineer mentioned this only in a note of a row.",
+  "severity": "nice",
+  "evidence": "Real ipykernel: after %peter /loop say hi and %%peter with /loop say hi, the last request of the fake model ended with '/loop say hi' and no round lines appeared. peter('/loop say hi') in a cell did print the round lines.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "kind": "row_not_holding",
+  "area": "frontends",
+  "title": "A row claimed parity but does not hold: Session shown as the last value",
+  "pyptr_where": "",
+  "gptr_where": "",
+  "why": "",
+  "severity": "should",
+  "evidence": "True for one agent: the answer appeared once, a later cell with 's' showed it again, and print(s) gave the text. False for a team: a cell ending in peter('compare', agents=['explorer','reviewer'], model=pyptr.fake('look here')) showed only started, done and the footer. The text 'look here' appeared nowhere. A later cell with the team as its value did show it.",
+  "verifier": "",
+  "also": []
+ },
+ {
+  "title": "session.rewind() lacks turn, conversation-only, objects-only, force and preview; there is no session.redo()",
+  "gptr_where": "gptr_rewind(turn, to, restore, force, preview), man/gptr_rewind.Rd",
+  "pyptr_where": "src/pyptr/_session.py:460-491 rewind(); the turn logic sits in _console/commands.py _back() and _redo()",
+  "why": "In scripts and notebooks a person cannot undo a whole turn, keep the objects while moving the conversation back, override a conflict, see the plan first, or redo.",
+  "severity": "should",
+  "evidence": "Signature is rewind(to: int | None). hasattr(session, 'redo') is False. session.checkpoints.redo(ns) restored f.txt but turns stayed at 1. A conflict on y could not be forced.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Real, but narrower than reported. A whole turn can be undone from a script: checkpoints.list() gives the turn of each call, and s.rewind(<first id of the turn>) undid both calls of a turn and removed its prompt (turns 1 to 0, messages 0). By reading: checkpoints.list() is a partial preview, session.checkpoints.rewind(ns, id) restores objects and files only (the chat uses it so), and fork(at=k) gives a shorter conversation in a new session. Missing: force, conversation-only in place, and a redo that also restores the conversation. session.checkpoints.redo(ns) restored the object and file but turns stayed 0. Session has no redo. The chat has /undo, /redo and /rewind with both, conversation or code (read).",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "The accepted plan is not kept",
+  "gptr_where": "R/perm-plan.R: session$plan and .gptr/plans/",
+  "pyptr_where": "src/pyptr/_loop.py at the end of a plan-mode run, or _console/chat.py _after_plan()",
+  "why": "The person has no plan file to review, edit, commit or hand to another agent.",
+  "severity": "nice",
+  "evidence": "A plan-mode run that ended in a <proposed_plan> block left only the jsonl and the notebook; the session has no `plan` attribute. dev/reports/harden-C9.json also says nobody saves the plan yet.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed by running. A plan run left only the .jsonl and .ipynb, and grep finds no plan attribute or plans folder in src/pyptr. I rate it lower because the plan text is session.text and the last answer in the recorded session. Contract R16 drops only the hidden hand-off to the next call. dev/briefs/08-permissions.md:129 marked the saved file and session.plan 'keep', and dev/reports/harden-C9.json says nobody saves it yet.",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "No /retry in the chat",
+  "gptr_where": "R/console-commands.R:44",
+  "pyptr_where": "src/pyptr/_console/commands.py",
+  "why": "Undoing a turn and sending its prompt again takes two steps.",
+  "severity": "nice",
+  "evidence": "The command list in commands.py has undo, redo and rewind but no retry.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed: commands._COMMANDS has undo, redo and rewind but no retry. By reading, /undo prints the prompt that was undone, so sending it again is a second step.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "session.rewind() cannot undo a turn",
+  "gptr_where": "gptr_rewind(s, turn = -1, 0 or k), R/ckpt-rewind.R:708",
+  "pyptr_where": "src/pyptr/_session.py:460 rewind(); the turn logic is already in _console/commands.py:180 _back()",
+  "why": "From a script or notebook the user cannot take back the last question or return to turn k. A turn of three calls needs several rewinds, and a turn that only talked cannot be undone at all.",
+  "severity": "should",
+  "evidence": "Ran two text-only turns, then s.rewind(): empty report, still 2 turns and the same text. With two calls in a turn, one rewind undid only the second call. In gptr the same text-only case went from 2 turns to 1 and handed the prompt back. docs/reference/sessions.md describes rewind as undoing turns.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "Ran two text-only turns, then rewind(): empty report, still 2 turns and text 'B'. With two calls in one turn, one rewind undid only the second (y gone, x kept). There is a partial way: rewind(id of the first call of a turn) from checkpoints.list() took the whole turn back, conversation included (2 turns to 1, object restored), and fork(k) drops talk into a new session. A turn without a call that changed something cannot be undone in place. docs/reference/sessions.md:16 says 'Undo turns: restore objects and files, move the conversation back'. The full logic is in _console/commands.py _back().",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "`/mcp serve` ignores the mode of the chat",
+  "gptr_where": "R/console-commands.R cmd_mcp passes repl_mode(rs)",
+  "pyptr_where": "src/pyptr/_console/commands.py _mcp (line 371): pass mode=chat.session.mode, with yolo as auto",
+  "why": "A user who chats in manual mode opens the session to another agent in the looser configured mode without being told to expect it.",
+  "severity": "should",
+  "evidence": "I ran the command with a session in manual mode: it printed 'mode auto'; chat mode manual, served mode auto. The report harden-C8.json asks for the same fix.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "_console/commands.py line 372 calls serve(ns=chat.session.ns) without a mode. I ran it with a session in manual mode: it printed '<pyptr server ... | mode auto; ...>', chat manual, served auto. gptr passes repl_mode(rs) (R/console-commands.R line 618). The fix must map yolo to auto, because serve(mode='yolo') raises ConfigError. This loosens a permission without a warning, so fix it before the release.",
+  "kind": "gap",
+  "also": [
+   "P6"
+  ]
+ },
+ {
+  "title": "/model does not list the models of a CLI route",
+  "gptr_where": "R/console-commands.R:276-293",
+  "pyptr_where": "src/pyptr/_console/commands.py _model()",
+  "why": "In the chat a person on Codex or Claude Code cannot see what they may switch to.",
+  "severity": "nice",
+  "evidence": "Without an argument _model() returns only 'Model: ...'. `pyptr.models(\"codex\")` has the list.",
+  "area": "providers",
+  "verified": true,
+  "verifier": "src/pyptr/_console/commands.py:116-120: without an argument it returns only 'Model: <ref>'. _console/complete.py has no model list either. pyptr.models(\"codex\") and models(\"claude-code\") ask the CLI (_providers/codex.py:306-330, claude_code.py:302-313). Read, not run in the chat.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "A redone turn stays undone in the notebook",
+  "gptr_where": "/redo turns blocks back on (man/gptr_doc.Rd)",
+  "pyptr_where": "src/pyptr/_console/commands.py _redo() (221-238) writes copied messages; _notebook._Recorder has no redo case",
+  "why": "After /undo and /redo the object exists in the session, but replay and export leave its code out without a warning.",
+  "severity": "should",
+  "evidence": "Chat script: 'make fit', /undo, /redo, /quit. The namespace had fit=1. The notebook showed the cell as 'Undone', and replay printed '1 replayed, 1 skipped' with fit missing. impl-C6.json lists it as a concern.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Drove the chat with the test harness: 'make fit', /undo, /redo, then !k=7. The namespace had fit=1. replay(session.notebook) returned only k, and export() held only k=7. Cause: _console/commands.py _redo() writes entries with copied=True, and _notebook.py _cells() returns [] for those. The brief (test 13) wanted redo to restore the cell. No warning was shown.",
+  "kind": "gap",
+  "also": [
+   "P4"
+  ]
+ },
+ {
+  "title": "Rewind in a script lacks turns, preview, force and redo",
+  "gptr_where": "gptr_rewind(s, turn, to, restore, force, preview), gptr_checkpoints(all) (R/ckpt-rewind.R:708, 795)",
+  "pyptr_where": "src/pyptr/_session.py Session.rewind() takes only a checkpoint id; the logic by turn sits in _console/commands.py _back() and _redo()",
+  "why": "A script or notebook user cannot say 'undo the last turn', look first at what would change, or go back again.",
+  "severity": "nice",
+  "evidence": "Signature is rewind(self, to=None). None undoes the last call that changed something, not the turn. Turn and redo code is only in the chat.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "The signature is rewind(self, to=None). But session.checkpoints.list() gives id, turn, label, objects, files and lost for each call. I undid from turn 1 with s.rewind(first id of that turn), and it restored objects and conversation. session.checkpoints.redo(s.ns) brought the objects back, but the conversation stayed at 0 turns. So the main use has a two-step way; preview, force and a full redo in a script are missing.",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "/compact drops the focus words silently",
+  "gptr_where": "/compact [focus] (R/console-commands.R:427)",
+  "pyptr_where": "src/pyptr/_console/commands.py _compact() ignores args; _compact.compact() and Session.compact() take no focus",
+  "why": "The user cannot say what the summary should keep, and is not told that the words were ignored.",
+  "severity": "nice",
+  "evidence": "Ran '/compact focus on fit': the words had no effect. Signatures: Session.compact(self), peter.compact().",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Ran '/compact focus on fit' in the chat harness: it compacted (38.6k to 2.6k tokens), and the summary request did not contain the words. _console/commands.py _compact() ignores args; Session.compact('focus') raises TypeError.",
+  "kind": "gap",
+  "also": [
+   "K2"
+  ]
+ },
+ {
+  "title": "No /retry",
+  "gptr_where": "/retry (R/console-commands.R:656)",
+  "pyptr_where": "src/pyptr/_console/commands.py, beside _undo()",
+  "why": "Trying a prompt again takes /undo and typing it again.",
+  "severity": "nice",
+  "evidence": "The chat answered 'Unknown command /retry'.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "The chat answered 'Unknown command /retry. /help lists them.' The console brief (dev/briefs/11-console.md line 88) had marked it keep. /undo prints the old prompt, so it can be sent again by hand.",
+  "kind": "gap",
+  "also": [
+   "P2"
+  ]
+ }
+]

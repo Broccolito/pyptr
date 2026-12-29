@@ -1,0 +1,308 @@
+[
+ {
+  "title": "MCP servers of a plugin are not added",
+  "gptr_where": "R/ext-plugins.R:846 plugin_mcp_specs(); vignettes/skills-and-plugins.Rmd, 'Package a plugin'",
+  "pyptr_where": "src/pyptr/_plugins.py _read() line 151, and src/pyptr/_mcp/config.py load() as one more source",
+  "why": "Many Claude Code plugins are mainly an MCP server with a skill. Such a plugin loses its tools, and the person has to copy the server by hand.",
+  "severity": "should",
+  "evidence": "Loaded a folder plugin with mcpServers: the listing said 'its MCP servers are not added; pyptr.mcp_add() adds one' and _mcp.config.load() was empty.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed. A plugin with .mcp.json loaded, _mcp.config.load() returned {}, and plugins() printed 'lab: its MCP servers are not added; pyptr.mcp_add() adds one' (_plugins.py _read). gptr does it in plugin_mcp_specs, including expansion of ${CLAUDE_PLUGIN_ROOT} (R/ext-plugins.R:837-880); the port would need that expansion too. pyptr says so openly and there is a manual way, so it is not a blocker.",
+  "kind": "gap",
+  "also": [
+   "P5"
+  ]
+ },
+ {
+  "title": "What was added cannot be removed or loaded again",
+  "gptr_where": "The function that gptr_register() returns, and gptr_reload() (R/ext-registry.R:662, R/ext-load.R:344)",
+  "pyptr_where": "src/pyptr/_registry.py (for example pyptr.registry(remove=...)) and src/pyptr/_plugins.py _load, which returns early once a plugin is loaded",
+  "why": "In a long notebook a faulty hook or policy stays until the kernel is restarted, and so does the old code of a plugin that is being written.",
+  "severity": "should",
+  "evidence": "pyptr.hook() returns the function, and _registry.py has no function that removes an entry. I changed a loaded plugin's file and ran again: the command still had the text of version 1. Skills, agents and templates are read again when they change.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "True, but the claim that a faulty hook or policy stays until the kernel restarts is too strong. Entries are keyed by module and function name (_registry.py _key), so running the cell again with a corrected function replaces the old one: a policy redefined to return None stopped having an effect, and policies() held one entry. session.on() returns a remover. Not possible: removing an entry (only a no-op replacement; a lambda cannot be replaced at all), and loading a changed plugin again: after I changed the file, _plugins.load(['lab']) kept command text v1, because _load returns early once loaded. Restarting to pick up plugin code loses the objects in memory, which is why I keep 'should'.",
+  "kind": "gap",
+  "also": [
+   "P5"
+  ]
+ },
+ {
+  "title": "Single extension files and extensions= are absent",
+  "gptr_where": "peter(extensions = ), .gptr/extensions/*.R and the user's extensions folder (vignettes/extending-gptr.Rmd)",
+  "pyptr_where": "src/pyptr/_plugins.py _all(): treat .pyptr/extensions and ~/.pyptr/extensions as one unnamed plugin each",
+  "why": "To add one small tool to a project, the user has to know that it must sit in .pyptr/plugins/<name>/extensions/.",
+  "severity": "nice",
+  "evidence": "Files in both folders of a trusted project were ignored without a notice; _extensions() (line 180) looks only inside plugin folders.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed. A tool in .pyptr/extensions/e.py of a trusted project was not registered, also after _plugins.load(), and without a notice. _plugins.py _extensions looks only inside plugin folders. Other ways exist: decorators in the script or notebook, or a plugin folder. extensions= for one call has its counterpart in tools= and session.on().",
+  "kind": "gap",
+  "also": [
+   "P5"
+  ]
+ },
+ {
+  "title": "No check of an extension before it is used",
+  "gptr_where": "gptr_check(x, error, tokens) (R/ext-check.R:622)",
+  "pyptr_where": "src/pyptr/_plugins.py, for example a function that loads a plugin inside _registry.loading() and takes everything back",
+  "why": "An author of a plugin learns of a fault only by loading it into a session.",
+  "severity": "nice",
+  "evidence": "There is no such function in src/pyptr; pyptr.tool() and the manifest's api field check a part of it.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "There is no counterpart of gptr_check(). Much of the need is met: pyptr.tool() checks name, types and docstring at definition; a plugin that fails while loading is rolled back and reported (_plugins.py _load); plugins() shows its state, error and what it registered, without running code. gptr's own shrink plan reduces gptr_check() to spec and factory loading (dev/progress/shrink-plan.md, EXT-1 rest).",
+  "kind": "gap",
+  "also": [
+   "P5"
+  ]
+ },
+ {
+  "title": "No prepared-only app and no plain HTML artifact",
+  "gptr_where": "peter$app(launch = FALSE), peter$app(kind = \"html\"); vignettes/tools-and-artifacts.Rmd",
+  "pyptr_where": "src/pyptr/_app.py app()",
+  "why": "An app cannot be versioned without starting it, and a static page needs a web application around it.",
+  "severity": "nice",
+  "evidence": "app() has no launch, check or kind argument, and _launch always serves and checks. The C13 reports list this as a deliberate change; brief 16 had planned to keep check and launch.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "peter.app('dash', launch=False) and kind='html' raised TypeError. A small ASGI function serves a page, and it ran with all four checks ok, so HTML is possible with a few more lines. The C13 report records dropping check=, launch= and kind=. The missing data snapshot is a different and larger loss; see new_gaps.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "App versions do not keep their data",
+  "gptr_where": "peter$app(id, data = ...) in R/artifact-app.R and vignettes/tools-and-artifacts.Rmd: each version saves the named objects, and an old version is relaunched on its saved snapshot",
+  "pyptr_where": "src/pyptr/_app.py _publish_file and artifacts(); .pyptr/artifacts/<id>/vNNN/ holds only app.py",
+  "why": "An app cannot be opened again in a new Python session until its objects are made again, and going back to version 1 shows today's data with old code. In gptr a saved app is a reproducible artifact. Serving live objects is a recorded choice (DESIGN D25), but this consequence is not told to the person; an optional data= to keep would close it.",
+  "severity": "should",
+  "evidence": "Version 3 was made with n=5 and version 4 with n=6; artifacts('dash', version=3) served n=6. In a new process artifacts('dash', version=1) raised PyptrError: 'did not start (stage launch): NameError: name 'survey' is not defined'.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "kind": "row_not_holding",
+  "area": "frontends",
+  "title": "A row claimed parity but does not hold: List, open, stop and return to a version of an app",
+  "pyptr_where": "",
+  "gptr_where": "",
+  "why": "",
+  "severity": "should",
+  "evidence": "Listing, stopping and version= run, but a version is not restored as in gptr. With survey n=5 I made v3 and with n=6 v4; artifacts('dash', version=3) then served n=6. In a new Python process artifacts('dash', version=1) failed with NameError: name 'survey' is not defined. Only app.py is kept in v001/. Opening a stopped app in the same process while its objects exist does work.",
+  "verifier": "",
+  "also": []
+ },
+ {
+  "title": "skills= and plugins= do nothing on an ordinary call",
+  "gptr_where": "peter(skills =, plugins =), R/gptr-gateway.R, man/peter.Rd",
+  "pyptr_where": "src/pyptr/_loop.py Run.__init__ (before _tools.for_run, line 147) and _prompt.preview() must call _plugins.prepare(session), defined at _plugins.py:196",
+  "why": "The user asks for a skill or a plugin and gets neither, with no message. Plugins found in the project load only when a team call is made.",
+  "severity": "blocker",
+  "evidence": "Ran on the fake provider: skills=\"high-performance-python\" gave a request of the same length (8602 characters) as without it; skills=[\"zzz\"] and plugins=[\"zzz\"] ended as done with no error. grep finds no caller of _plugins.prepare. dev/reports/harden-C11.json:37 lists the hook as required and still missing. gptr refused both unknown names when I ran it.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "Ran on the fake provider: no option, skills=[\"zzz\"], plugins=[\"zzz\"] and skills=\"high-performance-python\" all ended as done; the three calls with an option sent requests of identical size. grep finds only the definition _plugins.py:196 prepare(); _loop.py:147 calls _tools.for_run without it. The code itself works: calling _plugins.prepare(session) directly raised 'There is no skill \"zzz\". There are: high-performance-python, pyptr-orchestration', and a team call with skills=[\"zzz\"] raised the same. So one hook is missing. The prompt still lists the skills, so the model can load one itself, but the user's request is dropped in silence.",
+  "kind": "gap",
+  "also": [
+   "P5",
+   "K1",
+   "K2",
+   "K3"
+  ]
+ },
+ {
+  "title": "`pyptr mcp` cannot start: there is no cli.py",
+  "gptr_where": "mcp-bridge/server.py and the bundle's entry point gptr",
+  "pyptr_where": "src/pyptr/cli.py (missing) must call pyptr._mcp.bridge.main(); src/pyptr/__main__.py is also missing",
+  "why": "Both plugins and every other stdio client start this command, so no outside agent can reach the session yet.",
+  "severity": "blocker",
+  "evidence": "pyproject.toml names pyptr = \"pyptr.cli:main\", but src/pyptr/cli.py and __main__.py do not exist (checked at the start and end of the audit). The bridge works when bridge.main([]) is called directly. dev/PROGRESS.md already plans this for M2.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "pyproject.toml line 49 names pyptr = \"pyptr.cli:main\". At the end of my audit src/pyptr/cli.py and src/pyptr/__main__.py still did not exist. The code behind it works: I drove pyptr._mcp.bridge.main([]) over stdin and stdout and got initialize, tools/list and tool calls. The setup_guide text (server.py SETUP_TEXT) also tells agents to run `pyptr setup` and `python -m pyptr setup`, which need the same missing files. It is planned (dev/reports/harden-C8.json, needs_from_others). It is a wiring step, not a missing design.",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "The plugin install lines in the README cannot work yet",
+  "gptr_where": ".claude-plugin/marketplace.json and .agents/plugins/marketplace.json at the repository root",
+  "pyptr_where": "The same two paths at pyptr's root, written by `uv run dev/plugins.py`; then the PyPI release that `uvx pyptr@0.1.0 mcp` needs",
+  "why": "`claude plugin marketplace add` and `codex plugin marketplace add`, as README.md lines 203 to 204 give them, find no marketplace.",
+  "severity": "blocker",
+  "evidence": "plugins.texts() reports both marketplace files as out of date because they do not exist. plugins/pyptr/.claude-plugin/plugin.json runs uvx pyptr@0.1.0, and README.md says the release is not on PyPI. This is planned for M2 and the release.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "`python dev/plugins.py --check` answered 'Out of date: .claude-plugin/marketplace.json, .agents/plugins/marketplace.json'; neither file exists. Both plugin.json files run `uvx pyptr@0.1.0 mcp`, which needs that version on PyPI. I did not check PyPI. dev/PROGRESS.md line 99 plans the marketplace files. It blocks the release, not the code.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "`/mcp serve` ignores the mode of the chat",
+  "gptr_where": "R/console-commands.R cmd_mcp passes repl_mode(rs)",
+  "pyptr_where": "src/pyptr/_console/commands.py _mcp (line 371): pass mode=chat.session.mode, with yolo as auto",
+  "why": "A user who chats in manual mode opens the session to another agent in the looser configured mode without being told to expect it.",
+  "severity": "should",
+  "evidence": "I ran the command with a session in manual mode: it printed 'mode auto'; chat mode manual, served mode auto. The report harden-C8.json asks for the same fix.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "_console/commands.py line 372 calls serve(ns=chat.session.ns) without a mode. I ran it with a session in manual mode: it printed '<pyptr server ... | mode auto; ...>', chat manual, served auto. gptr passes repl_mode(rs) (R/console-commands.R line 618). The fix must map yolo to auto, because serve(mode='yolo') raises ConfigError. This loosens a permission without a warning, so fix it before the release.",
+  "kind": "gap",
+  "also": [
+   "P7"
+  ]
+ },
+ {
+  "title": "MCP servers of plugins and Claude bundles are left out",
+  "gptr_where": "R/ext-plugins.R plugin_mcp_specs; documented in vignettes/skills-and-plugins.Rmd",
+  "pyptr_where": "src/pyptr/_plugins.py near line 150 and src/pyptr/_mcp/config.py load()",
+  "why": "A plugin that brings its own MCP server loses its tools; the user must find the command and add it by hand.",
+  "severity": "should",
+  "evidence": "I made a plugin with .mcp.json: pyptr.mcp() did not list its server, and the plugins() listing did not show the note about it.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "_plugins.py lines 150-151 only add a note, and _mcp/config.py _sources() reads no plugin folder. In a trusted project with a plugin that has .mcp.json, pyptr.mcp() did not list its server. One detail of the report is wrong: the plugins() listing does show the note ('bio: its MCP servers are not added; pyptr.mcp_add() adds one.'). A plugin that holds only MCP servers is also marked failed: 'it has no skills, agents, prompts or extensions'. gptr loads them (R/ext-plugins.R plugin_mcp_specs, line 853).",
+  "kind": "gap",
+  "also": [
+   "P5"
+  ]
+ },
+ {
+  "title": "No read-only tool that takes code",
+  "gptr_where": "The served tool inspect in R/mcp-server.R and mcp-bridge/src/gptr_mcp_bridge/server.py",
+  "pyptr_where": "src/pyptr/_mcp/server.py _inspect: an optional `code` argument that runs only at risk level 0, or a separate tool",
+  "why": "Harmless looks such as df.groupby('g').mean() must go through python, which is marked destructive, so client apps ask the user each time and unattended ones may refuse it.",
+  "severity": "should",
+  "evidence": "inspect's schema has only `names` (server.py, TOOLS). tools/list through the bridge showed readOnlyHint true for inspect and false for python. mcp-bridge/README.md says Codex asks before each r call and codex exec refuses it.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "inspect(code=...) answered 'Invalid arguments for inspect: there is no argument code; the arguments are names.' tools/list shows readOnlyHint false for python. The harmless df.groupby('g').x.mean() does run through python, also in manual mode, so pyptr itself can tell that it only reads. What is missing is a tool with a read-only mark that a client can run without asking. gptr's bridge README says Codex asks before each r call and `codex exec` refuses it; I did not test that with pyptr.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Servers that ask the user for input are not supported",
+  "gptr_where": "R/mcp-client.R mcp_elicit, mcp_roots and mcp_fulfil",
+  "pyptr_where": "src/pyptr/_mcp/client.py Connection._handle and Connection.call",
+  "why": "A tool that needs a confirmation or a missing field from the person fails in pyptr and works in gptr; servers that ask for the project folder get a refusal.",
+  "severity": "nice",
+  "evidence": "client.py _handle refuses every method except ping, and call() raises 'asks for more input, which pyptr does not support'. A server request was refused with -32601 in my run. gptr's guides do not describe this feature.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "I wrote a small server for both protocols. Modern: 'MCP tool elmodern/ask asks for more input, which pyptr does not support.' and the same for roots. Older protocol: error -32601 for elicitation/create and roots/list. gptr answers both (R/mcp-client.R lines 843-925). I lower it to nice: pyptr announces empty client capabilities (client.py _exchange and _initialize), so a server that follows the protocol should not ask; the failure is clear; and gptr's MCP guide does not mention the feature. dev/briefs/10-mcp.md lines 120-135 did plan it.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No release path for the bundle and the plugins",
+  "gptr_where": ".github/workflows/mcp-bridge.yaml (tests, plugin validation, staged bundle) and dev/release/mcp-bridge.md",
+  "pyptr_where": "A release workflow in .github/workflows/, `dev/plugins.py --check` in ci.yml, and written release steps",
+  "why": "README.md points to pyptr.brxt in the latest release, which does not exist, and nothing would notice plugin files with an old version.",
+  "severity": "should",
+  "evidence": ".github/workflows holds only ci.yml and docs.yml, and neither mentions plugins.py or brxt. The repository has no tags. The release is planned as a last step.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": ".github/workflows has only ci.yml and docs.yml, and a search for brxt and plugins.py there finds nothing. There are no git tags. The build itself works: plugins.build() wrote pyptr.brxt with 95 files and SHA256SUMS into my scratch folder. tests/test_mcp_bridge.py (test_manifests, test_bundle, test_the_version_and_the_marketplaces_follow_the_package) covers part of the check in CI. ci.yml runs on Linux and macOS only, while gptr's bridge workflow also runs on Windows.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No label for a served session",
+  "gptr_where": "gptr_mcp_serve(advertise = 'cohort study')",
+  "pyptr_where": "src/pyptr/_mcp/server.py serve(), ServerHandle and listing()",
+  "why": "With two notebooks open in one project folder, the user and the agent can tell the sessions apart only by process number and start time.",
+  "severity": "nice",
+  "evidence": "serve(advertise='cohort') raises TypeError. The record's label is always the folder name, and listing() does not print it.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "serve(advertise='cohort') raised TypeError. The record has label 'proj', the folder's name, and listing() in server.py does not print it. With two sessions in one folder I saw two lines that differ only in number, mode and start time. dev/briefs/10-mcp.md line 35 marks the label as keep.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "The user's last error is not in what an attached agent sees",
+  "gptr_where": "mcp-bridge/src/gptr_mcp_bridge/server.py OVERVIEW_LINES and OVERVIEW_ERROR_LINE",
+  "pyptr_where": "src/pyptr/_mcp/server.py _status or _inspect",
+  "why": "The Codex plugin suggests 'Find out why my last cell failed and fix it', but the agent has to dig for the traceback with code of its own.",
+  "severity": "nice",
+  "evidence": "_status() and _inspect() use no last_exc or traceback. The status output of my run has no error line.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "A search of src/pyptr for last_exc, last_traceback and 'last error' finds no code that uses them. After a failed call in the served session, status and inspect had no word of the error. An agent could read sys.last_exc with the python tool, but neither the tool texts nor SKILL.md say so. One line in status, or one sentence in the skill, would close it. It serves the Codex plugin's own suggested prompt 'Find out why my last cell failed and fix it'.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No way to serve without writing the record, and no client snippets",
+  "gptr_where": "advertise = FALSE (the default) and handle$config",
+  "pyptr_where": "src/pyptr/_mcp/server.py ServerHandle, and docs/guide/mcp.md",
+  "why": "The token is always written to a private file, and a Claude Desktop or Cursor user is not shown what to put in their configuration.",
+  "severity": "nice",
+  "evidence": "ServerHandle.__init__ always writes the record. dir(handle) shows url, port, token, mode and stop only. docs/guide/mcp.md has headings but no text yet.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "ServerHandle.__init__ always writes serve-<pid>.json, and dir(handle) shows mode, pid, port, stop, stopped, target, token and url. The switch is not needed: the bridge depends on the record, which was mode 0600 in a 0700 folder in my run and was gone after stop. gptr's snippets carry a token; the pyptr counterpart is a fixed command, `pyptr mcp`, with none. What remains is a documentation gap: docs/guide/mcp.md has headings only, so nobody is told what to put in Claude Desktop or Cursor.",
+  "kind": "gap",
+  "also": [
+   "D"
+  ]
+ },
+ {
+  "title": "No log of a running MCP server's messages",
+  "gptr_where": "R/mcp-client.R mcp_log_path and option gptr.mcp_debug",
+  "pyptr_where": "src/pyptr/_mcp/client.py _Stdio._drain",
+  "why": "When a server runs but answers wrongly, the user cannot read what it wrote.",
+  "severity": "nice",
+  "evidence": "_drain keeps only the last 8 pieces in memory, and only _ending() shows them, after the process has stopped.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "client.py _Stdio keeps the last 8 pieces in a deque (_said), and only _ending() shows them, after the process has stopped. _handle ignores notifications/message. gptr appends both to a log file (R/mcp-client.R lines 388-420 and mcp_on_message).",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No MCP Registry file",
+  "gptr_where": "mcp-bridge/server.json",
+  "pyptr_where": "plugins/pyptr/server.json, with its version written by dev/plugins.py",
+  "why": "pyptr could not be listed in the MCP Registry; gptr is not published there yet either.",
+  "severity": "nice",
+  "evidence": "find plugins -type f shows no server.json.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "find plugins -type f shows two plugin.json files, manifest.json, SKILL.md and icon.png, and no server.json. gptr has mcp-bridge/server.json. dev/briefs/10-mcp.md line 37 marks it as keep. It is useful only once the package is on PyPI.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "The bridge's message about its own process is garbled",
+  "gptr_where": "mcp-bridge/src/gptr_mcp_bridge/server.py, where the matching message reads correctly",
+  "pyptr_where": "src/pyptr/_mcp/bridge.py line 30 (OWN_TEXT), used in _choose() at line 102",
+  "why": "This is a text defect, not a missing feature. The agent and the user read it whenever several sessions are served or the attached one has ended.",
+  "severity": "nice",
+  "evidence": "The output I saw: 'Do not choose one yourself. It can also be or session=91846 for pyptr's own process, which has none of the user's objects.' OWN_TEXT begins with 'or', which fits only the other use at line 123.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Marketplace files for the plugin are not generated",
+  "gptr_where": ".claude-plugin/marketplace.json; README install lines",
+  "pyptr_where": "Repository root, written by dev/plugins.py",
+  "why": "'claude plugin marketplace add Broccolito/pyptr' and the Codex line have nothing to read.",
+  "severity": "should",
+  "evidence": "No .claude-plugin or .agents folder at the root of pyptr; dev/plugins.py exists and is planned to run in M2.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "No .claude-plugin or .agents folder at the root of pyptr, and no marketplace.json in the repository outside .venv. dev/plugins.py defines both files in texts() and only needs to be run and its output committed. PROGRESS.md lists it for M2. I did not run the script.",
+  "kind": "gap",
+  "also": []
+ }
+]

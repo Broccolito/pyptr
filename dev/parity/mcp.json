@@ -1,0 +1,655 @@
+{
+ "area": "mcp",
+ "rows": [
+  {
+   "feature": "List configured servers without starting them",
+   "gptr": "gptr_mcp() (R/mcp-config.R, man/gptr_mcp.Rd)",
+   "pyptr": "pyptr.mcp() (src/pyptr/_mcp/namespace.py, mcp and _servers)",
+   "status": "same",
+   "note": "Both give name, source, transport, era, status, tools, exposure, tokens and trusted; pyptr returns a list of dicts that prints as a table."
+  },
+  {
+   "feature": "List the tools of one or all servers, with signatures and token cost",
+   "gptr": "gptr_mcp(server, tools = TRUE)",
+   "pyptr": "pyptr.mcp('demo', tools=True)",
+   "status": "same",
+   "note": "I ran it; the signatures are Python ones, such as echo(query: str, limit: int = None)."
+  },
+  {
+   "feature": "Reconnect and refresh the caches",
+   "gptr": "gptr_mcp(refresh = TRUE)",
+   "pyptr": "pyptr.mcp(refresh=True)",
+   "status": "same",
+   "note": "Both close the connection, drop the cached protocol and list the tools again; read, not run."
+  },
+  {
+   "feature": "Read other agents' configuration files",
+   "gptr": "Claude Code, Claude Desktop, Codex, Cursor, VS Code and Pi, selected by setting mcp.import (R/mcp-config.R)",
+   "pyptr": "The same six and gptr's user mcp.json (_mcp/config.py _sources; setting mcp.import)",
+   "status": "same",
+   "note": "I ran it with Claude Code, Codex and Cursor files; duplicates are listed once and name clashes become <agent>_<name>."
+  },
+  {
+   "feature": "Register a server",
+   "gptr": "gptr_mcp_add(name, command, args, url, env, headers, exposure, timeout, scope)",
+   "pyptr": "pyptr.mcp_add() with the same nine arguments (_mcp/config.py)",
+   "status": "same",
+   "note": "Defaults match; pyptr also finds secrets in args, urls and commands, and creates .pyptr/ itself for project scope."
+  },
+  {
+   "feature": "Remove a server",
+   "gptr": "gptr_mcp_remove(name, scope)",
+   "pyptr": "pyptr.mcp_remove(name, scope)",
+   "status": "same",
+   "note": "Both close the connection and return whether the server was there."
+  },
+  {
+   "feature": "Secrets as ${VAR} placeholders",
+   "gptr": "${VAR}, ${env:VAR}, ${VAR:-default}, ${userHome}, ${workspaceFolder} (R/mcp-client.R mcp_expand)",
+   "pyptr": "_mcp/config.py expand()",
+   "status": "same",
+   "note": "Values are filled in at connection time and never stored."
+  },
+  {
+   "feature": "stdio servers with a filtered environment",
+   "gptr": "R/mcp-client.R mcp_stdio_start, R/auth-childenv.R profile mcp",
+   "pyptr": "_mcp/client.py _Stdio, using _tools/proc.py spawn",
+   "status": "same",
+   "note": "I ran a real child server; the client tests cover the filtered environment."
+  },
+  {
+   "feature": "Streamable HTTP servers, new and older protocol versions",
+   "gptr": "R/mcp-client.R (2026-07-28 and older, chosen automatically; protocol key in mcp.json)",
+   "pyptr": "_mcp/client.py _Http and Connection (same versions, same protocol key)",
+   "status": "same",
+   "note": "Both refuse the old HTTP+SSE transport; the HTTP and era tests pass."
+  },
+  {
+   "feature": "Tools as functions of the language",
+   "gptr": "peter$mcp$server$tool(...) (R/mcp-namespace.R)",
+   "pyptr": "peter.mcp.server.tool(...), also by index (_mcp/namespace.py)",
+   "status": "adapted",
+   "note": "Names become Python names (class is class_, max-results is max_results) and arguments may be arrays, tables, dates or paths."
+  },
+  {
+   "feature": "Results as native values, errors as errors",
+   "gptr": "structuredContent as R data, else text; an MCP error becomes an R error",
+   "pyptr": "dicts and lists, else text; McpError",
+   "status": "adapted",
+   "note": "JSON stays dicts and lists instead of becoming data frames; images are in .images of the text."
+  },
+  {
+   "feature": "Images returned by a tool called in code",
+   "gptr": "text with [image image/png] in it (mcp_result_parse, mcp_value)",
+   "pyptr": "TextResult with .images (_mcp/client.py)",
+   "status": "adapted",
+   "note": "gptr's function call keeps only a marker while pyptr keeps the image, except when the result also has structured content."
+  },
+  {
+   "feature": "Exposure modes for the model",
+   "gptr": "r, direct, deferred, hidden; per server, per tool glob (toolExposure), or setting mcp.exposure",
+   "pyptr": "python, direct, deferred, hidden; the same three places",
+   "status": "same",
+   "note": "I ran python, direct and deferred; 'r' in a file is read as 'python'."
+  },
+  {
+   "feature": "Tool catalog in the prompt within a token budget",
+   "gptr": "setting mcp.budget and option gptr.mcp_budget (1500)",
+   "pyptr": "setting mcp.budget (1500), namespace.catalog()",
+   "status": "same",
+   "note": "I saw the catalog in a request to the fake model; servers of other agents are not advertised in either."
+  },
+  {
+   "feature": "Search and help for MCP tools",
+   "gptr": "peter$search(), peter$help('server/tool')",
+   "pyptr": "peter.search(), peter.help('server/tool') (_tools/members.py)",
+   "status": "same",
+   "note": "Both ran and gave the tool line, the arguments and the schema."
+  },
+  {
+   "feature": "Browser sign-in (OAuth) and bearer token for HTTP servers",
+   "gptr": "gptr_login('mcp:<server>', method = auto, oauth or key), gptr_logout()",
+   "pyptr": "pyptr.login('mcp:<server>', method=...), pyptr.logout() (_setup.py _login_mcp, _auth.py)",
+   "status": "same",
+   "note": "Read only: discovery, registration, refresh and a sign-in hint on 401 are there, but no real sign-in was tried."
+  },
+  {
+   "feature": "Stored secret for one variable of a stdio server",
+   "gptr": "gptr_login('mcp:<name>', slot = 'VAR')",
+   "pyptr": "pyptr.login('mcp:<name>', slot='VAR')",
+   "status": "same",
+   "note": "Both bind the secret to the server's configuration and ask again when it has changed."
+  },
+  {
+   "feature": "Permission check on each MCP call",
+   "gptr": "level 3 unless the user file marks the server trusted (R/mcp-namespace.R mcp_tool_level)",
+   "pyptr": "level 3 unless trusted (_mcp/namespace.py _level, _tools gated)",
+   "status": "same",
+   "note": "gptr lets destructiveHint = false lower an untrusted server to level 2; pyptr counts no hint of an untrusted server."
+  },
+  {
+   "feature": "Permission rules that name MCP tools",
+   "gptr": "mcp__github__* in gptr_permissions()",
+   "pyptr": "mcp(github.search_issues) in pyptr.permissions()",
+   "status": "adapted",
+   "note": "A deny rule held in both exposures; as documented for gptr too, an allow rule only pre-approves tools with direct exposure, since manual mode still asks about the surrounding python call."
+  },
+  {
+   "feature": "Trust gate for project MCP files",
+   "gptr": "gptr_trust(); .gptr/mcp.json, .mcp.json, .codex, .cursor, .vscode and .pi files",
+   "pyptr": "pyptr.trust(); the same files (_config.py _GATED)",
+   "status": "same",
+   "note": "I ran it: a project server was listed as untrusted; the tests cover that it is not started."
+  },
+  {
+   "feature": "Model code cannot change the MCP configuration",
+   "gptr": "needs a person's approval except in yolo (ext_control_guard)",
+   "pyptr": "always refused with 'Ask the user to run it' (_mcp/config.py _refuse_agent)",
+   "status": "adapted",
+   "note": "pyptr is stricter: gptr's agent can add a server after a yes, pyptr's agent can only tell the user the line to run."
+  },
+  {
+   "feature": "Servers that ask the user for input during a call (elicitation) and for the project folder (roots)",
+   "gptr": "R/mcp-client.R mcp_elicit, mcp_roots, mcp_fulfil",
+   "pyptr": "",
+   "status": "missing",
+   "note": "pyptr refuses every server request except ping, and raises an error on an input_required result; sampling is refused in both."
+  },
+  {
+   "feature": "MCP resources and prompts",
+   "gptr": "not offered (vignettes/mcp.Rmd says so)",
+   "pyptr": "not offered",
+   "status": "same",
+   "note": "Both use tools only."
+  },
+  {
+   "feature": "Request timeout, extended by progress messages",
+   "gptr": "timeout per server; options gptr.mcp_timeout and gptr.mcp_probe_timeout",
+   "pyptr": "timeout per server and in 'defaults' of mcp.json; the probe is fixed at 5 s",
+   "status": "adapted",
+   "note": "pyptr has no global setting for either time but allows a default in mcp.json."
+  },
+  {
+   "feature": "MCP server log files",
+   "gptr": "redacted logs; gptr.mcp_debug keeps them in the user cache",
+   "pyptr": "the last output of a stopped server is in the error text",
+   "status": "partial",
+   "note": "There is no log to read for a server that runs but misbehaves."
+  },
+  {
+   "feature": "Hook when the configured servers or the server state change",
+   "gptr": "mcp_servers_change, mcp_serve_start, mcp_serve_stop (R/ext-events.R)",
+   "pyptr": "",
+   "status": "missing",
+   "note": "I found no such event in src/pyptr; few users would use it."
+  },
+  {
+   "feature": "MCP servers brought by a plugin or a Claude bundle",
+   "gptr": "mcp.json, .mcp.json and mcpServers of a plugin (R/ext-plugins.R plugin_mcp_specs)",
+   "pyptr": "noted and left out (_plugins.py line 150)",
+   "status": "missing",
+   "note": "pyptr only records the note 'its MCP servers are not added; pyptr.mcp_add() adds one'."
+  },
+  {
+   "feature": "MCP client for the Claude Code and Codex login routes",
+   "gptr": "in-process sdk server for claude, stdio relay for codex (inst/gptr/mcp_relay.R)",
+   "pyptr": "in-process sdk server for claude, loopback HTTP server for codex (_providers/claude_code.py, codex.py ToolServer)",
+   "status": "adapted",
+   "note": "Threads in Python make the relay script unnecessary; read, not run with a real CLI."
+  },
+  {
+   "feature": "Serve the live session to other agents",
+   "gptr": "gptr_mcp_serve(tools, envir, port, stop, mode, advertise)",
+   "pyptr": "serve(tools, ns, port, stop, mode, block) (_mcp/server.py)",
+   "status": "same",
+   "note": "I ran it end to end; the public name pyptr.serve is not exported yet, which is a known integration step."
+  },
+  {
+   "feature": "Where serving works",
+   "gptr": "only at the idle prompt of an interactive R; not in Rscript, knitr or Jupyter",
+   "pyptr": "plain Python, IPython, Jupyter between cells, and scripts with block=True",
+   "status": "adapted",
+   "note": "pyptr covers more; its tests drive real prompts and a real kernel and passed here."
+  },
+  {
+   "feature": "Served tool that runs code",
+   "gptr": "r",
+   "pyptr": "python",
+   "status": "same",
+   "note": "Objects persist, output, errors, changed names and figures come back, and the code passes the user's permission mode."
+  },
+  {
+   "feature": "Served read-only tool",
+   "gptr": "inspect(code): runs any code gptr classifies as read-only",
+   "pyptr": "inspect(names): describes objects by name, or lists all",
+   "status": "partial",
+   "note": "pyptr's inspect takes no code, so read-only code such as a table of counts must go through python, which is marked destructive."
+  },
+  {
+   "feature": "Served file tools",
+   "gptr": "read, edit, write in gptr_mcp_serve(tools = )",
+   "pyptr": "",
+   "status": "missing",
+   "note": "pyptr's TOOLS has none of the three; other agents have file tools of their own and gptr's own bridge does not forward them either."
+  },
+  {
+   "feature": "Choosing which tools to serve",
+   "gptr": "tools = c('inspect','r')",
+   "pyptr": "tools=['inspect','python']",
+   "status": "same",
+   "note": "The bridge refuses a tool that the session does not serve in both."
+  },
+  {
+   "feature": "Permission mode of the server",
+   "gptr": "mode = plan, manual, edits, auto; a running server keeps its mode, another is an error",
+   "pyptr": "the same four; a second serve() with another mode restarts the server",
+   "status": "adapted",
+   "note": "Neither serves yolo; in pyptr manual mode a client may also create new names, which gptr's manual mode refuses."
+  },
+  {
+   "feature": "Refusals say what the user can do",
+   "gptr": "mcp_gate_idle() text and a console notice",
+   "pyptr": "NOBODY_TEXT and LOOSER_TEXT in _mcp/server.py",
+   "status": "same",
+   "note": "Nobody is asked from the background in either; pyptr prints no notice on the user's screen."
+  },
+  {
+   "feature": "Served calls are recorded and can be continued",
+   "gptr": "dedicated session, gptr_last() |> peter(), direct R lines in the bound document",
+   "pyptr": "dedicated session, pyptr.last()('...'), a .jsonl and an .ipynb under .pyptr/sessions",
+   "status": "adapted",
+   "note": "I saw the notebook appear after one served call without binding a document first."
+  },
+  {
+   "feature": "Loopback only, bearer token, web pages refused",
+   "gptr": "127.0.0.1, 192-bit token, foreign Origin refused",
+   "pyptr": "127.0.0.1, 192-bit token, any Origin and foreign Host refused",
+   "status": "same",
+   "note": "The refusal tests passed here."
+  },
+  {
+   "feature": "Discovery record",
+   "gptr": "advertise = TRUE writes R/gptr/mcp-serve/serve-<pid>.json (0600)",
+   "pyptr": "always written to ~/.pyptr/serve/serve-<pid>.json (0600 in 0700)",
+   "status": "adapted",
+   "note": "pyptr has no switch to leave the record out; it is removed at stop, which I checked, and records of dead processes are pruned."
+  },
+  {
+   "feature": "Label for a served session",
+   "gptr": "advertise = 'cohort study' shows in the client's list",
+   "pyptr": "",
+   "status": "missing",
+   "note": "The record has a label field, but it is always the folder name, no argument sets it and the listing does not show it."
+  },
+  {
+   "feature": "Ready configuration for other MCP clients",
+   "gptr": "handle$config for Codex, Claude Code, Claude Desktop and Cursor, token redacted when printed",
+   "pyptr": "handle.url and handle.token; any stdio client can start `pyptr mcp`",
+   "status": "adapted",
+   "note": "One command without a token replaces the snippets, but nothing shows a Claude Desktop or Cursor user what to write."
+  },
+  {
+   "feature": "Serve from the chat",
+   "gptr": "/mcp serve uses the chat's workspace and mode, then returns to R's prompt",
+   "pyptr": "/mcp serve uses the chat's namespace; the chat goes on (_console/commands.py line 367)",
+   "status": "partial",
+   "note": "The chat need not close, which is better, but the chat's mode is not passed on: a manual chat was served in auto."
+  },
+  {
+   "feature": "List servers in the chat",
+   "gptr": "/mcp",
+   "pyptr": "/mcp and /mcp <server>",
+   "status": "same",
+   "note": "Both print the listing."
+  },
+  {
+   "feature": "stdio bridge that finds the served session",
+   "gptr": "mcp-bridge/ (gptr_mcp_bridge, a separate standard-library Python program)",
+   "pyptr": "_mcp/bridge.py, to be started as `pyptr mcp`",
+   "status": "partial",
+   "note": "The bridge itself ran end to end, but src/pyptr/cli.py does not exist yet, so the command `pyptr mcp` cannot start."
+  },
+  {
+   "feature": "Several served sessions",
+   "gptr": "sessions tool with attach, asks the user which, never changes by itself",
+   "pyptr": "sessions tool and a `session` argument on each call, asks which, never changes by itself",
+   "status": "same",
+   "note": "pyptr also prefers the session of the client's own project."
+  },
+  {
+   "feature": "Overview when attaching",
+   "gptr": "R version, folder, packages, objects, last traceback and last error message",
+   "pyptr": "status and inspect without names",
+   "status": "partial",
+   "note": "Versions, folder, packages and objects are there; the user's last error is not."
+  },
+  {
+   "feature": "What the bridge says when no session is served",
+   "gptr": "the one line for the user to run, with whether gptr is installed",
+   "pyptr": "works in a namespace of its own and names import pyptr; pyptr.serve() in each result",
+   "status": "adapted",
+   "note": "pyptr lets the agent start without a session, labelled as having none of the user's objects."
+  },
+  {
+   "feature": "Time limits of a served call",
+   "gptr": "280 s at most; code runs on after a timeout until Esc; waits while R is busy",
+   "pyptr": "280 s by default, up to 3600 s; code is stopped at the limit; a busy session refuses after 5 s",
+   "status": "adapted",
+   "note": "Python can interrupt its main thread, so pyptr stops the code itself."
+  },
+  {
+   "feature": "Claude Code plugin",
+   "gptr": ".claude-plugin/marketplace.json and mcp-bridge/.claude-plugin/plugin.json",
+   "pyptr": "plugins/pyptr/.claude-plugin/plugin.json",
+   "status": "partial",
+   "note": "The manifest is there, but the root marketplace file is not, and the plugin runs uvx pyptr@0.1.0, which needs a PyPI release."
+  },
+  {
+   "feature": "Codex plugin",
+   "gptr": ".agents/plugins/marketplace.json and mcp-bridge/.codex-plugin/plugin.json",
+   "pyptr": "plugins/pyptr/.codex-plugin/plugin.json",
+   "status": "partial",
+   "note": "Same state as the Claude Code plugin; the tool timeout is 310 s."
+  },
+  {
+   "feature": "Biorouter extension",
+   "gptr": "gptr.brxt, built by mcp-bridge/scripts/build_brxt.py",
+   "pyptr": "pyptr.brxt, built by dev/plugins.py from the whole package",
+   "status": "same",
+   "note": "I built it into a scratch folder; it holds no uv.lock, so its dependencies are resolved at first start, while gptr's bridge has none to resolve."
+  },
+  {
+   "feature": "Skill for working in a live session",
+   "gptr": "mcp-bridge/skills/gptr-live-r/SKILL.md",
+   "pyptr": "plugins/pyptr/skills/pyptr-live-python/SKILL.md",
+   "status": "same",
+   "note": "Same ten-point shape, written for Python."
+  },
+  {
+   "feature": "Release assets and the workflow that makes them",
+   "gptr": "one release vX.Y.Z with tarball, gptr.brxt and SHA256SUMS; mcp-bridge.yaml, Exact-tarball.yaml, dev/release/mcp-bridge.md",
+   "pyptr": "dev/plugins.py writes pyptr.brxt and SHA256SUMS; one version from pyproject.toml",
+   "status": "partial",
+   "note": "No release, no release workflow, no written release steps, and CI does not check the plugin files; the first release is still planned."
+  },
+  {
+   "feature": "MCP Registry entry",
+   "gptr": "mcp-bridge/server.json (publishing still waits for a decision)",
+   "pyptr": "",
+   "status": "missing",
+   "note": "gptr has prepared the file but dev/release/mcp-bridge.md shows it is not published yet."
+  },
+  {
+   "feature": "Helper script for old gptr versions, and asking Rscript where the cache is",
+   "gptr": "mcp-bridge/r/attach.R, GPTR_RSCRIPT, GPTR_MCP_DISCOVERY_DIR",
+   "pyptr": "PYPTR_HOME moves the folder",
+   "status": "not_applicable",
+   "note": "The bridge is the same Python package with one fixed home folder, so there is no R to find and no old version to support."
+  },
+  {
+   "feature": "Tools status, history and steer for other agents",
+   "gptr": "",
+   "pyptr": "_mcp/server.py TOOLS",
+   "status": "pyptr_only",
+   "note": "Another agent can see what the user's own agent runs, read or search its recording, and send it a note while it runs."
+  },
+  {
+   "feature": "Tool setup_guide for other agents",
+   "gptr": "",
+   "pyptr": "_mcp/server.py _setup_guide",
+   "status": "pyptr_only",
+   "note": "It tells an agent how to set up a provider with the user without ever seeing a key."
+  }
+ ],
+ "gaps": [
+  {
+   "title": "`pyptr mcp` cannot start: there is no cli.py",
+   "gptr_where": "mcp-bridge/server.py and the bundle's entry point gptr",
+   "pyptr_where": "src/pyptr/cli.py (missing) must call pyptr._mcp.bridge.main(); src/pyptr/__main__.py is also missing",
+   "why": "Both plugins and every other stdio client start this command, so no outside agent can reach the session yet.",
+   "severity": "blocker",
+   "evidence": "pyproject.toml names pyptr = \"pyptr.cli:main\", but src/pyptr/cli.py and __main__.py do not exist (checked at the start and end of the audit). The bridge works when bridge.main([]) is called directly. dev/PROGRESS.md already plans this for M2.",
+   "area": "mcp",
+   "verified": true,
+   "verifier": "pyproject.toml line 49 names pyptr = \"pyptr.cli:main\". At the end of my audit src/pyptr/cli.py and src/pyptr/__main__.py still did not exist. The code behind it works: I drove pyptr._mcp.bridge.main([]) over stdin and stdout and got initialize, tools/list and tool calls. The setup_guide text (server.py SETUP_TEXT) also tells agents to run `pyptr setup` and `python -m pyptr setup`, which need the same missing files. It is planned (dev/reports/harden-C8.json, needs_from_others). It is a wiring step, not a missing design."
+  },
+  {
+   "title": "The plugin install lines in the README cannot work yet",
+   "gptr_where": ".claude-plugin/marketplace.json and .agents/plugins/marketplace.json at the repository root",
+   "pyptr_where": "The same two paths at pyptr's root, written by `uv run dev/plugins.py`; then the PyPI release that `uvx pyptr@0.1.0 mcp` needs",
+   "why": "`claude plugin marketplace add` and `codex plugin marketplace add`, as README.md lines 203 to 204 give them, find no marketplace.",
+   "severity": "blocker",
+   "evidence": "plugins.texts() reports both marketplace files as out of date because they do not exist. plugins/pyptr/.claude-plugin/plugin.json runs uvx pyptr@0.1.0, and README.md says the release is not on PyPI. This is planned for M2 and the release.",
+   "area": "mcp",
+   "verified": true,
+   "verifier": "`python dev/plugins.py --check` answered 'Out of date: .claude-plugin/marketplace.json, .agents/plugins/marketplace.json'; neither file exists. Both plugin.json files run `uvx pyptr@0.1.0 mcp`, which needs that version on PyPI. I did not check PyPI. dev/PROGRESS.md line 99 plans the marketplace files. It blocks the release, not the code."
+  },
+  {
+   "title": "`/mcp serve` ignores the mode of the chat",
+   "gptr_where": "R/console-commands.R cmd_mcp passes repl_mode(rs)",
+   "pyptr_where": "src/pyptr/_console/commands.py _mcp (line 371): pass mode=chat.session.mode, with yolo as auto",
+   "why": "A user who chats in manual mode opens the session to another agent in the looser configured mode without being told to expect it.",
+   "severity": "should",
+   "evidence": "I ran the command with a session in manual mode: it printed 'mode auto'; chat mode manual, served mode auto. The report harden-C8.json asks for the same fix.",
+   "area": "mcp",
+   "verified": true,
+   "verifier": "_console/commands.py line 372 calls serve(ns=chat.session.ns) without a mode. I ran it with a session in manual mode: it printed '<pyptr server ... | mode auto; ...>', chat manual, served auto. gptr passes repl_mode(rs) (R/console-commands.R line 618). The fix must map yolo to auto, because serve(mode='yolo') raises ConfigError. This loosens a permission without a warning, so fix it before the release."
+  },
+  {
+   "title": "MCP servers of plugins and Claude bundles are left out",
+   "gptr_where": "R/ext-plugins.R plugin_mcp_specs; documented in vignettes/skills-and-plugins.Rmd",
+   "pyptr_where": "src/pyptr/_plugins.py near line 150 and src/pyptr/_mcp/config.py load()",
+   "why": "A plugin that brings its own MCP server loses its tools; the user must find the command and add it by hand.",
+   "severity": "should",
+   "evidence": "I made a plugin with .mcp.json: pyptr.mcp() did not list its server, and the plugins() listing did not show the note about it.",
+   "area": "mcp",
+   "verified": true,
+   "verifier": "_plugins.py lines 150-151 only add a note, and _mcp/config.py _sources() reads no plugin folder. In a trusted project with a plugin that has .mcp.json, pyptr.mcp() did not list its server. One detail of the report is wrong: the plugins() listing does show the note ('bio: its MCP servers are not added; pyptr.mcp_add() adds one.'). A plugin that holds only MCP servers is also marked failed: 'it has no skills, agents, prompts or extensions'. gptr loads them (R/ext-plugins.R plugin_mcp_specs, line 853)."
+  },
+  {
+   "title": "No read-only tool that takes code",
+   "gptr_where": "The served tool inspect in R/mcp-server.R and mcp-bridge/src/gptr_mcp_bridge/server.py",
+   "pyptr_where": "src/pyptr/_mcp/server.py _inspect: an optional `code` argument that runs only at risk level 0, or a separate tool",
+   "why": "Harmless looks such as df.groupby('g').mean() must go through python, which is marked destructive, so client apps ask the user each time and unattended ones may refuse it.",
+   "severity": "should",
+   "evidence": "inspect's schema has only `names` (server.py, TOOLS). tools/list through the bridge showed readOnlyHint true for inspect and false for python. mcp-bridge/README.md says Codex asks before each r call and codex exec refuses it.",
+   "area": "mcp",
+   "verified": true,
+   "verifier": "inspect(code=...) answered 'Invalid arguments for inspect: there is no argument code; the arguments are names.' tools/list shows readOnlyHint false for python. The harmless df.groupby('g').x.mean() does run through python, also in manual mode, so pyptr itself can tell that it only reads. What is missing is a tool with a read-only mark that a client can run without asking. gptr's bridge README says Codex asks before each r call and `codex exec` refuses it; I did not test that with pyptr."
+  },
+  {
+   "title": "Servers that ask the user for input are not supported",
+   "gptr_where": "R/mcp-client.R mcp_elicit, mcp_roots and mcp_fulfil",
+   "pyptr_where": "src/pyptr/_mcp/client.py Connection._handle and Connection.call",
+   "why": "A tool that needs a confirmation or a missing field from the person fails in pyptr and works in gptr; servers that ask for the project folder get a refusal.",
+   "severity": "nice",
+   "evidence": "client.py _handle refuses every method except ping, and call() raises 'asks for more input, which pyptr does not support'. A server request was refused with -32601 in my run. gptr's guides do not describe this feature.",
+   "area": "mcp",
+   "verified": true,
+   "verifier": "I wrote a small server for both protocols. Modern: 'MCP tool elmodern/ask asks for more input, which pyptr does not support.' and the same for roots. Older protocol: error -32601 for elicitation/create and roots/list. gptr answers both (R/mcp-client.R lines 843-925). I lower it to nice: pyptr announces empty client capabilities (client.py _exchange and _initialize), so a server that follows the protocol should not ask; the failure is clear; and gptr's MCP guide does not mention the feature. dev/briefs/10-mcp.md lines 120-135 did plan it."
+  },
+  {
+   "title": "No release path for the bundle and the plugins",
+   "gptr_where": ".github/workflows/mcp-bridge.yaml (tests, plugin validation, staged bundle) and dev/release/mcp-bridge.md",
+   "pyptr_where": "A release workflow in .github/workflows/, `dev/plugins.py --check` in ci.yml, and written release steps",
+   "why": "README.md points to pyptr.brxt in the latest release, which does not exist, and nothing would notice plugin files with an old version.",
+   "severity": "should",
+   "evidence": ".github/workflows holds only ci.yml and docs.yml, and neither mentions plugins.py or brxt. The repository has no tags. The release is planned as a last step.",
+   "area": "mcp",
+   "verified": true,
+   "verifier": ".github/workflows has only ci.yml and docs.yml, and a search for brxt and plugins.py there finds nothing. There are no git tags. The build itself works: plugins.build() wrote pyptr.brxt with 95 files and SHA256SUMS into my scratch folder. tests/test_mcp_bridge.py (test_manifests, test_bundle, test_the_version_and_the_marketplaces_follow_the_package) covers part of the check in CI. ci.yml runs on Linux and macOS only, while gptr's bridge workflow also runs on Windows."
+  },
+  {
+   "title": "No label for a served session",
+   "gptr_where": "gptr_mcp_serve(advertise = 'cohort study')",
+   "pyptr_where": "src/pyptr/_mcp/server.py serve(), ServerHandle and listing()",
+   "why": "With two notebooks open in one project folder, the user and the agent can tell the sessions apart only by process number and start time.",
+   "severity": "nice",
+   "evidence": "serve(advertise='cohort') raises TypeError. The record's label is always the folder name, and listing() does not print it.",
+   "area": "mcp",
+   "verified": true,
+   "verifier": "serve(advertise='cohort') raised TypeError. The record has label 'proj', the folder's name, and listing() in server.py does not print it. With two sessions in one folder I saw two lines that differ only in number, mode and start time. dev/briefs/10-mcp.md line 35 marks the label as keep."
+  },
+  {
+   "title": "The user's last error is not in what an attached agent sees",
+   "gptr_where": "mcp-bridge/src/gptr_mcp_bridge/server.py OVERVIEW_LINES and OVERVIEW_ERROR_LINE",
+   "pyptr_where": "src/pyptr/_mcp/server.py _status or _inspect",
+   "why": "The Codex plugin suggests 'Find out why my last cell failed and fix it', but the agent has to dig for the traceback with code of its own.",
+   "severity": "nice",
+   "evidence": "_status() and _inspect() use no last_exc or traceback. The status output of my run has no error line.",
+   "area": "mcp",
+   "verified": true,
+   "verifier": "A search of src/pyptr for last_exc, last_traceback and 'last error' finds no code that uses them. After a failed call in the served session, status and inspect had no word of the error. An agent could read sys.last_exc with the python tool, but neither the tool texts nor SKILL.md say so. One line in status, or one sentence in the skill, would close it. It serves the Codex plugin's own suggested prompt 'Find out why my last cell failed and fix it'."
+  },
+  {
+   "title": "No way to serve without writing the record, and no client snippets",
+   "gptr_where": "advertise = FALSE (the default) and handle$config",
+   "pyptr_where": "src/pyptr/_mcp/server.py ServerHandle, and docs/guide/mcp.md",
+   "why": "The token is always written to a private file, and a Claude Desktop or Cursor user is not shown what to put in their configuration.",
+   "severity": "nice",
+   "evidence": "ServerHandle.__init__ always writes the record. dir(handle) shows url, port, token, mode and stop only. docs/guide/mcp.md has headings but no text yet.",
+   "area": "mcp",
+   "verified": true,
+   "verifier": "ServerHandle.__init__ always writes serve-<pid>.json, and dir(handle) shows mode, pid, port, stop, stopped, target, token and url. The switch is not needed: the bridge depends on the record, which was mode 0600 in a 0700 folder in my run and was gone after stop. gptr's snippets carry a token; the pyptr counterpart is a fixed command, `pyptr mcp`, with none. What remains is a documentation gap: docs/guide/mcp.md has headings only, so nobody is told what to put in Claude Desktop or Cursor."
+  },
+  {
+   "title": "No served read, edit and write tools",
+   "gptr_where": "gptr_mcp_serve(tools = c('read', 'edit', 'write'))",
+   "pyptr_where": "src/pyptr/_mcp/server.py TOOLS",
+   "why": "A client without file tools must change files through python code; coding agents have their own.",
+   "severity": "nice",
+   "evidence": "tools/list through the bridge gave status, inspect, python, history, sessions, steer and setup_guide.",
+   "area": "mcp",
+   "verified": false,
+   "verifier": "serve(tools=['read']) does raise ConfigError, but the ability is there in another form: the served python tool can read and write files under the same permission gate, and its calls are recorded. gptr's own bridge, which Claude Code, Codex and Biorouter use, also offers only sessions, inspect and r (mcp-bridge/README.md, Tools), so users of the plugins lose nothing. Coding agents bring their own file tools."
+  },
+  {
+   "title": "README says a client can only read in manual mode, but it can create names",
+   "gptr_where": "README.md and vignettes/mcp.Rmd: in manual mode a client can only read",
+   "pyptr_where": "README.md 'Work from Claude Code, Codex or Biorouter', or the manual mode of served sessions in src/pyptr/_gate.py",
+   "why": "The user is promised something slightly stronger than what holds: another agent can add objects to their namespace.",
+   "severity": "nice",
+   "evidence": "A served session with mode='manual' ran y=1 and y was in the namespace afterwards. The mode text in _gate.py line 55 says manual runs what 'assigns new names', so the behaviour is intended and the README is not exact.",
+   "area": "mcp",
+   "verified": true,
+   "verifier": "README.md says: 'With mode=\"manual\" the other agent can only read.' Through the bridge, a session served in manual mode ran y = 1 ('Names added: y'), and a later call returned 1. Changing df and writing a file were refused. _gate.py says manual 'runs what only reads and assigns new names', so the behaviour is intended. Correct the README sentence."
+  },
+  {
+   "title": "No log of a running MCP server's messages",
+   "gptr_where": "R/mcp-client.R mcp_log_path and option gptr.mcp_debug",
+   "pyptr_where": "src/pyptr/_mcp/client.py _Stdio._drain",
+   "why": "When a server runs but answers wrongly, the user cannot read what it wrote.",
+   "severity": "nice",
+   "evidence": "_drain keeps only the last 8 pieces in memory, and only _ending() shows them, after the process has stopped.",
+   "area": "mcp",
+   "verified": true,
+   "verifier": "client.py _Stdio keeps the last 8 pieces in a deque (_said), and only _ending() shows them, after the process has stopped. _handle ignores notifications/message. gptr appends both to a log file (R/mcp-client.R lines 388-420 and mcp_on_message)."
+  },
+  {
+   "title": "No MCP Registry file",
+   "gptr_where": "mcp-bridge/server.json",
+   "pyptr_where": "plugins/pyptr/server.json, with its version written by dev/plugins.py",
+   "why": "pyptr could not be listed in the MCP Registry; gptr is not published there yet either.",
+   "severity": "nice",
+   "evidence": "find plugins -type f shows no server.json.",
+   "area": "mcp",
+   "verified": true,
+   "verifier": "find plugins -type f shows two plugin.json files, manifest.json, SKILL.md and icon.png, and no server.json. gptr has mcp-bridge/server.json. dev/briefs/10-mcp.md line 37 marks it as keep. It is useful only once the package is on PyPI."
+  },
+  {
+   "title": "Extension code cannot register an MCP server, and there is no event when servers change",
+   "gptr_where": "R/ext-specs.R line 673 (the kind mcp_server for gptr_spec() and gptr_register()), R/ext-events.R line 73 (mcp_servers_change)",
+   "pyptr_where": "src/pyptr/_registry.py _KINDS (line 52) and _types.py EVENTS; it belongs with the loading of servers from plugins",
+   "why": "A plugin or an extension file cannot bring a server of its own with code. Solving the gap on plugin servers through .mcp.json covers most of the need.",
+   "severity": "nice",
+   "evidence": "_KINDS is tool, member, hook, command, provider, prompt, policy. No name in EVENTS contains 'mcp' (I ran the check). In gptr I only read the code; its guides do not describe either feature.",
+   "area": "mcp",
+   "verified": true,
+   "verifier": "found by the second engineer"
+  },
+  {
+   "title": "The bridge's message about its own process is garbled",
+   "gptr_where": "mcp-bridge/src/gptr_mcp_bridge/server.py, where the matching message reads correctly",
+   "pyptr_where": "src/pyptr/_mcp/bridge.py line 30 (OWN_TEXT), used in _choose() at line 102",
+   "why": "This is a text defect, not a missing feature. The agent and the user read it whenever several sessions are served or the attached one has ended.",
+   "severity": "nice",
+   "evidence": "The output I saw: 'Do not choose one yourself. It can also be or session=91846 for pyptr's own process, which has none of the user's objects.' OWN_TEXT begins with 'or', which fits only the other use at line 123.",
+   "area": "mcp",
+   "verified": true,
+   "verifier": "found by the second engineer"
+  }
+ ],
+ "rows_not_holding": [],
+ "row_checks": [
+  {
+   "feature": "Read other agents' configuration files",
+   "holds": true,
+   "evidence": "In a temporary home with ~/.claude.json, ~/.cursor/mcp.json, ~/.codex/config.toml and a project .mcp.json, pyptr.mcp() listed all of them with their sources and listed the server that two files share once. The project server was 'untrusted' until pyptr.trust(), then 'configured'. I did not run Claude Desktop, VS Code, Pi or gptr files. Small oddity: a Codex server with enabled_tools shows exposure 'hidden' in the listing."
+  },
+  {
+   "feature": "Tools as functions of the language, results as native values, errors as errors",
+   "holds": true,
+   "evidence": "Against the test server over stdio: peter.mcp.s.echo('hi', limit=3) gave {'query': 'hi', 'limit': 3}; fail() raised McpError; picture() gave the text with one image in .images; the signature odd_name(class_: str, max_results: int = None, tool=None) was listed. The child process saw DEMO_TOKEN, which I had named, and not MY_API_KEY."
+  },
+  {
+   "feature": "Exposure modes for the model, catalog in the prompt, search and help",
+   "holds": true,
+   "evidence": "With the fake model, the server with direct exposure gave tools such as mcp__d__echo in the request, the catalog lines of server s were in the request's messages, and the servers of other agents were not. The model called peter.mcp.s.echo() in python and mcp__d__echo directly; both worked. peter.help('s/echo') gave the arguments and the schema, and peter.search() found the tool first."
+  },
+  {
+   "feature": "Permission check on each MCP call, rules that name MCP tools, and the model cannot change the configuration",
+   "holds": true,
+   "evidence": "In manual mode both ways of calling were refused, as nobody could approve. After pyptr.permissions(deny='mcp(s.echo)'), the call from python was refused in auto mode with 'your rule mcp(s.echo) refuses it'. pyptr.mcp_add() from model code raised PermissionDenied with 'Ask the user to run it.' My deny rule did not cover the direct server, so I did not test a deny on a direct tool."
+  },
+  {
+   "feature": "Serve the live session to other agents, and the served tool that runs code",
+   "holds": true,
+   "evidence": "I served a script session with a data frame (block=True) and worked in it through the bridge. Objects persisted between calls, names added were reported, errors came with a traceback, pyptr.config(mode='yolo') was refused, and an endless loop was stopped at timeout=1. A string named db_password showed as '[a secret]'. pyptr's own tests for real prompts and a real Jupyter kernel passed here too."
+  },
+  {
+   "feature": "Loopback only, bearer token, web pages refused; discovery record",
+   "holds": true,
+   "evidence": "Direct HTTP requests gave 200 with the token, 401 with a wrong token, 403 with an Origin header and 403 with a foreign Host. The record was mode 0600 in a 0700 folder with a 48-character token, and records() was empty after stop."
+  },
+  {
+   "feature": "Several served sessions, choosing which tools to serve, and what the bridge says when no session is served",
+   "holds": true,
+   "evidence": "With two sessions the bridge refused to choose and listed both; with session=<pid> it worked in the right one. A session served with inspect and python only answered status with 'serves only: inspect, python. Nothing ran.' With no session the bridge ran 1+1 in its own namespace and named the line the user has to run. After the attached session ended, the next call ran nothing and said so. One sentence in the answers is garbled; see new_gaps."
+  },
+  {
+   "feature": "Served calls are recorded and can be continued",
+   "holds": true,
+   "evidence": "After one served call, pyptr.last() was the served session, and last('what did it do?', model=fake) sent the served code to the model. The .ipynb was under .pyptr/sessions. With pyptr.record('work.ipynb') set before serving, the served code was also written to work.ipynb, as gptr does with gptr_doc()."
+  },
+  {
+   "feature": "Biorouter extension",
+   "holds": true,
+   "evidence": "I built pyptr.brxt into my scratch folder: 95 files, with the script entry changed to pyptr._mcp.bridge:main, so it does not need the missing cli.py. test_bundle passed. It has no uv.lock, as the row says. I did not install it in Biorouter."
+  }
+ ],
+ "checked_by_running": [
+  "The four MCP test files: 181 passed in 63 s, and git status was the same before and after",
+  "Listing with Claude Code, Codex, Cursor and untrusted project files in a temporary home",
+  "A real stdio server: tool listing, user calls, tool error, refused server request, image result, help and search",
+  "Model calls on the fake provider in auto, edits, manual and plan mode, with python, direct and deferred exposure",
+  "Allow and deny rules for MCP tools, and the trusted flag of a server",
+  "mcp_add from model code is refused",
+  "serve() with a real bridge process over stdio: initialize, tools/list, sessions, status, inspect, python, steer (with no agent running), history",
+  "File modes and fields of the discovery record, and its removal at stop",
+  "Served manual mode with a new assignment and a read",
+  "/mcp serve from a chat in manual mode",
+  "A plugin that holds an .mcp.json",
+  "Building pyptr.brxt into the scratch folder, and which plugin files are out of date"
+ ],
+ "not_checked": [
+  "Served refusal of critical (level 4) code: my first probe script contained a delete of a system folder and was blocked before it ran, so I dropped that check and tested refusals with harmless code only",
+  "gptr was read, not run; its behaviour here comes from its code, help pages and guides",
+  "A real OAuth sign-in, a stored slot secret, and any real third-party MCP server",
+  "Installing the plugins in Claude Code or Codex, and the extension in Biorouter; pyptr's own report says the first two worked on a copy and the third was not run",
+  "Whether pyptr is on PyPI or has a GitHub release: I relied on README.md and local tags",
+  "The Claude Code and Codex login routes with a real CLI",
+  "Windows and Linux",
+  "steer while an agent runs was covered only by pyptr's own test",
+  "pyptr was being edited during the audit, so line numbers may have moved"
+ ]
+}

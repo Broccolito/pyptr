@@ -1,0 +1,134 @@
+[
+ {
+  "title": "No public way to add a system prompt section or a context block",
+  "gptr_where": "gptr_prompt_section() and gptr_context_block() (R/ext-specs.R:1307, 1332); vignettes/extending-gptr.Rmd",
+  "pyptr_where": "src/pyptr/_registry.py prompt_block (line 496) works already; add it to _PUBLIC in src/pyptr/__init__.py, to dev/CONTRACT.md section 4 and to docs/reference/extension.md",
+  "why": "A lab cannot give every session its house rules or live context from code or a plugin without a private import.",
+  "severity": "should",
+  "evidence": "_registry.prompt_block(\"house\", ..., when=\"system\") put its text in the system prompt in my run. The name is not in pyptr.__all__, not among the public names of the contract (section 4) and not in the reference list, while docs/guide/extending.md has a heading 'Commands and prompt sections'.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "The capability exists and works; only the public name is missing. _registry.prompt_block(\"house\", fn, when=\"system\") put its text into the system prompt; when= also takes first and turn, so it covers both gptr functions. It is not in _PUBLIC of __init__.py, and CONTRACT.md:104 lists it without the '# public' mark, so this is not just a pending export. docs/guide/extending.md already has a heading 'Commands and prompt sections'. The fix is one line plus documentation. For fixed text, system= and AGENTS.md work today.",
+  "kind": "gap",
+  "also": [
+   "P5",
+   "K1"
+  ]
+ },
+ {
+  "title": "No way to serve without writing the record, and no client snippets",
+  "gptr_where": "advertise = FALSE (the default) and handle$config",
+  "pyptr_where": "src/pyptr/_mcp/server.py ServerHandle, and docs/guide/mcp.md",
+  "why": "The token is always written to a private file, and a Claude Desktop or Cursor user is not shown what to put in their configuration.",
+  "severity": "nice",
+  "evidence": "ServerHandle.__init__ always writes the record. dir(handle) shows url, port, token, mode and stop only. docs/guide/mcp.md has headings but no text yet.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "ServerHandle.__init__ always writes serve-<pid>.json, and dir(handle) shows mode, pid, port, stop, stopped, target, token and url. The switch is not needed: the bridge depends on the record, which was mode 0600 in a 0700 folder in my run and was gone after stop. gptr's snippets carry a token; the pyptr counterpart is a fixed command, `pyptr mcp`, with none. What remains is a documentation gap: docs/guide/mcp.md has headings only, so nobody is told what to put in Claude Desktop or Cursor.",
+  "kind": "gap",
+  "also": [
+   "P6"
+  ]
+ },
+ {
+  "title": "README says a client can only read in manual mode, but it can create names",
+  "gptr_where": "README.md and vignettes/mcp.Rmd: in manual mode a client can only read",
+  "pyptr_where": "README.md 'Work from Claude Code, Codex or Biorouter', or the manual mode of served sessions in src/pyptr/_gate.py",
+  "why": "The user is promised something slightly stronger than what holds: another agent can add objects to their namespace.",
+  "severity": "nice",
+  "evidence": "A served session with mode='manual' ran y=1 and y was in the namespace afterwards. The mode text in _gate.py line 55 says manual runs what 'assigns new names', so the behaviour is intended and the README is not exact.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "README.md says: 'With mode=\"manual\" the other agent can only read.' Through the bridge, a session served in manual mode ran y = 1 ('Names added: y'), and a later call returned 1. Changing df and writing a file were refused. _gate.py says manual 'runs what only reads and assigns new names', so the behaviour is intended. Correct the README sentence.",
+  "kind": "gap",
+  "also": [
+   "P2"
+  ]
+ },
+ {
+  "title": "No document loop: the agent cannot improve a script or notebook in scored rounds",
+  "gptr_where": "R/doc-loop.R; peter(until =) in man/peter.Rd; 'Improvement loops: until' in vignettes/script-as-history.Rmd",
+  "pyptr_where": "src/pyptr/_loops.py run_loop(): rounds are only turns of one session; guide section planned in docs/guide/replay.md",
+  "why": "The user cannot ask for 'raise the validation score above 0.85 by editing the code above' and get the best version kept, worse rounds undone, a stop after two rounds without gain, and no new loop on the next run. This is a documented self-improvement feature of gptr.",
+  "severity": "should",
+  "evidence": "_loops.py has no file editing, re-run, score or best version. dev/reports/impl-C6.json says: 'gptr's document loop, which edits the code above the call, has no counterpart'. The brief dev/briefs/12-documents-replay.md section 2.8 had marked it 'keep'.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Read src/pyptr/_loops.py run_loop(): rounds are only turns of one session. It has no file edit check, no re-run of the document, no score, no best version, no restore and no memory of a finished loop. dev/briefs/12-documents-replay.md section 2.8 planned all of these; dev/reports/harden-C6.json says it 'has no counterpart'. A person can write until=lambda s: auc >= 0.85 on live objects, and I ran that form, but a worse round stays. until= is also not checked before round 1: until=lambda s: True still sent 1 request, while gptr stops with none.",
+  "kind": "gap",
+  "also": [
+   "P4"
+  ]
+ },
+ {
+  "title": "Guides are headings without text",
+  "gptr_where": "vignettes/*.Rmd, 13 written articles, among them tailor-and-coach.Rmd",
+  "pyptr_where": "docs/guide/*.md (16 of 17 pages); docs/reference/*.md is name lists",
+  "why": "README links to these guides for every topic. A user finds empty pages on harnesses, security, replay, MCP and the rest.",
+  "severity": "should",
+  "evidence": "wc -w gives 34 to 76 words for each guide except why-peter.md (437). docs/guide/harnesses.md is front matter and nine headings. dev/PROGRESS.md plans the guides after the review.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "wc -w gives 34 to 76 words for 16 of the 17 files in docs/guide; only why-peter.md has text (437). harnesses.md and security.md are front matter and headings only. README.md links to them for every topic. Planned after M1 in dev/PROGRESS.md. It must be done before release, but it is unwritten text, not a missing capability.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "The orchestration skill does not mention harnesses",
+  "gptr_where": "inst/gptr/skills/gptr-orchestration/SKILL.md, 'Harnesses: suggest them to the person'",
+  "pyptr_where": "src/pyptr/data/skills/pyptr-orchestration/SKILL.md and src/pyptr/data/agent.md",
+  "why": "Peter does not know that harnesses exist, so it never suggests one for a repeated task and cannot explain self-improvement when asked.",
+  "severity": "should",
+  "evidence": "Neither file contains tailor, coach or harness. peter.search('coach a harness') returned 'Nothing found.' and peter.help('tailor') raised LookupError; both will improve once the names are exported.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "I read src/pyptr/data/skills/pyptr-orchestration/SKILL.md and src/pyptr/data/agent.md. Neither contains tailor, coach or harness. gptr's skill has 'Harnesses: suggest them to the person' (line 100). peter.search('coach a harness') returned 'Nothing found.' and peter.help('tailor') raised LookupError. Those two will improve with the exports, because search and help read pyptr.__all__ (_tools/members.py _entries()). The missing advice to suggest a harness will not.",
+  "kind": "gap",
+  "also": [
+   "P5"
+  ]
+ },
+ {
+  "title": "The guide to typed decisions is empty",
+  "gptr_where": "vignettes/system-one.Rmd",
+  "pyptr_where": "docs/guide/system-one.md",
+  "why": "Confidence against probability, uncertain=, batch shape and caching are explained nowhere but in docstrings.",
+  "severity": "should",
+  "evidence": "The file has seven headings and no text. README.md links to it.",
+  "area": "system1",
+  "verified": true,
+  "verifier": "docs/guide/system-one.md has headings only (73 words with front matter). It is not special to this area: all guides but why-peter.md have 34 to 76 words, so this is the whole unwritten guide set. The README (lines 145-165) has a short working section and links to the empty page for scores, uncertainty and calibration.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No stated way to judge a whole table as one input",
+  "gptr_where": "I(x), and the once-only notice in R/s1-route.R:965",
+  "pyptr_where": "_system1._elements() and _states(); the guide",
+  "why": "A user who asks one question about a table gets one paid answer per row and no hint.",
+  "severity": "nice",
+  "evidence": "There is no wrapper in _system1.py. {\"table\": df} gave one answer when run, but no docstring mentions it.",
+  "area": "system1",
+  "verified": true,
+  "verifier": "The capability exists: {\"table\": df} gave one answer. A 3-row table was sent as records and a 60-row table as a short description, the same 50-row rule as gptr's as_state.data.frame. What is missing is a statement of it and the once-only notice that rows are judged one by one. No docstring or guide mentions it.",
+  "kind": "gap",
+  "also": [
+   "P3"
+  ]
+ },
+ {
+  "title": "A list of answers cannot filter a pandas table directly",
+  "gptr_where": "df[keep, ] works with any System 1 vector",
+  "pyptr_where": "_system1.Decisions, or a line in the guide",
+  "why": "df[answers] fails with a KeyError that does not name the cure. apply() has the same trap, because yes/no becomes 1 and 0.",
+  "severity": "nice",
+  "evidence": "df[peter(\"Q?\", [\"a\", \"b\"], ...)] and a filter through apply() both raised KeyError. answers.to_pandas() or passing the column avoids it.",
+  "area": "system1",
+  "verified": true,
+  "verifier": "df[answers], df.loc[answers] and a filter through apply() raised KeyError. df[np.asarray(answers)] worked, and answers.to_pandas() worked on a table with a default index. Passing the column, df[peter(\"Q?\", df[\"t\"], ...)], also works and is the documented route (CONTRACT.md R9). The error comes from pandas and names no cure, so one line in the guide would do.",
+  "kind": "gap",
+  "also": [
+   "P3"
+  ]
+ }
+]

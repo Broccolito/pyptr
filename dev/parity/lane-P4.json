@@ -1,0 +1,233 @@
+[
+ {
+  "title": "A script or notebook with agents= or parallel= cannot be replayed",
+  "gptr_where": "R/doc-replay.R:473; vignettes/teams-and-background.Rmd, 'Checkpoints, usage and durable history'",
+  "pyptr_where": "src/pyptr/_gateway.py start(), about line 350 (run_team is called before the lookup), with src/pyptr/_replaying.py and _team.py run_team",
+  "why": "Replayable sessions are a pillar. One team call in an analysis stops the whole replay, so the results of the sub-agents cannot be made again without asking the models.",
+  "severity": "should",
+  "evidence": "Ran three small scripts through _replaying.replay(live=True) and then replay(): the single call replayed with 0 requests and its value; the ones with parallel=2 and with agents= raised ReplayError 'This call has no recorded answer to replay'. The code of each child is already in the notebook's cell metadata.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed. In _gateway.py _Call.start(), agents=/parallel= return run_team() before self._replayed() is reached. Ran four scripts live and then replayed them: the plain call gave '1 replayed' with 0 requests; parallel=2, agents=[two] and also agents=\"reviewer\" (one agent) raised ReplayError 'This call has no recorded answer to replay'. With record() and replay auto, the same team call asked the models again (requests went from 2 to 4). Limit of the gap: replaying the recording itself works (rec.ipynb with two team calls: '2 replayed'). gptr replays teams in doc_replay_team (R/doc-replay.R). PROGRESS.md names 'replay of team calls' for M2.",
+  "kind": "gap",
+  "also": [
+   "P5",
+   "K1"
+  ]
+ },
+ {
+  "title": "budget={\"runs\": n} is refused, so the rounds of a loop cannot be set",
+  "gptr_where": "peter(until =, budget = list(runs =)), man/peter.Rd",
+  "pyptr_where": "src/pyptr/_config.py:147 (budget names) against _loops.py:117; _gateway.py:364 builds the session with the budget before run_loop takes runs out",
+  "why": "A loop always stops after 5 rounds. Asking for more or fewer with the documented option raises an error.",
+  "severity": "should",
+  "evidence": "Ran peter(\"x\", until=f, budget={\"runs\": 4}) and peter(\"/loop tidy\", budget={\"runs\": 2}): both raise ConfigError 'The setting \"budget\" takes numbers for tokens, cost or turns.' tests/test_loops.py:79-82 passes the budget to run_loop directly and so does not see it.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "Ran peter(\"x\", until=f, budget={\"runs\": 2}): ConfigError 'The setting \"budget\" takes numbers for tokens, cost or turns.' pyptr.config(budget={\"runs\": 2}) gives the same error. _config.py:147 lacks the name, while _usage.py:13 BUDGET_KINDS and _loops.py run_loop have it. One part of the claim is too strong: \"/loop 2x tidy\" ran 2 rounds, so /loop can be set. until= and /goal cannot. A callable until= can also count s.turns to stop earlier than 5, but not later.",
+  "kind": "gap",
+  "also": [
+   "K1",
+   "K2"
+  ]
+ },
+ {
+  "title": "No improvement loop on the document that holds the call",
+  "gptr_where": "peter(until = auc >= 0.85) in a script or document, man/peter.Rd argument until",
+  "pyptr_where": "src/pyptr/_loops.py run_loop()",
+  "why": "In gptr each round edits the code above the call, runs it again, scores it and writes the best version back. pyptr only repeats turns, so a worse last round is kept. The first engineer mentions it in a row note but not as a gap.",
+  "severity": "nice",
+  "evidence": "dev/reports/impl-C6.json:50 says 'gptr's document loop, which edits the code above the call, has no counterpart.' run_loop has no score, no re-run of a file and no restore of a best version. It seems a deliberate choice: contract R23 drops code written into the running script. docs/guide/replay.md:18 still has an empty heading 'Improvement loops: until'. It should be listed in dev/PARITY.md with the reason. Not checked: whether pyptr.coach covers part of it.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No document loop: the agent cannot improve a script or notebook in scored rounds",
+  "gptr_where": "R/doc-loop.R; peter(until =) in man/peter.Rd; 'Improvement loops: until' in vignettes/script-as-history.Rmd",
+  "pyptr_where": "src/pyptr/_loops.py run_loop(): rounds are only turns of one session; guide section planned in docs/guide/replay.md",
+  "why": "The user cannot ask for 'raise the validation score above 0.85 by editing the code above' and get the best version kept, worse rounds undone, a stop after two rounds without gain, and no new loop on the next run. This is a documented self-improvement feature of gptr.",
+  "severity": "should",
+  "evidence": "_loops.py has no file editing, re-run, score or best version. dev/reports/impl-C6.json says: 'gptr's document loop, which edits the code above the call, has no counterpart'. The brief dev/briefs/12-documents-replay.md section 2.8 had marked it 'keep'.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Read src/pyptr/_loops.py run_loop(): rounds are only turns of one session. It has no file edit check, no re-run of the document, no score, no best version, no restore and no memory of a finished loop. dev/briefs/12-documents-replay.md section 2.8 planned all of these; dev/reports/harden-C6.json says it 'has no counterpart'. A person can write until=lambda s: auc >= 0.85 on live objects, and I ran that form, but a worse round stays. until= is also not checked before round 1: until=lambda s: True still sent 1 request, while gptr stops with none.",
+  "kind": "gap",
+  "also": [
+   "D"
+  ]
+ },
+ {
+  "title": "budget={'runs': n} is refused, so the number of rounds cannot be set",
+  "gptr_where": "peter(budget = list(runs = n)) in man/peter.Rd",
+  "pyptr_where": "src/pyptr/_config.py _checked(), key budget (lines 128-132); _loops.py:117 already reads runs",
+  "why": "until= and /goal are fixed at five rounds. Only /loop has '3x'.",
+  "severity": "should",
+  "evidence": "peter('bump', until=f, budget={'runs': 2}), peter('/goal x', budget={'runs': 2}) and config(budget={'runs': 3}) all raised ConfigError 'takes numbers for tokens, cost or turns'. _usage.BUDGET_KINDS includes runs.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Ran it: peter('bump', until=f, budget={'runs':2}), peter('/goal x', budget={'runs':2}) and config(budget={'runs':3}) all raised ConfigError 'takes numbers for tokens, cost or turns'. Cause: src/pyptr/_config.py:147. _loops.py:117 and _usage.py:13 already know runs, so the fix is one word. Both C6 reports ask for it.",
+  "kind": "gap",
+  "also": [
+   "K2"
+  ]
+ },
+ {
+  "title": "A regenerated call leaves its old code runnable in the recording",
+  "gptr_where": "gptr_source() rewrites a stale block in place (man/gptr_source.Rd)",
+  "pyptr_where": "src/pyptr/_notebook.py _Book.add() and _Recorder; _replaying._replay_recording(); _notebook.export()",
+  "why": "After a prompt change or a live re-run, replay() and export() of the chosen file run both versions. The rebuilt objects then differ from what the script made.",
+  "severity": "should",
+  "evidence": "Ran a script twice with record('chg.ipynb') and prompts 'add a', then 'add b'. The second script run gave ['add b']; replay('chg.ipynb') gave ['add a', 'add b']. export() of a re-run recording listed old and new code.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Ran a script twice with record('chg.ipynb'), prompts 'add a' then 'add b'. replay('chg.ipynb') gave ['a','same','b'] and '3 replayed'; export() listed both codes. The same prompt run twice with replay='live' gave [1, 2] on replay. The fault is limited to replay() and export() of the chosen file: replay of the script itself looks calls up by prompt and takes the last match (_replaying.py _find returns found[-1]).",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "A redone turn stays undone in the notebook",
+  "gptr_where": "/redo turns blocks back on (man/gptr_doc.Rd)",
+  "pyptr_where": "src/pyptr/_console/commands.py _redo() (221-238) writes copied messages; _notebook._Recorder has no redo case",
+  "why": "After /undo and /redo the object exists in the session, but replay and export leave its code out without a warning.",
+  "severity": "should",
+  "evidence": "Chat script: 'make fit', /undo, /redo, /quit. The namespace had fit=1. The notebook showed the cell as 'Undone', and replay printed '1 replayed, 1 skipped' with fit missing. impl-C6.json lists it as a concern.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Drove the chat with the test harness: 'make fit', /undo, /redo, then !k=7. The namespace had fit=1. replay(session.notebook) returned only k, and export() held only k=7. Cause: _console/commands.py _redo() writes entries with copied=True, and _notebook.py _cells() returns [] for those. The brief (test 13) wanted redo to restore the cell. No warning was shown.",
+  "kind": "gap",
+  "also": [
+   "P7"
+  ]
+ },
+ {
+  "title": "Team and fan-out calls are not answered from a recording",
+  "gptr_where": "Forks and team children have recorded overlay wrappers (vignettes/script-as-history.Rmd); gptr_resume(block, child)",
+  "pyptr_where": "src/pyptr/_gateway.py _Call.start() (agents and parallel branch) and src/pyptr/_team.py run_team(): neither calls _replaying.lookup",
+  "why": "A script with agents= or parallel= asks and pays again on each run, and cannot run at all in replay mode.",
+  "severity": "should",
+  "evidence": "With record('team.ipynb'), the same parallel=2 call twice sent 2 and then 4 requests in all. With replay='replay' it raised ReplayError 'This call has no recorded answer'. Both C6 reports ask for this.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Ran parallel=2 over two items twice with record('team.ipynb'): 2, then 4 requests in all. A second process asked again. With replay='replay' it raised ReplayError 'This call has no recorded answer to replay'. _gateway.py start() goes to run_team before _replayed(), and _team.py never uses _replaying. agents= was only read: it takes the same branch. The brief had marked team replay 'keep'.",
+  "kind": "gap",
+  "also": [
+   "P5",
+   "K1"
+  ]
+ },
+ {
+  "title": "A changed harness gets the old recorded answer",
+  "gptr_where": "Block header harness=<name>:<hash>; stale when the coaching changes (vignettes/script-as-history.Rmd, 'Harness calls and coaching calls')",
+  "pyptr_where": "src/pyptr/_replaying.py place() and lookup(): the key is prompt hash and order only; src/pyptr/_harness.py has a hash to add",
+  "why": "The user edits the coaching, runs the script again in auto mode and silently sees the answer of the old harness.",
+  "severity": "should",
+  "evidence": "Harness with note 'rule 2', then 'rule 3', same prompt, same record() file, two processes: the second answer was still 'coach 2' with 0 requests. A changed system= or thinking= is not noticed either.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Ran two processes with the same record() file and prompt. tailor(coaching={'note':'rule 2'}) then 'rule 3': the second answer was 'coach 2' with 0 requests. The same happened with system='S2' then 'S3'. _replaying.py _place() keys on the prompt hash and its order only. The wrong answer is silent in the default auto mode.",
+  "kind": "gap",
+  "also": [
+   "P8"
+  ]
+ },
+ {
+  "title": "Asking a recording again ignores the recorded model and mode, and model= does not win in scripts",
+  "gptr_where": "gptr_source(replay = 'live', model =) (man/gptr_source.Rd)",
+  "pyptr_where": "src/pyptr/_replaying.py _replay_recording() (go_on has only ns and model) and replay() (_config.override changes only the default)",
+  "why": "A session run in edits mode with one model is asked again in the default mode with the default model. A script whose calls name a model cannot be tried with another one.",
+  "severity": "should",
+  "evidence": "A recording made with mode='edits' was asked again in mode 'auto'. replay('an2.py', live=True, model='anthropic/other') still used the call's own model. The prompt cell holds no mode.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Ran it. A recording made in edits mode was re-asked in auto. One made with mode='plan', system='BE BRIEF' and an attached object was re-asked in auto, without the system text and without the <attached> block. So a read-only session is asked again in a looser mode. replay('an3.py', live=True, model='anthropic/other') still used the call's own model. A provider object as model= for a script raises ConfigError 'The setting \"model\" takes a model name', although it works for a recording. See _replaying.py _replay_recording() and replay().",
+  "kind": "gap",
+  "also": [
+   "K2"
+  ]
+ },
+ {
+  "title": "No listing of recorded calls with fresh, stale, edited or undone",
+  "gptr_where": "gptr_blocks(file) (R/doc-replay.R:1745)",
+  "pyptr_where": "src/pyptr/_replaying.py: _indexed() has the data; no public function",
+  "why": "The user cannot see before a run which calls would ask a model, or which model, date and cost belong to each recorded turn.",
+  "severity": "nice",
+  "evidence": "No such function in _notebook.py or _replaying.py; /blocks is unknown. ReplayResult.rows exists only after the code has run.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "No such function in _notebook.py, _replaying.py or __init__.py; /blocks is unknown in the chat. The brief had planned pyptr.blocks(path). ReplayResult.rows exists only after the code ran. The notebook itself shows prompt, time, model and undone marks, so only a table with status and cost is missing.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No export of a chat as a script with live prompts",
+  "gptr_where": "gptr_export(format = 'peter')",
+  "pyptr_where": "src/pyptr/_notebook.py export()",
+  "why": "A chat session cannot be turned into a clean script of peter() calls to edit and rerun.",
+  "severity": "nice",
+  "evidence": "export('r.qmd', 'q2.py', format='peter') raised 'There is no export format'. Only 'python' exists.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "export(s, 'x.py', format='peter') raised ConfigError 'There is no export format \"peter\"'. replay(recording, live=True) asks the prompts again, but it gives no editable script.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Output kept in recordings cannot be set",
+  "gptr_where": "options(gptr.doc_output_lines)",
+  "pyptr_where": "src/pyptr/_config.py DEFAULTS needs record_outputs; _notebook.py:96 already reads it",
+  "why": "The user cannot shorten or leave out data shown in recordings.",
+  "severity": "nice",
+  "evidence": "grep: record_outputs appears only in _notebook.py, with a comment that the setting is missing.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "config(record_outputs=5) raised 'Unknown setting \"record_outputs\"'. _notebook.py:96 reads it only if it is in DEFAULTS, and it is not there. Both C6 reports ask for the key.",
+  "kind": "gap",
+  "also": [
+   "K2"
+  ]
+ },
+ {
+  "title": "The notebook of a fork cannot be replayed on its own",
+  "gptr_where": "Calls and forks of one document or console transcript are recorded in that one file (vignettes/script-as-history.Rmd, man/gptr_doc.Rd)",
+  "pyptr_where": "src/pyptr/_notebook.py _take(), header case: it writes only a note that names the parent session; _replaying._replay_recording() does not follow it",
+  "why": "After /fork, replay(session.notebook) fails when the fork used an object made before it. The person must find and replay the parent's notebook first. With record(path) both sessions go into one file, which avoids this.",
+  "severity": "nice",
+  "evidence": "Parent made x1 = 5; its fork (share=True) ran y1 = x1*2. replay(fork.notebook) in an empty namespace raised ReplayError: NameError: name 'x1' is not defined. The hint does not name the parent. gptr's side was read, not run.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Recorded answers are replayed for a different harness",
+  "gptr_where": "R/doc-blocks.R:309-345 and 1598 (harness=<name>:<hash>); vignettes/tailor-and-coach.Rmd, 'Recording coaching in a script'",
+  "pyptr_where": "src/pyptr/_replaying.py: _place(), lookup(), _index(); the recorder's prompt cell in src/pyptr/_notebook.py",
+  "why": "After changing the note or rules, replay silently returns the old harness's answer. The record no longer says which harness made it.",
+  "severity": "should",
+  "evidence": "Recorded h1('Count them') with note ONE, then replayed with a harness whose note is different and with plain peter: both returned 'answer one'. The word 'harness' is nowhere in the notebook. dev/PROGRESS.md lists it for M2.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "Ran it. I recorded h('Count them') with note ONE, answer 'answer one'. I replayed it in a new process with note TWO and mode yolo, then with plain peter. Both returned 'answer one' with no notice. The prompt cell's metadata is caller, cell, hash, kind, n, prompt, session, turn; the word harness is not in the notebook. The key is only the prompt hash and count: _replaying.py _place() and _find(). The session .jsonl does get a {'type':'harness'} row (_harness.py _begin()), but replay does not read it. dev/PROGRESS.md lists 'the harness option and its place in the replay key' for M2.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "A coaching call cannot be recorded or replayed",
+  "gptr_where": "R/doc-replay.R:900 onward (kind=coach); README and cheat sheet: 'Top-level gptr_coach() replays too'",
+  "pyptr_where": "src/pyptr/_coach.py: coach(), which raises ReplayError; recording side in _notebook.py and _replaying.py",
+  "why": "A script that coaches a harness cannot be rerun without models, so the promise of a rerunnable record stops at coach(). The way around is h.save() and tailor(path).",
+  "severity": "should",
+  "evidence": "With PYPTR_REPLAY=replay, coach() raised 'coach() runs models, and nothing of that is recorded to replay.' docs/guide/harnesses.md already has a heading 'Record coaching'.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "Ran it. With replay='replay', coach('x',[1]) raises ReplayError 'coach() runs models, and nothing of that is recorded to replay.' (_coach.py, coach()). _notebook.py and _replaying.py have no coach entry. gptr does record it: R/doc-replay.R from line 900 and the vignette section 'Recording coaching in a script'. h.save('c.yaml') and tailor('c.yaml') work as the way around, but the script must be edited by hand.",
+  "kind": "gap",
+  "also": [
+   "P8"
+  ]
+ }
+]

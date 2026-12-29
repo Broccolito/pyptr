@@ -1,0 +1,653 @@
+{
+ "area": "providers",
+ "rows": [
+  {
+   "feature": "Anthropic API route",
+   "gptr": "provider `anthropic`, ANTHROPIC_API_KEY (R/provider-registry.R:14, R/provider-anthropic.R)",
+   "pyptr": "provider `anthropic`, same variable (src/pyptr/data/providers.json, _providers/anthropic.py:46)",
+   "status": "same",
+   "note": "Streaming, tools, images, signed reasoning, structured output and caching are all there; pyptr sends no temperature because the API version it pins refuses it."
+  },
+  {
+   "feature": "OpenAI API route (Responses)",
+   "gptr": "provider `openai`, OPENAI_API_KEY (R/provider-openai-responses.R)",
+   "pyptr": "provider `openai` (_providers/openai.py:366 OpenAIResponses)",
+   "status": "same",
+   "note": "Same wire format, encrypted reasoning items sent back, nothing stored at OpenAI."
+  },
+  {
+   "feature": "Google Gemini route",
+   "gptr": "provider `google`, GEMINI_API_KEY or GOOGLE_API_KEY (R/provider-google.R)",
+   "pyptr": "provider `google`, same variables (_providers/google.py:25)",
+   "status": "same",
+   "note": "Same variables and order; the offline tests pass."
+  },
+  {
+   "feature": "Other hosted OpenAI-compatible providers: DeepSeek, Mistral, Groq, Cerebras, Together, Fireworks",
+   "gptr": "R/provider-registry.R:27-52",
+   "pyptr": "data/providers.json, same names, addresses and key variables",
+   "status": "same",
+   "note": "The per-provider switches (token field, thinking format, tool id form) are carried over."
+  },
+  {
+   "feature": "xAI route with thinking levels",
+   "gptr": "provider `xai`; sends `reasoning_effort` (R/provider-registry.R:43, R/provider-openai-completions.R completions_thinking)",
+   "pyptr": "provider `xai`, but `supports_reasoning_effort: false` in data/providers.json",
+   "status": "partial",
+   "note": "Chat works, but a thinking level for Grok is accepted, recorded and never sent, without a notice."
+  },
+  {
+   "feature": "OpenRouter route, including browser sign-in, prompt caching and session affinity",
+   "gptr": "provider `openrouter`, `gptr_login(\"openrouter\")` (R/provider-registry.R:21, R/auth-oauth.R)",
+   "pyptr": "provider `openrouter`, `pyptr.setup(\"openrouter\")` or `login()` (_setup.py ASKS, _auth.py:642 openrouter_key)",
+   "status": "same",
+   "note": "Both offer browser sign-in with PKCE or a typed key; read, not run against the live service."
+  },
+  {
+   "feature": "Azure OpenAI",
+   "gptr": "provider `azure`, AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT_NAME_MAP (R/provider-registry.R:62)",
+   "pyptr": "provider `azure`, same variables and map (_providers/openai.py:569), or `setup(\"azure\", url=...)`",
+   "status": "same",
+   "note": "pyptr also asks for the endpoint and the deployment name in setup."
+  },
+  {
+   "feature": "Amazon Bedrock, built-in route",
+   "gptr": "provider `bedrock`: bearer key only, OpenAI-compatible endpoint, models must be declared (R/provider-registry.R:66)",
+   "pyptr": "provider `bedrock`: Converse API with bearer key or AWS key pair (SigV4), prompt caching, 166 catalogue models (_providers/bedrock.py)",
+   "status": "adapted",
+   "note": "pyptr's built-in route does more: SigV4, cache points and Claude thinking work without declaring anything. Neither reads AWS profiles."
+  },
+  {
+   "feature": "Bedrock Converse through a gateway under a name of one's own",
+   "gptr": "`gptr_provider(\"gateway\", api = \"bedrock-converse\", compat = list(region=), models = list(list(owner = \"anthropic\", ...)))` (man/gptr_provider.Rd example)",
+   "pyptr": "`config(providers={\"gateway\": {\"api\": \"bedrock\", \"base_url\":..., \"region\":..., \"env_pair\":[...], \"models\":[...]}})` (_providers/__init__.py:132, bedrock.py:229)",
+   "status": "partial",
+   "note": "The request is built, but the thinking level is dropped silently and no cache points are set, because the model's maker cannot be declared. Overriding `base_url` of the built-in `bedrock` works fully."
+  },
+  {
+   "feature": "Ollama, with local-only rule and installed-model discovery",
+   "gptr": "provider `ollama`, `local_only`, native /api/tags and /api/show (R/provider-registry.R:53,300)",
+   "pyptr": "provider `ollama`, `local_only` (_providers/openai.py:814 _ollama, __init__.py:269)",
+   "status": "same",
+   "note": "Both refuse cloud models by default and read tools, vision, thinking and context from the server."
+  },
+  {
+   "feature": "LM Studio, llama.cpp and vLLM",
+   "gptr": "providers `lmstudio`, `llamacpp`, `vllm` with optional VLLM_API_KEY; LM Studio's native listing (R/provider-registry.R:56-61,105)",
+   "pyptr": "same three providers (data/providers.json; _providers/openai.py:803 _listed)",
+   "status": "partial",
+   "note": "pyptr reads only the plain /models list, so it assumes every local model takes tools and does not learn vision or thinking from LM Studio."
+  },
+  {
+   "feature": "Claude Code CLI route",
+   "gptr": "`model = \"claude-cli\"` (alias `claude_code`), R/cli-claude.R",
+   "pyptr": "`model=\"claude-code\"` or `claude_code` (_providers/claude_code.py)",
+   "status": "adapted",
+   "note": "Same idea under another name: plan sign-in only, API-billing variables removed, own tools through MCP, cost shown as an estimate. The gptr name `claude-cli` is refused."
+  },
+  {
+   "feature": "Codex CLI route",
+   "gptr": "`model = \"codex\"` (alias `codex-cli`), R/cli-codex.R",
+   "pyptr": "`model=\"codex\"` (_providers/codex.py)",
+   "status": "same",
+   "note": "Both keep the person's Codex model provider and leave credentials off the command line; pyptr also turns Codex's own shell off, and does not know the alias `codex-cli`."
+  },
+  {
+   "feature": "Path of the CLI tools",
+   "gptr": "`options(gptr.cli_path = list(claude =, codex =))`",
+   "pyptr": "setting `cli_path` (_config.py DEFAULTS, _cli.py:64 find)",
+   "status": "adapted",
+   "note": "A setting in place of an R option; pyptr also searches the usual install folders."
+  },
+  {
+   "feature": "Time limit of one CLI turn",
+   "gptr": "option `gptr.cli_turn_timeout` (3600 s)",
+   "pyptr": "constant TURN_SECONDS = 3600 (_providers/_cli.py:31)",
+   "status": "partial",
+   "note": "Same limit, but it cannot be changed, and time in pyptr's own tools is not counted."
+  },
+  {
+   "feature": "Hosted System 1 (Jev) and its OpenRouter and Vercel gateways",
+   "gptr": "providers `typesafe`, `openrouter-jev`, `vercel-jev` (R/s1-client.R:828-845)",
+   "pyptr": "same three providers (data/providers.json; _system1.py SystemOne)",
+   "status": "same",
+   "note": "Same addresses and key variables."
+  },
+  {
+   "feature": "Local System 1 models and emulation by a chat model",
+   "gptr": "`\"ollama/clef-flash\"`, `system1 = \"emulate:<ref>\"` (R/s1-ollama.R, R/s1-emulate.R)",
+   "pyptr": "`model=\"ollama/clef-flash\"`, `\"emulate:<ref>\"`, `setup(...)` for either (_system1.py:681,876; _setup.py _default_model)",
+   "status": "same",
+   "note": "pyptr's setup saves either one as the default."
+  },
+  {
+   "feature": "Own OpenAI-compatible endpoint",
+   "gptr": "`gptr_register(gptr_provider(\"work\", api = \"openai-completions\", base_url =, auth =, models =))`",
+   "pyptr": "`pyptr.setup(\"lab/m1\", url=..., key=...)` or `config(providers={\"lab\": {...}})` (_setup.py, _providers/__init__.py:118)",
+   "status": "adapted",
+   "note": "One setup call instead of a spec object; run against a local test server it checked the key, saved it and answered."
+  },
+  {
+   "feature": "Custom provider or wire adapter in code",
+   "gptr": "`gptr_adapter()` build/parse/stream plus `gptr_provider()`",
+   "pyptr": "`pyptr.provider(name)` on a class with `models()` and `stream(request)` (_registry.py provider, _types.py Provider)",
+   "status": "adapted",
+   "note": "A Python class with a generator replaces R's callback specs; the class also replaces `discover` and `status`."
+  },
+  {
+   "feature": "Model metadata a person can declare",
+   "gptr": "`models` records: context, max_output, tool_call, thinking_levels, thinking_budget, thinking_effort, owner, dated and tiered prices (man/gptr_provider.Rd)",
+   "pyptr": "`providers.<name>.models` with the fields of ModelInfo (_providers/__init__.py _declared, _types.py ModelInfo)",
+   "status": "partial",
+   "note": "Window, output limit, images, tools, thinking and flat prices work; thinking levels, a token budget, the maker and tiered prices are refused with ConfigError."
+  },
+  {
+   "feature": "Extra headers and turning a provider off",
+   "gptr": "`headers`, `providers.<id>.enabled = false`",
+   "pyptr": "`providers.<name>.headers` and `.enabled` (_providers/__init__.py record, _status)",
+   "status": "same",
+   "note": "Run: a disabled provider is refused with a clear message."
+  },
+  {
+   "feature": "Provider rate limits",
+   "gptr": "`gptr_provider(rate = list(requests_per_s, tokens_per_s))`, 40/s for Jev (R/provider-registry.R:980)",
+   "pyptr": "",
+   "status": "missing",
+   "note": "pyptr has only a cap on concurrent System 1 requests (`s1_max_active`) and retries after a 429."
+  },
+  {
+   "feature": "Model router (choose a model per request)",
+   "gptr": "`gptr_router(name, route, timeout)`; `model = <name>`",
+   "pyptr": "",
+   "status": "missing",
+   "note": "A provider class could delegate by hand, but there is no per-request choice of model."
+  },
+  {
+   "feature": "Model references, aliases and suggestions",
+   "gptr": "`provider/id`, `sonnet`, `opus`, `gpt`, `gemini`, `flash`, `jev`, provider alone (R/catalog-models.R)",
+   "pyptr": "the same forms (_providers/__init__.py:211 resolve, _catalog.py aliases)",
+   "status": "same",
+   "note": "An unknown bare name is refused with near matches in both."
+  },
+  {
+   "feature": "Model ids the catalogue does not know",
+   "gptr": "sent as written with one notice; no tools on a local server",
+   "pyptr": "sent as written with a notice (_loop.py UNLISTED_TEXT, _providers/__init__.py _unlisted)",
+   "status": "same",
+   "note": "pyptr assumes tools also on a local server."
+  },
+  {
+   "feature": "Shipped model catalogue with limits and prices",
+   "gptr": "models.dev snapshot with reviewed defaults (R/catalog-models.R)",
+   "pyptr": "data/models.json.gz, 15 providers, dated 2026-11-26 (_providers/_catalog.py)",
+   "status": "same",
+   "note": "The model counts per hosted provider match gptr's."
+  },
+  {
+   "feature": "Refresh the model list from models.dev or the provider",
+   "gptr": "`gptr_models(refresh = TRUE)`, `gptr_models(provider =, refresh = TRUE)`; automatic listing before use, availability columns",
+   "pyptr": "",
+   "status": "missing",
+   "note": "`pyptr.models()` takes only `provider` and `kind`; hosted providers are listed from the shipped file only. Local servers and the CLIs are asked live."
+  },
+  {
+   "feature": "Search and list models",
+   "gptr": "`gptr_models(query, provider)` data frame",
+   "pyptr": "`pyptr.models(text_or_provider, kind=)` list of ModelInfo (_providers/__init__.py models)",
+   "status": "adapted",
+   "note": "Plain text search instead of a regular expression, and a list of records instead of a data frame; aliases are not shown."
+  },
+  {
+   "feature": "Models the CLI tools offer",
+   "gptr": "`gptr_models(\"codex\", refresh = TRUE)`; `/model` on a CLI route lists them",
+   "pyptr": "`pyptr.models(\"codex\")`, `pyptr.models(\"claude-code\")` (_cli.py:488)",
+   "status": "partial",
+   "note": "The function asks the CLI, but `/model` in the chat shows only the current model."
+  },
+  {
+   "feature": "List providers and whether they are ready",
+   "gptr": "`gptr_providers()`",
+   "pyptr": "`pyptr.providers()` (_providers/__init__.py providers)",
+   "status": "adapted",
+   "note": "pyptr gives a list of dicts with the reason or the fix, and also tests whether a local server listens; it does not show consent, source or default model."
+  },
+  {
+   "feature": "Online reachability and CLI sign-in check in the listing",
+   "gptr": "`gptr_providers(check = TRUE, check_login = TRUE)`",
+   "pyptr": "done by `pyptr.setup(name)` for one provider (_setup.py _check, _signed_in)",
+   "status": "partial",
+   "note": "No check of all providers at once; a CLI that is installed but signed out is listed as ready."
+  },
+  {
+   "feature": "One-step setup for provider, key, consent and default model",
+   "gptr": "planned as `gptr_setup()` (dev/progress/setup-plan.md); today `gptr_env()`/`gptr_login()` plus `gptr_config()` and a first-run chooser",
+   "pyptr": "`pyptr.setup(what, key=, url=, ack=, scope=)` and `/setup` (_setup.py)",
+   "status": "pyptr_only",
+   "note": "pyptr already has what gptr only plans: a list, a free key check before saving, key files, and the default chat or System 1 model."
+  },
+  {
+   "feature": "First run without a model",
+   "gptr": "console offers a CLI or prints instructions",
+   "pyptr": "`peter()` and the chat start `setup()` when a person is there (_loop.py _route, _console/chat.py:348)",
+   "status": "adapted",
+   "note": "Any provider can be set up there, not only the CLIs."
+  },
+  {
+   "feature": "Login and logout",
+   "gptr": "`gptr_login(provider, method, scope, slot)`, `gptr_logout()`",
+   "pyptr": "`pyptr.login(provider, method, scope, slot)`, `pyptr.logout()` (_setup.py)",
+   "status": "same",
+   "note": "Same methods, same three scopes, same MCP slots, /skip and /cancel."
+  },
+  {
+   "feature": "Key storage",
+   "gptr": "`auth.json` mode 0600, session only, or OS keyring",
+   "pyptr": "`~/.pyptr/auth.json` mode 0600, session, or keyring (_auth.py)",
+   "status": "same",
+   "note": "Run: the file had mode 0600; stored keys are bound to the address they were given for."
+  },
+  {
+   "feature": "Consoles that cannot hide typing",
+   "gptr": "refused; load a `.env` file instead",
+   "pyptr": "refused with a hint to pass a key file: `setup(name, key=\"<file>\")` (_setup.py Terminal.secret)",
+   "status": "adapted",
+   "note": "pyptr's way out is one call. A Jupyter input box can hide typing, so notebooks work."
+  },
+  {
+   "feature": "Load a .env file",
+   "gptr": "`gptr_env(path, aliases, set_env, override, quiet)`",
+   "pyptr": "`pyptr.load_env(...)` with the same arguments (_setup.py load_env, _auth.py read_env)",
+   "status": "same",
+   "note": "Run: alias `jev-key`, fingerprints and bad-line numbers all work; pyptr also refuses a file of an untrusted project."
+  },
+  {
+   "feature": "Automatic keys from a trusted project's .env",
+   "gptr": "project `.env` discovery after trust",
+   "pyptr": "_auth.py:380 _project_key",
+   "status": "same",
+   "note": "Run: found after `pyptr.trust()`, and never exported to the environment."
+  },
+  {
+   "feature": "Consent before data goes to a provider",
+   "gptr": "question once; `gptr_config(egress = list(openai = \"ack\"), .scope = \"user\")`",
+   "pyptr": "question once; `setup(name, ack=True)` for unattended use (_loop.py:611 consent)",
+   "status": "adapted",
+   "note": "Consent is given in setup instead of a settings list; there is no public call to withdraw it."
+  },
+  {
+   "feature": "Project trust",
+   "gptr": "`gptr_trust(path, trust = NULL/TRUE/FALSE)`",
+   "pyptr": "`pyptr.trust(path, revoke=)` (_config.py trust)",
+   "status": "adapted",
+   "note": "Trust ends when a gated file changes in both; pyptr has no public call that only reads the decision."
+  },
+  {
+   "feature": "Model code cannot change keys, settings or consent",
+   "gptr": "permission gate on login, config, env and trust",
+   "pyptr": "PermissionDenied from login, config, load_env, trust; `setup(name)` only after the person agrees (_auth.py:51, _config.py _refuse_agent)",
+   "status": "same",
+   "note": "Run on the fake provider: each call from agent code was refused with a plain message."
+  },
+  {
+   "feature": "Default models as settings",
+   "gptr": "`model`, `small_model`, `system1` in `gptr_config()`, layers and scopes",
+   "pyptr": "the same three settings in `pyptr.config()` (_config.py)",
+   "status": "same",
+   "note": "Same order of fallbacks for chat: Anthropic, OpenAI, Google, Claude Code, Codex."
+  },
+  {
+   "feature": "System 1 default without a hosted key",
+   "gptr": "falls back to a local decision model already discovered (R/catalog-models.R model_default)",
+   "pyptr": "only `typesafe`, else an error that names `setup(\"ollama/clef-flash\")` (_providers/__init__.py _default)",
+   "status": "partial",
+   "note": "In pyptr the person must choose the local model once."
+  },
+  {
+   "feature": "Thinking level per call, session or reference",
+   "gptr": "`.opts = list(thinking = \"high\")`, `\"openai/gpt-6.2-sol:high\"`, off to max",
+   "pyptr": "`thinking=\"high\"`, `\"opus:high\"`, the same seven levels (_gateway.py, _catalog.py level)",
+   "status": "same",
+   "note": "Both send the nearest level a model has."
+  },
+  {
+   "feature": "Notice when a thinking level is changed",
+   "gptr": "message, once per model and level (R/catalog-models.R:716)",
+   "pyptr": "none, except for non-Anthropic Bedrock models (_loop.py UNTHOUGHT_TEXT)",
+   "status": "partial",
+   "note": "Run: `minimal` became `low` with no notice."
+  },
+  {
+   "feature": "Images in prompts",
+   "gptr": "`.opts = list(images =)`, refused for a model without image input",
+   "pyptr": "`images=` paths, bytes or figures, refused the same way (_loop.py _check_input)",
+   "status": "same",
+   "note": "Run: a model without image input gave ConfigError before anything was sent."
+  },
+  {
+   "feature": "Prompt caching",
+   "gptr": "cache plan for Anthropic, OpenAI, OpenRouter; options `gptr.cache_ttl`, `gptr.cache_gap`",
+   "pyptr": "the same markers, one-hour cache after a 240 s pause, plus Bedrock cache points (anthropic.py:107-145, openai.py, bedrock.py:229)",
+   "status": "adapted",
+   "note": "Same automatic rule with no options, a stated simplification."
+  },
+  {
+   "feature": "Streaming",
+   "gptr": "event stream to the console",
+   "pyptr": "`peter.stream()`, chat rendering, `pyptr.Event` (_gateway.py stream, _http.py)",
+   "status": "same",
+   "note": "Run with a local test server; Ctrl-C and cancel take effect during the wait."
+  },
+  {
+   "feature": "Retries and provider errors",
+   "gptr": "`gptr.max_attempts`, `gptr.max_retry_delay`, conditions with status",
+   "pyptr": "settings `max_attempts`, `max_retry_delay`; ProviderError with status and request id (_http.py with_retries, status_error)",
+   "status": "same",
+   "note": "Run: two 503 replies were retried and the third attempt answered."
+  },
+  {
+   "feature": "Network timeouts",
+   "gptr": "`gptr.connect_timeout`, `gptr.first_byte_timeout` (120 s), `gptr.idle_timeout` (90 s)",
+   "pyptr": "settings of the same names; first byte 600 s (_config.py)",
+   "status": "adapted",
+   "note": "The longer first-byte wait is deliberate, for cold local models."
+  },
+  {
+   "feature": "Wire log",
+   "gptr": "`gptr.wire_log` TRUE or a path",
+   "pyptr": "setting `wire_log`, written to `~/.pyptr/cache/wire.jsonl` (_http.py _write_log)",
+   "status": "same",
+   "note": "Redacted in both; pyptr has one fixed place."
+  },
+  {
+   "feature": "Usage and cost",
+   "gptr": "`gptr_usage(x, by, detail)`",
+   "pyptr": "`pyptr.usage(session)`, `/usage` (_store.py)",
+   "status": "adapted",
+   "note": "Totals per model as a dict; unknown values stay None. The per-component ledger belongs to another audit area."
+  },
+  {
+   "feature": "Fake provider for offline work",
+   "gptr": "`gptr_fake_provider(script, name, type)`",
+   "pyptr": "`pyptr.fake(script, name=, kind=)` (_providers/fake.py)",
+   "status": "same",
+   "note": "Chat and decision scripts, and a log of requests, in both."
+  },
+  {
+   "feature": "Shell command for setup",
+   "gptr": "none (`Rscript -e`)",
+   "pyptr": "`pyptr setup <name> --key <file> --ack` is named in error texts and pyproject.toml, but src/pyptr/cli.py does not exist yet",
+   "status": "partial",
+   "note": "Planned for the final integration; until then the advice in the errors cannot be followed."
+  }
+ ],
+ "gaps": [
+  {
+   "title": "No way to refresh the model list",
+   "gptr_where": "`gptr_models(refresh = TRUE)` and `gptr_models(provider = , refresh = TRUE)`, man/gptr_models.Rd; R/catalog-models.R",
+   "pyptr_where": "src/pyptr/_providers/__init__.py models(); src/pyptr/_providers/_catalog.py _data()",
+   "why": "A person cannot see models or prices newer than the shipped file, nor what their account's provider offers, until a new pyptr release. Aliases such as `opus` stay at the old model.",
+   "severity": "should",
+   "evidence": "`pyptr.models(\"openai\", refresh=True)` raised TypeError. The catalogue's own date is 2026-11-26. dev/briefs/05-providers.md:41 planned `refresh=False`. dev/INTEGRATION.md has an open item only for refreshing the shipped file.",
+   "area": "providers",
+   "verified": true,
+   "verifier": "Ran `_providers.models(\"openai\", refresh=True)`: TypeError. models() (src/pyptr/_providers/__init__.py) asks only local servers and the two CLIs; hosted providers come from the shipped file, dated 2026-11-26, where `opus` is claude-opus-5-5. dev/reports/harden-A4.json:85 and harden-C2.json record this as dropped on purpose, but dev/briefs/05-providers.md:41 and :320 planned it. Newer ids can be sent as `provider/id`, with a notice and unknown limits and prices."
+  },
+  {
+   "title": "Thinking levels are never sent to xAI, and nothing says so",
+   "gptr_where": "R/provider-registry.R:43 has no such switch; completions_thinking() in R/provider-openai-completions.R sends `reasoning_effort` and names xAI",
+   "pyptr_where": "src/pyptr/data/providers.json, xai row, `supports_reasoning_effort: false`; used in _providers/openai.py _thinking()",
+   "why": "`peter(..., model=\"xai/grok-4.7\", thinking=\"high\")` runs at the default effort while the session records `high`.",
+   "severity": "should",
+   "evidence": "The body built for `xai/grok-4.7:high` had no reasoning field, although the catalogue lists low, medium, high and xhigh for it. The run object held thinking `high` and an empty notice list. dev/INTEGRATION.md asks to review this row.",
+   "area": "providers",
+   "verified": true,
+   "verifier": "Ran peter(..., model=\"xai/grok-4.7\", thinking=\"high\") against a local test server. The body held only model, stream, stream_options (and messages and tools), and there was no notice event. The catalogue row says levels low to xhigh and effort True. With config(providers={\"xai\": {\"supports_reasoning_effort\": True}}) the body had reasoning_effort high, so the cause is one line in data/providers.json (used in _providers/openai.py:638). gptr has no such switch (R/provider-registry.R:43, R/provider-openai-completions.R:579). dev/reports/harden-C2.json:28 also asks for a review. tests/test_openai.py:895 fixes the wrong result and must change too. Not checked against the live xAI service."
+  },
+  {
+   "title": "A Bedrock gateway under one's own name loses thinking and prompt caching silently",
+   "gptr_where": "second example of man/gptr_provider.Rd: `api = \"bedrock-converse\"`, `owner = \"anthropic\"`, `thinking_effort = TRUE` (thinking only; gptr does not cache there)",
+   "pyptr_where": "src/pyptr/_providers/bedrock.py _body() (owner comes only from _catalog.facts), src/pyptr/_providers/__init__.py _declared()",
+   "why": "A lab that reaches Claude through its own SigV4 gateway gets no thinking, and pays full price for every request although pyptr could cache there. The only way round is to override the address of the built-in `bedrock` provider.",
+   "severity": "nice",
+   "evidence": "For `gateway/us.anthropic.claude-opus-4-8:high` the body held only `system` and `messages`; the same model on the built-in `bedrock` had thinking, effort and cachePoint. The run recorded thinking `high` and gave no notice, because _loop.py:175 only looks for `anthropic` in the model id.",
+   "area": "providers",
+   "verified": true,
+   "verifier": "Ran it: with providers.gateway {api: bedrock, base_url, region, models} at level high, the request body held system, toolConfig and messages only, with no notice. _bedrock._body takes the maker only from _catalog.facts, and `owner` in a declared model gives ConfigError. I lower the severity because one setting solves it: config(providers={\"bedrock\": {\"base_url\": \"https://ai.corp.example/awsai\", \"region\": \"us-west-2\"}}) gave the gateway address, a signature for us-west-2, adaptive thinking, effort high and output limits. The own-name form also needs the undocumented setting `api`. The silent loss should still give a notice (_loop.py:175 tests only for `anthropic` in the id)."
+  },
+  {
+   "title": "No model router",
+   "gptr_where": "`gptr_router(name, route, description, timeout)`, man/gptr_router.Rd",
+   "pyptr_where": "src/pyptr/_registry.py (next to provider()), used by _loop.py _route()",
+   "why": "A person cannot let a function choose the model for each request, for example a cheap model for easy steps.",
+   "severity": "should",
+   "evidence": "A search of src/pyptr for `router` finds only OpenRouter; _registry.py has no such kind; DESIGN.md and CONTRACT.md do not mention dropping it.",
+   "area": "providers",
+   "verified": true,
+   "verifier": "_registry.py:52 lists the kinds tool, member, hook, command, provider, prompt, policy; there is no router. dev/briefs/07-system-one.md:370 describes it, and harden-C4.json says only 'not part of this unit', so nobody took it. A partial way exists: I registered a pyptr.provider class whose stream() called resolve(\"lab/m2\") and passed the request on, and the server got model m2. But resolve() is private, the class had to declare its own ModelInfo, the cost was shown as unknown, and a class marked local=True skips the consent question for the real provider. There is no fallback on error and no time limit."
+  },
+  {
+   "title": "Error messages name a shell command that does not exist yet",
+   "gptr_where": "the documented unattended step is `gptr_config(egress = ..., .scope = \"user\")`, man/gptr_egress.Rd",
+   "pyptr_where": "src/pyptr/cli.py (absent; pyproject.toml points to `pyptr.cli:main`); texts in _loop.py consent() and _setup.py _command()",
+   "why": "In a script or CI job the refusal for missing consent or a missing key tells the person to run `pyptr setup openai --ack`, which fails. `pyptr.setup(\"openai\", ack=True)` in Python works.",
+   "severity": "should",
+   "evidence": "`ls` finds neither src/pyptr/cli.py nor __main__.py. The refusal text was printed in my run. dev/PROGRESS.md lists cli.py as a step after unit C.",
+   "area": "providers",
+   "verified": true,
+   "verifier": "src/pyptr/cli.py and __main__.py do not exist; pyproject.toml:49 points to pyptr.cli:main. The refusal I got says `pyptr setup anthropic --ack`. The same text is in _loop.py:626, _system1.py:1002, _setup.py:218 and _mcp/server.py:77-82. This is unfinished work, not a design gap: dev/PROGRESS.md lists cli.py and __main__.py in the next step, M2. It must be there before a release. pyptr.setup(\"anthropic\", ack=True) works today."
+  },
+  {
+   "title": "Thinking levels, token budget, maker and tiered prices of an own model cannot be declared",
+   "gptr_where": "`models` records of `gptr_provider()`: thinking_levels, thinking_budget, thinking_effort, owner, prices with `from` and `tier`",
+   "pyptr_where": "src/pyptr/_providers/__init__.py _declared(); src/pyptr/_types.py ModelInfo",
+   "why": "For an own endpoint every level is sent as written, so a model that takes only some levels may refuse the request, and a budget-type model gets the wrong field.",
+   "severity": "nice",
+   "evidence": "A model with `thinking_levels: [\"low\"]` gave ConfigError 'providers.w3.models is not a list of models'. `work/work-model:max` was sent with `reasoning_effort: max`.",
+   "area": "providers",
+   "verified": true,
+   "verifier": "A model with `thinking_levels` or `owner` gave ConfigError 'providers.work2.models is not a list of models', which also misleads. `work/w:max` on a remote address was sent with reasoning_effort max. A plain price, context window, images, tools and thinking can be declared: a run with price_in=1 and price_out=2 cost 1.4e-05 for 10 and 2 tokens, as expected."
+  },
+  {
+   "title": "No notice when a thinking level is replaced by another",
+   "gptr_where": "R/catalog-models.R:716-725 (thinking_clamped)",
+   "pyptr_where": "src/pyptr/_loop.py _route(), after _catalog.level()",
+   "why": "The person believes the level they asked for was used.",
+   "severity": "nice",
+   "evidence": "`thinking=\"minimal\"` on openai/gpt-6.2-sol ran as `low` with an empty notice list.",
+   "area": "providers",
+   "verified": true,
+   "verifier": "Ran openai/gpt-6.2-sol with thinking=\"minimal\": the body had effort low and there was no notice event. It is wider than reported: a level given to a model with no thinking (work/m1 on a local server, high) is dropped with no notice too. gptr announces both (R/catalog-models.R model_clamp_thinking). One notice in _loop.py _route() would cover this, the xAI row and the Bedrock gateway."
+  },
+  {
+   "title": "A key variable given as one text is split into letters, and `env` and `api` are undocumented settings",
+   "gptr_where": "`gptr_provider(auth = \"WORK_API_KEY\")`",
+   "pyptr_where": "src/pyptr/_config.py _is_provider(); src/pyptr/_providers/__init__.py record()",
+   "why": "`config(providers={\"work\": {\"base_url\": ..., \"env\": \"WORK_API_KEY\"}})` is accepted, and the key is then never found.",
+   "severity": "nice",
+   "evidence": "`record(\"work2\").env` was ('W','O','R','K',...). The error text of the `providers` setting lists base_url, headers, models, enabled and local_only only.",
+   "area": "providers",
+   "verified": true,
+   "verifier": "Ran it: record(\"work\").env was ('W','O','R','K','_',...), and the status said 'No key for work'. A list works. _config.py _is_provider() does not check env or api, and the error text does not name them. The usual way, pyptr.setup(\"lab/m1\", url=, key=), does not need env."
+  },
+  {
+   "title": "No check of all providers or of CLI sign-in in the listing",
+   "gptr_where": "`gptr_providers(check = TRUE, check_login = TRUE)`",
+   "pyptr_where": "src/pyptr/_providers/__init__.py providers(); the checks exist in _setup.py _check() and _signed_in()",
+   "why": "A Claude Code or Codex that is installed but signed out is shown as ready, and the default model may pick it.",
+   "severity": "nice",
+   "evidence": "providers() takes no argument; _status() returns ready as soon as the command is found.",
+   "area": "providers",
+   "verified": true,
+   "verifier": "providers() takes no argument. With a stand-in `codex` command that reports 'Not logged in', providers() said ready: True, while pyptr.setup(\"codex\") said 'Codex is not signed in' and named the login command. _default() uses the same _status(), so a signed-out CLI can be picked as the default (by reading). Dropping check= and check_login= was a stated choice (harden-A4.json); setup() checks one provider at a time, and local servers are tested in the listing."
+  },
+  {
+   "title": "/model does not list the models of a CLI route",
+   "gptr_where": "R/console-commands.R:276-293",
+   "pyptr_where": "src/pyptr/_console/commands.py _model()",
+   "why": "In the chat a person on Codex or Claude Code cannot see what they may switch to.",
+   "severity": "nice",
+   "evidence": "Without an argument _model() returns only 'Model: ...'. `pyptr.models(\"codex\")` has the list.",
+   "area": "providers",
+   "verified": true,
+   "verifier": "src/pyptr/_console/commands.py:116-120: without an argument it returns only 'Model: <ref>'. _console/complete.py has no model list either. pyptr.models(\"codex\") and models(\"claude-code\") ask the CLI (_providers/codex.py:306-330, claude_code.py:302-313). Read, not run in the chat."
+  },
+  {
+   "title": "LM Studio's own model facts are not read",
+   "gptr_where": "R/provider-registry.R provider_models(), native /api/v1/models of LM Studio",
+   "pyptr_where": "src/pyptr/_providers/openai.py _listed()",
+   "why": "A local model without tool support is sent tools, and a vision model may be refused images. The person can declare the model by hand.",
+   "severity": "nice",
+   "evidence": "_listed() reads only id, context fields and architecture. A test server's row with `tools: false` came back with tools=True.",
+   "area": "providers",
+   "verified": true,
+   "verifier": "My test server offered /api/v1/models with vision true and tool use false. pyptr asked only /v1/models and returned tools=True, images=False. gptr reads the native list (R/provider-registry.R provider_models). A person can correct it: config(providers={\"lmstudio\": {\"models\": [{\"id\": \"m1\", \"tools\": False, \"images\": True}]}}) was used by resolve()."
+  },
+  {
+   "title": "No provider rate limits",
+   "gptr_where": "`gptr_provider(rate = list(requests_per_s, tokens_per_s))`; 40 requests per second preset for Jev",
+   "pyptr_where": "src/pyptr/_providers/_http.py with_retries(), or _system1.py _at_once()",
+   "why": "Large System 1 batches or a strict gateway run into 429 replies and depend on retries.",
+   "severity": "nice",
+   "evidence": "No rate setting in data/providers.json, _config.py or _registry.provider().",
+   "area": "providers",
+   "verified": true,
+   "verifier": "There is no such setting or code. It was dropped on purpose: harden-A4.json:90 says pyptr waits when the server answers 429 with a delay. That works in _http.py with_retries(); my run got through nine 429 replies in a row (retry-after 0) and finished as done. System 1 runs at most 8 requests at once (setting s1_max_active)."
+  },
+  {
+   "title": "Consent for a provider cannot be withdrawn",
+   "gptr_where": "`gptr_config(egress = ..., .scope = \"user\")` replaces the list",
+   "pyptr_where": "src/pyptr/_config.py set_consent(provider, ok=False) exists but is private; logout() could call it",
+   "why": "A person who allowed a provider by mistake must edit ~/.pyptr/settings.json by hand.",
+   "severity": "nice",
+   "evidence": "`pyptr.config(consent=...)` gave 'Unknown setting \"consent\"'. No public function calls set_consent with False.",
+   "area": "providers",
+   "verified": true,
+   "verifier": "config(consent=...) gave 'Unknown setting \"consent\"'. After set_consent(\"openai\"), pyptr.logout(\"openai\") left the consent True. _config.set_consent(ok=False) exists, but nothing calls it with False. Turning the provider off with config(providers={\"openai\": {\"enabled\": False}}, scope=\"user\") stops its use, which is a workable substitute."
+  },
+  {
+   "title": "An installed local decision model is not used by default",
+   "gptr_where": "R/catalog-models.R model_default(\"system1\"), catalog_local_classifier()",
+   "pyptr_where": "src/pyptr/_providers/__init__.py _default()",
+   "why": "With Clef installed and no Jev key, a call that relies on the default fails until the person runs setup.",
+   "severity": "nice",
+   "evidence": "The decision order in _default() is only (\"typesafe\",).",
+   "area": "providers",
+   "verified": true,
+   "verifier": "_default(\"decision\") tries only typesafe. Without a key it raised 'No System 1 model is set up. Run pyptr.setup(\"jev\") or pyptr.setup(\"ollama/clef-flash\")'. gptr falls back to catalog_local_classifier() (R/catalog-models.R:897), but only when it already holds evidence of the installed model. In pyptr one setup call saves it as the default, and the message names that call."
+  },
+  {
+   "title": "gptr's names for the CLI routes are not understood",
+   "gptr_where": "`claude-cli`, `codex-cli` in vignettes/language-models.Rmd",
+   "pyptr_where": "src/pyptr/_providers/__init__.py _name() or the catalogue's aliases",
+   "why": "Someone who comes from gptr gets 'Unknown model' with suggestions that do not include the right route.",
+   "severity": "nice",
+   "evidence": "resolve(\"claude-cli\") suggested claude-fable-5 and two haiku models; resolve(\"codex-cli\") suggested nothing.",
+   "area": "providers",
+   "verified": false,
+   "verifier": "The capability is there under pyptr's own names: `claude-code`, `claude_code` and `codex` all resolve. The new name is a stated choice (harden-C3.json: 'Provider names'). `claude-cli` and `codex-cli` are gptr's spellings and are indeed refused; two aliases would be a courtesy to people who move over, not missing capability."
+  },
+  {
+   "title": "Peter cannot start a sign-in to an MCP server for the person",
+   "gptr_where": "gptr_login(\"mcp:<server>\", scope = \"session\") called by the agent after approval; man/gptr_login.Rd and vignettes/language-models.Rmd ('Peter can run the same call while it helps you set up a provider or an MCP server')",
+   "pyptr_where": "src/pyptr/_setup.py login() (refuse_agent) and setup(), which takes only providers",
+   "why": "For a model provider the agent can call peter.setup(\"openai\") and the person answers. For an MCP server that needs a sign-in, the agent can only tell the person which command to run, and the run cannot go on by itself.",
+   "severity": "nice",
+   "evidence": "Code run by a fake model: peter.setup('mcp:github') gave SetupError \"Unknown provider 'mcp-github'\"; pyptr.login('mcp:github') gave PermissionDenied 'credentials are the person's'. _mcp/client.py:266 tells the person to run login and then retry. gptr's side was read, not run.",
+   "area": "providers",
+   "verified": true,
+   "verifier": "found by the second engineer"
+  },
+  {
+   "title": "Two provider names for one local address get each other's models",
+   "gptr_where": "Not a gptr feature that is missing, but a defect in the pyptr row 'Own OpenAI-compatible endpoint'",
+   "pyptr_where": "src/pyptr/_providers/openai.py models(): _listings is keyed by address only, and the stored ModelInfo carries the first provider's name",
+   "why": "Within 30 seconds, a server listed first as `lmstudio` and then under an own name reports models of the wrong provider, so the reference shown or saved can name another provider.",
+   "severity": "nice",
+   "evidence": "With lmstudio and mine both set to http://localhost:<port>/v1, models(\"lmstudio\") and then models(\"mine\")[0].ref returned 'lmstudio/m1'. Fix: key the cache by name and address, or set the provider name when returning.",
+   "area": "providers",
+   "verified": true,
+   "verifier": "found by the second engineer"
+  }
+ ],
+ "rows_not_holding": [],
+ "row_checks": [
+  {
+   "feature": "Own OpenAI-compatible endpoint",
+   "holds": true,
+   "evidence": "Against a local test server: setup(\"lab/m1\", url=, key=<bad>, ack=True) gave 'lab refused the key, so it was not saved'. With a good key it said 'lab is ready', saved the key and the default model, and peter(\"say hello\") answered 'Hello' from lab/m1."
+  },
+  {
+   "feature": "Key storage",
+   "holds": true,
+   "evidence": "After setup, auth.json and settings.json had mode 0600, and settings.json held the address and model but no key. The keyring scope was not run."
+  },
+  {
+   "feature": "Retries and provider errors",
+   "holds": true,
+   "evidence": "Two 503 replies, then an answer: the server log shows three POSTs and the run ended as done. A run with nine 429 replies also ended as done. The 401 at setup was reported with its status and text."
+  },
+  {
+   "feature": "Streaming",
+   "holds": true,
+   "evidence": "peter.stream() with a 200-word fake reply gave 200 text events that join to the exact text. With the HTTP server, the very short reply 'Hel' + 'lo' came as one event; I did not look into why, and the text was right."
+  },
+  {
+   "feature": "Prompt caching",
+   "holds": true,
+   "evidence": "A run of `opus:high` on the Anthropic adapter against the test server sent cache_control at the top level, on the system text (1h) and on the first block (1h). _lasts_an_hour() was True after a 300 s pause and False for a new session. The built-in bedrock body had cachePoint on system and the last message. Cache tokens were counted in the usage. OpenAI and OpenRouter cache fields were read only."
+  },
+  {
+   "feature": "Consent before data goes to a provider",
+   "holds": true,
+   "evidence": "Without consent, peter(\"hi\", model=\"opus:high\") was refused with SetupError and no question. After setup(\"anthropic\", ack=True) it ran. The hint names the shell command that is not built yet. The question to a person was not run."
+  },
+  {
+   "feature": "Model code cannot change keys, settings or consent",
+   "holds": true,
+   "evidence": "A fake model ran code that called login, config(model=), trust, load_env, logout and setup(key=...). All six gave PermissionDenied."
+  },
+  {
+   "feature": "Load a .env file, and automatic keys from a trusted project's .env",
+   "holds": true,
+   "evidence": "load_env() read `export jev-key=...` as TYPESAFE_API_KEY, showed only fingerprints and warned about line 3. In an untrusted project load_env() was refused and no key was found. After pyptr.trust() the key was found and was not in os.environ. After the file changed, trust_state() returned (None, ['.env'])."
+  },
+  {
+   "feature": "Images in prompts",
+   "holds": true,
+   "evidence": "images= on a model without image input gave ConfigError 'work/w does not take images'. Sending an image to a model that takes them was not run."
+  },
+  {
+   "feature": "Thinking level per call, session or reference",
+   "holds": true,
+   "evidence": "`opus:high` sent adaptive thinking with effort high. Request bodies for DeepSeek, Mistral, Groq, Together, Cerebras, Fireworks and OpenRouter carried a thinking field in each one's form. It does not hold for xAI, and replaced or dropped levels are not announced; see the verdicts."
+  },
+  {
+   "feature": "Wire log",
+   "holds": true,
+   "evidence": "With wire_log=True, cache/wire.jsonl under PYPTR_HOME was written (36 kB) and did not contain the key."
+  }
+ ],
+ "checked_by_running": [
+  "Listed pyptr providers, catalogue counts, aliases and catalogue date in a temporary PYPTR_HOME and project",
+  "Resolved aliases, provider defaults, unlisted ids, unknown names, disabled providers and CLI names with resolve()",
+  "Built request bodies for xAI, an own OpenAI-compatible endpoint, built-in Bedrock and a Bedrock gateway without sending them",
+  "pyptr.setup() against a local test server: good key file, refused key, saved default model, mode 0600 of auth.json",
+  "peter() against that server: streamed answer after two 503 replies, wire log written, images refused for a model without them",
+  "Consent and missing-key refusals without a person present",
+  "load_env(), trust(), automatic project .env, logout(), login() with nobody to ask",
+  "Agent code on the fake provider calling setup, login, config and load_env: all refused",
+  "Run objects for four models, to see which thinking level is recorded and which notices are given",
+  "pytest on test_providers, test_setup, test_auth, test_http, test_anthropic, test_openai, test_google and test_bedrock: all passed",
+  "gptr_models() counts and aliases in gptr, loaded from source with a temporary configuration folder"
+ ],
+ "not_checked": [
+  "No live model call and no real provider; correct wire formats rest on reading and the offline tests",
+  "Whether xAI accepts reasoning_effort for each Grok model today; the finding rests on gptr's code and pyptr's own catalogue",
+  "The Claude Code and Codex CLIs were not started; their routes and model listings were only read",
+  "OpenRouter browser sign-in, MCP OAuth, and storing a key in the system keyring",
+  "A real Ollama, LM Studio, llama.cpp or vLLM server",
+  "The interactive questions of setup() and login() at a terminal or in Jupyter",
+  "Windows and Linux behaviour",
+  "gptr's request bodies were read, not built; pyptr files were still changing during the audit"
+ ]
+}

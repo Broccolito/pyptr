@@ -1,0 +1,156 @@
+[
+ {
+  "title": "A changed harness gets the old recorded answer",
+  "gptr_where": "Block header harness=<name>:<hash>; stale when the coaching changes (vignettes/script-as-history.Rmd, 'Harness calls and coaching calls')",
+  "pyptr_where": "src/pyptr/_replaying.py place() and lookup(): the key is prompt hash and order only; src/pyptr/_harness.py has a hash to add",
+  "why": "The user edits the coaching, runs the script again in auto mode and silently sees the answer of the old harness.",
+  "severity": "should",
+  "evidence": "Harness with note 'rule 2', then 'rule 3', same prompt, same record() file, two processes: the second answer was still 'coach 2' with 0 requests. A changed system= or thinking= is not noticed either.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Ran two processes with the same record() file and prompt. tailor(coaching={'note':'rule 2'}) then 'rule 3': the second answer was 'coach 2' with 0 requests. The same happened with system='S2' then 'S3'. _replaying.py _place() keys on the prompt hash and its order only. The wrong answer is silent in the default auto mode.",
+  "kind": "gap",
+  "also": [
+   "P4"
+  ]
+ },
+ {
+  "title": "Coaching calls cannot be replayed",
+  "gptr_where": "h = gptr_coach(...) gets a kind=coach block that rebuilds the harness with no model",
+  "pyptr_where": "src/pyptr/_coach.py:175-176 raises ReplayError; nothing is recorded for the script",
+  "why": "A script that coaches and then uses the harness cannot be rerun without paying for the coaching again.",
+  "severity": "nice",
+  "evidence": "Read: 'coach() runs models, and nothing of that is recorded to replay.' Not run.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Ran config(replay='replay'); coach('p'): ReplayError 'coach() runs models, and nothing of that is recorded to replay' (_coach.py:175-176). Lower severity, because a harness can be kept with Harness.save(path) (_harness.py:397) and loaded again, so a script need not coach twice. The person must do that by hand. I did not run save() and load.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "A coaching call cannot be recorded or replayed",
+  "gptr_where": "R/doc-replay.R:900 onward (kind=coach); README and cheat sheet: 'Top-level gptr_coach() replays too'",
+  "pyptr_where": "src/pyptr/_coach.py: coach(), which raises ReplayError; recording side in _notebook.py and _replaying.py",
+  "why": "A script that coaches a harness cannot be rerun without models, so the promise of a rerunnable record stops at coach(). The way around is h.save() and tailor(path).",
+  "severity": "should",
+  "evidence": "With PYPTR_REPLAY=replay, coach() raised 'coach() runs models, and nothing of that is recorded to replay.' docs/guide/harnesses.md already has a heading 'Record coaching'.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "Ran it. With replay='replay', coach('x',[1]) raises ReplayError 'coach() runs models, and nothing of that is recorded to replay.' (_coach.py, coach()). _notebook.py and _replaying.py have no coach entry. gptr does record it: R/doc-replay.R from line 900 and the vignette section 'Recording coaching in a script'. h.save('c.yaml') and tailor('c.yaml') work as the way around, but the script must be edited by hand.",
+  "kind": "gap",
+  "also": [
+   "P4"
+  ]
+ },
+ {
+  "title": "Coaching without check= never keeps new guidance",
+  "gptr_where": "R/gptr-coach.R coach_passes(): any final run that passes is kept",
+  "pyptr_where": "src/pyptr/_coach.py: _perfect() and _verdict()",
+  "why": "coach(task, data) with no check, the simplest documented call, ends after one run without asking a coach when that run finishes. With a coached harness it pays for all runs and still keeps only shorter coaching. The message says 'nothing to improve' and does not say that a check is needed.",
+  "severity": "should",
+  "evidence": "No check, uncoached start: 1 run, 0 coach requests, 'every starting run passed'. No check, coached start: 4 runs, 3 coach requests, 'not kept: final1 scored 1, before 1'. The C12 reports ask for a README line on this; README.md does not have it.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "Ran it. No check, uncoached start: 1 run, 0 coach requests, 'every starting run passed, so there was nothing to improve'. No check, start with note 'x': 4 runs, 3 coach requests, 'not kept: final1 scored 1, before 1'. Only shorter coaching could win (_coach.py _perfect(), _verdict()). gptr's coach_passes() (R/gptr-coach.R:680) keeps any passing final. It is wider than reported: a yes/no check that the first run already passes also ends the call at once (test_nothing_is_coached_when_all_is_well). By the code, the README example (check that b is a float) and the cheat sheet example will do so whenever the first run succeeds. It is a deliberate choice in impl-C12.json, but the user is not told that a numeric check or a failing first run is needed. One notice does print: 'Without check=, coach() can judge only whether a run finished and delivered.'",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "A plan limit can go unnoticed during coaching",
+  "gptr_where": "R/gptr-coach.R stage() and R/gptr-child.R (typed plan-limit result); vignette: stops also when paid usage credits start",
+  "pyptr_where": "src/pyptr/_coach.py: _limited(); src/pyptr/_providers/_cli.py:37 LIMIT and claude_code.py _limited()",
+  "why": "coach() may go on starting sessions after the plan is used up, or on paid credits, instead of stopping with the reset time.",
+  "severity": "should",
+  "evidence": "LIMIT did not match pyptr's own message 'Claude Code reached a usage limit of your plan: API Error 429 It resets at ...'; it matches only when the CLI's text says 'hit your ... limit' or similar. No code reads the overage field. Not tried with a real CLI.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "Two parts. (1) coach() finds a limit only by searching the error text with LIMIT (_coach.py _limited(), _cli.py:37). pyptr's own message 'Claude Code reached a usage limit of your plan: API Error 429 It resets at ...' does not match. I ran coach(rounds=3) with a coach model that returns that error: it asked 6 times over 3 rounds and ended 'not kept: compose3 changed nothing' instead of 'stopped'. The usual texts 'You've hit your weekly limit' and 'You've hit your usage limit' do match, so common cases stop. (2) Nothing in src reads isUsingOverage or credits_required; claude_code.py _limited() looks only at status 'rejected'. gptr stops the session when paid credits start (R/cli-claude.R pcli_claude_rate()). Not tried with a real CLI.",
+  "kind": "gap",
+  "also": [
+   "P3",
+   "K1"
+  ]
+ },
+ {
+  "title": "Kept coaching is not shown",
+  "gptr_where": "R/gptr-coach.R:184 coach_announce() prints note, skills, review and rules in full",
+  "pyptr_where": "src/pyptr/_coach.py: _note()",
+  "why": "The user is told a change was kept but sees only its length. It is text written by a model that will steer later runs, and may hold facts from the data.",
+  "severity": "should",
+  "evidence": "After a kept round the output was 'coaching: note of 6 characters'; the text needs print(h.coaching).",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "Ran it with verbose=True. After a kept round the output was 'coaching: note of 12 characters' and a line that kept is not proof. The text itself is not shown (_coach.py _note() prints repr(harness)). Neither README nor the cheat sheet says to read h.coaching before relying on it.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "coach() takes no per-call options and no named objects",
+  "gptr_where": "gptr_coach(..., model =, mode =, tools =) in man/gptr_coach.Rd and the vignette",
+  "pyptr_where": "src/pyptr/_coach.py: coach() signature",
+  "why": "Users write coach('task', cars, mode='auto') by analogy with peter() and get a bare TypeError. Most tasks need mode='auto', so a hint naming tailor(mode='auto') would help.",
+  "severity": "nice",
+  "evidence": "coach('x', [1], mode='auto') and coach('x', cars=[1]) both raised 'unexpected keyword argument'.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "Ran it. coach('x', xs, mode='auto') and coach('x', cars=xs) raise a plain TypeError 'got an unexpected keyword argument'. The same is reached with harness=tailor(mode='auto'), as README shows, and objects can be given by position. A hint would be enough.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Plan use and token projection are not shown before coaching",
+  "gptr_where": "R/gptr-coach.R coach_plan_notice() and coach_projection()",
+  "pyptr_where": "src/pyptr/_coach.py: _Work.improve()",
+  "why": "On a Claude or ChatGPT plan the user does not see that the runs draw on shared 5-hour and weekly limits.",
+  "severity": "nice",
+  "evidence": "The only messages are COST_TEXT (number of runs and requests) and NO_CHECK_TEXT.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "The only messages before the first run are COST_TEXT and NO_CHECK_TEXT (_coach.py improve()). gptr has coach_plan_notice() (R/gptr-coach.R:421) and coach_projection() (:819). pyptr does limit plan routes to two sessions at once (MOST_ON_PLAN).",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Policies, hooks, tools and providers registered in the session do not reach coaching runs",
+  "gptr_where": "R/gptr-child.R:231 (registry = worker_registry(character())) and R/subagent-worker.R:380; vignette tailor-and-coach, Safety: 'Your rules, hooks and policies travel with it into every run and every sub-agent.'",
+  "pyptr_where": "src/pyptr/_coach.py _Work.__init__ (the job holds prompt, settings, system and rules only) and src/pyptr/_child.py trial()",
+  "why": "A policy the user registered to protect something is silently not applied in the unattended runs. The runs also do not have the user's tools, so coaching judges a different agent from the one the user has. A registered provider cannot be coached at all. Nothing tells the user.",
+  "severity": "should",
+  "evidence": "Ran it. With a @pyptr.policy that denies everything, peter() was refused, but the coaching run with the same script wrote w.txt in its scratch folder with refused=[]. With @pyptr.tool shout, peter() saw 'python,read,edit,write,shout' and the coaching run saw 'python,read,edit,write'. With @pyptr.provider('lab'), peter() answered and coach() raised \"The starting run failed ... Unknown model 'lab/x'\". Hooks were not run, only read. harden-C12.json mentions the tools only, as a concern.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "A key kept only in this Python session does not reach coaching runs",
+  "gptr_where": "R/auth-childenv.R:192 (a session-scope key is passed to the child of that provider), used by R/gptr-child.R:333",
+  "pyptr_where": "src/pyptr/_coach.py _Work.__init__ (self.keys) and _trial(), which keep only variables already in os.environ",
+  "why": "After pyptr.setup(..., scope='session') or load_env(set_env=False), peter() works but the runs of coach() send no key. A real provider would refuse them, with an error that does not explain the reason.",
+  "severity": "should",
+  "evidence": "Ran it with a local test server and a made-up key: setup('lab', url=..., scope='session'), then peter() worked. coach() with the same model sent 4 requests from the runs, all without an authorization header. My server accepts that; a real one would not. harden-C12.json lists it as open and asks for a sanctioned way in _redact or _auth.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "A harness with a function, class or lambda from the notebook cannot be coached",
+  "gptr_where": "R/gptr-child.R child_job_check(): functions are sent with saveRDS; only external pointers and connections are refused",
+  "pyptr_where": "src/pyptr/_coach.py _Pickler.reducer_override()",
+  "why": "In a notebook, tools=[my_function] and objects of the user's own class are common. coach() refuses them and asks to move the code to a module. It is partly a limit of Python's pickle, and the message is clear.",
+  "severity": "nice",
+  "evidence": "Ran three cases from a script: an object of a class defined there, a dict holding a lambda, and tools=[mytool]. Each raised ConfigError '... is defined in your session, which the runs of coach() do not see. Move it to a module, or give plain data.' The guide and README do not mention it.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": []
+ }
+]

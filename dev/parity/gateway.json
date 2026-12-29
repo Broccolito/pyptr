@@ -1,0 +1,733 @@
+{
+ "area": "gateway",
+ "rows": [
+  {
+   "feature": "One entry point: prompt plus objects gives a session",
+   "gptr": "peter(prompt, objects) returns gptr_session (R/gptr-gateway.R, man/peter.Rd)",
+   "pyptr": "peter(prompt, *data, **named) returns Session (_gateway.py Peter.__call__)",
+   "status": "same",
+   "note": "Ran it: the prompt may stand anywhere among the unnamed arguments and objects are labelled by their variable names."
+  },
+  {
+   "feature": "Named context objects and misspelt option check",
+   "gptr": "named dots are context; a name that abbreviates an argument warns gptr_warning_partial_name",
+   "pyptr": "unknown keywords are context; a near miss of an option raises TypeError with a suggestion (_gateway.py:248)",
+   "status": "adapted",
+   "note": "pyptr stops on modle= instead of warning, which is the usual Python behaviour."
+  },
+  {
+   "feature": "Values of variables inside a literal prompt",
+   "gptr": "{name} interpolation in literal prompts, .opts$interpolate, option gptr.interpolate",
+   "pyptr": "",
+   "status": "not_applicable",
+   "note": "Python f-strings do this, and dev/CONTRACT.md R3 drops it on purpose."
+  },
+  {
+   "feature": "Bare names for models, modes, skills and tools",
+   "gptr": "peter(model = sonnet, mode = auto) by unevaluated capture",
+   "pyptr": "strings only: model=\"sonnet\"",
+   "status": "not_applicable",
+   "note": "Python has no unevaluated arguments."
+  },
+  {
+   "feature": "Pipe to add a turn",
+   "gptr": "session |> peter(\"next\"); data |> peter(\"...\")",
+   "pyptr": "session | \"next\", session(\"next\", ...), df.pipe(peter, \"...\") (_session.py:302-315)",
+   "status": "adapted",
+   "note": "Ran all three: same session object, turn count grows, and options go on the call form."
+  },
+  {
+   "feature": "Choose the model per call or per turn",
+   "gptr": "model = name, provider/model or spec",
+   "pyptr": "model= name, provider object; also on session(...)",
+   "status": "same",
+   "note": "An unknown model raises SetupError before the run."
+  },
+  {
+   "feature": "Permission mode per call or per turn",
+   "gptr": "mode = plan, manual, edits, auto, yolo; an unknown one is refused with the list",
+   "pyptr": "mode= the same five; session.mode can be set; child code cannot loosen it",
+   "status": "partial",
+   "note": "The modes work, but a misspelt mode on a new session gives a bare KeyError 'atuo' and leaves a failed session, while on a continued session the message is clear."
+  },
+  {
+   "feature": "Hand a plan to the next call",
+   "gptr": "the plan of a plan run goes once to the next peter() call (gptr.plan_handoff)",
+   "pyptr": "session(\"Go ahead.\", mode=\"auto\"); the chat asks what to do after a plan (_console/chat.py:400)",
+   "status": "adapted",
+   "note": "Contract R16 drops the implicit hand-off, so a fresh peter() call does not get the plan (checked)."
+  },
+  {
+   "feature": "Preload skills for one call",
+   "gptr": "skills = names; an unknown one is refused",
+   "pyptr": "skills= exists but is not applied (_skills.pin is called only in _team.py)",
+   "status": "partial",
+   "note": "On an ordinary call the skill is neither checked nor put in the prompt; it works only with agents= and parallel=."
+  },
+  {
+   "feature": "Enable plugins for one call",
+   "gptr": "plugins = names, folders, \"-x\"; an unknown one is refused",
+   "pyptr": "plugins= exists but is ignored (_plugins.prepare is never called)",
+   "status": "partial",
+   "note": "Plugins load only through team calls until the kernel hook is added."
+  },
+  {
+   "feature": "Session extensions given as functions or files",
+   "gptr": "extensions = names, function(gptr) factories, file paths",
+   "pyptr": "session.on(event, fn, matcher=), pyptr.hook, @pyptr.tool, tools=[Tool], plugins=folder",
+   "status": "adapted",
+   "note": "No extensions= argument; decorators and session listeners cover it, though registrations by decorator are process wide."
+  },
+  {
+   "feature": "Choose the tools of a call",
+   "gptr": "tools = \"+name\", \"-name\", gptr_tool() specs, or a bare name that adds",
+   "pyptr": "tools= names or Tool keep only these, \"-name\" leaves one out (_tools/__init__.py:75-105)",
+   "status": "adapted",
+   "note": "A plain name narrows in pyptr and adds in gptr; unknown names raise ConfigError listing the tools."
+  },
+  {
+   "feature": "Tool presets",
+   "gptr": "tools = readonly or .opts$preset: minimal, standard, readonly, extended",
+   "pyptr": "",
+   "status": "adapted",
+   "note": "tools=\"readonly\" raises ConfigError; pyptr has only four or five direct tools, so mode=\"plan\" or a tools list takes the place of presets."
+  },
+  {
+   "feature": "Team of named agents",
+   "gptr": "agents = list(name = gptr_agent(...))",
+   "pyptr": "agents= names or pyptr.agent(...) (_team.py run_team)",
+   "status": "same",
+   "note": "Ran a two-member team: text joins reports under headings, team.reviewer and team[\"reviewer\"] give members, and team(\"...\") goes on with it."
+  },
+  {
+   "feature": "Fan one prompt out over elements",
+   "gptr": "parallel = n with one list-like object",
+   "pyptr": "parallel=n (_team.py)",
+   "status": "same",
+   "note": "Dict keys or positions name the children; session.text is one joined text rather than a named vector."
+  },
+  {
+   "feature": "Structured or typed result",
+   "gptr": ".opts$returns = JSON Schema checked on the final text; gptr_return(x) for any object",
+   "pyptr": "returns= a Python type, checked in peter.ret() (_tools/members.py ret); the model is asked once more if it is missing",
+   "status": "adapted",
+   "note": "Better typed than gptr, but when no fitting value comes the session ends as done with value None and no notice, whereas gptr prints a notice; a JSON Schema dict is accepted and ignored."
+  },
+  {
+   "feature": "Budget for a call",
+   "gptr": "budget = list(tokens, cost, turns)",
+   "pyptr": "budget={\"tokens\",\"cost\",\"turns\"}",
+   "status": "same",
+   "note": "Ran token and turn limits: BudgetExceeded has kind, limit, used and session, and a cost limit on an unpriced model is announced."
+  },
+  {
+   "feature": "Rounds of a loop in the budget",
+   "gptr": "budget = list(runs = n) for until, /goal, /loop",
+   "pyptr": "_loops.py:117 reads budget[\"runs\"], but _config.py:147 refuses the name first",
+   "status": "partial",
+   "note": "peter(..., until=f, budget={\"runs\": 4}) raises ConfigError, so 5 rounds is the only limit except in /loop 3x."
+  },
+  {
+   "feature": "Repeat until a condition holds",
+   "gptr": "until = R expression in a document; reruns the code, keeps only better versions",
+   "pyptr": "until= a function of the session, or a sentence a model judges (_loops.py run_loop)",
+   "status": "adapted",
+   "note": "Works in any call, as turns of one session; it does not edit the document above the call, track a score or restore the best version."
+  },
+  {
+   "feature": "/goal and /loop in a literal prompt",
+   "gptr": "peter(\"/goal ...\"), peter(\"/loop ...\")",
+   "pyptr": "the same, literal prompts only (_gateway.py:356); also /loop 3x",
+   "status": "same",
+   "note": "Ran /loop 2x; the judge of /goal was read, not run."
+  },
+  {
+   "feature": "Replay mode per call",
+   "gptr": "replay = auto, replay, live, record",
+   "pyptr": "replay= auto, replay, live, off",
+   "status": "adapted",
+   "note": "live records the new answer, so record has no separate mode; replay=\"replay\" without a recording raises ReplayError (ran)."
+  },
+  {
+   "feature": "Leave one call out of the recording",
+   "gptr": ".opts = list(record = FALSE)",
+   "pyptr": "pyptr.config(record=False), process wide",
+   "status": "partial",
+   "note": "There is no per-call switch."
+  },
+  {
+   "feature": "Background run",
+   "gptr": "background = TRUE; needs later, experimental, runs at an idle console only",
+   "pyptr": "background=True on a thread (_session.py _start)",
+   "status": "adapted",
+   "note": "Real thread, works in scripts too; questions wait for session.wait()."
+  },
+  {
+   "feature": "Build a session without running it",
+   "gptr": ".run = FALSE",
+   "pyptr": "run=False",
+   "status": "same",
+   "note": "Ran: status idle, then step() or wait() starts it."
+  },
+  {
+   "feature": "Thinking level, turn limit, extra system text",
+   "gptr": ".opts$thinking, $max_turns, $system",
+   "pyptr": "thinking=, max_turns=, system=",
+   "status": "same",
+   "note": "Plain arguments in pyptr; system= is only for a new session."
+  },
+  {
+   "feature": "How much context the model gets",
+   "gptr": ".opts$context = summary, names, none",
+   "pyptr": "context= the same three",
+   "status": "same",
+   "note": "A wrong value raises ConfigError."
+  },
+  {
+   "feature": "Images in a prompt",
+   "gptr": ".opts$images: paths, ggplot, recordedplot",
+   "pyptr": "images= paths, bytes, Image, matplotlib figures (_gateway.py:604)",
+   "status": "same",
+   "note": "A model without image input is refused with a clear error."
+  },
+  {
+   "feature": "Images for a System 1 question",
+   "gptr": ".opts$system1_images for vision decision models",
+   "pyptr": "",
+   "status": "missing",
+   "note": "images= is dropped without a word on a decision call, and an Image given as data is sent as the text of its bytes."
+  },
+  {
+   "feature": "Time limit of agent code",
+   "gptr": ".opts$timeout, gptr.r_timeout",
+   "pyptr": "timeout= seconds",
+   "status": "same",
+   "note": "Ran 0.5 s: stopped, and the model is told; timeout=\"a\" is not checked and only prints a thread error."
+  },
+  {
+   "feature": "Silence or show progress",
+   "gptr": "options gptr.quiet and gptr.verbose 0 to 3",
+   "pyptr": "quiet= per call; config quiet and verbose (True, False)",
+   "status": "adapted",
+   "note": "Per-call quiet is new; there are no numeric levels."
+  },
+  {
+   "feature": "Where the agent works",
+   "gptr": "envir = environment; a function frame serves one call",
+   "pyptr": "ns= dict; the caller's globals, or a function's variables with write back",
+   "status": "adapted",
+   "note": "Ran inside a function: s.objects holds what was made even where locals are not written back."
+  },
+  {
+   "feature": "System 1 shapes from the same call",
+   "gptr": "choices, levels, threshold, min_confidence, uncertain",
+   "pyptr": "the same names, plus returns=bool, Enum or Literal",
+   "status": "same",
+   "note": "Shape options on a chat model are refused in both."
+  },
+  {
+   "feature": "Refuse agent options on a decision call",
+   "gptr": "agents and parallel with a decision model are refused",
+   "pyptr": "accepted and ignored (_gateway.py asking)",
+   "status": "partial",
+   "note": "Ran with agents=\"nosuch\", parallel=3, mode=\"zzz\", background=True: it answered as if they were not given."
+  },
+  {
+   "feature": "Events while the run goes on",
+   "gptr": "streamed console text; gptr_on() for events",
+   "pyptr": "peter.stream(), session.stream(), session.on()",
+   "status": "adapted",
+   "note": "A generator of events is the Python form; gptr has no such return form."
+  },
+  {
+   "feature": "Use from async code",
+   "gptr": "",
+   "pyptr": "await peter.aio(...), await session",
+   "status": "pyptr_only",
+   "note": "The event loop goes on while the agent works."
+  },
+  {
+   "feature": "Open the chat without a prompt",
+   "gptr": "peter(), session |> peter(), .stdin = TRUE",
+   "pyptr": "peter(), session(); _console.run(stdin=True)",
+   "status": "partial",
+   "note": "In a script peter() raises NobodyToAsk with a hint as in gptr, but no argument of peter() reads prompts from a pipe."
+  },
+  {
+   "feature": "Read a session",
+   "gptr": "$text $value $usage $cost $messages $model $mode $status $reason $id $kind $file $turns $envir $children",
+   "pyptr": "the same as attributes, .ns for envir, plus .objects, .notebook, .error, .name",
+   "status": "same",
+   "note": "A finished run has status done in pyptr and idle in gptr."
+  },
+  {
+   "feature": "Table of the conversation",
+   "gptr": "session$history, summary(session), as.data.frame()",
+   "pyptr": "session.messages; session.notebook",
+   "status": "partial",
+   "note": "The messages are there, but no one-row-per-message table with preview, tools and tokens."
+  },
+  {
+   "feature": "Values of every turn, and the plan",
+   "gptr": "session$values, session$plan",
+   "pyptr": "session.value only",
+   "status": "partial",
+   "note": "An earlier turn's value is replaced, and the plan is only in the answer text."
+  },
+  {
+   "feature": "Print a session",
+   "gptr": "answer and a footer with status, model, tokens, cost, id",
+   "pyptr": "repr is the one-line footer, str is the answer, rich display in Jupyter",
+   "status": "adapted",
+   "note": "Follows repr and str; using a session as a truth value raises a helpful TypeError."
+  },
+  {
+   "feature": "Steer or queue a follow-up",
+   "gptr": "gptr_steer(s, text, as =), pipe into a running session",
+   "pyptr": "session.steer(text, follow_up=), session(\"...\") while it runs",
+   "status": "same",
+   "note": "Ran both; model code cannot steer its own session tree."
+  },
+  {
+   "feature": "Advance by model turns",
+   "gptr": "gptr_step(s, turns)",
+   "pyptr": "session.step(turns)",
+   "status": "same",
+   "note": "pyptr really pauses between steps, while gptr lets the run go on in later calls."
+  },
+  {
+   "feature": "Wait for one or several sessions",
+   "gptr": "gptr_wait(x, timeout)",
+   "pyptr": "session.wait(timeout), pyptr.wait(sessions, timeout)",
+   "status": "same",
+   "note": "Ran timeouts and a list with a failing member; a timeout leaves the run going."
+  },
+  {
+   "feature": "Stop a run",
+   "gptr": "gptr_cancel(x), one or a list",
+   "pyptr": "session.cancel(), pyptr.jobs(kill=True)",
+   "status": "same",
+   "note": "Ran: status aborted, partial work kept."
+  },
+  {
+   "feature": "Fork a session",
+   "gptr": "gptr_fork(s, at, envir = overlay or shared)",
+   "pyptr": "session.fork(at, share=)",
+   "status": "same",
+   "note": "Ran at a turn, at 0 and shared; pyptr has no fork at an entry id."
+  },
+  {
+   "feature": "Undo the last turn or go back to turn k from code",
+   "gptr": "gptr_rewind(s, turn = -1), 0, k",
+   "pyptr": "session.rewind(to=checkpoint id) undoes one tool call; turns only in the chat's /undo and /rewind",
+   "status": "partial",
+   "note": "A turn that only talked cannot be undone from code, and a turn with several calls is undone one call at a time."
+  },
+  {
+   "feature": "Rewind only the talk or only the objects, preview, force",
+   "gptr": "restore = conversation or workspace, preview = TRUE, force = TRUE",
+   "pyptr": "/rewind in the chat offers conversation or code (_console/commands.py:241); no preview or force",
+   "status": "partial",
+   "note": "session.rewind() takes none of these."
+  },
+  {
+   "feature": "Redo after a rewind",
+   "gptr": "gptr_rewind(to = entry of the abandoned branch); /redo",
+   "pyptr": "/redo in the chat; session.checkpoints.redo(ns) brings back objects, not the conversation",
+   "status": "partial",
+   "note": "From code, objects came back but the turn count stayed at the earlier one."
+  },
+  {
+   "feature": "List checkpoints",
+   "gptr": "gptr_checkpoints(s, all)",
+   "pyptr": "session.checkpoints.list()",
+   "status": "adapted",
+   "note": "One dict per call with objects, files and what cannot be restored; it gives turn numbers but not prompts, memory or branches."
+  },
+  {
+   "feature": "Report of a rewind, with later edits kept",
+   "gptr": "s$last_rewind, s$editor_text, a warning when partial",
+   "pyptr": "rewind() returns a RewindReport (restored, not_restored)",
+   "status": "adapted",
+   "note": "Ran a conflict: the later edit was kept and named; the undone prompt is not handed back outside the chat."
+  },
+  {
+   "feature": "Compact the conversation",
+   "gptr": "/compact [focus] in the console, automatic",
+   "pyptr": "session.compact(), peter.compact(), /compact, automatic",
+   "status": "adapted",
+   "note": "Callable from code in pyptr, but there is no focus text."
+  },
+  {
+   "feature": "Find and resume sessions",
+   "gptr": "gptr_last(), gptr_sessions(project), gptr_resume(x, envir)",
+   "pyptr": "pyptr.last(), sessions(project=), resume(which, ns=)",
+   "status": "same",
+   "note": "Resumed in a new process and went on; a list of dicts replaces the data frame; resuming by document block is not offered."
+  },
+  {
+   "feature": "Usage and cost",
+   "gptr": "gptr_usage(x, by = session, agent, model, route, detail)",
+   "pyptr": "pyptr.usage(session), session.usage, session.cost",
+   "status": "partial",
+   "note": "Totals and per model only; no list of sessions, no grouping by agent or session, no per-component ledger."
+  },
+  {
+   "feature": "List and stop background work",
+   "gptr": "gptr_jobs(kill)",
+   "pyptr": "pyptr.jobs(kill=)",
+   "status": "same",
+   "note": "Covers sessions, programs and apps; not the MCP server or workers."
+  },
+  {
+   "feature": "Run different tasks at once",
+   "gptr": "gptr_parallel(..., .list, max_active, on_error)",
+   "pyptr": "pyptr.parallel(items, max_active=, **options) (_team.py; not exported yet)",
+   "status": "same",
+   "note": "Ran with a dict of prompts; no on_error=, a failed member does not stop the others. replay, record, agent and similar late names also await export."
+  },
+  {
+   "feature": "Errors that carry the session",
+   "gptr": "gptr_error_provider, _permission, _noninteractive, _budget_<kind>, _max_turns with $session",
+   "pyptr": "ProviderError, PermissionDenied, NobodyToAsk, BudgetExceeded, MaxTurns with .session (_errors.py)",
+   "status": "same",
+   "note": "Ran provider, budget and max_turns; all derive from PyptrError."
+  },
+  {
+   "feature": "An approval nobody can give",
+   "gptr": "default stop: the run ends blocked and raises",
+   "pyptr": "default deny: the model is told and goes on; noninteractive_ask=\"stop\" gives gptr's behaviour",
+   "status": "adapted",
+   "note": "A script that relied on an error now ends as done with a refused step."
+  },
+  {
+   "feature": "Return an object from agent code",
+   "gptr": "gptr_return(x)",
+   "pyptr": "peter.ret(x)",
+   "status": "same",
+   "note": "The very object, never a copy; outside a run it returns its argument."
+  },
+  {
+   "feature": "peter helpers for files and search",
+   "gptr": "peter$read, write, edit, grep, find, ls",
+   "pyptr": "peter.read, write, edit, grep, find, ls",
+   "status": "same",
+   "note": "Core forms ran; replace_all, patch text, output = files or count, fixed and sort choices are left out, and Python does them on the returned lists."
+  },
+  {
+   "feature": "peter helpers for programs",
+   "gptr": "peter$sh, script, bg, jobs; job$write, job$wait(until), check = TRUE",
+   "pyptr": "peter.sh, bg, jobs; job.output, wait, kill",
+   "status": "adapted",
+   "note": "script is dropped on purpose (sh runs any program); a background program cannot get input, and wait() has no pattern to wait for."
+  },
+  {
+   "feature": "peter helpers for looking and finding",
+   "gptr": "peter$describe, help, search, plot, out",
+   "pyptr": "peter.describe, help, search, plot, out",
+   "status": "same",
+   "note": "Ran describe, help and search; help has no source=, and inspect does that."
+  },
+  {
+   "feature": "Other languages from agent code",
+   "gptr": "peter$py, peter$sql, peter$knit",
+   "pyptr": "peter.sql",
+   "status": "partial",
+   "note": "py and knit are R-only, but the counterpart peter.r promised in dev/DESIGN.md D5 does not exist although the read tool tells the model to use it."
+  },
+  {
+   "feature": "MCP tools, apps and plugin tools as members",
+   "gptr": "peter$mcp$server$tool, peter$app, peter$plugin$name",
+   "pyptr": "peter.mcp.server.tool, peter.app, registered tools as members; also peter.setup, peter.compact",
+   "status": "same",
+   "note": "Seen in dir(peter); the calls themselves belong to other areas and were not run."
+  },
+  {
+   "feature": "Random numbers of parallel members",
+   "gptr": "own stream per member, .opts$seed",
+   "pyptr": "",
+   "status": "missing",
+   "note": "Members share the process's random state, so draws depend on the order in which they run."
+  },
+  {
+   "feature": "Worker or CLI backend of a sub-agent",
+   "gptr": ".opts$backend, gptr_agent(backend =), gptr_backend()",
+   "pyptr": "threads in one process; CLI models by model=",
+   "status": "adapted",
+   "note": "Contract R23 drops the worker backend because threads can share live objects."
+  }
+ ],
+ "gaps": [
+  {
+   "title": "skills= and plugins= do nothing on an ordinary call",
+   "gptr_where": "peter(skills =, plugins =), R/gptr-gateway.R, man/peter.Rd",
+   "pyptr_where": "src/pyptr/_loop.py Run.__init__ (before _tools.for_run, line 147) and _prompt.preview() must call _plugins.prepare(session), defined at _plugins.py:196",
+   "why": "The user asks for a skill or a plugin and gets neither, with no message. Plugins found in the project load only when a team call is made.",
+   "severity": "blocker",
+   "evidence": "Ran on the fake provider: skills=\"high-performance-python\" gave a request of the same length (8602 characters) as without it; skills=[\"zzz\"] and plugins=[\"zzz\"] ended as done with no error. grep finds no caller of _plugins.prepare. dev/reports/harden-C11.json:37 lists the hook as required and still missing. gptr refused both unknown names when I ran it.",
+   "area": "gateway",
+   "verified": true,
+   "verifier": "Ran on the fake provider: no option, skills=[\"zzz\"], plugins=[\"zzz\"] and skills=\"high-performance-python\" all ended as done; the three calls with an option sent requests of identical size. grep finds only the definition _plugins.py:196 prepare(); _loop.py:147 calls _tools.for_run without it. The code itself works: calling _plugins.prepare(session) directly raised 'There is no skill \"zzz\". There are: high-performance-python, pyptr-orchestration', and a team call with skills=[\"zzz\"] raised the same. So one hook is missing. The prompt still lists the skills, so the model can load one itself, but the user's request is dropped in silence."
+  },
+  {
+   "title": "budget={\"runs\": n} is refused, so the rounds of a loop cannot be set",
+   "gptr_where": "peter(until =, budget = list(runs =)), man/peter.Rd",
+   "pyptr_where": "src/pyptr/_config.py:147 (budget names) against _loops.py:117; _gateway.py:364 builds the session with the budget before run_loop takes runs out",
+   "why": "A loop always stops after 5 rounds. Asking for more or fewer with the documented option raises an error.",
+   "severity": "should",
+   "evidence": "Ran peter(\"x\", until=f, budget={\"runs\": 4}) and peter(\"/loop tidy\", budget={\"runs\": 2}): both raise ConfigError 'The setting \"budget\" takes numbers for tokens, cost or turns.' tests/test_loops.py:79-82 passes the budget to run_loop directly and so does not see it.",
+   "area": "gateway",
+   "verified": true,
+   "verifier": "Ran peter(\"x\", until=f, budget={\"runs\": 2}): ConfigError 'The setting \"budget\" takes numbers for tokens, cost or turns.' pyptr.config(budget={\"runs\": 2}) gives the same error. _config.py:147 lacks the name, while _usage.py:13 BUDGET_KINDS and _loops.py run_loop have it. One part of the claim is too strong: \"/loop 2x tidy\" ran 2 rounds, so /loop can be set. until= and /goal cannot. A callable until= can also count s.turns to stop earlier than 5, but not later."
+  },
+  {
+   "title": "session.rewind() cannot undo a turn",
+   "gptr_where": "gptr_rewind(s, turn = -1, 0 or k), R/ckpt-rewind.R:708",
+   "pyptr_where": "src/pyptr/_session.py:460 rewind(); the turn logic is already in _console/commands.py:180 _back()",
+   "why": "From a script or notebook the user cannot take back the last question or return to turn k. A turn of three calls needs several rewinds, and a turn that only talked cannot be undone at all.",
+   "severity": "should",
+   "evidence": "Ran two text-only turns, then s.rewind(): empty report, still 2 turns and the same text. With two calls in a turn, one rewind undid only the second call. In gptr the same text-only case went from 2 turns to 1 and handed the prompt back. docs/reference/sessions.md describes rewind as undoing turns.",
+   "area": "gateway",
+   "verified": true,
+   "verifier": "Ran two text-only turns, then rewind(): empty report, still 2 turns and text 'B'. With two calls in one turn, one rewind undid only the second (y gone, x kept). There is a partial way: rewind(id of the first call of a turn) from checkpoints.list() took the whole turn back, conversation included (2 turns to 1, object restored), and fork(k) drops talk into a new session. A turn without a call that changed something cannot be undone in place. docs/reference/sessions.md:16 says 'Undo turns: restore objects and files, move the conversation back'. The full logic is in _console/commands.py _back()."
+  },
+  {
+   "title": "No conversation-only or workspace-only rewind, preview, force or full redo from code",
+   "gptr_where": "gptr_rewind(restore =, preview =, force =, to =)",
+   "pyptr_where": "src/pyptr/_session.py:460 rewind(); _undo.py:747 redo()",
+   "why": "The user cannot see what a rewind would do, keep the objects while dropping the talk, overwrite a conflict, or get the conversation back after a rewind.",
+   "severity": "nice",
+   "evidence": "rewind(preview=True) and rewind(force=True) raise TypeError. session.checkpoints.redo(ns) restored the object and the file but left the turns as they were after the rewind. The chat has the conversation or code choice and a full /redo.",
+   "area": "gateway",
+   "verified": true,
+   "verifier": "Partly there under other names. Workspace only: session.checkpoints.rewind(session.ns) removed the object and left the turn (ran). Conversation only: session.fork(k, share=True) gives a session with the shorter talk on the same objects (ran). Preview in part: checkpoints.list() names the objects, files and what is lost per call. Really missing: rewind(preview=True) raises TypeError; there is no force= for a conflict (ran: the later value 99 was kept and named, with no way to override); redo from code brings back objects only, not the talk."
+  },
+  {
+   "title": "A misspelt mode gives a bare KeyError after the session has started",
+   "gptr_where": "peter(mode =): '`mode` must be one of plan, manual, edits, auto or yolo.'",
+   "pyptr_where": "src/pyptr/_session.py new_session(), line 883, passes mode on without the check that the Session.mode setter makes",
+   "why": "The user sees KeyError 'atuo' instead of the list of modes, and pyptr.last() becomes a failed session.",
+   "severity": "should",
+   "evidence": "Ran peter(\"x\", mode=\"atuo\", model=fake): KeyError 'atuo', pyptr.last().status is error. The same typo on a continued session raises the proper ConfigError.",
+   "area": "gateway",
+   "verified": true,
+   "verifier": "Ran peter(\"x\", mode=\"atuo\", model=fake): KeyError 'atuo'. Session.__init__ stores mode without the check in the Session.mode setter, and new_session() (_session.py:854) passes it straight on. A small fix, but a very common typo."
+  },
+  {
+   "title": "A decision call silently ignores options it cannot honour",
+   "gptr_where": "peter() with a decision model refuses agents and parallel (man/peter.Rd, R/s1-client.R:798)",
+   "pyptr_where": "src/pyptr/_gateway.py _Call.is_question() and asking()",
+   "why": "parallel=, agents=, background=, run=False, images= or mode= look accepted but have no effect, so mistakes stay hidden.",
+   "severity": "should",
+   "evidence": "Ran peter(\"dog?\", \"a\", model=decision fake, agents=\"nosuch\", parallel=3, mode=\"zzz\", max_turns=2, run=False, background=True): it returned True (p=0.90) with no message. asking() passes on only the System 1 options, model and returns.",
+   "area": "gateway",
+   "verified": true,
+   "verifier": "Ran peter(\"dog?\", \"a\", model=decision fake, agents=\"nosuch\", parallel=3, mode=\"zzz\", max_turns=2, run=False, background=True): True (p=0.90), no message. _gateway.py asking() yields only the System 1 options, model and returns; replay, budget and session are used too, nothing else is checked. The opposite direction (choices= on a chat model) is refused."
+  },
+  {
+   "title": "Images cannot be judged by a System 1 model",
+   "gptr_where": ".opts$system1_images, R/gptr-capture.R:415, R/s1-ollama.R:122",
+   "pyptr_where": "src/pyptr/_system1.py _plain() and SystemOne.decide()",
+   "why": "The user cannot use a vision decision model on pictures, and gets an answer that is not based on the picture.",
+   "severity": "should",
+   "evidence": "images=\"x.png\", a file that does not exist, was ignored without an error. An Image given as data was sent as {\"data\": \"bytes of 4: b'\\\\x89PNG'\", \"media_type\": \"image/png\"}. _system1.py has no code for images.",
+   "area": "gateway",
+   "verified": true,
+   "verifier": "Ran: an Image as data reached the model as {'data': \"bytes of 4: b'\\\\x89PNG'\", 'media_type': 'image/png'}; images=\"nofile.png\" was ignored and an answer came back. 'image' does not occur in _system1.py. gptr has it as .opts$system1_images (R/gptr-capture.R:415, R/s1-ollama.R:62). At the least pyptr must refuse, since the answer looks real."
+  },
+  {
+   "title": "The read tool tells the model to use peter.r, which does not exist",
+   "gptr_where": "peter$py is the counterpart in gptr (R/bridge-lang.R:320)",
+   "pyptr_where": "src/pyptr/_tools/files.py:224; the member would belong in _tools/members.py",
+   "why": "Reading an .rds file sends the agent to a missing function. The R bridge promised in dev/DESIGN.md D5 is not there.",
+   "severity": "should",
+   "evidence": "peter.read(\"a.rds\") says: Load it with the python tool, e.g. peter.r(\"readRDS(...)\"). peter.r raises AttributeError. No rpy2 use in src/pyptr.",
+   "area": "gateway",
+   "verified": true,
+   "verifier": "Ran peter.read on a binary .rds: 'Load it with the python tool, e.g. peter.r(\"readRDS(...)\")'. peter.r raises AttributeError 'peter has no member r'; dir(peter) has no r; no rpy2 in src/. _tools/files.py:224. dev/DESIGN.md D5 lists r among the members. The wrong hint is a one-line fix; the R bridge itself is the counterpart of peter$py and I would rate it nice."
+  },
+  {
+   "title": "No notice when returns= was not met",
+   "gptr_where": "run_returns(), R/agent-run.R:788, prints 'the final answer does not match `returns`'",
+   "pyptr_where": "src/pyptr/_loop.py _work(), line 313",
+   "why": "The session says done and value is None. The user must check by hand, although a type was asked for.",
+   "severity": "should",
+   "evidence": "Ran returns=int with a model that never calls peter.ret(): asked once more, then status done, value None, no notice event. A JSON Schema dict given as returns= is accepted and never checked.",
+   "area": "gateway",
+   "verified": true,
+   "verifier": "Ran returns=int with a model that never calls peter.ret(): status done, value None, no notice among the events. Ran returns={\"type\": \"integer\"} and returns=\"zz\": both accepted, and any value passed ('a', 3). A wrong type for a real Python type is caught (peter.ret('a') raised TypeError to the model, then 3 was taken). I rate it higher than the first engineer because a script continues with None and status done."
+  },
+  {
+   "title": "No table of the conversation and no values by turn",
+   "gptr_where": "session$history, summary(session), session$values, session$plan",
+   "pyptr_where": "src/pyptr/_session.py Session",
+   "why": "The user has no quick overview of who said what, which tools ran and what they cost, and loses earlier returned values.",
+   "severity": "nice",
+   "evidence": "dir(session) has messages, value and usage, but no history, values or plan.",
+   "area": "gateway",
+   "verified": true,
+   "verifier": "Read Session in _session.py: messages, text, value, objects, usage, turns; no history, values or plan. The data is all in session.messages, session.usage.rows and the notebook the session writes, so only the convenience is missing. Ran: value stays 5 after a further turn that returns nothing, as in gptr."
+  },
+  {
+   "title": "Usage only per model",
+   "gptr_where": "gptr_usage(x, by =, detail =), R/session-budget.R:503",
+   "pyptr_where": "src/pyptr/_store.py:380 usage()",
+   "why": "The user cannot see which sub-agent or session cost what in one call, nor what filled the context.",
+   "severity": "nice",
+   "evidence": "The signature takes one session and returns totals and models; usage([s]) raises AttributeError. Sub-agent usage can still be read from each child.",
+   "area": "gateway",
+   "verified": true,
+   "verifier": "_store.py usage(session=None) returns totals and a 'models' table. Per agent it is reachable: in a two-member team each child's usage.rows had its own row and pyptr.usage(child) works. No by= and no split of what filled the context."
+  },
+  {
+   "title": "No per-call switch for recording",
+   "gptr_where": ".opts = list(record = FALSE), R/gptr-capture.R:292",
+   "pyptr_where": "src/pyptr/_gateway.py _OPTIONS and _session.py open()",
+   "why": "To keep one private or trivial call out of the files, the user must change the setting for the whole process and change it back.",
+   "severity": "nice",
+   "evidence": "record is not among the options of peter(); only pyptr.config(record=False) exists, and with it session.file was None.",
+   "area": "gateway",
+   "verified": true,
+   "verifier": "'record' is not in _gateway._OPTIONS. Ran peter(\"n\", record=False): it was taken as a context object named record, with no error, and session.file was still written. That silent misreading is worse than a plain missing option for someone who wants a private call. pyptr.config(record=False) does it for the process."
+  },
+  {
+   "title": "Background programs cannot take input or be waited on for a line of output",
+   "gptr_where": "peter$bg(stdin = TRUE), job$write(), job$wait(until =)",
+   "pyptr_where": "src/pyptr/_tools/proc.py:187 Job",
+   "why": "The agent cannot drive an interactive program or wait until a server says it is ready without a polling loop.",
+   "severity": "nice",
+   "evidence": "proc.py starts jobs with stdin=DEVNULL; the job's public members are cmd, code, id, kill, name, output, pid, seconds, status and wait(timeout).",
+   "area": "gateway",
+   "verified": true,
+   "verifier": "_tools/proc.py Job.__init__ uses stdin=subprocess.DEVNULL; wait(timeout) has no pattern; there is no write(). The agent's Python code can use subprocess.Popen with pipes or loop over job.output(), so it is convenience."
+  },
+  {
+   "title": "No reproducible random numbers for parallel members",
+   "gptr_where": ".opts$seed and separate streams, vignettes/execution-model.Rmd",
+   "pyptr_where": "src/pyptr/_team.py",
+   "why": "Results of a team that samples or simulates depend on which member runs first, and the user's random state changes.",
+   "severity": "nice",
+   "evidence": "There is no seed option in _gateway._OPTIONS; dev/INTEGRATION.md says random state is shared with the user, to be listed in dev/PARITY.md, which does not exist yet. I did not run this case.",
+   "area": "gateway",
+   "verified": true,
+   "verifier": "No seed in _gateway._OPTIONS or _team.py. Ran a single call whose code uses random.random(): the user's random state changed. For a plain call that is the same in gptr, whose vignettes/execution-model.Rmd:244-249 says top-level model code draws from the user's stream. The gap is only for teams and parallel(). It is a stated choice in dev/reports/impl-A2.json:52. I did not run a parallel sampling case."
+  },
+  {
+   "title": "A wrong timeout= or returns= is accepted, and a bad timeout switches the limit off",
+   "gptr_where": "checked options of peter(), R/gptr-capture.R (I did not run gptr on these values)",
+   "pyptr_where": "src/pyptr/_session.py configure() checks only budget, max_turns, context, quiet and replay; src/pyptr/_evaluate.py:480",
+   "why": "The user believes code is limited or the result is typed, and neither is so. max_turns, context, thinking and tools are checked, so this is an omission.",
+   "severity": "should",
+   "evidence": "timeout=\"a\": the watcher thread died with 'TypeError: unsupported operand type(s) for +: float and str' printed as an ignored exception, and the run ended done. Because that thread enforces the limit, no limit applies. returns=\"zz\": done, value 3, no error.",
+   "area": "gateway",
+   "verified": true,
+   "verifier": "found by the second engineer"
+  },
+  {
+   "title": "No improvement loop on the document that holds the call",
+   "gptr_where": "peter(until = auc >= 0.85) in a script or document, man/peter.Rd argument until",
+   "pyptr_where": "src/pyptr/_loops.py run_loop()",
+   "why": "In gptr each round edits the code above the call, runs it again, scores it and writes the best version back. pyptr only repeats turns, so a worse last round is kept. The first engineer mentions it in a row note but not as a gap.",
+   "severity": "nice",
+   "evidence": "dev/reports/impl-C6.json:50 says 'gptr's document loop, which edits the code above the call, has no counterpart.' run_loop has no score, no re-run of a file and no restore of a best version. It seems a deliberate choice: contract R23 drops code written into the running script. docs/guide/replay.md:18 still has an empty heading 'Improvement loops: until'. It should be listed in dev/PARITY.md with the reason. Not checked: whether pyptr.coach covers part of it.",
+   "area": "gateway",
+   "verified": true,
+   "verifier": "found by the second engineer"
+  }
+ ],
+ "rows_not_holding": [],
+ "row_checks": [
+  {
+   "feature": "One entry point: prompt plus objects gives a session",
+   "holds": true,
+   "evidence": "peter(\"add\", xs) with a scripted call: text 'six', value 6, objects {'total': 6}, and the name xs was in the request. The same from inside a function gave value 7 and objects {'tot': 7}."
+  },
+  {
+   "feature": "Pipe to add a turn",
+   "holds": true,
+   "evidence": "s | \"b\" returned the same object; s(\"c\", mode=\"plan\") made 3 turns and changed the mode to plan."
+  },
+  {
+   "feature": "Steer or queue a follow-up",
+   "holds": true,
+   "evidence": "During background code, steer(\"also this\") reached the model after the step as 'message while you were working: also this'; follow_up=True was sent as a second turn. 2 turns, 3 requests, status done."
+  },
+  {
+   "feature": "Background run, wait with a timeout, and stop",
+   "holds": true,
+   "evidence": "background=True returned with status running; wait(timeout=0.2) left it running; cancel() then wait() gave aborted, reason cancelled. A Python loop stopped in 0.02 s with partial objects kept. Code inside one long time.sleep(3) ended only when the sleep did (2.6 s). pyptr.wait([ok, failing]) returned done and error without raising."
+  },
+  {
+   "feature": "Fork a session",
+   "holds": true,
+   "evidence": "fork(1) of a 2-turn session went on alone: source 2 turns and text 'B', fork 2 turns and text 'F', different ids. fork(1, share=True) used the same namespace."
+  },
+  {
+   "feature": "Find and resume sessions",
+   "holds": true,
+   "evidence": "Saved a session in one process; in a new process pyptr.resume(id) gave name, status done, 1 turn and the text; a further prompt sent the old prompt and answer along and made turn 2."
+  },
+  {
+   "feature": "Team of named agents, and fan out over elements",
+   "holds": true,
+   "evidence": "Two pyptr.agent(system=...) members: text joined under '### reviewer (fake/scripted)' headings, s[\"reviewer\"] and s.tester work, s(\"go on\") continued, usage 3 requests. parallel=2 over a dict named the children a and b."
+  },
+  {
+   "feature": "Budget for a call, and errors that carry the session",
+   "holds": true,
+   "evidence": "tokens=10 and turns=2 raised BudgetExceeded with session.status budget; max_turns=2 raised MaxTurns; a provider failure raised ProviderError with status error. All carried .session."
+  },
+  {
+   "feature": "Structured or typed result",
+   "holds": true,
+   "evidence": "For a Python type it works: a wrong type is refused to the model with a clear TypeError and the next value is taken. It does not hold for a JSON Schema dict or a text such as returns=\"zz\": both are accepted and nothing is checked, as the row's note says for the dict."
+  },
+  {
+   "feature": "Repeat until a condition holds",
+   "holds": true,
+   "evidence": "until=lambda s: s.turns >= 3 stopped after 3 turns; a condition never met stopped after 5. Only the number of rounds cannot be set (see the gap). A sentence as until= was not run."
+  },
+  {
+   "feature": "Time limit of agent code",
+   "holds": true,
+   "evidence": "timeout=0.5 stopped a 5 s sleep and told the model '[Timed out after 0.5 s; ...]'. A wrong value does not hold: timeout=\"a\" printed a thread traceback and the code ran with no limit; see new_gaps."
+  },
+  {
+   "feature": "Report of a rewind, with later edits kept",
+   "holds": true,
+   "evidence": "After the user set x = 99, rewind() kept 99 and reported 'conflict: changed after the checkpoint (kept current)'. The conversation was still cut to 0 turns, so objects and talk no longer agree."
+  },
+  {
+   "feature": "Events while the run goes on",
+   "holds": true,
+   "evidence": "peter.stream(\"hi\") gave session_start, run_start, turn_start, request, text, text, message, usage, turn_end, run_end."
+  }
+ ],
+ "checked_by_running": [
+  "pyptr on the fake provider: labels, prompt position, misspelt options, pipe forms, session(...), df.pipe",
+  "returns= with a good, wrong and missing value and with a schema dict",
+  "budget for tokens, turns and unpriced cost; max_turns; timeout; context; thinking; system; images; quiet",
+  "until=, /loop 2x and budget runs",
+  "run=False, step, wait with timeout, pyptr.wait on a list, steer, follow_up, cancel, jobs(kill=True), background=True",
+  "fork at a turn, at 0 and shared; rewind of calls, text-only turns, a conflict; checkpoints.list and redo; compact",
+  "peter.stream, peter.aio, session.on",
+  "teams, fan-out, one agent, pyptr.parallel, continuing a team, a sub-agent from agent code and its mode limit",
+  "last, sessions, resume in the same and in a new process, usage",
+  "decision calls: batch, min_confidence, uncertain=\"stop\", ignored options, an image as data",
+  "peter members: sh, bg, sql, grep, find, read, edit error, describe, help, search, ret, r",
+  "gptr on its fake provider: member names of a session, unknown mode, skill and plugin refusals, rewind of a text-only turn"
+ ],
+ "not_checked": [
+  "Live models, the Claude Code and Codex routes, and real provider errors",
+  "The chat, its pause menu, /undo, /redo and /rewind: read only",
+  "The /goal judge and until= with a sentence: read only",
+  "Ctrl-C from a real terminal; only a KeyboardInterrupt raised in agent code was tried",
+  "Replay of a call from a recording that exists; only the missing-recording error was run",
+  "Whether a plugin that is present loads in a team call",
+  "Session approvals answered by a person during a background run",
+  "peter.app, peter.mcp and peter.setup calls, which belong to other areas",
+  "The pyptr command line: pyproject names pyptr.cli, which did not exist yet",
+  "Free-threaded Python, Windows, Linux and Jupyter",
+  "pyptr files were being changed by others during the audit, so line numbers may move"
+ ]
+}

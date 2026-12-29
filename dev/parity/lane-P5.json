@@ -1,0 +1,403 @@
+[
+ {
+  "title": "Fan-out and team members draw from the person's random stream",
+  "gptr_where": "R/eval-core.R rng_swap(), rng_seeds(); R/subagent-team.R:161; vignettes/execution-model.Rmd last section",
+  "pyptr_where": "src/pyptr/_team.py, around each member's evaluation",
+  "why": "A seeded analysis gives other numbers after a fan-out, and parallel members are not reproducible one by one.",
+  "severity": "should",
+  "evidence": "np.random.seed(1), then a fan-out over two elements whose code drew random numbers: the person's next draw was no longer the first value of seed 1. _team.py has no use of seed or random.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "np.random.seed(1), then peter('draw one', [1, 2], parallel=2) whose members drew numbers: the person's next draw was not the first value of seed 1. A search of src/pyptr for seed and random finds no isolation. The gap is only about members of a fan-out or a team. In gptr the main agent and a plain sub-agent also use the person's stream (end of vignettes/execution-model.Rmd), so pyptr is the same there. dev/INTEGRATION.md:27 and the A2 reports record it as a known difference.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "skills= and plugins= do nothing on an ordinary call, and no plugin loads",
+  "gptr_where": "peter(skills =, plugins =) in R/gptr-gateway.R; vignettes/skills-and-plugins.Rmd",
+  "pyptr_where": "src/pyptr/_loop.py:146, Run.__init__, before _tools.for_run(self): call _plugins.prepare(session) and add its notices; the same in _prompt.preview()",
+  "why": "A user who writes peter(\"...\", skills=\"x\") gets a run without the skill and no error. Tools, commands and hooks of a plugin never appear, also those of installed packages and ~/.pyptr/plugins.",
+  "severity": "blocker",
+  "evidence": "Ran on the fake provider: skills=\"nope\" and plugins=\"nope\" both finished with status done, the text of a hidden skill was not in the prompt, and a plugin's tool and command were absent. With prepare() called from a wrapper around _tools.for_run, all of it worked. A search of _loop.py finds no call. tests/test_team.py adds that wrapper itself, so the tests pass. dev/reports/harden-C11.json lists it as a required kernel hook, but dev/INTEGRATION.md does not.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed. _plugins.prepare (src/pyptr/_plugins.py:196) has no caller in src/pyptr. _loop.py never mentions _plugins. The only callers of _plugins.load are _team.py:589 and :642. Ran on the fake provider in a trusted project: skills=\"nope\", plugins=\"nope\" ended with status done. skills=\"hid\" left the skill text out of the request. The tool of .pyptr/plugins/lab was not sent; after _plugins.load() by hand it was. The effect depends on order: skills=\"us\" was ignored before a team call and worked after one, because the team registers the skill_content block. dev/PROGRESS.md:94-95 already lists the hook for M2 (also for _prompt.preview); dev/INTEGRATION.md does not. tests/test_team.py adds the hook in a fixture, so its tests pass without it.",
+  "kind": "gap",
+  "also": [
+   "K1",
+   "K2",
+   "K3"
+  ]
+ },
+ {
+  "title": "A script or notebook with agents= or parallel= cannot be replayed",
+  "gptr_where": "R/doc-replay.R:473; vignettes/teams-and-background.Rmd, 'Checkpoints, usage and durable history'",
+  "pyptr_where": "src/pyptr/_gateway.py start(), about line 350 (run_team is called before the lookup), with src/pyptr/_replaying.py and _team.py run_team",
+  "why": "Replayable sessions are a pillar. One team call in an analysis stops the whole replay, so the results of the sub-agents cannot be made again without asking the models.",
+  "severity": "should",
+  "evidence": "Ran three small scripts through _replaying.replay(live=True) and then replay(): the single call replayed with 0 requests and its value; the ones with parallel=2 and with agents= raised ReplayError 'This call has no recorded answer to replay'. The code of each child is already in the notebook's cell metadata.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed. In _gateway.py _Call.start(), agents=/parallel= return run_team() before self._replayed() is reached. Ran four scripts live and then replayed them: the plain call gave '1 replayed' with 0 requests; parallel=2, agents=[two] and also agents=\"reviewer\" (one agent) raised ReplayError 'This call has no recorded answer to replay'. With record() and replay auto, the same team call asked the models again (requests went from 2 to 4). Limit of the gap: replaying the recording itself works (rec.ipynb with two team calls: '2 replayed'). gptr replays teams in doc_replay_team (R/doc-replay.R). PROGRESS.md names 'replay of team calls' for M2.",
+  "kind": "gap",
+  "also": [
+   "P4",
+   "K1"
+  ]
+ },
+ {
+  "title": "MCP servers of a plugin are not added",
+  "gptr_where": "R/ext-plugins.R:846 plugin_mcp_specs(); vignettes/skills-and-plugins.Rmd, 'Package a plugin'",
+  "pyptr_where": "src/pyptr/_plugins.py _read() line 151, and src/pyptr/_mcp/config.py load() as one more source",
+  "why": "Many Claude Code plugins are mainly an MCP server with a skill. Such a plugin loses its tools, and the person has to copy the server by hand.",
+  "severity": "should",
+  "evidence": "Loaded a folder plugin with mcpServers: the listing said 'its MCP servers are not added; pyptr.mcp_add() adds one' and _mcp.config.load() was empty.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed. A plugin with .mcp.json loaded, _mcp.config.load() returned {}, and plugins() printed 'lab: its MCP servers are not added; pyptr.mcp_add() adds one' (_plugins.py _read). gptr does it in plugin_mcp_specs, including expansion of ${CLAUDE_PLUGIN_ROOT} (R/ext-plugins.R:837-880); the port would need that expansion too. pyptr says so openly and there is a manual way, so it is not a blocker.",
+  "kind": "gap",
+  "also": [
+   "P6"
+  ]
+ },
+ {
+  "title": "No public way to add a system prompt section or a context block",
+  "gptr_where": "gptr_prompt_section() and gptr_context_block() (R/ext-specs.R:1307, 1332); vignettes/extending-gptr.Rmd",
+  "pyptr_where": "src/pyptr/_registry.py prompt_block (line 496) works already; add it to _PUBLIC in src/pyptr/__init__.py, to dev/CONTRACT.md section 4 and to docs/reference/extension.md",
+  "why": "A lab cannot give every session its house rules or live context from code or a plugin without a private import.",
+  "severity": "should",
+  "evidence": "_registry.prompt_block(\"house\", ..., when=\"system\") put its text in the system prompt in my run. The name is not in pyptr.__all__, not among the public names of the contract (section 4) and not in the reference list, while docs/guide/extending.md has a heading 'Commands and prompt sections'.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "The capability exists and works; only the public name is missing. _registry.prompt_block(\"house\", fn, when=\"system\") put its text into the system prompt; when= also takes first and turn, so it covers both gptr functions. It is not in _PUBLIC of __init__.py, and CONTRACT.md:104 lists it without the '# public' mark, so this is not just a pending export. docs/guide/extending.md already has a heading 'Commands and prompt sections'. The fix is one line plus documentation. For fixed text, system= and AGENTS.md work today.",
+  "kind": "gap",
+  "also": [
+   "K1",
+   "D"
+  ]
+ },
+ {
+  "title": "Events that let a hook change the input or answer a permission request are absent",
+  "gptr_where": "R/ext-events.R:15: input, permission_request, session_before_compact, session_before_fork, document_write, decision, subagent_start, subagent_end, model_select, checkpoint and others",
+  "pyptr_where": "src/pyptr/_types.py EVENTS (line 293) and their emit() calls in _loop.py, _gate.py decide(), _system1.py and _team.py",
+  "why": "A plugin cannot rewrite or handle a prompt, answer approvals by its own rules, or follow System 1 decisions. The events of a sub-agent can be told apart only by the session id.",
+  "severity": "nice",
+  "evidence": "pyptr.hook(\"subagent_start\", ...) raised 'There is no event', and the message listed the 18 events. session_start, run_end and notice events do fire for each member.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "True in part. Already covered in another form: answering approvals (a policy that returned Verdict('allow') let a write run in manual mode, which was denied without it); subagent start and end (session_start with reason 'child' and run_end fire for each member, and team notices carry 'member'); compaction and budget events exist. Really absent from the 18 events in _types.py EVENTS: rewriting or handling a prompt (Claude's UserPromptSubmit), cancelling a compaction or fork, document_write, System 1 decisions as an event, model_select, checkpoint. pyptr.hook('subagent_start') raises ConfigError and lists the valid events. An 'input' event is the one worth adding.",
+  "kind": "gap",
+  "also": [
+   "P2",
+   "P3",
+   "K1",
+   "K2"
+  ]
+ },
+ {
+  "title": "What was added cannot be removed or loaded again",
+  "gptr_where": "The function that gptr_register() returns, and gptr_reload() (R/ext-registry.R:662, R/ext-load.R:344)",
+  "pyptr_where": "src/pyptr/_registry.py (for example pyptr.registry(remove=...)) and src/pyptr/_plugins.py _load, which returns early once a plugin is loaded",
+  "why": "In a long notebook a faulty hook or policy stays until the kernel is restarted, and so does the old code of a plugin that is being written.",
+  "severity": "should",
+  "evidence": "pyptr.hook() returns the function, and _registry.py has no function that removes an entry. I changed a loaded plugin's file and ran again: the command still had the text of version 1. Skills, agents and templates are read again when they change.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "True, but the claim that a faulty hook or policy stays until the kernel restarts is too strong. Entries are keyed by module and function name (_registry.py _key), so running the cell again with a corrected function replaces the old one: a policy redefined to return None stopped having an effect, and policies() held one entry. session.on() returns a remover. Not possible: removing an entry (only a no-op replacement; a lambda cannot be replaced at all), and loading a changed plugin again: after I changed the file, _plugins.load(['lab']) kept command text v1, because _load returns early once loaded. Restarting to pick up plugin code loses the objects in memory, which is why I keep 'should'.",
+  "kind": "gap",
+  "also": [
+   "P6"
+  ]
+ },
+ {
+  "title": "Single extension files and extensions= are absent",
+  "gptr_where": "peter(extensions = ), .gptr/extensions/*.R and the user's extensions folder (vignettes/extending-gptr.Rmd)",
+  "pyptr_where": "src/pyptr/_plugins.py _all(): treat .pyptr/extensions and ~/.pyptr/extensions as one unnamed plugin each",
+  "why": "To add one small tool to a project, the user has to know that it must sit in .pyptr/plugins/<name>/extensions/.",
+  "severity": "nice",
+  "evidence": "Files in both folders of a trusted project were ignored without a notice; _extensions() (line 180) looks only inside plugin folders.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed. A tool in .pyptr/extensions/e.py of a trusted project was not registered, also after _plugins.load(), and without a notice. _plugins.py _extensions looks only inside plugin folders. Other ways exist: decorators in the script or notebook, or a plugin folder. extensions= for one call has its counterpart in tools= and session.on().",
+  "kind": "gap",
+  "also": [
+   "P6"
+  ]
+ },
+ {
+  "title": "No model router",
+  "gptr_where": "gptr_router() (R/ext-specs.R:1161) and inst/gptr/examples/jev-router.R",
+  "pyptr_where": "An example or a small helper beside src/pyptr/_registry.py provider()",
+  "why": "Choosing the model per request, for example with a System 1 rating, needs a self-written provider that forwards requests and handles fallback and prices itself.",
+  "severity": "nice",
+  "evidence": "The word router does not occur in src/pyptr except for OpenRouter. A provider class that passed its request on to another provider did work in my run.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed by search: 'router' occurs in src/pyptr only in OpenRouter. A provider registered with pyptr.provider that passed requests on to another provider worked in my run, and ordinary Python code can choose model= per call, also from a System 1 answer. An example would be enough.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No check of an extension before it is used",
+  "gptr_where": "gptr_check(x, error, tokens) (R/ext-check.R:622)",
+  "pyptr_where": "src/pyptr/_plugins.py, for example a function that loads a plugin inside _registry.loading() and takes everything back",
+  "why": "An author of a plugin learns of a fault only by loading it into a session.",
+  "severity": "nice",
+  "evidence": "There is no such function in src/pyptr; pyptr.tool() and the manifest's api field check a part of it.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "There is no counterpart of gptr_check(). Much of the need is met: pyptr.tool() checks name, types and docstring at definition; a plugin that fails while loading is rolled back and reported (_plugins.py _load); plugins() shows its state, error and what it registered, without running code. gptr's own shrink plan reduces gptr_check() to spec and factory loading (dev/progress/shrink-plan.md, EXT-1 rest).",
+  "kind": "gap",
+  "also": [
+   "P6"
+  ]
+ },
+ {
+  "title": "returns, thinking and disallowedTools in an agent file are ignored",
+  "gptr_where": "R/subagent-defs.R (returns as JSON Schema); vignettes/skills-and-plugins.Rmd, 'Agent definition files'",
+  "pyptr_where": "src/pyptr/_team.py _from_file (about line 175)",
+  "why": "An agent kept in a file cannot ask for a typed result, and a Claude agent that forbids tools gets them anyway without a word.",
+  "severity": "should",
+  "evidence": "An agent file with returns: gave returns=None and no notice. _from_file reads only name, description, model, mode, tools, skills and max_turns.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed: an agent file with returns, thinking: high and disallowedTools gave Agent(... thinking=None, returns=None) and no message in agents(). _team.py _from_file reads only name, description, model, mode, tools, skills and max_turns. An agent file with 'disallowedTools: Write, Edit' was sent python, read, edit and write. I rate it higher because a restriction written in a Claude agent file is dropped without a word, while an unknown tool such as WebFetch is reported. returns and thinking alone would be nice: both can be set with pyptr.agent() in code.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No skill for Shiny for Python",
+  "gptr_where": "inst/gptr/skills/shiny-bslib/SKILL.md",
+  "pyptr_where": "src/pyptr/data/skills/",
+  "why": "Peter serves apps with peter.app() but has no guidance for building a good one.",
+  "severity": "nice",
+  "evidence": "data/skills holds only high-performance-python and pyptr-orchestration. The C11 report assigns this skill to C13, and it is not there.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "src/pyptr/data/skills holds only high-performance-python and pyptr-orchestration. dev/briefs/14-agents-extensions.md:83 planned 'shiny-python', and the C11 report leaves it to C13. The system prompt has one line about peter.app().",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "pyptr.parallel() has no on_error=\"stop\"",
+  "gptr_where": "gptr_parallel(on_error = ) (R/subagent-team.R:216)",
+  "pyptr_where": "src/pyptr/_team.py parallel()",
+  "why": "A script that needs every member has to check team.status itself.",
+  "severity": "nice",
+  "evidence": "The signature is parallel(items, *, max_active=None, **options), and on_error is not in _gateway._OPTIONS, which it checks its options against.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed: parallel(['a'], on_error='stop') raised TypeError 'parallel() has no option'. When no member finishes, the first member's error is raised; when some fail, team.status and team.reason name them, and member.error holds the error. The C11 report states it as a deliberate omission. The check is one line of user code.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "The skills of a single agent are dropped",
+  "gptr_where": "gptr_agent(skills = ) and `skills` in an agent file (vignettes/skills-and-plugins.Rmd, 'Agent definition files')",
+  "pyptr_where": "src/pyptr/_team.py _alone(), which does not call _skills.pin(session) as _run() does; the missing prepare hook in _loop.Run.__init__ would also cure it",
+  "why": "An agent that relies on its skill works in a team but silently runs without the skill when it is started alone, which is the most usual way.",
+  "severity": "should",
+  "evidence": "peter('x', agents=agent('k', skills='us', system='SS')): the skill's text was not in the request, the system text was. peter('x', agents=[agent('k', skills='us'), 'reviewer']): the first member had it. It is a further effect of the first gap and needs its own test.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "A plugin silently replaces the user's own tool or command of the same name",
+  "gptr_where": "Precedence session > project > user > plugins > built-in, with a collision diagnostic for ties (vignettes/extending-gptr.Rmd, 'Extensions and plugins'; ranks in R/ext-registry.R)",
+  "pyptr_where": "src/pyptr/_registry.py _add(): the last one added wins; only built-in entries never replace others",
+  "why": "What a person defined in the notebook can change its meaning when a plugin loads, and nobody is told. The winner depends on the order of loading.",
+  "severity": "nice",
+  "evidence": "Defined @pyptr.tool labtool ('USER VERSION'), then loaded a plugin with a labtool: registry() showed source 'plugin:lab', the description was 'PLUGIN VERSION', and no notice was made. The C11 report also says a plugin 'probably should not' replace a user's entry.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "kind": "row_not_holding",
+  "area": "extension",
+  "title": "A row claimed parity but does not hold: Folder plugins and Claude Code plugins",
+  "pyptr_where": "",
+  "gptr_where": "",
+  "why": "",
+  "severity": "should",
+  "evidence": "Skills, agents and templates of a plugin folder are found in an ordinary run. Its extension code (tools, commands, hooks) does not load in an ordinary run; it did only after a direct call of _plugins.load(). So the row holds only once the blocker is fixed.",
+  "verifier": "",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "Answers of team members are mixed word by word in the terminal",
+  "gptr_where": "R/console-render.R (sub-agent records, roster) and print.gptr_session, which prints each child under its own heading",
+  "pyptr_where": "src/pyptr/_console/render.py Renderer._on_text, _on_message and _on_run_end, which ignore event.data['member']; src/pyptr/_team.py _Together._flush, which keeps members apart only for PlainUI",
+  "why": "With agents= or parallel= the live output cannot be read, although the stored results are right.",
+  "severity": "should",
+  "evidence": "Two slowed fake members in a pseudo-terminal gave 'alpha beta alpha beta ...' as one paragraph, a stray 'beta' block and unnamed 'done' lines. One of two tool rows was also lost, but both fakes may use the same call id, so that part may not occur with real models.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "Two slowed members in a pseudo-terminal gave 'alpha beta one uno two dos three tres four' as one paragraph, then a stray 'quatro', and 'done' lines that name only the model. The lost tool row is also real: with distinct call ids and two different models, the row of the second member still disappeared. Cause seen in an event log: run_end of member aa runs self._open.clear() (_console/render.py:402) while the call of bb is open, so bb's tool_end finds nothing. The same clear is at line 275 for run_start. Teams keep members apart only for PlainUI (_team.py:461).",
+  "kind": "gap",
+  "also": [
+   "P7"
+  ]
+ },
+ {
+  "title": "/env, /tools and /checkpoints are missing",
+  "gptr_where": "R/console-commands.R cmd_env and cmd_tools; R/ckpt-rewind.R:311",
+  "pyptr_where": "src/pyptr/_console/commands.py, using _describe, _registry.listing and session.checkpoints.list()",
+  "why": "The person cannot list described objects, the agent's tools or the undo points from the chat without typing Python after !.",
+  "severity": "nice",
+  "evidence": "All three answered 'Unknown command' in a piped chat. The data exists in the library.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "All three answered 'Unknown command' in a piped chat. The data is reachable with ! code: pyptr.describe(x), pyptr.registry(), session.checkpoints.list(). /rewind lists the turns that can be gone back to, which covers most of /checkpoints.",
+  "kind": "gap",
+  "also": [
+   "P1",
+   "P7"
+  ]
+ },
+ {
+  "title": "A team's answers are not shown in the notebook cell that makes them",
+  "gptr_where": "print.gptr_session prints each child under its own heading; R/console-render.R shows the members' work",
+  "pyptr_where": "src/pyptr/_jupyter.py NotebookUI._end and shown(); src/pyptr/_session.py:280 _ipython_display_; src/pyptr/_team.py:458-464 _flush",
+  "why": "The person runs agents= or parallel= in a notebook and sees only 'done' lines. The display is suppressed because the cell is marked as having shown the answer already, although the members' text was never drawn. The members' tool calls are not shown either.",
+  "severity": "should",
+  "evidence": "Real ipykernel: peter('compare', agents=['explorer','reviewer'], model=pyptr.fake('look here')) as the last line of a cell gave five status lines and no answer. The same team object in the next cell showed both answers. _end sets session.state['jupyter'] for the team, so shown() is true.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "P7",
+   "K1"
+  ]
+ },
+ {
+  "title": "skills= and plugins= do nothing on an ordinary call",
+  "gptr_where": "peter(skills =, plugins =), R/gptr-gateway.R, man/peter.Rd",
+  "pyptr_where": "src/pyptr/_loop.py Run.__init__ (before _tools.for_run, line 147) and _prompt.preview() must call _plugins.prepare(session), defined at _plugins.py:196",
+  "why": "The user asks for a skill or a plugin and gets neither, with no message. Plugins found in the project load only when a team call is made.",
+  "severity": "blocker",
+  "evidence": "Ran on the fake provider: skills=\"high-performance-python\" gave a request of the same length (8602 characters) as without it; skills=[\"zzz\"] and plugins=[\"zzz\"] ended as done with no error. grep finds no caller of _plugins.prepare. dev/reports/harden-C11.json:37 lists the hook as required and still missing. gptr refused both unknown names when I ran it.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "Ran on the fake provider: no option, skills=[\"zzz\"], plugins=[\"zzz\"] and skills=\"high-performance-python\" all ended as done; the three calls with an option sent requests of identical size. grep finds only the definition _plugins.py:196 prepare(); _loop.py:147 calls _tools.for_run without it. The code itself works: calling _plugins.prepare(session) directly raised 'There is no skill \"zzz\". There are: high-performance-python, pyptr-orchestration', and a team call with skills=[\"zzz\"] raised the same. So one hook is missing. The prompt still lists the skills, so the model can load one itself, but the user's request is dropped in silence.",
+  "kind": "gap",
+  "also": [
+   "P6",
+   "K1",
+   "K2",
+   "K3"
+  ]
+ },
+ {
+  "title": "No reproducible random numbers for parallel members",
+  "gptr_where": ".opts$seed and separate streams, vignettes/execution-model.Rmd",
+  "pyptr_where": "src/pyptr/_team.py",
+  "why": "Results of a team that samples or simulates depend on which member runs first, and the user's random state changes.",
+  "severity": "nice",
+  "evidence": "There is no seed option in _gateway._OPTIONS; dev/INTEGRATION.md says random state is shared with the user, to be listed in dev/PARITY.md, which does not exist yet. I did not run this case.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "No seed in _gateway._OPTIONS or _team.py. Ran a single call whose code uses random.random(): the user's random state changed. For a plain call that is the same in gptr, whose vignettes/execution-model.Rmd:244-249 says top-level model code draws from the user's stream. The gap is only for teams and parallel(). It is a stated choice in dev/reports/impl-A2.json:52. I did not run a parallel sampling case.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "MCP servers of plugins and Claude bundles are left out",
+  "gptr_where": "R/ext-plugins.R plugin_mcp_specs; documented in vignettes/skills-and-plugins.Rmd",
+  "pyptr_where": "src/pyptr/_plugins.py near line 150 and src/pyptr/_mcp/config.py load()",
+  "why": "A plugin that brings its own MCP server loses its tools; the user must find the command and add it by hand.",
+  "severity": "should",
+  "evidence": "I made a plugin with .mcp.json: pyptr.mcp() did not list its server, and the plugins() listing did not show the note about it.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "_plugins.py lines 150-151 only add a note, and _mcp/config.py _sources() reads no plugin folder. In a trusted project with a plugin that has .mcp.json, pyptr.mcp() did not list its server. One detail of the report is wrong: the plugins() listing does show the note ('bio: its MCP servers are not added; pyptr.mcp_add() adds one.'). A plugin that holds only MCP servers is also marked failed: 'it has no skills, agents, prompts or extensions'. gptr loads them (R/ext-plugins.R plugin_mcp_specs, line 853).",
+  "kind": "gap",
+  "also": [
+   "P6"
+  ]
+ },
+ {
+  "title": "Extension code cannot register an MCP server, and there is no event when servers change",
+  "gptr_where": "R/ext-specs.R line 673 (the kind mcp_server for gptr_spec() and gptr_register()), R/ext-events.R line 73 (mcp_servers_change)",
+  "pyptr_where": "src/pyptr/_registry.py _KINDS (line 52) and _types.py EVENTS; it belongs with the loading of servers from plugins",
+  "why": "A plugin or an extension file cannot bring a server of its own with code. Solving the gap on plugin servers through .mcp.json covers most of the need.",
+  "severity": "nice",
+  "evidence": "_KINDS is tool, member, hook, command, provider, prompt, policy. No name in EVENTS contains 'mcp' (I ran the check). In gptr I only read the code; its guides do not describe either feature.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "K2"
+  ]
+ },
+ {
+  "title": "No model router",
+  "gptr_where": "`gptr_router(name, route, description, timeout)`, man/gptr_router.Rd",
+  "pyptr_where": "src/pyptr/_registry.py (next to provider()), used by _loop.py _route()",
+  "why": "A person cannot let a function choose the model for each request, for example a cheap model for easy steps.",
+  "severity": "should",
+  "evidence": "A search of src/pyptr for `router` finds only OpenRouter; _registry.py has no such kind; DESIGN.md and CONTRACT.md do not mention dropping it.",
+  "area": "providers",
+  "verified": true,
+  "verifier": "_registry.py:52 lists the kinds tool, member, hook, command, provider, prompt, policy; there is no router. dev/briefs/07-system-one.md:370 describes it, and harden-C4.json says only 'not part of this unit', so nobody took it. A partial way exists: I registered a pyptr.provider class whose stream() called resolve(\"lab/m2\") and passed the request on, and the server got model m2. But resolve() is private, the class had to declare its own ModelInfo, the cost was shown as unknown, and a class marked local=True skips the consent question for the real provider. There is no fallback on error and no time limit.",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "Team and fan-out calls are not answered from a recording",
+  "gptr_where": "Forks and team children have recorded overlay wrappers (vignettes/script-as-history.Rmd); gptr_resume(block, child)",
+  "pyptr_where": "src/pyptr/_gateway.py _Call.start() (agents and parallel branch) and src/pyptr/_team.py run_team(): neither calls _replaying.lookup",
+  "why": "A script with agents= or parallel= asks and pays again on each run, and cannot run at all in replay mode.",
+  "severity": "should",
+  "evidence": "With record('team.ipynb'), the same parallel=2 call twice sent 2 and then 4 requests in all. With replay='replay' it raised ReplayError 'This call has no recorded answer'. Both C6 reports ask for this.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Ran parallel=2 over two items twice with record('team.ipynb'): 2, then 4 requests in all. A second process asked again. With replay='replay' it raised ReplayError 'This call has no recorded answer to replay'. _gateway.py start() goes to run_team before _replayed(), and _team.py never uses _replaying. agents= was only read: it takes the same branch. The brief had marked team replay 'keep'.",
+  "kind": "gap",
+  "also": [
+   "P4",
+   "K1"
+  ]
+ },
+ {
+  "title": "The orchestration skill does not mention harnesses",
+  "gptr_where": "inst/gptr/skills/gptr-orchestration/SKILL.md, 'Harnesses: suggest them to the person'",
+  "pyptr_where": "src/pyptr/data/skills/pyptr-orchestration/SKILL.md and src/pyptr/data/agent.md",
+  "why": "Peter does not know that harnesses exist, so it never suggests one for a repeated task and cannot explain self-improvement when asked.",
+  "severity": "should",
+  "evidence": "Neither file contains tailor, coach or harness. peter.search('coach a harness') returned 'Nothing found.' and peter.help('tailor') raised LookupError; both will improve once the names are exported.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "I read src/pyptr/data/skills/pyptr-orchestration/SKILL.md and src/pyptr/data/agent.md. Neither contains tailor, coach or harness. gptr's skill has 'Harnesses: suggest them to the person' (line 100). peter.search('coach a harness') returned 'Nothing found.' and peter.help('tailor') raised LookupError. Those two will improve with the exports, because search and help read pyptr.__all__ (_tools/members.py _entries()). The missing advice to suggest a harness will not.",
+  "kind": "gap",
+  "also": [
+   "D"
+  ]
+ },
+ {
+  "title": "Bundled skill content is thinner",
+  "gptr_where": "inst/gptr/skills/shiny-bslib/SKILL.md; high-performance-r/references/single-cell.md and parallel-and-pipelines.md",
+  "pyptr_where": "src/pyptr/data/skills/",
+  "why": "Peter gets no guidance on layout and accessibility for Shiny for Python apps, or on single-cell objects and pipelines.",
+  "severity": "nice",
+  "evidence": "pyptr bundles two skills of 718 and 461 words; gptr bundles three plus two reference pages, about 4,500 words.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "Mostly a matter of size. Single-cell guidance does exist: high-performance-python/SKILL.md names single-cell objects in its description and covers anndata.read_h5ad(path, backed='r') at line 77. It also covers parallel work (line 68). What is really absent is a counterpart of gptr's shiny-bslib skill (489 words): no bundled text on layout or accessibility for Shiny for Python apps; agent.md has only the one peter.app() line.",
+  "kind": "gap",
+  "also": []
+ }
+]

@@ -1,0 +1,507 @@
+[
+ {
+  "title": "Changes of working directory, environment variables and options are not reported",
+  "gptr_where": "R/eval-core.R eval_state_diff(); R/eval-format.R eval_tail_lines()",
+  "pyptr_where": "src/pyptr/_evaluate.py _Evaluation.run() and result_text(); Changes in _types.py",
+  "why": "The agent can move the working directory or alter library options, and nobody is told. Later relative paths then fail or point elsewhere.",
+  "severity": "should",
+  "evidence": "Ran os.chdir('sub'), os.environ['FOO_X']='1' and pd.set_option(...) in one call: the result listed only names, and the process stayed in sub. The same kind of code in gptr printed three lines naming the folder, the option and the variable. dev/reports/impl-A2.json also lists this as a difference.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "Ran os.chdir('sub'), os.environ['FOO_X']='1' and pd.set_option() in one call. The tool answered only '[Names added: fit]' and the process stayed in sub. Changes in _types.py has names only, and result_text() in _evaluate.py prints nothing else. gptr prints these lines in R/eval-format.R:64-74. dev/reports/harden-A2.json lists the folder and the variables as a known difference. The working directory is the part that matters most. A chdir that leaves the project is a gate matter (_gate.py:808), but one inside the project passes silently.",
+  "kind": "gap",
+  "also": [
+   "P1"
+  ]
+ },
+ {
+  "title": "Result limits and image size cannot be set by the person",
+  "gptr_where": "options gptr.r_output_tokens, gptr.r_max_images, gptr.plot_width, gptr.plot_height, gptr.plot_res, gptr.r_timeout in man/gptr_options.Rd",
+  "pyptr_where": "src/pyptr/_config.py DEFAULTS; constants in _tools/__init__.py:25, _tools/python.py:16-17, _evaluate.py:51-55",
+  "why": "A person with a small or a very large model cannot lower or raise what one call sends.",
+  "severity": "nice",
+  "evidence": "None of these names is in DEFAULTS; the values are module constants. gptr also halves the text budget when the context fills (R/eval-format.R eval_budget()), which pyptr does not.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "DEFAULTS in _config.py:32 has no name with token, image or plot. The only timeouts are for HTTP. The values are constants: RESULT_TOKENS = 4000 (_tools/__init__.py:25), IMAGES = 3 and UNATTENDED_SECONDS (_tools/python.py:16-17), IMAGE_SIDE and OUTPUT_LIMIT (_evaluate.py). The time limit alone can be set per call with peter(timeout=). The halving of the budget when the context fills (gptr eval_budget()) has no counterpart in _tools/python.py or result_text().",
+  "kind": "gap",
+  "also": [
+   "P1",
+   "K1",
+   "K3"
+  ]
+ },
+ {
+  "title": "New objects are named without class or shape",
+  "gptr_where": "R/eval-core.R eval_objects(): '+ fit <lm length 12>'",
+  "pyptr_where": "src/pyptr/_evaluate.py result_text(); _prompt.py _row() already makes such a line",
+  "why": "The model often needs one more call to confirm what it just made.",
+  "severity": "nice",
+  "evidence": "The python tool answered '[Names added: fit; changed: df]' where gptr answered '+ fit <lm length 12>'.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "The tool answered '[Names added: K, k, fn, x2; changed: df]'. gptr writes '+ name <class shape>' (R/eval-core.R:831). _prompt.py _row() already makes such a line for the next prompt, so the data is at hand.",
+  "kind": "gap",
+  "also": [
+   "P1"
+  ]
+ },
+ {
+  "title": "In-place changes of values in data frames and arrays are not noticed, and such code can be left out of the recording",
+  "gptr_where": "R/env-snapshot.R env_diff(): compares address and fingerprint of each object",
+  "pyptr_where": "src/pyptr/_workspace.py _signature(), snapshot(), add_assigned(); used by _prompt.py _changes(), _evaluate.py result_text() and _tools/python.py append()",
+  "why": "The signature of a data frame or array is its shape only, so new values in the same shape look unchanged. The model then works on stale facts after the person edits data at a plain prompt. The agent's own edits through a helper function are not listed. The promise in append() that 'code that changed the person's objects is always recorded' also fails, so a replay of the notebook can give other data.",
+  "severity": "should",
+  "evidence": "Three runs. (1) Plain interpreter: df.loc[0,'a']=99 and v[0]=5 between two prompts gave no '~' line. The same edits in gptr's env_snapshot()/env_diff() returned 'df' 'v' as modified (run with the gptr 1.0.0 copy in dev/.library, not the current source). (2) Agent code 'bump(df)' plus 'v.sort()', where bump sets a column, answered '[no output]'. (3) The same bump(df) with record=False changed df to [0, 0, 0], but the entry had record False and the notebook file does not contain the code. Direct assignments in agent code are found by add_assigned(), so they are fine. A cheap fingerprint of a few sampled values would cover most cases.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "P1",
+   "K3"
+  ]
+ },
+ {
+  "title": "skills= and plugins= do nothing on an ordinary call, and no plugin loads",
+  "gptr_where": "peter(skills =, plugins =) in R/gptr-gateway.R; vignettes/skills-and-plugins.Rmd",
+  "pyptr_where": "src/pyptr/_loop.py:146, Run.__init__, before _tools.for_run(self): call _plugins.prepare(session) and add its notices; the same in _prompt.preview()",
+  "why": "A user who writes peter(\"...\", skills=\"x\") gets a run without the skill and no error. Tools, commands and hooks of a plugin never appear, also those of installed packages and ~/.pyptr/plugins.",
+  "severity": "blocker",
+  "evidence": "Ran on the fake provider: skills=\"nope\" and plugins=\"nope\" both finished with status done, the text of a hidden skill was not in the prompt, and a plugin's tool and command were absent. With prepare() called from a wrapper around _tools.for_run, all of it worked. A search of _loop.py finds no call. tests/test_team.py adds that wrapper itself, so the tests pass. dev/reports/harden-C11.json lists it as a required kernel hook, but dev/INTEGRATION.md does not.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed. _plugins.prepare (src/pyptr/_plugins.py:196) has no caller in src/pyptr. _loop.py never mentions _plugins. The only callers of _plugins.load are _team.py:589 and :642. Ran on the fake provider in a trusted project: skills=\"nope\", plugins=\"nope\" ended with status done. skills=\"hid\" left the skill text out of the request. The tool of .pyptr/plugins/lab was not sent; after _plugins.load() by hand it was. The effect depends on order: skills=\"us\" was ignored before a team call and worked after one, because the team registers the skill_content block. dev/PROGRESS.md:94-95 already lists the hook for M2 (also for _prompt.preview); dev/INTEGRATION.md does not. tests/test_team.py adds the hook in a fixture, so its tests pass without it.",
+  "kind": "gap",
+  "also": [
+   "P5",
+   "K1",
+   "K3"
+  ]
+ },
+ {
+  "title": "Events that let a hook change the input or answer a permission request are absent",
+  "gptr_where": "R/ext-events.R:15: input, permission_request, session_before_compact, session_before_fork, document_write, decision, subagent_start, subagent_end, model_select, checkpoint and others",
+  "pyptr_where": "src/pyptr/_types.py EVENTS (line 293) and their emit() calls in _loop.py, _gate.py decide(), _system1.py and _team.py",
+  "why": "A plugin cannot rewrite or handle a prompt, answer approvals by its own rules, or follow System 1 decisions. The events of a sub-agent can be told apart only by the session id.",
+  "severity": "nice",
+  "evidence": "pyptr.hook(\"subagent_start\", ...) raised 'There is no event', and the message listed the 18 events. session_start, run_end and notice events do fire for each member.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "True in part. Already covered in another form: answering approvals (a policy that returned Verdict('allow') let a write run in manual mode, which was denied without it); subagent start and end (session_start with reason 'child' and run_end fire for each member, and team notices carry 'member'); compaction and budget events exist. Really absent from the 18 events in _types.py EVENTS: rewriting or handling a prompt (Claude's UserPromptSubmit), cancelling a compaction or fork, document_write, System 1 decisions as an event, model_select, checkpoint. pyptr.hook('subagent_start') raises ConfigError and lists the valid events. An 'input' event is the one worth adding.",
+  "kind": "gap",
+  "also": [
+   "P2",
+   "P3",
+   "P5",
+   "K1"
+  ]
+ },
+ {
+  "title": "AGENTS.override.md and CLAUDE.local.md are not read",
+  "gptr_where": "R/prompt-context.R:196; vignettes/skills-and-plugins.Rmd, 'Prompt templates and project instructions'",
+  "pyptr_where": "src/pyptr/_prompt.py _first_of (line 319) and _project_files",
+  "why": "People who keep personal or overriding rules in these files, as Codex and Claude Code allow, find that Peter ignores them.",
+  "severity": "should",
+  "evidence": "In a trusted project with all of these files only AGENTS.md, PETER.md and the user's AGENTS.md reached the prompt.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed by a run in a trusted project: AGENTS.md, .pyptr/PETER.md, ~/.pyptr/AGENTS.md and its @include reached the prompt; the other two did not. _prompt.py _first_of (line 319) tries only AGENTS.md and CLAUDE.md. gptr: R/prompt-context.R:193-197. CONTRACT.md:31 (R19) lists only the three files, but dev/briefs/03-prompt.md:182-183 planned the others. The fix is a few lines. No notice tells the person that an override file was skipped.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "A function added with model_facing=False is not announced to the model",
+  "gptr_where": "gptr_tool(exposure = \"r\"): one signature line in the prompt (man/gptr_tool.Rd; R/prompt-sections.R)",
+  "pyptr_where": "src/pyptr/_prompt.py _core(), which adds lines for the helpers that work here: add one line per registered tool that is not model-facing",
+  "why": "This is gptr's recommended way to add many cheap tools. In pyptr the model uses such a tool only if the user names it or the model happens to search.",
+  "severity": "should",
+  "evidence": "Registered addx with model_facing=False: its name was in neither the system prompt, the tools nor the first message; peter.search(\"add two numbers\") did find it.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed. addx with model_facing=False was in neither the system prompt, the tool list nor the first message. peter.addx(1,2) ran from the model's code, and peter.search('add two numbers') returned 'peter.addx(a, b)  # Add two numbers for the lab.' The system prompt does name peter.search. So the tool can be found but is not announced; gptr writes one signature line per such tool.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "SYSTEM.md and APPEND_SYSTEM.md are not read",
+  "gptr_where": "R/prompt-sections.R:578 and :742; man/gptr_trust.Rd",
+  "pyptr_where": "src/pyptr/_prompt.py system_prompt()",
+  "why": "The shipped system prompt cannot be replaced; system= and ~/.pyptr/AGENTS.md can only add to it.",
+  "severity": "nice",
+  "evidence": "Files of these names in ~/.pyptr were not in the prompt of my run; system=\"ONLYME\" was appended after the shipped text.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed: files of both names in .pyptr of a trusted project, and SYSTEM.md in ~/.pyptr, were not in the prompt. system='ONLYME' was added at the end, after the shipped text. gptr: R/prompt-sections.R:578-599 and :742. The append half is covered by ~/.pyptr/AGENTS.md, .pyptr/PETER.md and system=; only replacing the core text is missing.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No token ledger of the last request (/context)",
+  "gptr_where": "R/console-commands.R cmd_context; gptr_usage(detail = TRUE)",
+  "pyptr_where": "src/pyptr/_console/commands.py, with sizes per part from _prompt.py",
+  "why": "The person cannot see which part fills the context (system prompt, tools, messages, objects).",
+  "severity": "should",
+  "evidence": "/context answered 'Unknown command'. /status shows only 'context left 99%'. usage() in _store.py returns totals by model; pyptr.prompt() gives sizes only for a new call. Brief 11 marked /context to keep.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "/context answered 'Unknown command'. /status shows only 'context left 99%'. _store.usage() (_store.py:380) gives totals by model and has no split by part. pyptr.prompt() gives sizes per part, but only for a new call, not for the conversation that fills the window. gptr has both /context and gptr_usage(detail = TRUE).",
+  "kind": "gap",
+  "also": [
+   "P7"
+  ]
+ },
+ {
+  "title": "No JSON-lines front end for other programs",
+  "gptr_where": "R/console-jsonl.R; .opts = list(frontend = \"jsonl\")",
+  "pyptr_where": "the future src/pyptr/cli.py (brief 11 suggests pyptr --json), using Session.stream() and _types.to_json",
+  "why": "A program in another language cannot drive pyptr or follow its events through a pipe.",
+  "severity": "nice",
+  "evidence": "No json or jsonl front end is in src/pyptr/_console, _ui.py or _gateway.py; only in-process Event objects exist.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "No such front end in _console, _ui.py or _gateway.py. The pieces exist: json.dumps(to_json(e)) for e in session.stream('go') gave correct lines in a probe, so a user script of a few lines does it. Other programs can also reach the session through the MCP server; /mcp serve gave an address. Brief 11 section 1.1 suggested 'pyptr --json'; the contract does not list it.",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "/compact ignores the focus text",
+  "gptr_where": "R/console-commands.R cmd_compact(args)",
+  "pyptr_where": "src/pyptr/_console/commands.py _compact and src/pyptr/_session.py:489 compact(), which takes no argument",
+  "why": "The person cannot say what the summary must keep, and the text is dropped without a word.",
+  "severity": "nice",
+  "evidence": "Read: _compact never uses args, and Session.compact(self) has no parameter. Both C9 reports ask for session.compact(focus).",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "_console/commands.py _compact never uses args. Session.compact(self) (_session.py:489) and compact(run, *, reason) (_compact.py:120) have no focus parameter. '/compact keep the numbers' was accepted without a word about the text. At least it should say that the text is not used.",
+  "kind": "gap",
+  "also": [
+   "P7",
+   "K1"
+  ]
+ },
+ {
+  "title": "No way to show thinking or full tool calls as they run",
+  "gptr_where": "gptr.verbose = 3; gptr_config(compact_calls = FALSE)",
+  "pyptr_where": "src/pyptr/_console/render.py and the settings in _config.py DEFAULTS",
+  "why": "A person who wants to watch every line of code or the model's reasoning must press Ctrl-O or use /calls after each call.",
+  "severity": "nice",
+  "evidence": "DEFAULTS has only quiet and verbose. Renderer has no handler for thinking and uses fixed limits OUTPUT_ROWS = 5 and DIFF_ROWS = 12.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "_config.py DEFAULTS has only quiet and verbose (True or False). render.py has no handler for thinking and fixed limits OUTPUT_ROWS = 5 and DIFF_ROWS = 12. Full code is available after the call with Ctrl-O or /calls n in the chat, and approvals show all with '?'. A single peter() call in a terminal has neither. The notebook shows the full code of each call in a fold.",
+  "kind": "gap",
+  "also": [
+   "P7"
+  ]
+ },
+ {
+  "title": "The person is not asked about trust, nor told when it lapsed",
+  "gptr_where": "R/gptr-config.R:605-642 trust_resolve(); gptr_init()",
+  "pyptr_where": "src/pyptr/_prompt.py:300-302 (the only notice); _config.trust_state() knows the changed files",
+  "why": "After a pull changes .mcp.json, the project's allow rules, model and servers stop working with no explanation. New users must find pyptr.trust() by themselves.",
+  "severity": "should",
+  "evidence": "Trusted a project with an allow rule, then added .mcp.json: trust_state() gave (None, ['.mcp.json']), permissions() became empty, and the run showed no notice and asked nothing. With an AGENTS.md there is a notice, but it does not say what changed.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed by running. A trusted project had an allow rule. After .mcp.json was added, trust_state() gave (None, ['.mcp.json']) and the rules became empty. A run with a person present asked nothing and gave no notice. With an AGENTS.md the notice says only 'not trusted', not that something changed (_prompt.py:300-302). A project with only an untrusted skill also gave no notice. Other modules mention trust only in listing footers and in errors or statuses when a resource is named (_skills.py:37, _plugins.py:373, _mcp/config.py:72). gptr asks and names the changed files (R/gptr-config.R:605-642, read).",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No hook can answer an approval, and a policy cannot approve python code in manual mode",
+  "gptr_where": "gptr_hook('permission_request') R/agent-dispatch.R:679-693; gptr_policy() R/ext-specs.R:1192-1195",
+  "pyptr_where": "src/pyptr/_types.py:293 EVENTS, _gate._ask() 1598, check_code() 1450-1498 (never asks the policies about the code itself)",
+  "why": "Teams cannot plug in an automatic reviewer, and a policy cannot look at the code or the tool name and arguments of a call.",
+  "severity": "nice",
+  "evidence": "The event list has no such event. A policy that always returned allow was never called for `x=2` in manual mode, and the call was still refused; for the write tool it was called and allowed it.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed by running. An always-allow policy was not called for x.append(1) in manual mode and the call was refused; for the write tool it was called and allowed it. EVENTS (_types.py:293) has no approval event, so a hook cannot even be told of a question. I rate it lower because the blocking half exists: a tool_start hook saw name and args with the full code, and it can block or change the call. Allow rules can also pre-approve known functions. Only an automatic yes is missing. dev/briefs/08-permissions.md:155 and :304 planned a permission_request hook.",
+  "kind": "gap",
+  "also": [
+   "P2"
+  ]
+ },
+ {
+  "title": "A trusted project's provider address is used without its own confirmation",
+  "gptr_where": "R/gptr-config.R:838-875; vignettes/configuration.Rmd:143",
+  "pyptr_where": "src/pyptr/_config.py _project_value(), providers branch",
+  "why": "Trusting a project can silently send the person's stored key and prompts to another server.",
+  "severity": "should",
+  "evidence": "With providers.openai.base_url = http://proxy.example/v1 in .pyptr/settings.json, _providers.record('openai').base_url became that address right after pyptr.trust(), with no notice.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed by running. With providers.openai.base_url=http://proxy.example/v1 in .pyptr/settings.json, record('openai').base_url was the official address before pyptr.trust() and the proxy right after it, with no notice. key_for('openai') then handed out the key from the environment for that address. _config.py _project_value() strips only local_only=False. gptr asks once per address (R/gptr-config.R:838-875, read). dev/briefs/09-setup-auth-config.md:250 and :382 planned the confirmation.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "scrub() needs a path and cannot fail a commit hook",
+  "gptr_where": "gptr_scrub(paths = NULL, dry_run, error) man/gptr_scrub.Rd",
+  "pyptr_where": "src/pyptr/_redact.py:285 scrub()",
+  "why": "The person has to know where sessions and caches are, and must write the check for CI by hand.",
+  "severity": "nice",
+  "evidence": "pyptr.scrub() raised TypeError for the missing path. scrub('.') found the key and write=True replaced it.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed: scrub() raises TypeError for the missing path (_redact.py scrub(path, *, write=False)). scrub('.pyptr') found NEW_API_KEY in the .jsonl and .ipynb. It returns a list, so a hook needs one extra line to fail.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No warning when a key was already seen by a session",
+  "gptr_where": "R/auth-secrets.R:402-424 secret_late_check()",
+  "pyptr_where": "src/pyptr/_redact.py register_secret(), or _setup.load_env()",
+  "why": "The person is not told that the key must be rotated.",
+  "severity": "nice",
+  "evidence": "Sent a prompt containing a value, then set NEW_API_KEY to it: no warning and no notice in the next run.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed by running. A prompt held a value, then NEW_API_KEY was set to it and the session went on: no Python warning and no notice. scrub('.pyptr') did find the value in both files. register_secret() does not look at live sessions.",
+  "kind": "gap",
+  "also": [
+   "P3"
+  ]
+ },
+ {
+  "title": "The approval does not say that a change cannot be undone",
+  "gptr_where": "R/console-ui.R:358-376 undo_note",
+  "pyptr_where": "src/pyptr/_types.py:316 Approval; _gate._ask() 1598; the limits are known in _undo._save_object()",
+  "why": "In manual mode the person approves a change to a large object without knowing it is final.",
+  "severity": "nice",
+  "evidence": "Approval has tool, summary, reason, detail, level and rule only. For an array above capture_max the note came after the call, in the tool result.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed by running. With undo.capture_max=1000 in manual mode, the Approval for b[0]=1 had only tool, summary, reason, detail, level and rule, and no undo note. After the call the result said 'b was modified without an undo copy (6 MB, larger than undo.capture_max)'.",
+  "kind": "gap",
+  "also": [
+   "P2"
+  ]
+ },
+ {
+  "title": "redact() takes only a text",
+  "gptr_where": "gptr_redact(x, profile) man/gptr_redact.Rd",
+  "pyptr_where": "src/pyptr/_redact.py:203 redact()",
+  "why": "Plugin authors must walk nested data themselves before logging it.",
+  "severity": "nice",
+  "evidence": "pyptr.redact(['...']) raised TypeError: expected string or bytes-like object.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed: redact(['...']) raised TypeError 'expected string or bytes-like object, got list'. _redact.py redact() is text only.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No public way to read the trust decision",
+  "gptr_where": "gptr_trust(path) returns TRUE, FALSE or NA",
+  "pyptr_where": "src/pyptr/_config.py trust() and trust_state()",
+  "why": "A person cannot check whether a project is trusted without changing it.",
+  "severity": "nice",
+  "evidence": "pyptr.trust() returned None and recorded trust; trust_state() is only in the private module.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed: pyptr.trust() returned None and recorded trust. trust_state() is only in _config. dev/briefs/09-setup-auth-config.md:63 planned a function that reads or records.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "skills= and plugins= do nothing on an ordinary call",
+  "gptr_where": "peter(skills =, plugins =), R/gptr-gateway.R, man/peter.Rd",
+  "pyptr_where": "src/pyptr/_loop.py Run.__init__ (before _tools.for_run, line 147) and _prompt.preview() must call _plugins.prepare(session), defined at _plugins.py:196",
+  "why": "The user asks for a skill or a plugin and gets neither, with no message. Plugins found in the project load only when a team call is made.",
+  "severity": "blocker",
+  "evidence": "Ran on the fake provider: skills=\"high-performance-python\" gave a request of the same length (8602 characters) as without it; skills=[\"zzz\"] and plugins=[\"zzz\"] ended as done with no error. grep finds no caller of _plugins.prepare. dev/reports/harden-C11.json:37 lists the hook as required and still missing. gptr refused both unknown names when I ran it.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "Ran on the fake provider: no option, skills=[\"zzz\"], plugins=[\"zzz\"] and skills=\"high-performance-python\" all ended as done; the three calls with an option sent requests of identical size. grep finds only the definition _plugins.py:196 prepare(); _loop.py:147 calls _tools.for_run without it. The code itself works: calling _plugins.prepare(session) directly raised 'There is no skill \"zzz\". There are: high-performance-python, pyptr-orchestration', and a team call with skills=[\"zzz\"] raised the same. So one hook is missing. The prompt still lists the skills, so the model can load one itself, but the user's request is dropped in silence.",
+  "kind": "gap",
+  "also": [
+   "P5",
+   "P6",
+   "K1",
+   "K3"
+  ]
+ },
+ {
+  "title": "budget={\"runs\": n} is refused, so the rounds of a loop cannot be set",
+  "gptr_where": "peter(until =, budget = list(runs =)), man/peter.Rd",
+  "pyptr_where": "src/pyptr/_config.py:147 (budget names) against _loops.py:117; _gateway.py:364 builds the session with the budget before run_loop takes runs out",
+  "why": "A loop always stops after 5 rounds. Asking for more or fewer with the documented option raises an error.",
+  "severity": "should",
+  "evidence": "Ran peter(\"x\", until=f, budget={\"runs\": 4}) and peter(\"/loop tidy\", budget={\"runs\": 2}): both raise ConfigError 'The setting \"budget\" takes numbers for tokens, cost or turns.' tests/test_loops.py:79-82 passes the budget to run_loop directly and so does not see it.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "Ran peter(\"x\", until=f, budget={\"runs\": 2}): ConfigError 'The setting \"budget\" takes numbers for tokens, cost or turns.' pyptr.config(budget={\"runs\": 2}) gives the same error. _config.py:147 lacks the name, while _usage.py:13 BUDGET_KINDS and _loops.py run_loop have it. One part of the claim is too strong: \"/loop 2x tidy\" ran 2 rounds, so /loop can be set. until= and /goal cannot. A callable until= can also count s.turns to stop earlier than 5, but not later.",
+  "kind": "gap",
+  "also": [
+   "P4",
+   "K1"
+  ]
+ },
+ {
+  "title": "Extension code cannot register an MCP server, and there is no event when servers change",
+  "gptr_where": "R/ext-specs.R line 673 (the kind mcp_server for gptr_spec() and gptr_register()), R/ext-events.R line 73 (mcp_servers_change)",
+  "pyptr_where": "src/pyptr/_registry.py _KINDS (line 52) and _types.py EVENTS; it belongs with the loading of servers from plugins",
+  "why": "A plugin or an extension file cannot bring a server of its own with code. Solving the gap on plugin servers through .mcp.json covers most of the need.",
+  "severity": "nice",
+  "evidence": "_KINDS is tool, member, hook, command, provider, prompt, policy. No name in EVENTS contains 'mcp' (I ran the check). In gptr I only read the code; its guides do not describe either feature.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "P5"
+  ]
+ },
+ {
+  "title": "Thinking levels, token budget, maker and tiered prices of an own model cannot be declared",
+  "gptr_where": "`models` records of `gptr_provider()`: thinking_levels, thinking_budget, thinking_effort, owner, prices with `from` and `tier`",
+  "pyptr_where": "src/pyptr/_providers/__init__.py _declared(); src/pyptr/_types.py ModelInfo",
+  "why": "For an own endpoint every level is sent as written, so a model that takes only some levels may refuse the request, and a budget-type model gets the wrong field.",
+  "severity": "nice",
+  "evidence": "A model with `thinking_levels: [\"low\"]` gave ConfigError 'providers.w3.models is not a list of models'. `work/work-model:max` was sent with `reasoning_effort: max`.",
+  "area": "providers",
+  "verified": true,
+  "verifier": "A model with `thinking_levels` or `owner` gave ConfigError 'providers.work2.models is not a list of models', which also misleads. `work/w:max` on a remote address was sent with reasoning_effort max. A plain price, context window, images, tools and thinking can be declared: a run with price_in=1 and price_out=2 cost 1.4e-05 for 10 and 2 tokens, as expected.",
+  "kind": "gap",
+  "also": [
+   "P3",
+   "K1"
+  ]
+ },
+ {
+  "title": "A key variable given as one text is split into letters, and `env` and `api` are undocumented settings",
+  "gptr_where": "`gptr_provider(auth = \"WORK_API_KEY\")`",
+  "pyptr_where": "src/pyptr/_config.py _is_provider(); src/pyptr/_providers/__init__.py record()",
+  "why": "`config(providers={\"work\": {\"base_url\": ..., \"env\": \"WORK_API_KEY\"}})` is accepted, and the key is then never found.",
+  "severity": "nice",
+  "evidence": "`record(\"work2\").env` was ('W','O','R','K',...). The error text of the `providers` setting lists base_url, headers, models, enabled and local_only only.",
+  "area": "providers",
+  "verified": true,
+  "verifier": "Ran it: record(\"work\").env was ('W','O','R','K','_',...), and the status said 'No key for work'. A list works. _config.py _is_provider() does not check env or api, and the error text does not name them. The usual way, pyptr.setup(\"lab/m1\", url=, key=), does not need env.",
+  "kind": "gap",
+  "also": [
+   "P3",
+   "K1"
+  ]
+ },
+ {
+  "title": "Consent for a provider cannot be withdrawn",
+  "gptr_where": "`gptr_config(egress = ..., .scope = \"user\")` replaces the list",
+  "pyptr_where": "src/pyptr/_config.py set_consent(provider, ok=False) exists but is private; logout() could call it",
+  "why": "A person who allowed a provider by mistake must edit ~/.pyptr/settings.json by hand.",
+  "severity": "nice",
+  "evidence": "`pyptr.config(consent=...)` gave 'Unknown setting \"consent\"'. No public function calls set_consent with False.",
+  "area": "providers",
+  "verified": true,
+  "verifier": "config(consent=...) gave 'Unknown setting \"consent\"'. After set_consent(\"openai\"), pyptr.logout(\"openai\") left the consent True. _config.set_consent(ok=False) exists, but nothing calls it with False. Turning the provider off with config(providers={\"openai\": {\"enabled\": False}}, scope=\"user\") stops its use, which is a workable substitute.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "budget={'runs': n} is refused, so the number of rounds cannot be set",
+  "gptr_where": "peter(budget = list(runs = n)) in man/peter.Rd",
+  "pyptr_where": "src/pyptr/_config.py _checked(), key budget (lines 128-132); _loops.py:117 already reads runs",
+  "why": "until= and /goal are fixed at five rounds. Only /loop has '3x'.",
+  "severity": "should",
+  "evidence": "peter('bump', until=f, budget={'runs': 2}), peter('/goal x', budget={'runs': 2}) and config(budget={'runs': 3}) all raised ConfigError 'takes numbers for tokens, cost or turns'. _usage.BUDGET_KINDS includes runs.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Ran it: peter('bump', until=f, budget={'runs':2}), peter('/goal x', budget={'runs':2}) and config(budget={'runs':3}) all raised ConfigError 'takes numbers for tokens, cost or turns'. Cause: src/pyptr/_config.py:147. _loops.py:117 and _usage.py:13 already know runs, so the fix is one word. Both C6 reports ask for it.",
+  "kind": "gap",
+  "also": [
+   "P4"
+  ]
+ },
+ {
+  "title": "Two processes can write one session with no warning",
+  "gptr_where": "Lock file and gptr_error_split_brain (R/session-store.R:389, R/session-live.R:229)",
+  "pyptr_where": "src/pyptr/_store.py resume() and Store.append(); _config.locked() exists for reuse",
+  "why": "A session resumed in a second terminal or kernel mixes turns that neither process saw together. The next resume gets a conversation that never happened.",
+  "severity": "should",
+  "evidence": "Resumed a live session in a child process, sent a turn in each. A third process then read 4 turns ending in 'from other', 'from me', and no process was told.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Ran it: a parent session with one turn, a child process that resumed the same file and sent 'from other', then the parent sent 'from me'. Both processes said 2 turns. A third process that resumed the file read both turns in one conversation. Neither writer was told. _store.py Store.append() and resume() take no lock and do not check the file's last entry.",
+  "kind": "gap",
+  "also": [
+   "K1"
+  ]
+ },
+ {
+  "title": "Asking a recording again ignores the recorded model and mode, and model= does not win in scripts",
+  "gptr_where": "gptr_source(replay = 'live', model =) (man/gptr_source.Rd)",
+  "pyptr_where": "src/pyptr/_replaying.py _replay_recording() (go_on has only ns and model) and replay() (_config.override changes only the default)",
+  "why": "A session run in edits mode with one model is asked again in the default mode with the default model. A script whose calls name a model cannot be tried with another one.",
+  "severity": "should",
+  "evidence": "A recording made with mode='edits' was asked again in mode 'auto'. replay('an2.py', live=True, model='anthropic/other') still used the call's own model. The prompt cell holds no mode.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Ran it. A recording made in edits mode was re-asked in auto. One made with mode='plan', system='BE BRIEF' and an attached object was re-asked in auto, without the system text and without the <attached> block. So a read-only session is asked again in a looser mode. replay('an3.py', live=True, model='anthropic/other') still used the call's own model. A provider object as model= for a script raises ConfigError 'The setting \"model\" takes a model name', although it works for a recording. See _replaying.py _replay_recording() and replay().",
+  "kind": "gap",
+  "also": [
+   "P4"
+  ]
+ },
+ {
+  "title": "/compact drops the focus words silently",
+  "gptr_where": "/compact [focus] (R/console-commands.R:427)",
+  "pyptr_where": "src/pyptr/_console/commands.py _compact() ignores args; _compact.compact() and Session.compact() take no focus",
+  "why": "The user cannot say what the summary should keep, and is not told that the words were ignored.",
+  "severity": "nice",
+  "evidence": "Ran '/compact focus on fit': the words had no effect. Signatures: Session.compact(self), peter.compact().",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Ran '/compact focus on fit' in the chat harness: it compacted (38.6k to 2.6k tokens), and the summary request did not contain the words. _console/commands.py _compact() ignores args; Session.compact('focus') raises TypeError.",
+  "kind": "gap",
+  "also": [
+   "P7"
+  ]
+ },
+ {
+  "title": "Output kept in recordings cannot be set",
+  "gptr_where": "options(gptr.doc_output_lines)",
+  "pyptr_where": "src/pyptr/_config.py DEFAULTS needs record_outputs; _notebook.py:96 already reads it",
+  "why": "The user cannot shorten or leave out data shown in recordings.",
+  "severity": "nice",
+  "evidence": "grep: record_outputs appears only in _notebook.py, with a comment that the setting is missing.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "config(record_outputs=5) raised 'Unknown setting \"record_outputs\"'. _notebook.py:96 reads it only if it is in DEFAULTS, and it is not there. Both C6 reports ask for the key.",
+  "kind": "gap",
+  "also": [
+   "P4"
+  ]
+ },
+ {
+  "title": "The answer cache cannot travel with the project",
+  "gptr_where": "R/gptr-config.R:1932-1939; setting cache_commit; .gptr/cache/s1 is committed by default",
+  "pyptr_where": "_config.project_dir() writes .gitignore with * (_config.py:347); there is no setting",
+  "why": "A colleague who clones the project must pay for every decision again and may get other answers. This weakens the promise of runnable records.",
+  "severity": "should",
+  "evidence": "After a call, .pyptr/.gitignore holds only \"*\". DEFAULTS in _config.py has no cache setting. harden-C4.json says cache_commit was dropped.",
+  "area": "system1",
+  "verified": true,
+  "verifier": "_config.project_dir() (_config.py:339-349) writes .pyptr/.gitignore with \"*\", and there is no setting. The effect is larger than first reported. I recorded a notebook with a decision inside, deleted .pyptr to imitate a clone, and replay() raised \"2 of 2 System 1 answers are not in the cache, and replay calls no model\". So a recorded notebook that uses decisions does not replay from a clone. Partial workaround: the file is written only when absent, so a hand-edited .pyptr/.gitignore stays. I un-ignored cache/s1, git then listed the salt and answers, and a copy of the project in another folder answered with 0 requests. No document says so. gptr commits cache/s1 by default (R/gptr-config.R:88 and 1932).",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Decisions leave no trace in the session file, the events or the document",
+  "gptr_where": "R/s1-route.R:755-773 (gptr.decision entry, decision event, one-line summary) and R/doc-replay.R:840",
+  "pyptr_where": "_system1.decide() and EVENTS in _types.py:293",
+  "why": "A hook cannot log decisions, and a batch assigned to a variable shows no counts of yes, no and missing.",
+  "severity": "nice",
+  "evidence": "EVENTS printed without a decision event, and _notebook.py, _jupyter.py and _store.py never mention System 1. harden-C4.json says this was dropped on purpose.",
+  "area": "system1",
+  "verified": true,
+  "verifier": "EVENTS (_types.py:293 on) has no decision event, and _notebook.py, _jupyter.py, _store.py and _replaying.py do not mention System 1. The title overstates it. A decision made by the agent is in its recorded code and printed output, in the notebook too. Each request is a row in the session's usage (I saw judge rows beside the chat rows). A batch in a session emits a notice with the count. What is missing is a structured entry or event with the question and the counts of yes, no and missing.",
+  "kind": "gap",
+  "also": [
+   "P3"
+  ]
+ }
+]

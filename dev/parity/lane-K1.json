@@ -1,0 +1,913 @@
+[
+ {
+  "title": "Session objects are described by internal fields",
+  "gptr_where": "R/env-describe.R gptr_describe.gptr_session()",
+  "pyptr_where": "src/pyptr/_describe.py or a describer for _session.Session",
+  "why": "A sub-agent's session passed as data costs tokens on internals and does not give model, turns and cost in one line.",
+  "severity": "nice",
+  "evidence": "describe(session) began with id, kind, name, parent, ns, layer, created and ended '... 20 more lines'.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "describe(session) began with id, kind, name, parent, ns, layer, created and used, and ended '... 19 more lines'. Session has a good one-line repr (_session.py:259), for example '<Session se9b991668d | child | done | 1 turn | 4.9k tokens | $0.00 | fake/scripted>', which describe() does not use. The fix is one short describer.",
+  "kind": "gap",
+  "also": [
+   "P1"
+  ]
+ },
+ {
+  "title": "Result limits and image size cannot be set by the person",
+  "gptr_where": "options gptr.r_output_tokens, gptr.r_max_images, gptr.plot_width, gptr.plot_height, gptr.plot_res, gptr.r_timeout in man/gptr_options.Rd",
+  "pyptr_where": "src/pyptr/_config.py DEFAULTS; constants in _tools/__init__.py:25, _tools/python.py:16-17, _evaluate.py:51-55",
+  "why": "A person with a small or a very large model cannot lower or raise what one call sends.",
+  "severity": "nice",
+  "evidence": "None of these names is in DEFAULTS; the values are module constants. gptr also halves the text budget when the context fills (R/eval-format.R eval_budget()), which pyptr does not.",
+  "area": "evaluator",
+  "verified": true,
+  "verifier": "DEFAULTS in _config.py:32 has no name with token, image or plot. The only timeouts are for HTTP. The values are constants: RESULT_TOKENS = 4000 (_tools/__init__.py:25), IMAGES = 3 and UNATTENDED_SECONDS (_tools/python.py:16-17), IMAGE_SIDE and OUTPUT_LIMIT (_evaluate.py). The time limit alone can be set per call with peter(timeout=). The halving of the budget when the context fills (gptr eval_budget()) has no counterpart in _tools/python.py or result_text().",
+  "kind": "gap",
+  "also": [
+   "P1",
+   "K2",
+   "K3"
+  ]
+ },
+ {
+  "title": "skills= and plugins= do nothing on an ordinary call, and no plugin loads",
+  "gptr_where": "peter(skills =, plugins =) in R/gptr-gateway.R; vignettes/skills-and-plugins.Rmd",
+  "pyptr_where": "src/pyptr/_loop.py:146, Run.__init__, before _tools.for_run(self): call _plugins.prepare(session) and add its notices; the same in _prompt.preview()",
+  "why": "A user who writes peter(\"...\", skills=\"x\") gets a run without the skill and no error. Tools, commands and hooks of a plugin never appear, also those of installed packages and ~/.pyptr/plugins.",
+  "severity": "blocker",
+  "evidence": "Ran on the fake provider: skills=\"nope\" and plugins=\"nope\" both finished with status done, the text of a hidden skill was not in the prompt, and a plugin's tool and command were absent. With prepare() called from a wrapper around _tools.for_run, all of it worked. A search of _loop.py finds no call. tests/test_team.py adds that wrapper itself, so the tests pass. dev/reports/harden-C11.json lists it as a required kernel hook, but dev/INTEGRATION.md does not.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed. _plugins.prepare (src/pyptr/_plugins.py:196) has no caller in src/pyptr. _loop.py never mentions _plugins. The only callers of _plugins.load are _team.py:589 and :642. Ran on the fake provider in a trusted project: skills=\"nope\", plugins=\"nope\" ended with status done. skills=\"hid\" left the skill text out of the request. The tool of .pyptr/plugins/lab was not sent; after _plugins.load() by hand it was. The effect depends on order: skills=\"us\" was ignored before a team call and worked after one, because the team registers the skill_content block. dev/PROGRESS.md:94-95 already lists the hook for M2 (also for _prompt.preview); dev/INTEGRATION.md does not. tests/test_team.py adds the hook in a fixture, so its tests pass without it.",
+  "kind": "gap",
+  "also": [
+   "P5",
+   "K2",
+   "K3"
+  ]
+ },
+ {
+  "title": "A script or notebook with agents= or parallel= cannot be replayed",
+  "gptr_where": "R/doc-replay.R:473; vignettes/teams-and-background.Rmd, 'Checkpoints, usage and durable history'",
+  "pyptr_where": "src/pyptr/_gateway.py start(), about line 350 (run_team is called before the lookup), with src/pyptr/_replaying.py and _team.py run_team",
+  "why": "Replayable sessions are a pillar. One team call in an analysis stops the whole replay, so the results of the sub-agents cannot be made again without asking the models.",
+  "severity": "should",
+  "evidence": "Ran three small scripts through _replaying.replay(live=True) and then replay(): the single call replayed with 0 requests and its value; the ones with parallel=2 and with agents= raised ReplayError 'This call has no recorded answer to replay'. The code of each child is already in the notebook's cell metadata.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "Confirmed. In _gateway.py _Call.start(), agents=/parallel= return run_team() before self._replayed() is reached. Ran four scripts live and then replayed them: the plain call gave '1 replayed' with 0 requests; parallel=2, agents=[two] and also agents=\"reviewer\" (one agent) raised ReplayError 'This call has no recorded answer to replay'. With record() and replay auto, the same team call asked the models again (requests went from 2 to 4). Limit of the gap: replaying the recording itself works (rec.ipynb with two team calls: '2 replayed'). gptr replays teams in doc_replay_team (R/doc-replay.R). PROGRESS.md names 'replay of team calls' for M2.",
+  "kind": "gap",
+  "also": [
+   "P4",
+   "P5"
+  ]
+ },
+ {
+  "title": "No public way to add a system prompt section or a context block",
+  "gptr_where": "gptr_prompt_section() and gptr_context_block() (R/ext-specs.R:1307, 1332); vignettes/extending-gptr.Rmd",
+  "pyptr_where": "src/pyptr/_registry.py prompt_block (line 496) works already; add it to _PUBLIC in src/pyptr/__init__.py, to dev/CONTRACT.md section 4 and to docs/reference/extension.md",
+  "why": "A lab cannot give every session its house rules or live context from code or a plugin without a private import.",
+  "severity": "should",
+  "evidence": "_registry.prompt_block(\"house\", ..., when=\"system\") put its text in the system prompt in my run. The name is not in pyptr.__all__, not among the public names of the contract (section 4) and not in the reference list, while docs/guide/extending.md has a heading 'Commands and prompt sections'.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "The capability exists and works; only the public name is missing. _registry.prompt_block(\"house\", fn, when=\"system\") put its text into the system prompt; when= also takes first and turn, so it covers both gptr functions. It is not in _PUBLIC of __init__.py, and CONTRACT.md:104 lists it without the '# public' mark, so this is not just a pending export. docs/guide/extending.md already has a heading 'Commands and prompt sections'. The fix is one line plus documentation. For fixed text, system= and AGENTS.md work today.",
+  "kind": "gap",
+  "also": [
+   "P5",
+   "D"
+  ]
+ },
+ {
+  "title": "Events that let a hook change the input or answer a permission request are absent",
+  "gptr_where": "R/ext-events.R:15: input, permission_request, session_before_compact, session_before_fork, document_write, decision, subagent_start, subagent_end, model_select, checkpoint and others",
+  "pyptr_where": "src/pyptr/_types.py EVENTS (line 293) and their emit() calls in _loop.py, _gate.py decide(), _system1.py and _team.py",
+  "why": "A plugin cannot rewrite or handle a prompt, answer approvals by its own rules, or follow System 1 decisions. The events of a sub-agent can be told apart only by the session id.",
+  "severity": "nice",
+  "evidence": "pyptr.hook(\"subagent_start\", ...) raised 'There is no event', and the message listed the 18 events. session_start, run_end and notice events do fire for each member.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "True in part. Already covered in another form: answering approvals (a policy that returned Verdict('allow') let a write run in manual mode, which was denied without it); subagent start and end (session_start with reason 'child' and run_end fire for each member, and team notices carry 'member'); compaction and budget events exist. Really absent from the 18 events in _types.py EVENTS: rewriting or handling a prompt (Claude's UserPromptSubmit), cancelling a compaction or fork, document_write, System 1 decisions as an event, model_select, checkpoint. pyptr.hook('subagent_start') raises ConfigError and lists the valid events. An 'input' event is the one worth adding.",
+  "kind": "gap",
+  "also": [
+   "P2",
+   "P3",
+   "P5",
+   "K2"
+  ]
+ },
+ {
+  "title": "tools=[mine] drops the built-in tools and there is no \"+name\"",
+  "gptr_where": "peter(tools = list(add_tool)) adds the tool to one session (vignettes/extending-gptr.Rmd; man/peter.Rd:40)",
+  "pyptr_where": "src/pyptr/_tools/__init__.py _chosen (line 97)",
+  "why": "Adding a tool for one call silently takes python, read, edit and write away.",
+  "severity": "nice",
+  "evidence": "tools=[lookup] sent only lookup to the model; tools=\"+python\" raised 'There is no tool \"+python\"'. The docstring of peter() does say 'The only tools the model gets'.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "The behaviour is confirmed: tools=[lookup] sent only lookup; tools='+python' raised 'There is no tool \"+python\"' with a hint. It is documented ('The only tools the model gets'), and @pyptr.tool adds a tool beside the built-in ones for all sessions. What is missing is only a short way to add one tool for one call without listing python, read, edit and write.",
+  "kind": "gap",
+  "also": [
+   "K3"
+  ]
+ },
+ {
+  "title": "The skills of a single agent are dropped",
+  "gptr_where": "gptr_agent(skills = ) and `skills` in an agent file (vignettes/skills-and-plugins.Rmd, 'Agent definition files')",
+  "pyptr_where": "src/pyptr/_team.py _alone(), which does not call _skills.pin(session) as _run() does; the missing prepare hook in _loop.Run.__init__ would also cure it",
+  "why": "An agent that relies on its skill works in a team but silently runs without the skill when it is started alone, which is the most usual way.",
+  "severity": "should",
+  "evidence": "peter('x', agents=agent('k', skills='us', system='SS')): the skill's text was not in the request, the system text was. peter('x', agents=[agent('k', skills='us'), 'reviewer']): the first member had it. It is a further effect of the first gap and needs its own test.",
+  "area": "extension",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "P5"
+  ]
+ },
+ {
+  "kind": "row_not_holding",
+  "area": "extension",
+  "title": "A row claimed parity but does not hold: Folder plugins and Claude Code plugins",
+  "pyptr_where": "",
+  "gptr_where": "",
+  "why": "",
+  "severity": "should",
+  "evidence": "Skills, agents and templates of a plugin folder are found in an ordinary run. Its extension code (tools, commands, hooks) does not load in an ordinary run; it did only after a direct call of _plugins.load(). So the row holds only once the blocker is fixed.",
+  "verifier": "",
+  "also": [
+   "P5"
+  ]
+ },
+ {
+  "title": "%load_ext pyptr does not register the magics",
+  "gptr_where": "No counterpart; gptr's own IDE entry is peter() in the console",
+  "pyptr_where": "src/pyptr/__init__.py: export load_ipython_extension from _jupyter.py, outside __all__",
+  "why": "Without a private import nobody can use %peter or %%peter, the main notebook entry of pyptr (DESIGN D24).",
+  "severity": "blocker",
+  "evidence": "In a real ipykernel, %load_ext pyptr printed 'The pyptr module is not an IPython extension.' After calling _jupyter.load_ipython_extension by hand the magics worked. Listed as open in dev/INTEGRATION.md and dev/PROGRESS.md (M2).",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "In a real ipykernel %load_ext pyptr printed 'The pyptr module is not an IPython extension.' src/pyptr/__init__.py has no load_ipython_extension; the working function is in _jupyter.py, and after calling it by hand %peter and %%peter ran. It is a missing export only, planned in CONTRACT.md:494 and INTEGRATION.md:211, so the fix is one line. It blocks a release because the main notebook entry does not work without a private import.",
+  "kind": "gap",
+  "also": [
+   "P7"
+  ]
+ },
+ {
+  "title": "peter() and bare %peter in a cell open the terminal chat, which ends at once",
+  "gptr_where": "man/peter.Rd, 'The interactive console': the chat opens in interactive R or IRkernel",
+  "pyptr_where": "src/pyptr/_gateway.py Call._chat, which always loads _console.run; it should use _jupyter.chat in a kernel cell",
+  "why": "There is no chat in a notebook, though the function for it is written and tested.",
+  "severity": "should",
+  "evidence": "In a real kernel with input allowed, peter(session=...) and %peter printed the terminal banner and 'peter>' and returned; no input request was sent. _jupyter.chat has no caller except its tests. Planned for M2.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "In a real kernel with input allowed, peter(), peter(session=s) and %peter each printed the terminal banner (with raw colour codes in text/plain) and 'peter>' and returned. No input request was sent. _gateway.py:406-418 always loads _console.run; nothing in _gateway.py names _jupyter. _jupyter.chat(session) called by hand did ask 'you>' and ran the prompt, so only the connection is missing.",
+  "kind": "gap",
+  "also": [
+   "P7"
+  ]
+ },
+ {
+  "title": "No working pyptr command, so the piped chat cannot be reached",
+  "gptr_where": "peter(.stdin = TRUE), man/peter.Rd and vignettes/interactive-console.Rmd",
+  "pyptr_where": "src/pyptr/cli.py is missing (pyproject.toml:49 points to it); _gateway.py Call._chat refuses when standard input is not a terminal",
+  "why": "The chat cannot be driven from a pipe, and the documented shell commands pyptr, pyptr setup and pyptr mcp fail.",
+  "severity": "should",
+  "evidence": "Importing pyptr.cli gave 'No module named pyptr.cli'. peter(model=m) with piped input raised NobodyToAsk. _console.run(session) from the private module handled about 35 piped lines well. Planned for M2.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "src/pyptr/cli.py and __main__.py do not exist. The installed pyptr script ended with \"No module named 'pyptr.cli'\", and python -m pyptr failed too. peter(model=...) with piped input raised NobodyToAsk. _console.run(session) handled about 35 piped lines well. CONTRACT.md:63 gives cli.py to the integrator, so this is unfinished work and not a forgotten feature.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No JSON-lines front end for other programs",
+  "gptr_where": "R/console-jsonl.R; .opts = list(frontend = \"jsonl\")",
+  "pyptr_where": "the future src/pyptr/cli.py (brief 11 suggests pyptr --json), using Session.stream() and _types.to_json",
+  "why": "A program in another language cannot drive pyptr or follow its events through a pipe.",
+  "severity": "nice",
+  "evidence": "No json or jsonl front end is in src/pyptr/_console, _ui.py or _gateway.py; only in-process Event objects exist.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "No such front end in _console, _ui.py or _gateway.py. The pieces exist: json.dumps(to_json(e)) for e in session.stream('go') gave correct lines in a probe, so a user script of a few lines does it. Other programs can also reach the session through the MCP server; /mcp serve gave an address. Brief 11 section 1.1 suggested 'pyptr --json'; the contract does not list it.",
+  "kind": "gap",
+  "also": [
+   "K2"
+  ]
+ },
+ {
+  "title": "/compact ignores the focus text",
+  "gptr_where": "R/console-commands.R cmd_compact(args)",
+  "pyptr_where": "src/pyptr/_console/commands.py _compact and src/pyptr/_session.py:489 compact(), which takes no argument",
+  "why": "The person cannot say what the summary must keep, and the text is dropped without a word.",
+  "severity": "nice",
+  "evidence": "Read: _compact never uses args, and Session.compact(self) has no parameter. Both C9 reports ask for session.compact(focus).",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "_console/commands.py _compact never uses args. Session.compact(self) (_session.py:489) and compact(run, *, reason) (_compact.py:120) have no focus parameter. '/compact keep the numbers' was accepted without a word about the text. At least it should say that the text is not used.",
+  "kind": "gap",
+  "also": [
+   "P7",
+   "K2"
+  ]
+ },
+ {
+  "title": "Scripts show no progress by default",
+  "gptr_where": "gptr.verbose = 1 under Rscript, progress on stderr (man/gptr_options.Rd)",
+  "pyptr_where": "src/pyptr/_ui.py pick() and PlainUI._write, which writes to standard output",
+  "why": "A long unattended run looks frozen, and with verbose=True the lines mix with the script's own output.",
+  "severity": "nice",
+  "evidence": "A script with a fake tool call printed nothing by default. With pyptr.config(verbose=True) the tool line and the answer went through real_stdout().",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "A script with a fake tool call printed only its own line. With pyptr.config(verbose=True) the tool line and the answer went to standard output and stderr stayed empty. _ui.py:42-43 and :107-110. Being quiet in scripts is a fair Python default, but the progress lines should go to stderr so that a script's output can be piped.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Leaving the chat does not mention running background sessions",
+  "gptr_where": "R/console-commands.R cmd_exit",
+  "pyptr_where": "src/pyptr/_console/commands.py _quit, with _store.jobs()",
+  "why": "The person may close Python and lose a run that is still working.",
+  "severity": "nice",
+  "evidence": "Read: _quit only sets chat.left. In a probe /quit was silent and a background session started before a second chat was not mentioned.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "In a pseudo-terminal a background session was running, /quit printed nothing about it, and its status was still 'running' after the chat. _quit only sets chat.left. While the chat is open it does bring the questions of background sessions to the person.",
+  "kind": "gap",
+  "also": [
+   "P7"
+  ]
+ },
+ {
+  "title": "A team's answers are not shown in the notebook cell that makes them",
+  "gptr_where": "print.gptr_session prints each child under its own heading; R/console-render.R shows the members' work",
+  "pyptr_where": "src/pyptr/_jupyter.py NotebookUI._end and shown(); src/pyptr/_session.py:280 _ipython_display_; src/pyptr/_team.py:458-464 _flush",
+  "why": "The person runs agents= or parallel= in a notebook and sees only 'done' lines. The display is suppressed because the cell is marked as having shown the answer already, although the members' text was never drawn. The members' tool calls are not shown either.",
+  "severity": "should",
+  "evidence": "Real ipykernel: peter('compare', agents=['explorer','reviewer'], model=pyptr.fake('look here')) as the last line of a cell gave five status lines and no answer. The same team object in the next cell showed both answers. _end sets session.state['jupyter'] for the team, so shown() is true.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "P5",
+   "P7"
+  ]
+ },
+ {
+  "title": "/goal and /loop do not work in the notebook magics",
+  "gptr_where": "R/console-commands.R cmd_rounds; peter(\"/goal ...\") as a literal prompt",
+  "pyptr_where": "src/pyptr/_jupyter.py _magic calls peter(text), which is not a literal, so src/pyptr/_gateway.py:356 does not see a command",
+  "why": "A person who types %peter /goal ... gets one ordinary turn, and the model receives the text '/goal ...'. Nothing says that no loop ran. The first engineer mentioned this only in a note of a row.",
+  "severity": "nice",
+  "evidence": "Real ipykernel: after %peter /loop say hi and %%peter with /loop say hi, the last request of the fake model ended with '/loop say hi' and no round lines appeared. peter('/loop say hi') in a cell did print the round lines.",
+  "area": "frontends",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "P7"
+  ]
+ },
+ {
+  "title": "session.rewind() lacks turn, conversation-only, objects-only, force and preview; there is no session.redo()",
+  "gptr_where": "gptr_rewind(turn, to, restore, force, preview), man/gptr_rewind.Rd",
+  "pyptr_where": "src/pyptr/_session.py:460-491 rewind(); the turn logic sits in _console/commands.py _back() and _redo()",
+  "why": "In scripts and notebooks a person cannot undo a whole turn, keep the objects while moving the conversation back, override a conflict, see the plan first, or redo.",
+  "severity": "should",
+  "evidence": "Signature is rewind(to: int | None). hasattr(session, 'redo') is False. session.checkpoints.redo(ns) restored f.txt but turns stayed at 1. A conflict on y could not be forced.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Real, but narrower than reported. A whole turn can be undone from a script: checkpoints.list() gives the turn of each call, and s.rewind(<first id of the turn>) undid both calls of a turn and removed its prompt (turns 1 to 0, messages 0). By reading: checkpoints.list() is a partial preview, session.checkpoints.rewind(ns, id) restores objects and files only (the chat uses it so), and fork(at=k) gives a shorter conversation in a new session. Missing: force, conversation-only in place, and a redo that also restores the conversation. session.checkpoints.redo(ns) restored the object and file but turns stayed 0. Session has no redo. The chat has /undo, /redo and /rewind with both, conversation or code (read).",
+  "kind": "gap",
+  "also": [
+   "P7"
+  ]
+ },
+ {
+  "title": "The accepted plan is not kept",
+  "gptr_where": "R/perm-plan.R: session$plan and .gptr/plans/",
+  "pyptr_where": "src/pyptr/_loop.py at the end of a plan-mode run, or _console/chat.py _after_plan()",
+  "why": "The person has no plan file to review, edit, commit or hand to another agent.",
+  "severity": "nice",
+  "evidence": "A plan-mode run that ended in a <proposed_plan> block left only the jsonl and the notebook; the session has no `plan` attribute. dev/reports/harden-C9.json also says nobody saves the plan yet.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed by running. A plan run left only the .jsonl and .ipynb, and grep finds no plan attribute or plans folder in src/pyptr. I rate it lower because the plan text is session.text and the last answer in the recorded session. Contract R16 drops only the hidden hand-off to the next call. dev/briefs/08-permissions.md:129 marked the saved file and session.plan 'keep', and dev/reports/harden-C9.json says nobody saves it yet.",
+  "kind": "gap",
+  "also": [
+   "P7"
+  ]
+ },
+ {
+  "title": "Agent code can rewind another session without a question",
+  "gptr_where": "man/gptr_rewind.Rd: model code may rewind another session only when you approve",
+  "pyptr_where": "src/pyptr/_session.py:460 rewind(), which runs under _gate.trusted()",
+  "why": "The agent can put back the person's objects and files of an earlier session unasked.",
+  "severity": "nice",
+  "evidence": "In auto with nobody there, OTHER.rewind() inside a python call returned restored={'object w': 'restored'}.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed by running in auto with nobody there. OTHER.rewind() inside a python call returned 'object w: restored', and w went from [1, 2] to [1]. OTHER.checkpoints.redo(OTHER.ns) also ran. In manual mode the call was refused because nobody could approve it.",
+  "kind": "gap",
+  "also": [
+   "P2"
+  ]
+ },
+ {
+  "title": "The model is not told of a mode change during a run",
+  "gptr_where": "R/session-object.R:857-890",
+  "pyptr_where": "src/pyptr/_session.py mode setter 209-221; _loop between tool results and the next request",
+  "why": "The model keeps working as in auto and meets refusals it does not expect.",
+  "severity": "nice",
+  "evidence": "Switched to manual inside a run: the next write asked, but the last message of the following request held only the refusal and no <mode> block.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "Confirmed by running. I set session.mode='manual' from inside a run. The next write asked, and the following request ended with only the refusal and held one <mode> block, the first. The next prompt did start with <mode name=\"manual\">, so the gap lasts only until the run ends.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Undo restores files outside the project without asking",
+  "gptr_where": "R/ckpt-files.R:637-645 ckpt_confirm_outside(), used at 711; man/gptr_rewind.Rd",
+  "pyptr_where": "src/pyptr/_session.py rewind(); src/pyptr/_undo.py Journal.undo()",
+  "why": "gptr asks the person for each path outside the project before it puts an old file back. pyptr writes there at once, also when nobody is there or when agent code calls rewind() of another session.",
+  "severity": "nice",
+  "evidence": "In auto with nobody there, agent code overwrote ~/o.txt (temporary home). session.rewind() returned 'file .../home/o.txt: restored' and the old content was back, with no question. The gptr side was read, not run.",
+  "area": "gate",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "P2"
+  ]
+ },
+ {
+  "title": "skills= and plugins= do nothing on an ordinary call",
+  "gptr_where": "peter(skills =, plugins =), R/gptr-gateway.R, man/peter.Rd",
+  "pyptr_where": "src/pyptr/_loop.py Run.__init__ (before _tools.for_run, line 147) and _prompt.preview() must call _plugins.prepare(session), defined at _plugins.py:196",
+  "why": "The user asks for a skill or a plugin and gets neither, with no message. Plugins found in the project load only when a team call is made.",
+  "severity": "blocker",
+  "evidence": "Ran on the fake provider: skills=\"high-performance-python\" gave a request of the same length (8602 characters) as without it; skills=[\"zzz\"] and plugins=[\"zzz\"] ended as done with no error. grep finds no caller of _plugins.prepare. dev/reports/harden-C11.json:37 lists the hook as required and still missing. gptr refused both unknown names when I ran it.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "Ran on the fake provider: no option, skills=[\"zzz\"], plugins=[\"zzz\"] and skills=\"high-performance-python\" all ended as done; the three calls with an option sent requests of identical size. grep finds only the definition _plugins.py:196 prepare(); _loop.py:147 calls _tools.for_run without it. The code itself works: calling _plugins.prepare(session) directly raised 'There is no skill \"zzz\". There are: high-performance-python, pyptr-orchestration', and a team call with skills=[\"zzz\"] raised the same. So one hook is missing. The prompt still lists the skills, so the model can load one itself, but the user's request is dropped in silence.",
+  "kind": "gap",
+  "also": [
+   "P5",
+   "P6",
+   "K2",
+   "K3"
+  ]
+ },
+ {
+  "title": "budget={\"runs\": n} is refused, so the rounds of a loop cannot be set",
+  "gptr_where": "peter(until =, budget = list(runs =)), man/peter.Rd",
+  "pyptr_where": "src/pyptr/_config.py:147 (budget names) against _loops.py:117; _gateway.py:364 builds the session with the budget before run_loop takes runs out",
+  "why": "A loop always stops after 5 rounds. Asking for more or fewer with the documented option raises an error.",
+  "severity": "should",
+  "evidence": "Ran peter(\"x\", until=f, budget={\"runs\": 4}) and peter(\"/loop tidy\", budget={\"runs\": 2}): both raise ConfigError 'The setting \"budget\" takes numbers for tokens, cost or turns.' tests/test_loops.py:79-82 passes the budget to run_loop directly and so does not see it.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "Ran peter(\"x\", until=f, budget={\"runs\": 2}): ConfigError 'The setting \"budget\" takes numbers for tokens, cost or turns.' pyptr.config(budget={\"runs\": 2}) gives the same error. _config.py:147 lacks the name, while _usage.py:13 BUDGET_KINDS and _loops.py run_loop have it. One part of the claim is too strong: \"/loop 2x tidy\" ran 2 rounds, so /loop can be set. until= and /goal cannot. A callable until= can also count s.turns to stop earlier than 5, but not later.",
+  "kind": "gap",
+  "also": [
+   "P4",
+   "K2"
+  ]
+ },
+ {
+  "title": "session.rewind() cannot undo a turn",
+  "gptr_where": "gptr_rewind(s, turn = -1, 0 or k), R/ckpt-rewind.R:708",
+  "pyptr_where": "src/pyptr/_session.py:460 rewind(); the turn logic is already in _console/commands.py:180 _back()",
+  "why": "From a script or notebook the user cannot take back the last question or return to turn k. A turn of three calls needs several rewinds, and a turn that only talked cannot be undone at all.",
+  "severity": "should",
+  "evidence": "Ran two text-only turns, then s.rewind(): empty report, still 2 turns and the same text. With two calls in a turn, one rewind undid only the second call. In gptr the same text-only case went from 2 turns to 1 and handed the prompt back. docs/reference/sessions.md describes rewind as undoing turns.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "Ran two text-only turns, then rewind(): empty report, still 2 turns and text 'B'. With two calls in one turn, one rewind undid only the second (y gone, x kept). There is a partial way: rewind(id of the first call of a turn) from checkpoints.list() took the whole turn back, conversation included (2 turns to 1, object restored), and fork(k) drops talk into a new session. A turn without a call that changed something cannot be undone in place. docs/reference/sessions.md:16 says 'Undo turns: restore objects and files, move the conversation back'. The full logic is in _console/commands.py _back().",
+  "kind": "gap",
+  "also": [
+   "P7"
+  ]
+ },
+ {
+  "title": "No conversation-only or workspace-only rewind, preview, force or full redo from code",
+  "gptr_where": "gptr_rewind(restore =, preview =, force =, to =)",
+  "pyptr_where": "src/pyptr/_session.py:460 rewind(); _undo.py:747 redo()",
+  "why": "The user cannot see what a rewind would do, keep the objects while dropping the talk, overwrite a conflict, or get the conversation back after a rewind.",
+  "severity": "nice",
+  "evidence": "rewind(preview=True) and rewind(force=True) raise TypeError. session.checkpoints.redo(ns) restored the object and the file but left the turns as they were after the rewind. The chat has the conversation or code choice and a full /redo.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "Partly there under other names. Workspace only: session.checkpoints.rewind(session.ns) removed the object and left the turn (ran). Conversation only: session.fork(k, share=True) gives a session with the shorter talk on the same objects (ran). Preview in part: checkpoints.list() names the objects, files and what is lost per call. Really missing: rewind(preview=True) raises TypeError; there is no force= for a conflict (ran: the later value 99 was kept and named, with no way to override); redo from code brings back objects only, not the talk.",
+  "kind": "gap",
+  "also": [
+   "P2"
+  ]
+ },
+ {
+  "title": "A misspelt mode gives a bare KeyError after the session has started",
+  "gptr_where": "peter(mode =): '`mode` must be one of plan, manual, edits, auto or yolo.'",
+  "pyptr_where": "src/pyptr/_session.py new_session(), line 883, passes mode on without the check that the Session.mode setter makes",
+  "why": "The user sees KeyError 'atuo' instead of the list of modes, and pyptr.last() becomes a failed session.",
+  "severity": "should",
+  "evidence": "Ran peter(\"x\", mode=\"atuo\", model=fake): KeyError 'atuo', pyptr.last().status is error. The same typo on a continued session raises the proper ConfigError.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "Ran peter(\"x\", mode=\"atuo\", model=fake): KeyError 'atuo'. Session.__init__ stores mode without the check in the Session.mode setter, and new_session() (_session.py:854) passes it straight on. A small fix, but a very common typo.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "A decision call silently ignores options it cannot honour",
+  "gptr_where": "peter() with a decision model refuses agents and parallel (man/peter.Rd, R/s1-client.R:798)",
+  "pyptr_where": "src/pyptr/_gateway.py _Call.is_question() and asking()",
+  "why": "parallel=, agents=, background=, run=False, images= or mode= look accepted but have no effect, so mistakes stay hidden.",
+  "severity": "should",
+  "evidence": "Ran peter(\"dog?\", \"a\", model=decision fake, agents=\"nosuch\", parallel=3, mode=\"zzz\", max_turns=2, run=False, background=True): it returned True (p=0.90) with no message. asking() passes on only the System 1 options, model and returns.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "Ran peter(\"dog?\", \"a\", model=decision fake, agents=\"nosuch\", parallel=3, mode=\"zzz\", max_turns=2, run=False, background=True): True (p=0.90), no message. _gateway.py asking() yields only the System 1 options, model and returns; replay, budget and session are used too, nothing else is checked. The opposite direction (choices= on a chat model) is refused.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No notice when returns= was not met",
+  "gptr_where": "run_returns(), R/agent-run.R:788, prints 'the final answer does not match `returns`'",
+  "pyptr_where": "src/pyptr/_loop.py _work(), line 313",
+  "why": "The session says done and value is None. The user must check by hand, although a type was asked for.",
+  "severity": "should",
+  "evidence": "Ran returns=int with a model that never calls peter.ret(): asked once more, then status done, value None, no notice event. A JSON Schema dict given as returns= is accepted and never checked.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "Ran returns=int with a model that never calls peter.ret(): status done, value None, no notice among the events. Ran returns={\"type\": \"integer\"} and returns=\"zz\": both accepted, and any value passed ('a', 3). A wrong type for a real Python type is caught (peter.ret('a') raised TypeError to the model, then 3 was taken). I rate it higher than the first engineer because a script continues with None and status done.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No table of the conversation and no values by turn",
+  "gptr_where": "session$history, summary(session), session$values, session$plan",
+  "pyptr_where": "src/pyptr/_session.py Session",
+  "why": "The user has no quick overview of who said what, which tools ran and what they cost, and loses earlier returned values.",
+  "severity": "nice",
+  "evidence": "dir(session) has messages, value and usage, but no history, values or plan.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "Read Session in _session.py: messages, text, value, objects, usage, turns; no history, values or plan. The data is all in session.messages, session.usage.rows and the notebook the session writes, so only the convenience is missing. Ran: value stays 5 after a further turn that returns nothing, as in gptr.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Usage only per model",
+  "gptr_where": "gptr_usage(x, by =, detail =), R/session-budget.R:503",
+  "pyptr_where": "src/pyptr/_store.py:380 usage()",
+  "why": "The user cannot see which sub-agent or session cost what in one call, nor what filled the context.",
+  "severity": "nice",
+  "evidence": "The signature takes one session and returns totals and models; usage([s]) raises AttributeError. Sub-agent usage can still be read from each child.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "_store.py usage(session=None) returns totals and a 'models' table. Per agent it is reachable: in a two-member team each child's usage.rows had its own row and pyptr.usage(child) works. No by= and no split of what filled the context.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No per-call switch for recording",
+  "gptr_where": ".opts = list(record = FALSE), R/gptr-capture.R:292",
+  "pyptr_where": "src/pyptr/_gateway.py _OPTIONS and _session.py open()",
+  "why": "To keep one private or trivial call out of the files, the user must change the setting for the whole process and change it back.",
+  "severity": "nice",
+  "evidence": "record is not among the options of peter(); only pyptr.config(record=False) exists, and with it session.file was None.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "'record' is not in _gateway._OPTIONS. Ran peter(\"n\", record=False): it was taken as a context object named record, with no error, and session.file was still written. That silent misreading is worse than a plain missing option for someone who wants a private call. pyptr.config(record=False) does it for the process.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "A wrong timeout= or returns= is accepted, and a bad timeout switches the limit off",
+  "gptr_where": "checked options of peter(), R/gptr-capture.R (I did not run gptr on these values)",
+  "pyptr_where": "src/pyptr/_session.py configure() checks only budget, max_turns, context, quiet and replay; src/pyptr/_evaluate.py:480",
+  "why": "The user believes code is limited or the result is typed, and neither is so. max_turns, context, thinking and tools are checked, so this is an omission.",
+  "severity": "should",
+  "evidence": "timeout=\"a\": the watcher thread died with 'TypeError: unsupported operand type(s) for +: float and str' printed as an ignored exception, and the run ended done. Because that thread enforces the limit, no limit applies. returns=\"zz\": done, value 3, no error.",
+  "area": "gateway",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "P1"
+  ]
+ },
+ {
+  "title": "`pyptr mcp` cannot start: there is no cli.py",
+  "gptr_where": "mcp-bridge/server.py and the bundle's entry point gptr",
+  "pyptr_where": "src/pyptr/cli.py (missing) must call pyptr._mcp.bridge.main(); src/pyptr/__main__.py is also missing",
+  "why": "Both plugins and every other stdio client start this command, so no outside agent can reach the session yet.",
+  "severity": "blocker",
+  "evidence": "pyproject.toml names pyptr = \"pyptr.cli:main\", but src/pyptr/cli.py and __main__.py do not exist (checked at the start and end of the audit). The bridge works when bridge.main([]) is called directly. dev/PROGRESS.md already plans this for M2.",
+  "area": "mcp",
+  "verified": true,
+  "verifier": "pyproject.toml line 49 names pyptr = \"pyptr.cli:main\". At the end of my audit src/pyptr/cli.py and src/pyptr/__main__.py still did not exist. The code behind it works: I drove pyptr._mcp.bridge.main([]) over stdin and stdout and got initialize, tools/list and tool calls. The setup_guide text (server.py SETUP_TEXT) also tells agents to run `pyptr setup` and `python -m pyptr setup`, which need the same missing files. It is planned (dev/reports/harden-C8.json, needs_from_others). It is a wiring step, not a missing design.",
+  "kind": "gap",
+  "also": [
+   "P6"
+  ]
+ },
+ {
+  "title": "No way to refresh the model list",
+  "gptr_where": "`gptr_models(refresh = TRUE)` and `gptr_models(provider = , refresh = TRUE)`, man/gptr_models.Rd; R/catalog-models.R",
+  "pyptr_where": "src/pyptr/_providers/__init__.py models(); src/pyptr/_providers/_catalog.py _data()",
+  "why": "A person cannot see models or prices newer than the shipped file, nor what their account's provider offers, until a new pyptr release. Aliases such as `opus` stay at the old model.",
+  "severity": "should",
+  "evidence": "`pyptr.models(\"openai\", refresh=True)` raised TypeError. The catalogue's own date is 2026-11-26. dev/briefs/05-providers.md:41 planned `refresh=False`. dev/INTEGRATION.md has an open item only for refreshing the shipped file.",
+  "area": "providers",
+  "verified": true,
+  "verifier": "Ran `_providers.models(\"openai\", refresh=True)`: TypeError. models() (src/pyptr/_providers/__init__.py) asks only local servers and the two CLIs; hosted providers come from the shipped file, dated 2026-11-26, where `opus` is claude-opus-5-5. dev/reports/harden-A4.json:85 and harden-C2.json record this as dropped on purpose, but dev/briefs/05-providers.md:41 and :320 planned it. Newer ids can be sent as `provider/id`, with a notice and unknown limits and prices.",
+  "kind": "gap",
+  "also": [
+   "P3"
+  ]
+ },
+ {
+  "title": "A Bedrock gateway under one's own name loses thinking and prompt caching silently",
+  "gptr_where": "second example of man/gptr_provider.Rd: `api = \"bedrock-converse\"`, `owner = \"anthropic\"`, `thinking_effort = TRUE` (thinking only; gptr does not cache there)",
+  "pyptr_where": "src/pyptr/_providers/bedrock.py _body() (owner comes only from _catalog.facts), src/pyptr/_providers/__init__.py _declared()",
+  "why": "A lab that reaches Claude through its own SigV4 gateway gets no thinking, and pays full price for every request although pyptr could cache there. The only way round is to override the address of the built-in `bedrock` provider.",
+  "severity": "nice",
+  "evidence": "For `gateway/us.anthropic.claude-opus-4-8:high` the body held only `system` and `messages`; the same model on the built-in `bedrock` had thinking, effort and cachePoint. The run recorded thinking `high` and gave no notice, because _loop.py:175 only looks for `anthropic` in the model id.",
+  "area": "providers",
+  "verified": true,
+  "verifier": "Ran it: with providers.gateway {api: bedrock, base_url, region, models} at level high, the request body held system, toolConfig and messages only, with no notice. _bedrock._body takes the maker only from _catalog.facts, and `owner` in a declared model gives ConfigError. I lower the severity because one setting solves it: config(providers={\"bedrock\": {\"base_url\": \"https://ai.corp.example/awsai\", \"region\": \"us-west-2\"}}) gave the gateway address, a signature for us-west-2, adaptive thinking, effort high and output limits. The own-name form also needs the undocumented setting `api`. The silent loss should still give a notice (_loop.py:175 tests only for `anthropic` in the id).",
+  "kind": "gap",
+  "also": [
+   "P3"
+  ]
+ },
+ {
+  "title": "No model router",
+  "gptr_where": "`gptr_router(name, route, description, timeout)`, man/gptr_router.Rd",
+  "pyptr_where": "src/pyptr/_registry.py (next to provider()), used by _loop.py _route()",
+  "why": "A person cannot let a function choose the model for each request, for example a cheap model for easy steps.",
+  "severity": "should",
+  "evidence": "A search of src/pyptr for `router` finds only OpenRouter; _registry.py has no such kind; DESIGN.md and CONTRACT.md do not mention dropping it.",
+  "area": "providers",
+  "verified": true,
+  "verifier": "_registry.py:52 lists the kinds tool, member, hook, command, provider, prompt, policy; there is no router. dev/briefs/07-system-one.md:370 describes it, and harden-C4.json says only 'not part of this unit', so nobody took it. A partial way exists: I registered a pyptr.provider class whose stream() called resolve(\"lab/m2\") and passed the request on, and the server got model m2. But resolve() is private, the class had to declare its own ModelInfo, the cost was shown as unknown, and a class marked local=True skips the consent question for the real provider. There is no fallback on error and no time limit.",
+  "kind": "gap",
+  "also": [
+   "P5"
+  ]
+ },
+ {
+  "title": "Error messages name a shell command that does not exist yet",
+  "gptr_where": "the documented unattended step is `gptr_config(egress = ..., .scope = \"user\")`, man/gptr_egress.Rd",
+  "pyptr_where": "src/pyptr/cli.py (absent; pyproject.toml points to `pyptr.cli:main`); texts in _loop.py consent() and _setup.py _command()",
+  "why": "In a script or CI job the refusal for missing consent or a missing key tells the person to run `pyptr setup openai --ack`, which fails. `pyptr.setup(\"openai\", ack=True)` in Python works.",
+  "severity": "should",
+  "evidence": "`ls` finds neither src/pyptr/cli.py nor __main__.py. The refusal text was printed in my run. dev/PROGRESS.md lists cli.py as a step after unit C.",
+  "area": "providers",
+  "verified": true,
+  "verifier": "src/pyptr/cli.py and __main__.py do not exist; pyproject.toml:49 points to pyptr.cli:main. The refusal I got says `pyptr setup anthropic --ack`. The same text is in _loop.py:626, _system1.py:1002, _setup.py:218 and _mcp/server.py:77-82. This is unfinished work, not a design gap: dev/PROGRESS.md lists cli.py and __main__.py in the next step, M2. It must be there before a release. pyptr.setup(\"anthropic\", ack=True) works today.",
+  "kind": "gap",
+  "also": [
+   "P3"
+  ]
+ },
+ {
+  "title": "Thinking levels, token budget, maker and tiered prices of an own model cannot be declared",
+  "gptr_where": "`models` records of `gptr_provider()`: thinking_levels, thinking_budget, thinking_effort, owner, prices with `from` and `tier`",
+  "pyptr_where": "src/pyptr/_providers/__init__.py _declared(); src/pyptr/_types.py ModelInfo",
+  "why": "For an own endpoint every level is sent as written, so a model that takes only some levels may refuse the request, and a budget-type model gets the wrong field.",
+  "severity": "nice",
+  "evidence": "A model with `thinking_levels: [\"low\"]` gave ConfigError 'providers.w3.models is not a list of models'. `work/work-model:max` was sent with `reasoning_effort: max`.",
+  "area": "providers",
+  "verified": true,
+  "verifier": "A model with `thinking_levels` or `owner` gave ConfigError 'providers.work2.models is not a list of models', which also misleads. `work/w:max` on a remote address was sent with reasoning_effort max. A plain price, context window, images, tools and thinking can be declared: a run with price_in=1 and price_out=2 cost 1.4e-05 for 10 and 2 tokens, as expected.",
+  "kind": "gap",
+  "also": [
+   "P3",
+   "K2"
+  ]
+ },
+ {
+  "title": "No notice when a thinking level is replaced by another",
+  "gptr_where": "R/catalog-models.R:716-725 (thinking_clamped)",
+  "pyptr_where": "src/pyptr/_loop.py _route(), after _catalog.level()",
+  "why": "The person believes the level they asked for was used.",
+  "severity": "nice",
+  "evidence": "`thinking=\"minimal\"` on openai/gpt-6.2-sol ran as `low` with an empty notice list.",
+  "area": "providers",
+  "verified": true,
+  "verifier": "Ran openai/gpt-6.2-sol with thinking=\"minimal\": the body had effort low and there was no notice event. It is wider than reported: a level given to a model with no thinking (work/m1 on a local server, high) is dropped with no notice too. gptr announces both (R/catalog-models.R model_clamp_thinking). One notice in _loop.py _route() would cover this, the xAI row and the Bedrock gateway.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "A key variable given as one text is split into letters, and `env` and `api` are undocumented settings",
+  "gptr_where": "`gptr_provider(auth = \"WORK_API_KEY\")`",
+  "pyptr_where": "src/pyptr/_config.py _is_provider(); src/pyptr/_providers/__init__.py record()",
+  "why": "`config(providers={\"work\": {\"base_url\": ..., \"env\": \"WORK_API_KEY\"}})` is accepted, and the key is then never found.",
+  "severity": "nice",
+  "evidence": "`record(\"work2\").env` was ('W','O','R','K',...). The error text of the `providers` setting lists base_url, headers, models, enabled and local_only only.",
+  "area": "providers",
+  "verified": true,
+  "verifier": "Ran it: record(\"work\").env was ('W','O','R','K','_',...), and the status said 'No key for work'. A list works. _config.py _is_provider() does not check env or api, and the error text does not name them. The usual way, pyptr.setup(\"lab/m1\", url=, key=), does not need env.",
+  "kind": "gap",
+  "also": [
+   "P3",
+   "K2"
+  ]
+ },
+ {
+  "title": "No check of all providers or of CLI sign-in in the listing",
+  "gptr_where": "`gptr_providers(check = TRUE, check_login = TRUE)`",
+  "pyptr_where": "src/pyptr/_providers/__init__.py providers(); the checks exist in _setup.py _check() and _signed_in()",
+  "why": "A Claude Code or Codex that is installed but signed out is shown as ready, and the default model may pick it.",
+  "severity": "nice",
+  "evidence": "providers() takes no argument; _status() returns ready as soon as the command is found.",
+  "area": "providers",
+  "verified": true,
+  "verifier": "providers() takes no argument. With a stand-in `codex` command that reports 'Not logged in', providers() said ready: True, while pyptr.setup(\"codex\") said 'Codex is not signed in' and named the login command. _default() uses the same _status(), so a signed-out CLI can be picked as the default (by reading). Dropping check= and check_login= was a stated choice (harden-A4.json); setup() checks one provider at a time, and local servers are tested in the listing.",
+  "kind": "gap",
+  "also": [
+   "P3"
+  ]
+ },
+ {
+  "title": "An installed local decision model is not used by default",
+  "gptr_where": "R/catalog-models.R model_default(\"system1\"), catalog_local_classifier()",
+  "pyptr_where": "src/pyptr/_providers/__init__.py _default()",
+  "why": "With Clef installed and no Jev key, a call that relies on the default fails until the person runs setup.",
+  "severity": "nice",
+  "evidence": "The decision order in _default() is only (\"typesafe\",).",
+  "area": "providers",
+  "verified": true,
+  "verifier": "_default(\"decision\") tries only typesafe. Without a key it raised 'No System 1 model is set up. Run pyptr.setup(\"jev\") or pyptr.setup(\"ollama/clef-flash\")'. gptr falls back to catalog_local_classifier() (R/catalog-models.R:897), but only when it already holds evidence of the installed model. In pyptr one setup call saves it as the default, and the message names that call.",
+  "kind": "gap",
+  "also": [
+   "P3"
+  ]
+ },
+ {
+  "title": "Team and fan-out calls are not answered from a recording",
+  "gptr_where": "Forks and team children have recorded overlay wrappers (vignettes/script-as-history.Rmd); gptr_resume(block, child)",
+  "pyptr_where": "src/pyptr/_gateway.py _Call.start() (agents and parallel branch) and src/pyptr/_team.py run_team(): neither calls _replaying.lookup",
+  "why": "A script with agents= or parallel= asks and pays again on each run, and cannot run at all in replay mode.",
+  "severity": "should",
+  "evidence": "With record('team.ipynb'), the same parallel=2 call twice sent 2 and then 4 requests in all. With replay='replay' it raised ReplayError 'This call has no recorded answer'. Both C6 reports ask for this.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Ran parallel=2 over two items twice with record('team.ipynb'): 2, then 4 requests in all. A second process asked again. With replay='replay' it raised ReplayError 'This call has no recorded answer to replay'. _gateway.py start() goes to run_team before _replayed(), and _team.py never uses _replaying. agents= was only read: it takes the same branch. The brief had marked team replay 'keep'.",
+  "kind": "gap",
+  "also": [
+   "P4",
+   "P5"
+  ]
+ },
+ {
+  "title": "No way to leave one call out of the recording, and record=False is swallowed",
+  "gptr_where": ".opts = list(record = FALSE) (man/gptr_doc.Rd)",
+  "pyptr_where": "src/pyptr/_gateway.py _OPTIONS and Peter.__call__; src/pyptr/_session.py open()",
+  "why": "The user believes a private call is not recorded, but it is. The only way is config(record=False) around it.",
+  "severity": "should",
+  "evidence": "peter('q', model=fake('ok'), record=False) returned normally: record is not in _OPTIONS and falls into **named_data.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Ran peter('q', model=fake('ok'), record=False): no error, session.file existed, and the caller's namespace got a new variable record=False. 'record' is not in _OPTIONS (_gateway.py:26), so it falls into **named_data. The brief had marked record=False 'keep'. config(record=False) around the call is the only way.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Two processes can write one session with no warning",
+  "gptr_where": "Lock file and gptr_error_split_brain (R/session-store.R:389, R/session-live.R:229)",
+  "pyptr_where": "src/pyptr/_store.py resume() and Store.append(); _config.locked() exists for reuse",
+  "why": "A session resumed in a second terminal or kernel mixes turns that neither process saw together. The next resume gets a conversation that never happened.",
+  "severity": "should",
+  "evidence": "Resumed a live session in a child process, sent a turn in each. A third process then read 4 turns ending in 'from other', 'from me', and no process was told.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "Ran it: a parent session with one turn, a child process that resumed the same file and sent 'from other', then the parent sent 'from me'. Both processes said 2 turns. A third process that resumed the file read both turns in one conversation. Neither writer was told. _store.py Store.append() and resume() take no lock and do not check the file's last entry.",
+  "kind": "gap",
+  "also": [
+   "K2"
+  ]
+ },
+ {
+  "title": "Rewind in a script lacks turns, preview, force and redo",
+  "gptr_where": "gptr_rewind(s, turn, to, restore, force, preview), gptr_checkpoints(all) (R/ckpt-rewind.R:708, 795)",
+  "pyptr_where": "src/pyptr/_session.py Session.rewind() takes only a checkpoint id; the logic by turn sits in _console/commands.py _back() and _redo()",
+  "why": "A script or notebook user cannot say 'undo the last turn', look first at what would change, or go back again.",
+  "severity": "nice",
+  "evidence": "Signature is rewind(self, to=None). None undoes the last call that changed something, not the turn. Turn and redo code is only in the chat.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "The signature is rewind(self, to=None). But session.checkpoints.list() gives id, turn, label, objects, files and lost for each call. I undid from turn 1 with s.rewind(first id of that turn), and it restored objects and conversation. session.checkpoints.redo(s.ns) brought the objects back, but the conversation stayed at 0 turns. So the main use has a two-step way; preview, force and a full redo in a script are missing.",
+  "kind": "gap",
+  "also": [
+   "P7"
+  ]
+ },
+ {
+  "title": "No readable history of a session",
+  "gptr_where": "session$history and summary(session) (man/session-accessors.Rd, man/summary.gptr_session.Rd)",
+  "pyptr_where": "src/pyptr/_session.py Session",
+  "why": "The user must read raw Message objects or open the notebook to see what happened turn by turn.",
+  "severity": "nice",
+  "evidence": "s.history raised AttributeError; dir(session) has no summary.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "s.history raised AttributeError and there is no summary. The per-session notebook is the readable history, and the MCP server has a history tool (_mcp/server.py:417). A table inside Python is missing.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "/goal and /loop in an f-string or under python -c are sent as ordinary prompts without a word",
+  "gptr_where": "vignettes/script-as-history.Rmd, 'Goals and loops in words': {value} interpolation inside the prompt still works, and Rscript -e runs the rounds",
+  "pyptr_where": "src/pyptr/_gateway.py:263 (self.literal is true only for ast.Constant, and needs the source text) and :356",
+  "why": "A person who writes peter(f\"/goal silhouette above {g}\") gets one plain turn and no judge, and is not told. Refusing computed text is a safety rule, but an f-string that starts with a written /goal is as safe as gptr's form. At least a notice is needed.",
+  "severity": "nice",
+  "evidence": "Ran both. The f-string call sent 1 request with the text '/goal silhouette above 0.4' and no loop text. Under python -c, '/goal x' and '/loop 3x x' were also sent as plain prompts. The same literal calls in a file looped correctly.",
+  "area": "recording",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "The pyptr shell command does not exist yet",
+  "gptr_where": "The counterpart is the bridge install in README.md, 'Work from Claude Code, Codex or Biorouter'",
+  "pyptr_where": "src/pyptr/cli.py and __main__.py; pyproject.toml:49 names pyptr.cli:main",
+  "why": "pyptr setup, pyptr and pyptr mcp in the README fail. The Claude Code and Codex plugin starts 'pyptr mcp', so the documented way for other agents to reach the session does not work.",
+  "severity": "blocker",
+  "evidence": "ls finds neither src/pyptr/cli.py nor __main__.py. plugins/pyptr/.claude-plugin/plugin.json runs 'uvx pyptr@0.1.0 mcp'. The bridge code is in _mcp/bridge.py. Listed for M2 in dev/PROGRESS.md.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "src/pyptr/cli.py and src/pyptr/__main__.py do not exist. pyproject.toml:49 names pyptr.cli:main. 'python -m pyptr' says 'No module named pyptr.__main__'. README.md uses 'pyptr setup anthropic --key ... --ack', the cheat sheet uses 'pyptr setup' and 'claude mcp add pyptr -- pyptr mcp', and plugins/pyptr/.claude-plugin/plugin.json starts 'uvx pyptr@0.1.0 mcp'. The parts exist (_setup.py, _mcp/bridge.py), so this is wiring planned for M2. It blocks a release.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "A plan limit can go unnoticed during coaching",
+  "gptr_where": "R/gptr-coach.R stage() and R/gptr-child.R (typed plan-limit result); vignette: stops also when paid usage credits start",
+  "pyptr_where": "src/pyptr/_coach.py: _limited(); src/pyptr/_providers/_cli.py:37 LIMIT and claude_code.py _limited()",
+  "why": "coach() may go on starting sessions after the plan is used up, or on paid credits, instead of stopping with the reset time.",
+  "severity": "should",
+  "evidence": "LIMIT did not match pyptr's own message 'Claude Code reached a usage limit of your plan: API Error 429 It resets at ...'; it matches only when the CLI's text says 'hit your ... limit' or similar. No code reads the overage field. Not tried with a real CLI.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "Two parts. (1) coach() finds a limit only by searching the error text with LIMIT (_coach.py _limited(), _cli.py:37). pyptr's own message 'Claude Code reached a usage limit of your plan: API Error 429 It resets at ...' does not match. I ran coach(rounds=3) with a coach model that returns that error: it asked 6 times over 3 rounds and ended 'not kept: compose3 changed nothing' instead of 'stopped'. The usual texts 'You've hit your weekly limit' and 'You've hit your usage limit' do match, so common cases stop. (2) Nothing in src reads isUsingOverage or credits_required; claude_code.py _limited() looks only at status 'rejected'. gptr stops the session when paid credits start (R/cli-claude.R pcli_claude_rate()). Not tried with a real CLI.",
+  "kind": "gap",
+  "also": [
+   "P3",
+   "P8"
+  ]
+ },
+ {
+  "title": "Policies, hooks, tools and providers registered in the session do not reach coaching runs",
+  "gptr_where": "R/gptr-child.R:231 (registry = worker_registry(character())) and R/subagent-worker.R:380; vignette tailor-and-coach, Safety: 'Your rules, hooks and policies travel with it into every run and every sub-agent.'",
+  "pyptr_where": "src/pyptr/_coach.py _Work.__init__ (the job holds prompt, settings, system and rules only) and src/pyptr/_child.py trial()",
+  "why": "A policy the user registered to protect something is silently not applied in the unattended runs. The runs also do not have the user's tools, so coaching judges a different agent from the one the user has. A registered provider cannot be coached at all. Nothing tells the user.",
+  "severity": "should",
+  "evidence": "Ran it. With a @pyptr.policy that denies everything, peter() was refused, but the coaching run with the same script wrote w.txt in its scratch folder with refused=[]. With @pyptr.tool shout, peter() saw 'python,read,edit,write,shout' and the coaching run saw 'python,read,edit,write'. With @pyptr.provider('lab'), peter() answered and coach() raised \"The starting run failed ... Unknown model 'lab/x'\". Hooks were not run, only read. harden-C12.json mentions the tools only, as a concern.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "P8"
+  ]
+ },
+ {
+  "title": "A key kept only in this Python session does not reach coaching runs",
+  "gptr_where": "R/auth-childenv.R:192 (a session-scope key is passed to the child of that provider), used by R/gptr-child.R:333",
+  "pyptr_where": "src/pyptr/_coach.py _Work.__init__ (self.keys) and _trial(), which keep only variables already in os.environ",
+  "why": "After pyptr.setup(..., scope='session') or load_env(set_env=False), peter() works but the runs of coach() send no key. A real provider would refuse them, with an error that does not explain the reason.",
+  "severity": "should",
+  "evidence": "Ran it with a local test server and a made-up key: setup('lab', url=..., scope='session'), then peter() worked. coach() with the same model sent 4 requests from the runs, all without an authorization header. My server accepts that; a real one would not. harden-C12.json lists it as open and asks for a sanctioned way in _redact or _auth.",
+  "area": "rsi",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": [
+   "P8"
+  ]
+ },
+ {
+  "title": "Cached decisions cannot be replayed without an API key",
+  "gptr_where": "R/s1-route.R:853-940: the cache is read first, s1_guards() runs only for misses",
+  "pyptr_where": "_system1._route() and _gateway._Call.asking(), through _providers.resolve() (_providers/__init__.py:256)",
+  "why": "A script or notebook whose answers are all recorded stops on another computer or in CI, although nothing would be sent.",
+  "severity": "should",
+  "evidence": "I asked Jev on a loopback server, removed the key and asked again. Both replay=\"auto\" and replay=\"replay\" raised \"No key for Jev. Run pyptr.setup(\\\"jev\\\").\" In gptr the same call without a key reached the replay check, so it needs no key. harden-C4.json lists this as a concern.",
+  "area": "system1",
+  "verified": true,
+  "verifier": "Run against a loopback System 1 server. I asked Jev, then removed the key. replay=None and replay=\"replay\" both raised \"SetupError: No key for Jev\", with 0 requests. A made-up key (\"dummy\") with replay=\"replay\" returned all answers with 0 requests, so only the key check in _providers.resolve() stops it (_status, called from _system1._route). It also breaks recorded notebooks: I recorded an agent run whose code calls peter(..., model='jev'), and pyptr's replay() of that notebook without the key raised \"ReplayError: The code recorded for ... failed: SetupError: No key for Jev\". In gptr, s1_guards() runs only for misses (R/s1-route.R:569, called inside `if (length(miss))`).",
+  "kind": "gap",
+  "also": [
+   "P3"
+  ]
+ },
+ {
+  "title": "images= on a decision call is dropped in silence",
+  "gptr_where": ".opts$system1_images, R/s1-route.R:546-562 and R/s1-ollama.R:118-160; other models refuse it by name",
+  "pyptr_where": "_gateway._Call.asking() (_gateway.py:322) and _system1.decide(), SystemOne.decide()",
+  "why": "The user gets a confident answer about an image the model never saw. Clef accepts images, so the capability is also lost. At the least the call must refuse.",
+  "severity": "should",
+  "evidence": "peter(\"Q?\", \"a\", model=decision, images=[...]) returned True (p=0.94), and the request held only {\"input\": \"a\"}.",
+  "area": "system1",
+  "verified": true,
+  "verifier": "peter(\"Q?\",\"b\",model=\"ollama/clef-flash\",images=[bytes]) returned True (p=0.94). The body the server received held only model, state and questions, with no images and no warning. _gateway.py asking() yields only the System 1 names, model and returns. _system1.py never mentions images. pyptr's own brief 07 (lines 30, 36 and 270) says to keep the option and never ignore it.",
+  "kind": "gap",
+  "also": [
+   "P3"
+  ]
+ },
+ {
+  "title": "agents=, parallel= and other agent options are ignored on a decision call",
+  "gptr_where": "R/s1-route.R:1023-1033 refuses agents= and parallel= and says why",
+  "pyptr_where": "_gateway._Call.asking(), which passes on only the System 1 names, model and returns",
+  "why": "A mistaken call looks as if it worked. background=True returns no session, and until= does nothing.",
+  "severity": "should",
+  "evidence": "Calls with parallel=2, with agents={...}, with background=True and with tools=, mode=, until= and thinking= all returned plain answers and no message. The same parallel = 2 call in gptr stopped with a clear error.",
+  "area": "system1",
+  "verified": true,
+  "verifier": "Run with the fake decision model: parallel=2, agents={...}, background=True, until=, tools=, mode=\"plan\", thinking=\"high\", timeout=1, system= and run=False each returned a plain YesNo with no message. gptr refuses agents and parallel by name (R/s1-route.R:1033 on). The shipped skill pyptr-orchestration/SKILL.md:61 says these two do not go with decisions, but nothing enforces it. peter.stream() does refuse a decision model clearly.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "Common input names are refused or taken as options",
+  "gptr_where": "peter(..., text = x): any name that is not an argument is an input",
+  "pyptr_where": "_gateway._Call.__init__ (_gateway.py:246-252)",
+  "why": "Named inputs are how a question refers to its parts. Harmless names stop the call, and the message offers an unrelated option.",
+  "severity": "should",
+  "evidence": "judge=x raised \"peter() has no option 'judge'. Did you mean 'budget'?\". The same check catches level, labels, image, choice, names, content, skill, tool and agent. name=\"Bob\" and context=\"text\" were taken as options and gave \"needs an input to judge\".",
+  "area": "system1",
+  "verified": true,
+  "verifier": "Run: judge, level, labels, image, choice, names, content, skill, tool and agent all raised TypeError with a \"Did you mean\" hint (_gateway.py, _Call.__init__). text, document, abstract, title, reference, answer, question and note worked. name=\"Bob\" and context=\"txt\" alone gave \"needs an input to judge\". With another input present, context=\"txt\" was dropped without a word. A dict input, peter(\"Q?\", {\"judge\": ..., \"name\": ...}), works and keeps the names, but the error does not suggest it; it says to pass the object without a name.",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "A leading session is not judged when another input is given",
+  "gptr_where": "R/s1-route.R:357-385 adds the piped session as its own input next to the others",
+  "pyptr_where": "_gateway._Call.asking() (_gateway.py:309), which uses the session only when there is no other data",
+  "why": "\"Does this answer agree with the reference?\" is judged without the answer, and nothing says so.",
+  "severity": "should",
+  "evidence": "peter(session, \"Did it?\", \"extra\", model=decision) sent only {\"input\": \"extra\"}. With the session after the prompt both were sent.",
+  "area": "system1",
+  "verified": true,
+  "verifier": "Run: peter(s, \"Did it?\", \"extra\", model=decision) sent only {\"input\": \"extra\"}. peter(\"Did it?\", s, \"extra\") sent input_1 (the session) and input_2. asking() uses the session as data only when there is no other data. gptr adds it as an extra input labelled session (R/s1-route.R:357-385).",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "title": "No automatic use of a local decision model",
+  "gptr_where": "R/catalog-models.R:935-941, catalog_local_classifier()",
+  "pyptr_where": "_providers._default(\"decision\") (_providers/__init__.py:347)",
+  "why": "A user with Clef in Ollama and no Jev key must name it or run setup once.",
+  "severity": "nice",
+  "evidence": "The function tries only typesafe and then raises \"No System 1 model is set up\". The error does name the setup command.",
+  "area": "system1",
+  "verified": true,
+  "verifier": "With clef-flash listed by a loopback Ollama and no Jev key, peter(..., returns=bool) raised \"No System 1 model is set up. Run pyptr.setup(\\\"jev\\\") or pyptr.setup(\\\"ollama/clef-flash\\\")\" (_providers._default tries only typesafe). The message gives the exact cure, and after config(system1=\"ollama/clef-flash\") the same call worked. gptr also uses a local model only when its catalog already holds evidence about it (R/catalog-models.R:897-913).",
+  "kind": "gap",
+  "also": [
+   "P3"
+  ]
+ },
+ {
+  "title": "Consent is asked even when every answer is already cached",
+  "gptr_where": "R/s1-route.R:569-577, s1_guards(), called only when there are misses",
+  "pyptr_where": "_gateway._Call.asking(), which calls _loop.consent() before decide() looks at the cache",
+  "why": "In an interactive session a person must allow sending data for a call that would send nothing, and a \"no\" stops the call.",
+  "severity": "nice",
+  "evidence": "Read, not run: asking() calls _loop.consent(provider, model, ui) whenever ui.can_ask and replay is not \"replay\". The check in _system1._answers() is correctly limited to misses. A fix for the missing-key gap should cover this too.",
+  "area": "system1",
+  "verified": true,
+  "verifier": "found by the second engineer",
+  "kind": "gap",
+  "also": []
+ },
+ {
+  "kind": "row_not_holding",
+  "area": "system1",
+  "title": "A row claimed parity but does not hold: Replay modes for decisions",
+  "pyptr_where": "",
+  "gptr_where": "",
+  "why": "",
+  "severity": "should",
+  "evidence": "The modes work on the computer that holds both key and cache: a hit under replay sent 0 requests and a miss raised ReplayError. The row does not hold in general. Without the key a full hit still raises SetupError, and a recorded notebook with a decision in it does not replay after a clone, because the cache is ignored by Git (see the first two gaps).",
+  "verifier": "",
+  "also": [
+   "P3"
+  ]
+ }
+]
