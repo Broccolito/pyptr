@@ -9,17 +9,18 @@ from __future__ import annotations
 import io
 import re
 import unicodedata
+from collections.abc import Callable
 
 from markdown_it import MarkdownIt
 from pygments.token import Comment, Keyword, Name, Number, String, Token
-from rich.console import Console
+from rich.console import Console, ConsoleRenderable, RichCast
 from rich.padding import Padding
 from rich.style import Style
 from rich.syntax import ANSISyntaxTheme, Syntax
 from rich.table import Table
 from rich.text import Text
 
-RED, BLUE, DIM = "#b85450", "#557ea8", "#878787"
+RED, BLUE, DIM = "#b85450", "#4f81b6", "#878787"
 CODE = ANSISyntaxTheme({
     Token: Style(), Keyword: Style(color=RED), Name.Function: Style(bold=True), Comment: Style(color=DIM),
     String: Style(color=BLUE), Number: Style(color=BLUE), Keyword.Constant: Style(color=BLUE),
@@ -37,7 +38,7 @@ def clean(text: str) -> str:
 
 
 def inline(text: str, style: str = "") -> Text:
-    out, open_ = Text(style=style), []
+    out, open_, url = Text(style=style), [], ""
     for token in INLINE.parseInline(text)[0].children or []:
         kind, _, end = token.type.rpartition("_")
         if end == "open" and kind in STYLES:
@@ -51,14 +52,14 @@ def inline(text: str, style: str = "") -> Text:
         else:
             out.append(token.content or ("\n" if "break" in token.type else ""), " ".join(open_))
         if token.type == "link_open":
-            url = token.attrGet("href")
+            url = str(token.attrGet("href"))
     return out
 
 
 class MarkdownStream:
     """`feed(delta)` returns the rows finished by it; `live` is the line in progress."""
 
-    def __init__(self, width: int, margin: int = 2) -> None:
+    def __init__(self, width: Callable[[], int], margin: int = 2) -> None:
         self.width, self.margin = width, margin
         self.line, self.fence, self.lang = "", "", ""
         self.code: list[str] = []
@@ -85,7 +86,7 @@ class MarkdownStream:
             return ""
         return self._flush_table() + self._show(self._block(line, final=True))
 
-    def _block(self, line: str, final: bool = False) -> Text | Padding:
+    def _block(self, line: str, final: bool = False) -> RichCast | ConsoleRenderable:
         fence = FENCE.match(line)
         if self.fence and not (fence and line.strip().startswith(self.fence)):
             text = Syntax("", self.lang or "text", theme=CODE).highlight("\n".join([*self.code, line]))
@@ -100,8 +101,7 @@ class MarkdownStream:
             return Text(line, DIM)
         if re.fullmatch(r"\s*([-*_]\s*){3,}", line):
             return Text("─" * 3, DIM)
-        indent, mark, rest = BLOCK.match(line).groups()
-        mark = mark or ""
+        indent, mark, rest = BLOCK.match(line).groups("")  # type: ignore[union-attr]  # matches any line
         if mark.startswith("#"):
             return inline(rest, "bold underline" if mark == "# " else "bold")
         if mark.startswith(">"):
@@ -128,11 +128,11 @@ class MarkdownStream:
                 grid.add_row(*(inline(c) for c in row[: len(cells[0])]))
         return self._show(grid)
 
-    def _show(self, renderable: object) -> str:
-        return render(renderable, self.width, self.margin)
+    def _show(self, renderable: ConsoleRenderable | RichCast) -> str:
+        return render(renderable, self.width(), self.margin)
 
 
-def render(renderable: object, width: int, margin: int = 2) -> str:
+def render(renderable: ConsoleRenderable | RichCast, width: int = 100, margin: int = 0) -> str:
     out = io.StringIO()
     console = Console(file=out, force_terminal=True, width=min(width, 100 + margin), highlight=False)
     console.print(Padding(renderable, (0, 0, 0, margin), expand=False), crop=False, soft_wrap=False)

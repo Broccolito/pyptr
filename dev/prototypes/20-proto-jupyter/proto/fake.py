@@ -32,7 +32,7 @@ class Result:
 
 
 def figures():
-    """Open figures as PNG, closed afterwards so that no display hook shows them again."""
+    """Open figures as PNG, closed afterwards: ipykernel shows every open figure again when the cell ends."""
     plt = sys.modules.get("matplotlib.pyplot")
     for number in plt.get_fignums() if plt else ():
         figure, file = plt.figure(number), io.BytesIO()
@@ -58,31 +58,50 @@ def run(code, ns):
                 value = eval(compile(ast.Expression(last.value), "<peter>", "eval"), ns)
         except Exception as e:
             error = e
-    outputs = [{"output_type": "stream", "name": n, "text": t.splitlines(True)} for n, t in (("stdout", caught.stdout), ("stderr", caught.stderr)) if t]
+    outputs = [
+        {"output_type": "stream", "name": n, "text": t.splitlines(True)}
+        for n, t in (("stdout", caught.stdout), ("stderr", caught.stderr))
+        if t
+    ]
     outputs += [{"output_type": "display_data", "data": o.data, "metadata": o.metadata or {}} for o in caught.outputs]
     if value is not None:
         outputs.append({"output_type": "execute_result", "data": rich(value), "metadata": {}})
+        if hasattr(value, "savefig"):
+            sys.modules["matplotlib.pyplot"].close(value)  # shown as the value, so not again as an open figure
     outputs += [{"output_type": "display_data", "data": d, "metadata": {}} for d in figures()]
     if error:
         frames = traceback.format_exception_only(error)
-        outputs.append({"output_type": "error", "ename": type(error).__name__, "evalue": str(error), "traceback": [f.rstrip() for f in frames]})
+        outputs.append(
+            {
+                "output_type": "error",
+                "ename": type(error).__name__,
+                "evalue": str(error),
+                "traceback": [f.rstrip() for f in frames],
+            }
+        )
     return Result(code, time.monotonic() - start, outputs, failed=error is not None)
 
 
 SCRIPT = [
     "I will load the **measurements** and look at them first.\n\n| column | meaning |\n|---|---|\n| `dose` | mg per kg |\n| `response` | a.u. |\n",
-    ("code", "import pandas as pd\ndf = pd.DataFrame({'dose': [1, 2, 4, 8], 'response': [2.1, 3.9, 8.2, 15.8]})\nprint(df.shape)\ndf"),
+    (
+        "code",
+        "import pandas as pd\ndf = pd.DataFrame({'dose': [1, 2, 4, 8], 'response': [2.1, 3.9, 8.2, 15.8]})\nprint(df.shape)\ndf",
+    ),
     "The relation looks linear: $response \\approx 2 \\cdot dose$. One check, then a plot.\n",
     ("code", "df['wrong_column'].mean()"),
     ("code", "slope = (df.dose * df.response).sum() / (df.dose ** 2).sum()\nslope"),
-    ("code", "import matplotlib.pyplot as plt\nfig, ax = plt.subplots(figsize=(4, 2.6))\nax.scatter(df.dose, df.response)\nax.plot(df.dose, slope * df.dose)\n_ = ax.set(xlabel='dose', ylabel='response')"),
-    ("ask", "import os\nos.remove('scratch.csv')", "Peter wants to delete `scratch.csv`."),
+    (
+        "code",
+        "import matplotlib.pyplot as plt\nfig, ax = plt.subplots(figsize=(4, 2.6))\nax.scatter(df.dose, df.response)\nax.plot(df.dose, slope * df.dose)\n_ = ax.set(xlabel='dose', ylabel='response')",
+    ),
+    ("ask", "import os\nos.remove('scratch.csv')", "Delete scratch.csv?"),
     "The slope is about **1.98** response units per mg/kg.\n\n```python\nresponse = slope * dose\n```\n\n- fitted through the origin\n- `df` and `slope` are in your session\n",
 ]
 
 
 def agent(ns, ask, inbox, script=None, tokens_per_second=60):
-    """Yield events as the real loop would. `ask(question)` returns text or None; `inbox` holds steers."""
+    """Yield events as the real loop would. `ask(code, question)` returns text or None; `inbox` holds steers."""
     for step in script or SCRIPT:
         while inbox:
             yield Text(f"\n*Taken into account: {inbox.pop(0)}*\n\n")
@@ -95,9 +114,11 @@ def agent(ns, ask, inbox, script=None, tokens_per_second=60):
             yield run(step[1], ns)
         else:
             yield Call(step[1])
-            answer = ask(step[2])
+            answer = ask(step[1], step[2])
             if answer in ("y", "yes"):
                 yield run(step[1], ns)
             else:
                 yield Result(step[1], 0.0, refused=True)
-                yield Text(f"\nNot deleted ({'nobody can answer here' if answer is None else 'you said ' + (answer or 'no')}).\n\n")
+                yield Text(
+                    f"\nNot deleted ({'nobody can answer here' if answer is None else 'you said ' + (answer or 'no')}).\n\n"
+                )

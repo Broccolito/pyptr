@@ -1,24 +1,23 @@
+"""Kernel level: what one run sends, with and without a person, and what the stop button does."""
 import os, time
 from kernel import Kernel, summary
 os.chdir(os.environ["S"] + "/work")
 k = Kernel()
+markdown = lambda seen, word: [m["content"]["data"]["text/markdown"][:90] for m in seen if word in m["content"].get("data", {}).get("text/markdown", "")]
 print(k.run("%load_ext proto")[0]["content"]["status"])
-open("scratch.csv", "w").write("x")
-t = time.monotonic()
-r, seen = k.run("%%peter\nHow does response depend on dose?", answers=["y"])
-print(r["content"]["status"], r["content"].get("evalue"), round(time.monotonic() - t, 2), summary(seen), "deleted", not os.path.exists("scratch.csv"))
-r, seen = k.run("%peter again please", stdin=False); print("no stdin:", r["content"]["status"], r["content"].get("evalue"), summary(seen))
-for m in seen:
-    if "Not deleted" in str(m["content"]): print(m["content"]["data"]["text/markdown"][:120]); break
-# stop without stdin
-sent = []
-def stop(seen, t):
-    if t > 1 and not sent: sent.append(1); k.manager.interrupt_kernel()
-r, seen = k.run("%peter again please", stdin=False, during=stop); print("stop, no stdin:", r["content"]["status"], [m["content"]["data"]["text/markdown"] for m in seen if "stopped" in str(m["content"])])
-# stop with stdin: pause, steer, go on
-sent.clear()
-r, seen = k.run("%peter again please", answers=["use the median", "n"], during=stop); print("stop, steer:", r["content"]["status"], [m["content"]["prompt"] for m in seen if m["msg_type"] == "input_request"])
-print([m["content"]["data"]["text/markdown"][:80] for m in seen if "Taken into account" in str(m["content"])][:1])
-print("last expr:", [ (m["msg_type"], str(m["content"])[:200]) for m in k.run("from proto import magics\nmagics.current")[1] if m["msg_type"] in ("display_data","execute_result")])
-print(k.run("magics.current.record.path")[1][2]["content"]["data"])
+for answer in (["y"], None):
+    open("scratch.csv", "w").write("x"); t = time.monotonic()
+    r, seen = k.run("%%peter\nHow does response depend on dose?", answers=answer or [], stdin=bool(answer))
+    print("answer", answer, r["content"]["status"], r["content"].get("evalue"), f"{time.monotonic() - t:.1f}s", summary(seen), "deleted:", not os.path.exists("scratch.csv"), markdown(seen, "Not deleted")[:1])
+def stop_once(done=[]):
+    def act(seen, t):
+        if len(done) < act.times and any(m["msg_type"] == "display_data" for m in seen): done.append(1); time.sleep(0.3); k.manager.interrupt_kernel()
+    act.times = len(done) + 1
+    return act
+slow = "%%peter tokens_per_second=20, script=['one two three four five six seven eight nine ten ' * 4, 'Second part.']\nx"
+r, seen = k.run(slow, stdin=False, during=stop_once()); print("stop, nobody there:", r["content"]["status"], r["content"].get("ename"), r["content"].get("traceback"))
+r, seen = k.run(slow, answers=["use the median"], during=stop_once()); print("stop, steer:", r["content"]["status"], markdown(seen, "Taken into account"))
+r, seen = k.run("%%peter tokens_per_second=2000, script=[t for i in range(60) for t in (f'text {i}', ('code', str(i)))]\nmany blocks"); print("60 texts and 60 calls:", summary(seen))
+r, seen = k.run("from proto import magics; magics.current\n0"); r, seen = k.run("magics.current"); print("session in another cell:", [m["msg_type"] for m in seen])
+r, seen = k.run("magics.current.run('x', script=['hello'])"); print("session as last line of its own cell:", [m["msg_type"] for m in seen])
 k.close()

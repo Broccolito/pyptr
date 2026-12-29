@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import builtins
+import codecs
+import functools
+import getpass
 import inspect
 import os
 import pdb
@@ -14,9 +17,10 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 import markdown
+from markdown import DIM, RED
 from plain import Plain
+from rich.text import Text
 
-DIM, RED, OFF = "\x1b[2m", "\x1b[31m", "\x1b[0m"
 ANSWER = """## What I found
 
 The **mean** of `x` is 2.0. This sentence is long enough to need a second row on a narrow terminal, so it \
@@ -40,12 +44,33 @@ SCENES: dict[str, list[tuple[str, str]]] = {
     "net": [("request", "")],
     "input": [("python", "name = input('Your name? '); print('hello', name)")],
     "flood": [("python", "for i in range(20000): print('line', i)")],
+    "key": [("python", "import getpass; print(len(getpass.getpass('Key? ')))")],
     "bar": [("python", "import time\nfor i in range(20):\n    print(f'\\r{i * 5}%', end='', flush=True)\n"
              "    time.sleep(0.05)\nprint('\\rdone')")],
+    "slow": [("python", "import time\ntry:\n    time.sleep(60)\nfinally:\n    time.sleep(1)")],
     "swallow": [("python", "import time\ntry: time.sleep(60)\nexcept BaseException: print('swallowed')"),
                 ("text", "Never shown.\n")],
     "debug": [("python", "y = 41\nbreakpoint()\nprint('y is', y)")],
 }
+
+
+class Printed:
+    """What code prints, in any pieces: whole rows go to the transcript, the rest is the row in progress."""
+
+    def __init__(self, term: object) -> None:
+        self.term, self.tail = term, ""
+
+    def add(self, text: str) -> None:
+        *rows, self.tail = (self.tail + text).split("\n")
+        self.term.write("".join(self._row(row) + "\n" for row in rows), self._row(self.tail) if self.tail else "")
+
+    def end(self) -> None:
+        if self.tail:
+            self.add("\n")
+
+    @staticmethod
+    def _row(row: str) -> str:  # a progress bar writes its row again after a carriage return
+        return "    " + markdown.clean(row.rstrip("\r").rpartition("\r")[2])
 
 
 @contextmanager
@@ -56,24 +81,22 @@ def captured(term: object) -> Iterator[None]:
     null = os.open(os.devnull, os.O_RDONLY)
 
     def pump() -> None:
-        tail = ""
-        while data := os.read(out, 65536).decode(errors="replace"):
-            *rows, tail = (tail + data).split("\n")
-            shown = "".join(f"    {markdown.clean(row.rstrip(chr(13)).rpartition(chr(13))[2])}\n" for row in rows)
-            term.write(shown, "    " + markdown.clean(tail.rpartition("\r")[2]) if tail else "")
-        term.write(f"    {tail}\n" if tail else "")
+        printed, decode = Printed(term), codecs.getincrementaldecoder("utf-8")("replace").decode
+        while data := os.read(out, 65536):
+            printed.add(decode(data))
+        printed.end()
 
     sys.stdout.flush()
     reader = threading.Thread(target=pump, daemon=True)
     reader.start()
-    for new, fd in zip((null, into, into), (0, 1, 2)):
-        os.dup2(new, fd)
-    os.close(null), os.close(into)
     try:
+        for fd, new in enumerate((null, into, into)):
+            os.dup2(new, fd)
+        os.close(null), os.close(into)
         yield
     finally:
         sys.stdout.flush()
-        for old, fd in zip(saved, (0, 1, 2)):
+        for fd, old in enumerate(saved):
             os.dup2(old, fd)
             os.close(old)
         reader.join(1)
@@ -86,28 +109,31 @@ def run_code(code: str, ns: dict[str, object], term: object) -> None:
                 super().interaction(*args, **kwargs)
 
     def debug() -> None:
-        Debugger(stdin=open("/dev/tty"), stdout=open("/dev/tty", "w")).set_trace(sys._getframe(1))
+        Debugger(nosigint=True, stdin=open("/dev/tty"), stdout=open("/dev/tty", "w")).set_trace(sys._getframe(1))
 
-    old = builtins.input, sys.breakpointhook
+    old = builtins.input, getpass.getpass, sys.breakpointhook
     builtins.input, sys.breakpointhook = term.ask, debug
+    getpass.getpass = functools.partial(term.ask, secret=True)
     try:
         with captured(term):
             exec(compile(code, "<peter>", "exec"), ns)
     finally:
-        builtins.input, sys.breakpointhook = old
+        builtins.input, getpass.getpass, sys.breakpointhook = old
 
 
 def agent(prompt: str, ns: dict[str, object], term: object) -> None:
     """Runs one prompt: a stand-in for the event loop and its renderer."""
-    steps = list(SCENES.get(prompt.split()[0], [("text", f"You said: **{prompt}**\n")]))
+    steps = list(SCENES.get(prompt.split()[0], [("text", f"You said: **{prompt.splitlines()[0]}**\n")]))
     for kind, body in steps:
         if kind == "text":
             term.state = "responding"
-            stream = markdown.MarkdownStream(term_width())
-            for word in body.replace(" ", " \0").split("\0"):
-                term.write(stream.feed(word), stream.live)
-                time.sleep(0.03)
-            term.write(stream.finish())
+            stream = markdown.MarkdownStream(term.width)
+            try:
+                for word in body.replace(" ", " \0").split("\0"):
+                    term.write(stream.feed(word), stream.live)
+                    time.sleep(0.03)
+            finally:  # a stopped answer keeps the line it was in
+                term.write(stream.finish())
         elif kind == "request":
             term.state = "thinking"
             term.write()
@@ -115,25 +141,23 @@ def agent(prompt: str, ns: dict[str, object], term: object) -> None:
             a.recv(1)
         elif kind == "ask":
             term.state = "python"
-            term.write(f"  {RED}▎{OFF} python  {body}\n    flagged: [3 delete] rmtree `out`")
+            term.write(row(term, ("▎ ", RED), "python  " + body, ("\n  flagged: [3 delete] rmtree `out`", DIM)))
             while (answer := term.ask("  ? Allow python?\n    y yes · n no").lower()) not in ("y", "yes", "n", "no"):
-                term.write(f"    {DIM}not an answer · y or n{OFF}")
-            term.write(f"    {DIM}{'done' if answer[0] == 'y' else 'not run · you denied it'}{OFF}")
+                term.write(row(term, ("  not an answer · y or n", DIM)))
+            term.write(row(term, ("  done" if answer[0] == "y" else "  not run · you denied it", DIM)))
         else:
             term.state = "python"
             first, *more = body.split("\n")
-            term.write(f"  {RED}▎{OFF} python  {first}" + (f"  (+{len(more)} more lines)" if more else ""))
+            folded = f"  (+{len(more)} more lines)" if more else ""
+            term.write(row(term, ("▎ ", RED), "python  " + first, (folded, DIM)))
             run_code(body, ns, term)
         if term.interrupted:  # the code caught the KeyboardInterrupt
             raise KeyboardInterrupt
         steps.extend(("text", f"You told me: *{text}*\n") for text in term.steers())  # the step boundary
 
 
-def term_width() -> int:
-    try:
-        return os.get_terminal_size(sys.__stdout__.fileno()).columns
-    except (OSError, ValueError, AttributeError):
-        return 80
+def row(term: object, *parts: str | tuple[str, str]) -> str:
+    return markdown.render(Text.assemble(*parts), term.width(), 2)
 
 
 def terminal(ns: dict[str, object]) -> object:
@@ -146,8 +170,8 @@ def terminal(ns: dict[str, object]) -> object:
 
 def peter(ns: dict[str, object] | None = None, agent: Callable[..., None] = agent) -> None:
     ns = inspect.currentframe().f_back.f_globals if ns is None else ns
-    with terminal(ns) as term:
-        term.write(f"  {DIM}pyptr prototype · scripted agent\n  /exit leaves · tab completes after / @ $ !{OFF}\n")
+    with terminal(ns) as term, captured(term):  # a thread that prints between prompts does not break the input line
+        term.write(row(term, ("pyptr prototype · scripted agent\n/exit leaves · tab completes after / @ $ !\n", DIM)))
         while (text := term.read()) not in (None, "/exit"):
             try:
                 with term.working():
@@ -156,15 +180,11 @@ def peter(ns: dict[str, object] | None = None, agent: Callable[..., None] = agen
                         run_code(text[1:], ns, term)
                     elif text:
                         agent(text, ns, term)
-                term.write(f"\n  {DIM}done · fake/model{OFF}\n")
+                term.write(row(term, ("\ndone · fake/model\n", DIM)))
             except KeyboardInterrupt:
-                kept = term.drop_queue()
-                term.write(f"\n  {DIM}stopped · the session is kept{OFF}")
-                if kept:
-                    term.write(f"{DIM}↳ kept in history ↑ · {' · '.join(kept)}{OFF}")
-                term.write("\n")
+                term.write(row(term, ("\nstopped · the session is kept\n", DIM)))
             except Exception as error:
-                term.write(f"  {RED}error: {error!r}{OFF}\n")
+                term.write(row(term, (f"error: {error!r}\n", RED)))
 
 
 if __name__ == "__main__":

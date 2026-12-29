@@ -6,22 +6,32 @@ from IPython import get_ipython
 from IPython.core.magic import no_var_expand
 
 from . import fake
-from .cell import Cell, ask, fence, fold, stop_button
+from .cell import Cell, Stopped, ask, fence, fold, stop_button
 from .notebook import Notebook
 
 
 class Session:
     def __init__(self, path=None):
-        self.answer, self.turns, self.inbox, self.cell = "", 0, [], None
+        self.answer, self.turns, self.inbox, self.cell, self.running = "", 0, [], None, False
         self.record = Notebook(path or f"{time.strftime('%Y%m%d-%H%M%S')}.ipynb", {"session": "fake", "format": 1})
-        self.record.code("import pyptr", kind="setup")
+        self.record.code("import proto", kind="setup")
 
-    def run(self, prompt, **options):
+    def run(self, prompt, owns_cell=False, **options):
         self.turns += 1
         self.cell = get_ipython().execution_count
-        self.record.markdown(f"## {self.turns}\n\n> {prompt}", kind="prompt", prompt=prompt)
-        with stop_button(self.inbox.append):
-            render(fake.agent(get_ipython().user_ns, ask, self.inbox, **options), self)
+        self.record.markdown(f"## {self.turns}\n\n> " + prompt.replace("\n", "\n> "), kind="prompt", prompt=prompt)
+        cell = Cell()
+
+        def approve(code, question):  # the gate calls this from inside the audit hook
+            cell.show(fold(f"{title(code)} · waiting for you", code, open=True))
+            return ask(f"{question} y/n, or say what to do instead:")
+
+        self.running = True
+        try:
+            with stop_button(self.inbox.append):
+                render(fake.agent(get_ipython().user_ns, approve, self.inbox, **options), self, cell, owns_cell)
+        finally:
+            self.running = False
         return self
 
     def _ipython_display_(self):
@@ -39,24 +49,28 @@ def plain(outputs):
     return "\n".join(parts)[:4000]
 
 
-def render(events, session):
-    cell, note, answer = Cell(), session.record, ""
+def title(code):
+    first = code.strip().splitlines()[0]
+    return "python · " + (first if len(first) <= 60 else first[:59] + "…")
+
+
+def render(events, session, cell, owns_cell):
+    note, answer = session.record, ""
     try:
         for event in events:
             match event:
                 case fake.Text(delta):
-                    cell.write(delta)
                     answer += delta
+                    cell.write(delta)
                 case fake.Call(code):
                     if answer.strip():
                         note.markdown(answer, kind="text")
                     answer = ""
                     cell.close()
-                    cell.show(fold("python · running", fence(code, "python")))
+                    cell.show(fold(f"{title(code)} · running", code))
                 case fake.Result(code, seconds, outputs, failed, refused):
-                    state = "refused" if refused else "failed" if failed else "done"
-                    text = plain(outputs)
-                    cell.show(fold(f"python · {state} · {seconds:.1f}s", fence(code, "python"), *([fence(text)] if text else [])))
+                    state = "refused" if refused else f"failed · {seconds:.1f}s" if failed else f"{seconds:.1f}s"
+                    cell.show(fold(f"{title(code)} · {state}", code, plain(outputs)))
                     cell.close()
                     for o in outputs:
                         if "image/png" in o.get("data", {}):
@@ -69,10 +83,13 @@ def render(events, session):
         cell.show("<small>done · fake-1 · 3 requests · 1.2k tokens</small>")
     except KeyboardInterrupt:
         cell.close()
-        cell.show("<small>stopped</small>")
-    if answer.strip():
-        note.markdown(answer, kind="answer")
-    session.answer = answer
+        if owns_cell:
+            cell.redraw()
+        raise Stopped from None
+    finally:
+        if answer.strip():
+            note.markdown(answer, kind="answer")
+        session.answer = answer
 
 
 current = None
@@ -82,12 +99,25 @@ current = None
 def peter_magic(line, cell=None):
     """`%peter question` or `%%peter [options]` with the question below, in the notebook's session.
 
-    Options are Python: `%%peter tokens_per_second=200`.
+    Options are Python: `%%peter tokens_per_second=200`. While a run goes on, which only a second
+    channel such as JupyterLab's subshell console can see, the text steers it.
     """
     global current
     current = current or Session()
-    options = eval(f"dict({line})", get_ipython().user_ns) if cell is not None else {}
-    current.run(line if cell is None else cell.strip(), **options)
+    text, options = (line, {}) if cell is None else (cell.strip(), eval(f"dict({line})", get_ipython().user_ns))
+    if current.running:
+        current.inbox.append(text)
+        print("steer>", text)
+    else:
+        current.run(text, owns_cell=True, **options)
+
+
+def chat(**options):
+    """`peter()` in a cell: one input box per turn, until an empty one."""
+    global current
+    current = current or Session()
+    while text := ask("you>"):
+        current.run(text, **options)
 
 
 def load_ipython_extension(shell):

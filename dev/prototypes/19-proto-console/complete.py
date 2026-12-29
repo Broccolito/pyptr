@@ -10,12 +10,12 @@ from pathlib import Path
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
 
-WORD = re.compile(r"""[^\s"'`><=%;,|&{()}\[\]!]*$""")
+WORD = re.compile(r"""[^\s"'`><=%;,|&{()}\[\]!]*\Z""")
 
 
 def triggered(text: str) -> tuple[str, str] | None:
     """The trigger (`/`, `@`, `$` or `!`) and the word it applies to, or None in plain text."""
-    word = WORD.search(text)[0]
+    word = WORD.search(text)[0]  # type: ignore[index]  # matches any text
     if text.lstrip().startswith("!"):
         return "!", word
     if text.startswith("/") and " " not in text:
@@ -32,15 +32,17 @@ class TriggerCompleter(Completer):
         if (found := triggered(document.text_before_cursor)) is None:
             return
         kind, word = found
-        options = {"/": self.commands, "$": self.skills, "!": lambda: self._python(word),
-                   "@": lambda: [*self._python(word), *self._files(word)]}[kind]
-        for option in dict.fromkeys(options()):
+        options: dict[str, Callable[[], Iterable[str]]] = {
+            "/": self.commands, "$": self.skills, "!": lambda: self._python(word),
+            "@": lambda: [*self._python(word), *self._files(word)]}
+        for option in dict.fromkeys(options[kind]()):
             if option.startswith(word) and option.isprintable():
                 yield Completion(option, start_position=-len(word))
 
     def _python(self, word: str) -> list[str]:
-        find = rlcompleter.Completer(dict(self.ns))
-        names = find.attr_matches(word) if "." in word else [n for n in find.namespace if n.startswith(word)]
+        ns = dict(self.ns)  # a copy: the agent may change it meanwhile
+        find = rlcompleter.Completer(ns)
+        names = find.attr_matches(word) if "." in word else [n for n in ns if n.startswith(word)]
         return sorted(n.rstrip("()") for n in names if "_" not in (word[:1], n[:1]) or word[:1] == n[:1])
 
     def _files(self, word: str) -> list[str]:

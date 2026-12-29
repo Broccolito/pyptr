@@ -4,11 +4,23 @@ import json
 import os
 import uuid
 
+from .cell import defang
+
 HEAD = '{\n "cells": ['
 
 
 def lines(text):
     return text.splitlines(keepends=True)
+
+
+def split(output, count):
+    """An output with its text as lists of lines, as nbformat stores it, so that diffs stay readable."""
+    data = {
+        k: lines(v) if isinstance(v, str) and (k.startswith("text/") or k == "image/svg+xml") else v
+        for k, v in output.get("data", {}).items()
+    }
+    numbered = {"execution_count": count} if output["output_type"] == "execute_result" else {}
+    return {**output, **({"data": data} if data else {}), **numbered}
 
 
 def dump(value, depth):
@@ -32,18 +44,20 @@ class Notebook:
             file.write(HEAD.encode() + self.tail)
 
     def markdown(self, text, **meta):
-        self._add({"cell_type": "markdown", "metadata": {"pyptr": meta}, "source": lines(text)})
+        self._add({"cell_type": "markdown", "metadata": {"pyptr": meta}, "source": lines(defang(text))})
 
     def code(self, source, outputs=(), failed=False, **meta):
         self.count += 1
         tags = {"tags": ["raises-exception"]} if failed else {}
-        self._add({
-            "cell_type": "code",
-            "execution_count": self.count,
-            "metadata": {"pyptr": meta, **tags},
-            "outputs": [{**o, "execution_count": self.count} if o["output_type"] == "execute_result" else o for o in outputs],
-            "source": lines(source),
-        })
+        self._add(
+            {
+                "cell_type": "code",
+                "execution_count": self.count,
+                "metadata": {"pyptr": meta, **tags},
+                "outputs": [split(o, self.count) for o in outputs],
+                "source": lines(source),
+            }
+        )
 
     def _add(self, cell):
         cell["id"] = uuid.uuid4().hex[:8]
