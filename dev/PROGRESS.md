@@ -57,11 +57,11 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | Study gptr: 16 briefs, research brief 21 | done (`dev/briefs/`) |
 | Prototypes 17 gate, 18 evaluator, 19 console, 20 Jupyter | done: briefs 17 to 20 written, code in `dev/prototypes/`, decisions folded into the contract (R2, R6, R8, R10, R15, R20, R21) |
 | Design, contract, `_types.py`, `_errors.py`, `tests/conftest.py`, pyproject, repository | done, pushed |
-| Wave A (A1 base, A2 evaluate, A3 gate and undo, A4 providers core, A5 file and process tools) | all built, hardened, pushed; CI green at 947c628 (2,232 tests). Secret-file read rule being fixed in workflow `wf_ffe26098-2ff` (ledger: security finding) |
+| Wave A (A1 base, A2 evaluate, A3 gate and undo, A4 providers core, A5 file and process tools) | all built, hardened, pushed; secret-file read rule fixed (1d756f5), CI green |
 | Early C units that need only A1, A4, A5: C1, C2, C4, C5, C7 | built, hardened, pushed (1,222 tests with wave A); loose ends in `dev/INTEGRATION.md` |
 | Wave B (B1 loop, session, gateway; B2 prompt, compaction; B3 tools surface) | built, hardened, committed (45160f5) |
 | Milestone M1: north-star examples of brief 15 pass offline on the fake provider | integrating in workflow `wf_7ad9dddd-6ab` |
-| Rest of wave C | C3 and C13 built, hardened, pushed. C6, C8, C9, C10, C11, C12 building in workflow `wf_ba1fbbd7-bed` (launched 23:00 PST; spec `dev/units/wave-C-late.json`) |
+| Rest of wave C | all built and hardened; C3 and C13 pushed; C6, C8, C9, C10, C11, C12 wait for M1's commit |
 | Integration: `__init__.py` exports, `cli.py`, `dev/PARITY.md`, full suite, ruff, mypy, import time | after C |
 | Optimization pass (import time, per-call overhead, evaluator and undo cost) | after integration |
 | Live matrix: Bedrock models, Claude Code, Codex, Jev, an Ollama model if one is pulled | then |
@@ -80,12 +80,23 @@ with `python3 dev/reports.py <that folder>`):
    locally; the 6 failures in `test_prompt` and `test_compact` appear only while the late units' `_skills` and `_team`
    modules exist (their catalog blocks enter the prompt). When M1 ends: save reports, read contract_changes and
    needs_from_others, run the whole suite, ruff and mypy, commit everything it touched, fold changes into the contract.
-2. `wf_ffe26098-2ff` the secret-file read rule (script `pyptr-gate-secret-reads`): fix done, route tester running,
-   then the tester for false questions and cost. When it ends: read its table and limits, run the gate and tools tests,
-   commit `_gate.py`, `_tools/search.py`, `_tools/files.py`, `data/risk.json` and their tests, copy the limits into
-   `dev/INTEGRATION.md` for the security page.
-3. `wf_ba1fbbd7-bed` late units C6, C8, C9, C10, C11, C12 (spec `dev/units/wave-C-late.json`). When it ends: save
-   reports, fold contract changes into `dev/CONTRACT.md`, run their tests, commit.
+2. The secret-file read rule is fixed, tested by two more engineers and committed (1d756f5; CI green on all jobs).
+   Its limits and open decisions are in `dev/reports/secret-fix.json`, `secret-routes.json`, `secret-noise.json`: copy
+   them into `dev/INTEGRATION.md` and the security page once M1 has stopped editing the ledger.
+3. Late units C6, C8, C9, C10, C11, C12 are built and hardened (workflow `wf_ba1fbbd7-bed`, reports saved). Their files
+   are uncommitted because they rest on kernel changes M1 is making: commit them together with M1 after one full run.
+4. `wf_9381d35c-71e` parity audit (script `pyptr-parity-audit`; launched 00:24 PST, 29 Dec): ten areas of gptr against
+   pyptr, read-only, each gap verified by a second engineer. When it ends: render `dev/PARITY.md` from the journal
+   (rows per area, verified gaps), and put the real gaps into the M2 spec.
+
+M2 (to write as `dev/units/m2.json` once M1's report is in; it must not run while M1's tester edits kernel files):
+exports of the late units and `load_ipython_extension`; `cli.py` and `__main__.py` (`pyptr`, `pyptr mcp`,
+`pyptr setup`); the kernel hooks the late units ask for under needs_from_others in their harden reports
+(`_plugins.prepare` in `Run.__init__` and `_prompt.preview`, `_jupyter.chat` from `_gateway._chat`, `_ui.pick(None)`
+and `ChildUI.secret`, `budget.runs` and `record_outputs` in `_config`, `done` on the code entry, replay of team calls,
+the `harness` option and its place in the replay key, a public rewind/redo for the console, the stop press before a
+call's code in `_evaluate`); remote images in model Markdown (`_notebook.defang`); `.pyptr/skills` and
+`.pyptr/prompts` as protected places; `uv run dev/plugins.py` and the marketplace files; the verified parity gaps.
 
 Then, in order: M2 final integration (exports of the late units, `cli.py`, `dev/PARITY.md`, catalogue refresh from
 models.dev, the rest of `dev/INTEGRATION.md`, full suite, wheel); simplification and optimization pass (units over
