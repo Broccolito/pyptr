@@ -44,3 +44,22 @@ Decisions and loose ends for the integration steps (M1 after wave B, final after
   process groups, paths), then either fix or state the limits in the docs. Until then the classifier says OS Independent:
   correct it if Windows is not supported.
 - [ ] Docs job (`.github/workflows/docs.yml`, unit D1) deploys only when started by hand until the guides are written.
+
+## From C3 (CLI routes) and C13 (artifacts), 28 Dec
+
+- [ ] `_providers._status` and `_setup._signed_in` look for the CLIs only on PATH: use `claude_code.CLAUDE.find()` and
+  `codex.CODEX.find()`. `_providers.models("claude-code")` and `models("codex")` should call the adapter's `models()`.
+- [ ] Make public (used across units): `proc._kill`, `_auth._open_browser`, `_workspace._place`; move
+  `_mcp.namespace.Listing` to a shared module if a third user appears. `claude_code.py` imports `_start` and `_delta` of
+  `anthropic.py`: make them public there or share them.
+- [ ] `pyptr.jobs()` lists and stops apps through `_app.artifacts()`; after a rewind that restores `artifact.json`, say
+  that the earlier version is not relaunched (or relaunch it).
+- [ ] The `app` extra: decide whether it includes `playwright` (now only `shiny`). B2: one prompt line when shiny is
+  installed, with `_app._root()`.
+- [ ] `peter.ret()` on a CLI route: a turn ended by a tool is not resumed and has unknown usage, so every `returns=` run
+  there starts a new CLI conversation next time. Check live; reading the CLI's result after the interrupt may recover it.
+- [ ] Live checks the CLI routes still need (none was run): a Codex tool call over the loopback server, that Codex cannot
+  run a command or change a file, `claude --resume` across processes, Claude's cost total across a resume.
+- [ ] Sizes over budget: C3 968/800, C13 555/400. Test time of C3 about 27 s under load.
+- [ ] An app launched by a person outside a run that needs an approval is refused (nobody to ask): give it the plain
+  terminal `Ask`.

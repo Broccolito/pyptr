@@ -1,0 +1,67 @@
+{
+ "files": [
+  "src/pyptr/_providers/_cli.py",
+  "src/pyptr/_providers/claude_code.py",
+  "src/pyptr/_providers/codex.py",
+  "tests/test_claude_code.py",
+  "tests/test_codex.py",
+  "tests/fixtures/fake_claude.py",
+  "tests/fixtures/fake_codex.py"
+ ],
+ "code_lines": 968,
+ "tests_passed": 89,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "I read the contract, brief 06 and the unit entry, then all three modules, and tested only against the two fake CLIs. No real CLI or model was run. The design holds: signatures match, and the gate, continuity, process cleanup and secret handling do what the brief asks. I found nine defects, fixed them, and added tests for all except the Windows folder change. I also removed the adapter's own max_turns counter, because the B1 brief already counts every message a CLI route yields and closing the generator stops the CLI (tested). The suite went from 75 to 89 tests, passes with -W error and on repeated runs, and takes about 27 s on this loaded machine, above the contract's 20 s. New tests cover blank tool results, 100,000-fold Unicode, NUL and lone-surrogate text in both directions, output lines that are not messages, cancel before the start, 20 simultaneous MCP calls, callers that reset the connection, a Codex that cannot start, and the Codex route under an armed gate. The tool server also survived 1,500 immediate start-and-close cycles. code_lines excludes docstrings, comments and blank lines.",
+ "defects_fixed": [
+  "A tool result with empty or blank text went to the CLI as a blank text block instead of `(no output)`; the Messages API refuses blank text. An empty tool result at the start of a turn, after a model switch mid-run, also became a blank prompt block. Both are filtered now. Tests: test_a_result_without_text_is_not_sent_blank, test_an_empty_tool_result_is_no_blank_block.",
+  "Claude: when a call arrived without its tool-use id and with arguments that differ from what the model streamed, it got a new id, and the CLI's report of its result then ended the turn with 'ran its python tool by itself'. It is now matched to the first unanswered call of that name. Test: test_a_call_whose_arguments_the_cli_completed_is_still_the_models.",
+  "Claude: a call that ran while its message was still arriving was lost from the history when the turn was cancelled or failed, so the next turn did not know the code had run. The message and its result are now yielded before the failed message. A half-written call is left out. Test: test_a_call_that_ran_before_the_turn_broke_off_is_told. This does not cover a KeyboardInterrupt, where nothing can be yielded.",
+  "Claude: a final answer that came only in the `result` line was dropped if any earlier message of the turn had streamed text. The check now looks at the final message only. Test: test_the_final_text_when_only_earlier_text_was_streamed.",
+  "Claude: a rejected plan limit without `resetsAt` was reported as resetting now, because time.localtime(None) is the current time. It now says 'an unknown time'. Test: test_a_plan_limit.",
+  "Codex: a malformed request or a dropped connection to the tool server printed a Python traceback on the person's stderr. With the fix removed, the new test shows the traceback. Test: test_a_caller_that_breaks_off_prints_nothing.",
+  "Codex: the text of `error` items went into notices without redaction. Test: test_errors, with a key in the text.",
+  "The usual install folders were searched for the CLI but not added to its PATH, so an npm-installed codex found from a Dock-started program could fail because `node` was not found. They are now on the child's PATH. Test: test_the_environment.",
+  "A .cmd or .bat file set in `cli_path` was run, although one found on PATH was refused. Both are refused now, or replaced by the native program behind them. Test: test_a_batch_file_in_the_settings_is_refused.",
+  "Needless code removed: the adapter's own max_turns counter with its undocumented option key, and a turn-wide flag for written text."
+ ],
+ "needs_from_others": [
+  "B1: count each assistant message with tool calls that these routes yield against max_turns, and close the generator at the limit; that stops the CLI. The adapter no longer counts, so options['max_turns'] from the first report is not read.",
+  "B1: set request.options['call_tool'], and options['notice'], a function taking a text that emits a `notice` event. Without `notice`, notices go through warnings.warn.",
+  "B1: always set request.session_id. Without it every turn starts a new CLI conversation and sends the history as text.",
+  "B1: SetupError can be raised from stream() after messages were already yielded, such as a sign-in that ends mid-turn. Settle the run with it.",
+  "B1/B2: keep the text and call ids of earlier messages unchanged between requests. A changed message counts as an undo and starts a new CLI conversation.",
+  "B2: answer calls without a result. When one of several parallel calls returns terminate=True, the others may have none.",
+  "B1: a budget is only checked against usage after a CLI turn ends, because only the final message carries usage.",
+  "A4/integrator: providers._status and _setup._signed_in look only on PATH. Use claude_code.CLAUDE.find() and codex.CODEX.find(), which also search the usual install folders; otherwise resolve() refuses a CLI that the route would find.",
+  "A4/integrator: per the implementer's report, not checked by me, _providers.models('claude-code') and models('codex') use the offline catalogue; they should call the adapter's models().",
+  "A5: make proc._kill public. This unit uses it."
+ ],
+ "contract_changes": [
+  "No signature changed.",
+  "The CLI's session or thread id is kept in process memory in `_cli._kept`, keyed by (provider, request.session_id), not in Session.state, because Request carries no session.",
+  "Optional key read from request.options: `notice: Callable[[str], None]`. The key `max_turns` from the first report is gone."
+ ],
+ "concerns": [
+  "No real model turn has been run. A live run must check: a Codex tool call over the loopback HTTP server, a long call on that connection, that Codex cannot run a command or change a file, `claude --resume` across processes, that Claude's cost total continues across a resume, and that Claude sends the tool-use id with each call.",
+  "968 code lines against a budget of 800. I found no feature to drop without losing something the brief asks for. The largest optional part is the person's own Codex model provider, about 30 lines.",
+  "A turn ended by a tool (terminate=True), a cancel or a failure is not resumed; the next turn sends the history as text. A cancelled or tool-ended turn also has unknown usage. If peter.ret() sets terminate, every returns= run on these routes ends this way. Reading the CLI's result after the interrupt might recover the usage, but needs a live check.",
+  "The guard against Claude's own tools acts on a reported result, so it fires after the tool ran. Before that, `--tools \"\"` and the refusal of can_use_tool should prevent it. Codex commands are stopped at the event that reports their start.",
+  "Codex sends its text on stdout and its tool calls over HTTP. Under extreme load a call could overtake the text written just before it, and that text would then join the next message. I did not see this happen.",
+  "An unknown feature name in --disable makes Codex exit, according to the implementer's check, so a Codex version that drops one of the names fails until the list is updated. The error shows Codex's own words.",
+  "claude_code.py imports the private _start and _delta of anthropic.py. test_codex.py imports its bench from test_claude_code.py.",
+  "The test files take about 27 s on this loaded machine; the contract asks for under 20 s. Three tests wait 2 to 3 s for the interrupt or time limit."
+ ],
+ "parity_lines": [
+  "Provider names: `claude-code` and `codex` (gptr: `claude-cli`, `codex`).",
+  "Codex's own shell, workspace-write sandbox, control-file check and Windows sandbox probe: not in pyptr. Codex runs read-only with its own tools off, so every action passes the gate, undo and recording.",
+  "Codex images: new. gptr sent `[image omitted]`; pyptr attaches them.",
+  "`thinking=` on the CLI routes: new. It sets the CLI's effort; `off` and `minimal` become `low`.",
+  "Long-lived Claude child: replaced by one process per turn that resumes the same CLI session.",
+  "CLI version and help probes, and the `outdated` or `bare by default` states: not in pyptr. The CLI's own error is shown with what to do.",
+  "Notice for a model id the CLI does not list: not in pyptr. The CLI's own error is shown.",
+  "Plan-limit status in the provider list: not in pyptr. A limit that is reached is reported with its reset time.",
+  "`--max-budget-usd` and `--max-turns` for a Claude turn: not in pyptr. The kernel counts the turns, and a cost budget is checked after the turn.",
+  "`codex debug models` as a second source of the model list: not in pyptr."
+ ]
+}

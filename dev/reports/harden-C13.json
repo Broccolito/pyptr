@@ -1,0 +1,70 @@
+{
+ "files": [
+  "src/pyptr/_app.py",
+  "tests/test_app.py"
+ ],
+ "code_lines": 555,
+ "tests_passed": 67,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "defects_fixed": [
+  "app.py with `from __future__ import annotations` and a dataclass did not start (AttributeError: 'NoneType' object has no attribute '__dict__'). The file now runs in a real module, which is in sys.modules only while it loads.",
+  "Annotated names in app.py were written into the user's own `__annotations__` dict, because it was shared. The session's dunder names no longer reach the app.",
+  "The launch error lost its reason when the exception had a note: only the note was shown. The message and its notes are now both shown.",
+  "Errors in `.errors` and launch messages were not redacted or shortened: a 100,000-character exception gave a 100,454-character str(artifact). They are now redacted first, then cut to 500 tokens.",
+  "`.errors` kept the first ten errors; the brief says the last ten.",
+  "Every failed request made uvicorn print a full, unredacted traceback in the person's terminal. A log filter now drops uvicorn's records on pyptr's server threads only.",
+  "artifacts(id, version=0) silently relaunched the current version. It now raises 'has no version 0'.",
+  "artifacts(id) on a damaged artifact.json raised a bare KeyError. It now raises ConfigError naming the file and the fix.",
+  "artifacts() created .pyptr/, .gitignore and sessions/ in a project that had none. Listing now creates nothing there.",
+  "Launches of the same id from several threads could each start a server, with only the last one listed. Replacing is now under a lock; six launches at once leave one server.",
+  "A malformed Origin header (`http://[bad`) raised inside the token check and gave HTTP 500. It is now refused with 403.",
+  "On a page whose script never ends, page.evaluate() had no time limit, so the check ran to its 110 s limit and the collected errors were lost. The state is now read with a timeout, errors are kept, and closing the browser (up to 30 s) no longer delays the result.",
+  "A page that never finished loading could be shown as `session ok`. It is now `skipped`, or FAILED when errors were seen.",
+  "Tracebacks of a running app quoted lines of the working app.py, which are wrong once that file is edited. The app now runs from its version copy.",
+  "An agent's app was gated by the rules in settings instead of the rules of its run, so a stricter run lost its limits. It now takes the root and rules from the run's guard.",
+  "The hint of a PyptrError raised while app.py loads was dropped; it is now shown.",
+  "Displaying an artifact whose screenshot file was deleted raised FileNotFoundError; it now shows no image."
+ ],
+ "notes": "I checked the unit against the contract, brief 16 part A and the unit entry, then fixed 17 defects and added 13 tests. The final code passed three runs in a row; ruff and mypy are clean on _app.py. As in most other units, mypy reports errors in the test file.\n\nTested with real Shiny and Chrome, the real gate and the real Checkpoints: rewinding restores artifact.json and removes the version file. gated() and current_run() do not exist yet, so tests stub them.\n\nChecked and found sound:\n- token, cookie and Origin checks, including invalid bytes\n- websocket refusal\n- stopping with an open websocket or a blocked request\n- undo of a launch\n- stopping at interpreter exit, with no processes left behind\n\nChoices:\n- A server function that raises is reported as \"the Shiny session disconnected\". Its traceback reaches the agent through the captured stderr of the same call.\n- Playwright failing to start gives an \"HTTP-only check\" note.\n\nThe tests take about 30 s wall time on this loaded machine, over the 20 s rule; about 7 s of that is CPU time. The slowest are the browser tests (2 to 5 s each).",
+ "needs_from_others": [
+  "B3: expose `peter.app` as `_app.app` directly; app() already calls gated(\"app\", {\"id\", \"action\"}, fn, level=2, summary=...). gated() must run fn on the calling thread or in a copy of its context.",
+  "B1: `_loop.current_run()` must return the run while a member runs under gated(). An agent's app takes root, rules, ask and on_write from run.guard. session.emit(\"notice\", text=, level=) carries the line with the address.",
+  "B1: pyptr.jobs() should list and stop apps through `_app.artifacts()` and `artifacts(id, stop=True)`.",
+  "B1: rewind restores artifact.json but does not relaunch the earlier version; call `artifacts(id, open=True)` or tell the person.",
+  "B2: one prompt line when shiny is installed (brief 16 A1) with the full artifacts folder, `_app._root()`.",
+  "C5: make `_auth._open_browser` public.",
+  "C7: `_mcp.namespace.Listing` is used here; it would sit better in a shared module.",
+  "A2: `_workspace._place` is used to pick the user's frames; make it public.",
+  "C11: the bundled `shiny` skill (brief 16 A4) is not part of this unit.",
+  "Integrator: export `artifacts` from pyptr; decide whether the `app` extra includes `playwright` (it is only [\"shiny\"] now)."
+ ],
+ "contract_changes": [
+  "None to existing signatures. Section 4 names `artifacts` without a signature; implemented as artifacts(id: str | None = None, *, open: bool = False, stop: bool = False, version: int | None = None) -> list[dict[str, Any]] | Artifact",
+  "app(id: str, app: Any = None, *, title: str | None = None, port: int | None = None, open: bool | None = None, stop: bool = False) -> Artifact (as the unit entry gives it; the brief's check= and launch= are dropped)"
+ ],
+ "concerns": [
+  "Over budget: 555 code lines against 400 (530 before this pass). The browser check, the token wrapper and the static check are the largest parts, and all are in the brief.",
+  "Not tested against the real gated() or current_run(), which do not exist yet.",
+  "When a person launches an app.py that needs an approval (for example, it reads a secret), it is refused because there is no UI to ask outside a run.",
+  "A request that blocks the event loop cannot be killed: stop() waits 5 s, adds a note, and the thread and port stay until the request ends.",
+  "With an explicit port held by another program, the running app with the same id is stopped before the new one fails to start.",
+  "A page whose script never ends holds the call for about 45 s before it is reported.",
+  "After the first app that uses matplotlib, a small wrapper stays on the private pyplot._get_backend_mod for the rest of the process; it only changes the backend on server threads.",
+  "The Playwright driver process (node) inherits the whole environment; the browser itself gets child_env().",
+  "Another page on 127.0.0.1 can send GET requests that carry the cookie without an Origin header; the browser does not let it read the replies as data.",
+  "With a person present every relaunch opens a new browser tab, as in gptr.",
+  "app.py code runs while the agent may be changing the same objects; there are no locks.",
+  "An app that answers 404 at / (an API without a page) shows http FAILED but keeps running."
+ ],
+ "parity_lines": [
+  "peter.app(id): the app runs on the live objects in a thread of the session, not in a child process on a snapshot; no data=, no artifact_max_bytes, no pid.",
+  "No kind= and no html artifacts: any ASGI application object is served instead.",
+  "Shiny Express files are not supported, because they cannot see the session's objects; use App(app_ui, server).",
+  "check= and launch= are gone: an app is always checked and always started.",
+  "No server log file; errors of requests are in artifact.errors (the last ten, redacted), and output goes to the session's own streams.",
+  "Undo restores artifact.json and the version file but does not relaunch the earlier version.",
+  "No artifact_type plugins and no artifact_start or artifact_stop events; a notice carries the address.",
+  "gptr_artifacts() is pyptr.artifacts(); its rows are id, title, url, version, running."
+ ]
+}

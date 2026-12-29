@@ -1,0 +1,49 @@
+{
+ "files": [
+  "src/pyptr/_app.py",
+  "tests/test_app.py"
+ ],
+ "code_lines": 530,
+ "tests_passed": 54,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Built `app()`, `artifacts()` and the `Artifact` handle. uvicorn runs on a daemon thread, loopback only, behind an ASGI wrapper that checks token, cookie and Origin and records what the app raises.\n\nChoices where the contract was silent:\n- `app.py` runs on a copy of the caller's names: in-place changes show in the app, rebinding needs a new `peter.app()` call.\n- An app object has version 0, no file and no static check.\n- Only a failed start raises. HTTP and page failures leave the server up and go into `.errors`.\n- A new file is loaded before the old app stops, so a file that fails to load leaves the old app running.\n- Agent-written apps stay gated while serving: auto mode (yolo if the run is yolo), nobody to ask. A person's own app object is not gated.\n- Shiny Express is refused by the static check: it cannot see session objects.\n- pyplot gets Agg on server threads only; without this `@render.plot` failed in a macOS terminal.\n- Without Playwright's Chromium, installed Chrome or Edge is used.\n- No server log file.\n\nTested live with Shiny 1.11 and Chrome. `gated()` and `current_run()` do not exist yet, so tests stub them. Budget exceeded: 530 lines against 400. One gate test was first written as a recursive delete and blocked by the permission classifier; it now uses a deny rule on a file write.",
+ "needs_from_others": [
+  "B3: Members exposes `peter.app` as `_app.app` directly, without its own gated() call: app() already calls gated(\"app\", {\"id\", \"action\"}, fn, level=2, summary=...). gated() must run fn on the calling thread or in a copy of its context.",
+  "B1: `_loop.current_run()` must return the run (with .guard and .session) while a member runs under gated(); `session.emit(\"notice\", text=, level=)` carries the line with the app's address.",
+  "B1: pyptr.jobs() should list and stop apps through `_app.artifacts()` and `artifacts(id, stop=True)`.",
+  "B1: rewind restores artifact.json but does not relaunch the earlier version; call `artifacts(id, open=True)` or tell the person.",
+  "B2: one prompt line when shiny is installed (text in brief 16 A1), with the full artifacts folder; the folder is `_app._root()`.",
+  "C5: make `_auth._open_browser` a public name; _app uses it.",
+  "C7: `_mcp.namespace.Listing` is used for the artifacts() table; it would sit better in a shared module.",
+  "A2: `_workspace._place` is used by _app to pick the user's frames of a traceback; make it a public name.",
+  "C11: the bundled `shiny` skill of brief 16 A4 (data/skills/) is not part of this unit.",
+  "Integrator: export `artifacts` from pyptr; add `playwright` to the `app` extra if pyptr[app] should bring screenshots (it is only [\"shiny\"] now, and the note tells people to run pip install \"playwright\")."
+ ],
+ "contract_changes": [
+  "None to existing signatures. Section 4 names `artifacts` without a signature; implemented as artifacts(id: str | None = None, *, open: bool = False, stop: bool = False, version: int | None = None) -> list[dict[str, Any]] | Artifact",
+  "app(id: str, app: Any = None, *, title: str | None = None, port: int | None = None, open: bool | None = None, stop: bool = False) -> Artifact (as the unit gives it; the brief's check= and launch= are dropped)"
+ ],
+ "concerns": [
+  "Over budget: 530 code lines against 400. The browser check, the token wrapper and the static check are the largest parts.",
+  "Not tested against the real gated() or current_run(), which do not exist yet.",
+  "When a person (not the agent) launches an app.py that reads a secret, it is refused with 'no one can approve this action', because there is no UI to ask outside a run.",
+  "A request that blocks the event loop cannot be killed: stop() waits 5 s, then adds a note, and the thread and port stay until the request ends.",
+  "After the first app that uses matplotlib, a small wrapper stays on pyplot._get_backend_mod for the rest of the process. It only changes the backend on server threads.",
+  "With a person present every relaunch opens a new browser tab, as in gptr.",
+  "The Playwright driver process (node) inherits the whole environment, since Playwright offers no way to change it. The browser itself gets child_env().",
+  "app.py code runs while the agent may be changing the same objects; there are no locks.",
+  "An app that answers 404 at / (an API without a page) shows http FAILED but keeps running."
+ ],
+ "parity_lines": [
+  "peter.app(id): the app runs on the live objects in a thread of the session, not in a child process on a snapshot; no data=, no artifact_max_bytes, no pid.",
+  "No kind= and no html artifacts: any ASGI application object is served instead.",
+  "Shiny Express files are not supported, because they cannot see the session's objects; use App(app_ui, server).",
+  "check= and launch= are gone: an app is always checked and always started.",
+  "No server log file; errors of requests are in artifact.errors, and output goes to the session's own streams.",
+  "Undo restores artifact.json and the version file but does not relaunch the earlier version.",
+  "No artifact_type plugins and no artifact_start or artifact_stop events; a notice carries the address.",
+  "gptr_artifacts() is pyptr.artifacts(); its rows are id, title, url, version, running."
+ ],
+ "defects_fixed": []
+}

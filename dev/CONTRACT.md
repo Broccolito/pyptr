@@ -490,6 +490,21 @@ _jupyter.ui(session: Session) -> UI | None      # C10: the notebook renderer whe
 # B1's _ui.pick tries _jupyter.ui, then _console.ui (lazy imports, skipped while missing), then PlainUI on a terminal, then QuietUI.
 ```
 
+Built (C3, C13), as implemented:
+
+- C3: the CLI's own session or thread id is kept in process memory (`_cli._kept`, keyed by provider and
+  `request.session_id`), so B1 must always set `request.session_id`. B1 also sets `request.options["notice"]`
+  (a function taking a text, which emits a `notice` event) beside `options["call_tool"]`, counts each assistant
+  message with tool calls against `max_turns` and closes the generator at the limit (that stops the CLI). A
+  `SetupError` may be raised from `stream()` after messages were yielded: settle the run with it. Usage arrives only
+  with the final message, so a budget is checked after the CLI turn. `claude_code.CLAUDE.find()` and
+  `codex.CODEX.find()` locate the CLIs (PATH and the usual install folders).
+- C13: `app(id, app=None, *, title=None, port=None, open=None, stop=False) -> Artifact` calls
+  `gated("app", {"id", "action"}, fn, level=2, summary=...)` itself; B3 exposes `peter.app` as `_app.app` directly.
+  `artifacts(id=None, *, open=False, stop=False, version=None) -> list[dict[str, Any]] | Artifact` (public).
+  `_loop.current_run()` must return the run while a member runs under `gated()`; an agent's app takes root, rules,
+  ask and on_write from `run.guard`. `gated()` runs `fn` on the calling thread.
+
 ### B2 `_prompt`, `_compact`
 
 ```python
