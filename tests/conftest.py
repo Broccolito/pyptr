@@ -36,3 +36,34 @@ def isolated(tmp_path, monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", connect)
     return project
+
+
+class Person:
+    """A front end with a scripted person. `answers` are taken in order: an Answer for approve(), a text for ask()."""
+
+    can_ask = True
+
+    def __init__(self, *answers):
+        self.answers, self.events, self.asked = list(answers), [], []
+
+    def emit(self, event):
+        self.events.append(event)
+
+    def approve(self, request):
+        self.asked.append(request)
+        return self.answers.pop(0)
+
+    def ask(self, questions):
+        self.asked += questions
+        return [self.answers.pop(0) for _ in questions]
+
+
+@pytest.fixture
+def person(monkeypatch):
+    """Runs of this test have a person at the front end, who answers as the test says."""
+    from pyptr import _config, _ui
+
+    someone = Person()
+    monkeypatch.setattr(_ui, "FRONTENDS", [lambda session: someone])
+    monkeypatch.setattr(_config, "can_ask", lambda: True)
+    return someone
