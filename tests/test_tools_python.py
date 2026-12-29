@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import signal
 import threading
 from pathlib import Path
@@ -313,7 +314,8 @@ def test_a_stop_reaches_code_that_waits_for_a_job_on_another_thread(make_run):
 
 
 def test_the_model_cannot_raise_the_timeout_of_the_person(make_run):
-    assert "Timed out after 0.3 s" in python(make_run(timeout=0.3), "while True: pass", timeout=600).text
+    text = python(make_run(timeout=0.3), "while True: pass", timeout=600).text
+    assert re.match(r"\[Timed out after \d\.\d s", text), text  # the time it took: a slow machine says 0.4 s
 
 
 def test_the_shorter_timeout_counts(make_run):
