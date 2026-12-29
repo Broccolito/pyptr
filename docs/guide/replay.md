@@ -147,6 +147,7 @@ Known secrets are replaced before anything is written, HTML in a model's text is
 images that a model links from the network become plain links. The conversation itself is kept beside the
 notebook as a `.jsonl` file, which `pyptr.resume()` reads.
 
+`peter(..., name="growth")` names a session, which makes it easy to find in `pyptr.sessions()`.
 `pyptr.recordings()` lists the notebooks of the project, newest first. The agent can search them too:
 it knows where its own notebook is, so it finds details that a [compaction](tokens.md) left out.
 
@@ -210,7 +211,8 @@ A changed prompt asks the model again. The new turn takes the place of the old o
 code becomes text marked "Replaced by a later run". The turns after it still replay, even when they
 used what it made: pass `replay="live"` to a call that has to be asked again too.
 
-The model, the mode and the data are not compared. With changed data the recorded code runs on the new
+The model and the data are not compared, and of the mode only whether it is `plan`: a recorded plan does not answer a
+call that should do the work, nor the reverse. With changed data the recorded code runs on the new
 values, and the answer is still the text about the old ones. Read results from objects, not from
 `session.text`, when the data may change.
 
@@ -221,6 +223,8 @@ values, and the answer is still the text about the old ones. Read results from o
 | `"auto"` | Uses the turn in the file of `pyptr.record()`; asks the model when there is none. The default. |
 | `"replay"` | Never asks a model. A call without a recorded turn raises `ReplayError`. |
 | `"live"` or `"off"` | Asks the model, and records the new turn in place of the old one. |
+
+For [typed decisions](system-one.md) only `"live"` asks again; with `"off"` their cached answers are still used.
 
 Set the mode for one call with `replay=`, for a Python session with `pyptr.config(replay=...)`, or for a
 run from the shell:
@@ -272,12 +276,28 @@ fails that did not fail in the recording, usually because an input is missing.
   recorded cell, and the edited code is what runs.
 - **Scripts and notebooks with `peter()` calls.** `pyptr.replay("analysis.py")` runs the whole file and
   answers its calls from recordings.
-- **After a restart.** `pyptr.resume()` brings back the conversation, and
-  `pyptr.replay(session.notebook)` the objects.
 - **Another model.** `pyptr.replay("growth.ipynb", live=True, model="opus")` sends each recorded prompt
   again and runs the new code. Compare its objects with the recorded ones to see how much a result
   depends on the model. Without `model=` each prompt goes to the model it was recorded with. The mode is
   never less strict than your usual one, since the file may be somebody else's.
+
+### Come back after a restart
+
+When Python ends, its objects are gone. The conversation and the code are in `.pyptr/sessions/`, so three calls bring
+an analysis back the next day:
+
+```python no-run
+import pyptr
+
+pyptr.sessions()  # the sessions of this project, the newest first
+session = pyptr.resume()  # the newest; or an id from the list
+pyptr.replay(session.notebook)  # make its objects again
+session("Now add the confidence interval.")
+```
+
+`pyptr.resume()` restores what the model remembers, not the objects: `session.objects` is empty until the code has run
+again. Load the data that you made yourself before the replay. Peter is told which objects are there now, and the next
+turn goes into the same notebook. In the chat, `/sessions` lists them and `/resume` goes on with one.
 
 ### Give an analysis to a reader
 
@@ -320,6 +340,16 @@ means
 #> chow    0.7500
 #> rich    1.5000
 ```
+
+A Quarto recording is a document that you can render. After `pyptr.record("growth.qmd")` and your prompts, each prompt is
+a quotation, the code is a cell and the answer is text:
+
+```bash
+quarto render growth.qmd
+```
+
+Quarto runs the code again, so the data files must be there. The file has to be new, because pyptr does not write into a
+document of yours. Keep the text of a report in a document of its own, and copy the cells that it needs.
 
 In Jupyter, call `peter()` in the cells of your own notebook and record to another file. The calls of a
 cell are found again when you edit the cell around them, so rerunning the notebook, also with
@@ -545,8 +575,15 @@ session1 = session1(
 # means
 ```
 
-In the chat, `/doc growth.ipynb` records to a file and `/export` writes the script. A report in words is
-another task: ask for it in the session, and check it against the notebook, because it is model text.
+In the chat, `/doc growth.ipynb` records to a file and `/export` writes the script. A summary in
+words is another task. Ask for it in the same session, in a mode that changes nothing:
+
+```python no-run
+session("Summarize for a reader: question, data, steps, result, open points.", mode="plan")
+print(session.text)
+```
+
+It is model text, so check it against the notebook. The mode stays for the next turns; give `mode="auto"` to work on.
 
 ## Limits
 

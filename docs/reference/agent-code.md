@@ -14,8 +14,9 @@ to files can be [undone](../guide/execution.md#what-can-be-undone) within its li
 Results are ordinary Python values that print compactly: a list of matches, an object with the output of a
 program, a data frame. Agent code can filter them before it prints, which keeps the conversation short.
 
-The helpers are members of `peter`, and `peter.search("words")` finds them. A tool added with
-[`pyptr.tool`](extension.md#tools-hooks-and-commands) becomes a member too. The examples share this small project:
+`peter.search("words")` finds a helper by what it does. A tool added with
+[`pyptr.tool`](extension.md#tools-hooks-and-commands) becomes a helper too. The [cheat sheet for
+agents](../agent-sheet.md) has them on one page; it is what `peter.help()` prints. The examples share this small project:
 
 ```python
 import pandas as pd
@@ -169,7 +170,7 @@ This is the text the model gets for an object you pass. It is [`pyptr.describe`]
 prints as it is.
 
 ::: pyptr._tools.members.sql
-    options: { heading: "peter.sql", toc_label: "peter.sql", heading_level: 3, docstring_options: { returns_multiple_items: false } }
+    options: { heading: "peter.sql", toc_label: "peter.sql", heading_level: 3 }
 
 Tables are found by their variable names and are read where they are, without a copy to disk. A name that
 is not a variable can be given as a keyword.
@@ -204,7 +205,7 @@ The notice of a shortened output names the id, as in `peter.out("o1a2b3c4")`. Pr
 - `peter.mcp`: Call the tools of MCP servers.
 
 ::: pyptr._app.app
-    options: { heading: "peter.app", toc_label: "peter.app", heading_level: 3, docstring_options: { returns_multiple_items: false } }
+    options: { heading: "peter.app", toc_label: "peter.app", heading_level: 3 }
 
 See [Tools and apps](../guide/tools-and-apps.md) for a whole app.
 

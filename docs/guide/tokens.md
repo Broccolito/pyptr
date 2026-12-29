@@ -124,6 +124,12 @@ print(session.messages[2].text)
 [Names added: top (DataFrame 3 x 2)]
 ```
 
+<figure markdown="span">
+  ![Diagram: three requests to a model; each repeats the one before and adds a piece at its end](../assets/figures/growing-prompt.svg#only-light)
+  ![Diagram: three requests to a model; each repeats the one before and adds a piece at its end](../assets/figures/growing-prompt.svg#dark)
+  <figcaption markdown="span">Each request repeats the one before and adds to its end, so the provider can read the repeated part from its cache.</figcaption>
+</figure>
+
 ## Object descriptions
 
 `pyptr.describe()` is what the model reads in place of an object. It says what a person would look at first: the type,
@@ -159,7 +165,7 @@ have descriptions of their own. For a class of yours, the fields are listed; `py
 text, as in [Extending pyptr](extending.md).
 
 Descriptions contain values. They go to the provider with the prompt, so read them before you work with sensitive
-data, and see [Security and privacy](security.md) for what each setting sends. A [typed decision](system-one.md) is different: it
+data, and see [Security and privacy](security.md#data-sent-to-providers) for who receives what. A [typed decision](system-one.md) is different: it
 sends the inputs themselves.
 
 ## Tool output
@@ -212,7 +218,7 @@ print(used["requests"], list(used))
 | `input` | input tokens at the full price |
 | `cache_read`, `cache_write` | input tokens read from and written to the provider's cache |
 | `output` | output tokens, with the model's reasoning |
-| `cost` | USD at the prices in pyptr's [model list](models.md#the-model-list) |
+| `cost` | US dollars at the prices in pyptr's [model list](models.md#the-model-list) |
 | `models` | the same numbers for each model |
 
 An unknown number is `None`, never 0: a total with one unknown part is unknown. A model on your own computer costs 0. A
@@ -244,7 +250,7 @@ To go on, raise it: budget={"turns": ...}.
 ('budget', 'Read.')
 ```
 
-`budget=` takes `tokens`, `cost` in USD and `turns`, which are model requests, for one call.
+`budget=` takes `tokens`, `cost` in US dollars and `turns`, which are model requests, for one call.
 `pyptr.config(budget={"cost": 2}, scope="user")` sets one for every call. Sub-agents and typed decisions count toward
 the budget of the run that started them, so starting more of them does not raise the limit.
 

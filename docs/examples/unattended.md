@@ -1,6 +1,6 @@
 ---
 title: "Run an agent in a script at night"
-description: "An unattended job with a strict mode, one folder it may write to, a budget, a typed result and a record of what ran."
+description: "An unattended job with a strict mode, one folder it may write to, a budget, a typed result and a recording of what ran."
 ---
 
 # Run an agent in a script at night
@@ -37,8 +37,8 @@ here over the default, `auto`, which would run most code.
 
 ## The job
 
-`returns=` states the type of the result. `peter.ret()` checks it in the agent's code, so the script
-goes on with a list and not with a sentence about one. Whatever goes wrong is a `PyptrError`:
+[`returns=`](../guide/execution.md#ask-for-a-type) states the type of the result. `peter.ret()` checks it in the agent's code, so
+the script goes on with a list and not with a sentence about one, or with `None` when the model gave no list. Whatever goes wrong is a `PyptrError`:
 
 ```python
 def nightly(runs, **options):
@@ -85,7 +85,7 @@ The file was written without a question, because the rule allows `results/**`.
 ## The next night needs no model
 
 The call was recorded in `nightly.ipynb`. When the script starts again the next evening, `peter()` finds
-its prompt in the record and runs the recorded code on the new table, without asking a model. The job then
+its prompt in the recording and runs the recorded code on the new table, without asking a model. The job then
 costs nothing and does the same as the night before, which is what you want from a nightly job. Here
 `pyptr.replay()` does that step by itself:
 
@@ -101,7 +101,7 @@ tuesday["low"]
 ```
 
 When the table changes its columns, the recorded code fails and `ReplayError` says so. Look at it, and ask
-the model again with `replay="live"`. Use `replay="live"` every night only if the task needs judgement
+the model again with `replay="live"`. Use `replay="live"` every night only if the task needs judgment
 each time, and expect the results to vary with it.
 
 ## When the agent wants more
@@ -127,7 +127,7 @@ None
 
 Your rule covers the file in `results`, but nothing covers a change of `runs`. So none of the code ran, and
 the table and the file are as they were. The exception has the session as
-`stop.session`, and `stop.session.notebook` is the record to read in the morning.
+`stop.session`, and `stop.session.notebook` is the recording to read in the morning.
 
 A model that never finishes meets the other limit:
 
@@ -154,16 +154,19 @@ python nightly.py
 
 Things to try next:
 
-- Run it by hand first with `mode="plan"` and read what it would do. Leave out `pyptr.record()` for that: a
-  plan that is in the record would be replayed at night in place of the job.
+- Run it by hand first with `mode="plan"` and read what it would do. A recorded plan is never run in place of the
+  job. Once the job itself is recorded, leave out `pyptr.record()` for such a trial, because the plan would take its
+  place in the file and the next night would ask the model again.
 - Ask a decision model first, such as `peter("Does this log show a hardware fault?", log, model="jev")`, and
   start the agent only when the answer is yes.
+- Add `timeout=600` to the call, so that one piece of code cannot run for longer than ten minutes. The model is
+  told, and the budget still applies.
 - End the script with an exit code that your scheduler understands: `sys.exit(nightly(runs) is None)`.
 
 ## Limits
 
 - Limits are checked between requests. The request that crosses the budget is still paid for.
-- A price is unknown for some models, and then a limit in dollars cannot stop the run; set one in tokens
+- A price is unknown for some models, and then a limit in US dollars cannot stop the run; set one in tokens
   as well, as above.
 - The permission check reads code and watches what it does. It is advisory, not a sandbox: for code that
   must not reach something, use an account or a container that cannot.

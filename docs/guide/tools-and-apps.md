@@ -10,21 +10,21 @@ function of your own, and how an analysis becomes an app that runs on your live 
 
 | Tool of the model | What it does |
 |---|---|
-| `python` | Runs code in your session, on your objects, and shows the output and the changed names. |
+| `python` | Runs code in your Python session, on your objects, and shows the output and the changed names. |
 | `read` | Reads a file or an image. |
 | `edit` | Replaces exact text in a file. |
 | `write` | Writes a file. |
 | `ask` | Asks you a question. The model has it only where a person can answer. |
 
-Everything else is a member of `peter` that the agent's code calls: `peter.sh()` runs a program, `peter.sql()` a query,
-`peter.app()` serves an app. Each tool description costs tokens in every request, while a function costs only when it
-is used, and its result is a Python object that the next line can filter. The members work in your own code too, as
+Everything else is a helper of `peter` that the agent's code calls: `peter.sh()` runs a program, `peter.sql()` a query,
+`peter.app()` serves an app. Each tool description costs tokens in every request, while a helper costs only when it
+is used, and its result is a Python object that the next line can filter. The helpers work in your own code too, as
 all examples on this page do. [Inside agent code](../reference/agent-code.md) lists them.
 
 ## Inspect objects, files and output
 
 `peter.describe()` gives the short description that the model gets of an object: its type, size, columns, ranges and
-missing values, within a token budget. The model learns what a table is without the table being sent.
+missing values, within a [token budget](tokens.md#object-descriptions). The model learns what a table is without the table being sent.
 
 ```python
 import pandas as pd
@@ -69,7 +69,7 @@ An output longer than about 4,000 tokens reaches the model as its beginning and 
 rest. `peter.out("ID")` gives the full text, so the agent can search it instead of running the code again. Figures that
 the code draws are shown to the model as images; `peter.plot(path="volcano.png")` also saves the current one.
 
-`peter.search("words")` finds a member, a function of pyptr, a skill or an MCP tool by what it does, and
+`peter.search("words")` finds a helper, a function of pyptr, a skill or an MCP tool by what it does, and
 `peter.help("sh")` prints one in full.
 
 ## Shell commands and scripts
@@ -91,13 +91,13 @@ result.ok, int(result.stdout)
 ```
 
 A program that fails does not raise, because its message is what the agent needs: look at `ok`, `code` and
-`stderr`. `python` is the interpreter of your session. After `timeout` seconds the program and all it started are
+`stderr`. `python` is the interpreter of your Python session. After `timeout` seconds the program and all it started are
 stopped. Environment variables that hold keys are not passed on. When a program needs one, give it with
 `env={"NAME": value}`.
 
 ## Background programs
 
-An aligner or a simulation should not hold up the session. `peter.bg()` starts it and returns a job with `status`,
+An aligner or a simulation should not hold up the conversation. `peter.bg()` starts it and returns a job with `status`,
 `output()`, `write()`, `wait()` and `kill()`. `wait(until=...)` returns as soon as the output matches a pattern, which is
 how to wait for a server to be ready.
 
@@ -123,7 +123,7 @@ lists them with the background sessions and apps.
 
 ## SQL and R
 
-`peter.sql()` queries the data frames of the session by their names. DuckDB runs the query, so a join or a window
+`peter.sql()` queries the data frames of your Python session by their names. DuckDB runs the query, so a join or a window
 function over a large table is one readable statement, and the result is a data frame again. It needs the package
 `duckdb`.
 
@@ -190,10 +190,10 @@ session.messages[2].text
 '2.0'
 ```
 
-The function is also a member of `peter`, so the code of the agent can call it as `peter.<name>()`. With
+The function is also a helper of `peter`, so the code of the agent can call it as `peter.<name>()`. With
 `model_facing=False` it is only that: it costs no tokens in each request, and its arguments may be any objects, such as
-a data frame. `readonly=True` says that it changes nothing, so the model can also use the tool in `plan` mode, though
-not through `python` code. pyptr believes you.
+a data frame. `readonly=True` says that it changes nothing, so it also runs in `plan` and `manual` mode
+without a question. pyptr believes you.
 
 `tools=` chooses the tools of a call. Names keep only those, `"-write"` leaves one out and `"+name"` adds one:
 
@@ -208,14 +208,14 @@ peter("Summarize counts.", counts, tools=["python", "fold_change"], model=model)
 ```
 
 This says what the model is offered. It is no protection by itself, since code in `python` can write a file too;
-[modes and permissions](security.md) decide what may run. [Extending pyptr](extending.md) has the other kinds of
-extension, and [MCP](mcp.md) connects tools that others wrote.
+[modes and permissions](security.md#modes) decide what may run. [Extending pyptr](extending.md#a-tool) has everything a
+tool can return and the other kinds of extension, and [MCP](mcp.md) connects tools that others wrote.
 
 ## Build a versioned app
 
 An interactive view is often the best end of an analysis: a cut-off to move, a sample to pick. `peter.app()` serves a
 [Shiny for Python](https://shiny.posit.co/py/) app from your Python process, on the objects themselves, so there is no
-export and no second copy of the data. Install it with `pip install "pyptr[app]"`.
+export and no second copy of the data. It needs the [extra](../index.md#installation) `pyptr[app]`.
 
 Ask for an app in words and the agent writes the file, serves it and reads the result of the checks:
 
@@ -319,9 +319,9 @@ project when the app is to stay.
 - **A program in the background ends with Python**, and so does an app. Neither survives a restart of the notebook
   kernel.
 - **An app shares the process with your code.** It sees an object while you or an agent change it, and a computation in
-  the app takes time from the session. A request that hangs cannot be killed, only left behind.
-- **Serve one Shiny app at a time.** Shiny keeps one reactive state for the whole process. With two apps running, the
-  tables of one failed in our tests and connections broke. Stop the first with `pyptr.artifacts("counts", stop=True)`.
+  the app takes time from your Python session. A request that hangs cannot be killed, only left behind.
+- **One Shiny app at a time.** Shiny keeps one reactive state for the whole process, so a second app is refused while
+  one runs. The error says how to stop the first: `pyptr.artifacts("counts", stop=True)`.
 - **An app is for you, on this computer.** It listens on 127.0.0.1 behind a token in the address. To publish one, deploy
   `app.py` with a hosting service and load the data in the file.
 - **The browser check loads the page once.** It does not press buttons, so an error behind an input shows only when

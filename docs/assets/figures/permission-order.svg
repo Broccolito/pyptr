@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 84" width="468" height="151.2" id="dark">
+<title>The order of the permission check</title>
+<desc>Diagram: an action of agent code meets the deny, ask and allow rules in this order, and then the mode</desc>
+<style>
+svg{--ink:#1c1e22;--bg:#fff;--s1:#d9a53a;--s2:#4f81b6}
+:target{--ink:#efede7;--bg:#1c1e22;--s1:#e0b04a;--s2:#6a9bd0}
+.bg{fill:var(--bg)}
+.ln,.dash{fill:none;stroke:var(--ink);stroke-width:1;stroke-linecap:round;stroke-linejoin:round}
+.dash{stroke-dasharray:3 2.5}
+.dot{fill:var(--ink)}
+.s1{fill:var(--s1)}
+.s2{fill:var(--s2)}
+text{fill:var(--ink);font:500 8px "IBM Plex Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+.t{font:600 8.5px system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.n{fill-opacity:.75;font:7.5px system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+[pathLength]{stroke-dasharray:1}
+.a1,.a2,.a3,.a4,.a5,.a6,.a7{animation:d .5s 1s linear both}
+.a2{animation-delay:1.5s}.a3{animation-delay:2s}.a4{animation-delay:2.5s}
+.a5{animation-delay:3s}.a6{animation-delay:3.5s}.a7{animation-delay:4s}
+:is(.a1,.a2,.a3,.a4,.a5,.a6,.a7)[marker-end]{animation-name:d,m}
+@keyframes d{1%{opacity:0;stroke-dashoffset:1}}
+@keyframes m{1%,99%{marker-end:none}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<defs><marker id="h" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="ln" d="M1.5 1 5 3 1.5 5"/></marker></defs>
+<rect class="bg" x="0" width="260" height="84"/>
+<text class="t" x="0" y="37">action</text>
+<path class="ln a1" pathLength="1" d="M31 34H61" marker-end="url(#h)"/>
+<g class="a1"><rect class="dot" x="66" y="25" width="2" height="18"/><text x="67" y="17" text-anchor="middle">deny</text></g>
+<path class="ln a1" pathLength="1" d="M67 47V61" marker-end="url(#h)"/>
+<text class="n a1" x="67" y="73" text-anchor="middle">refused</text>
+<path class="ln a2" pathLength="1" d="M71 34H113" marker-end="url(#h)"/>
+<g class="a2"><rect class="dot" x="118" y="25" width="2" height="18"/><text x="119" y="17" text-anchor="middle">ask</text></g>
+<path class="ln a2" pathLength="1" d="M119 47V61" marker-end="url(#h)"/>
+<text class="n a2" x="119" y="73" text-anchor="middle">you decide</text>
+<path class="ln a3" pathLength="1" d="M123 34H165" marker-end="url(#h)"/>
+<g class="a3"><rect class="dot" x="170" y="25" width="2" height="18"/><text x="171" y="17" text-anchor="middle">allow</text></g>
+<path class="ln a3" pathLength="1" d="M171 47V61" marker-end="url(#h)"/>
+<text class="n a3" x="171" y="73" text-anchor="middle">runs</text>
+<path class="ln a4" pathLength="1" d="M175 34H217" marker-end="url(#h)"/>
+<text class="t a4" x="222" y="37">mode</text>
+<text class="n a4" x="230" y="73" text-anchor="middle">decides the rest</text>
+<path class="ln a4" pathLength="1" d="M230 47V61" marker-end="url(#h)"/>
+</svg>

@@ -1,6 +1,6 @@
 # Figures
 
-Written by `dev/figures.py`: edit that file, not these. `<file>.svg#dark` shows the dark colours.
+Written by `dev/figures.py`: edit that file, not these. `<file>.svg#dark` shows the dark colors.
 
 | File | Alt text | Caption |
 |---|---|---|
@@ -15,3 +15,5 @@ Written by `dev/figures.py`: edit that file, not these. `<file>.svg#dark` shows 
 | `app-versions.svg` | Diagram: two versions of an app file, each served in turn from the Python session | Each peter.app() call keeps app.py as a new version and serves it on 127.0.0.1 from the same Python process, on the objects themselves. The second call replaces the running app; v001 stays on disk. |
 | `coach-loop.svg` | Flow diagram: one pyptr.coach() call | One coaching call. Two coaches read the first run and propose coaching, each proposal does the task once, the composer keeps what visibly helped, and code decides whether the final run's coaching is kept. The result is a harness, so it can be coached again. |
 | `one-turn.svg` | Sequence diagram: one turn between the Python session and the model | One turn, read from the top. The model receives the prompt and a description of your objects and asks for a tool; the call passes the permission check, its Python code runs on the objects in your session, and the result goes back with the next request, until the model answers. |
+| `growing-prompt.svg` | Diagram: three requests to a model; each repeats the one before and adds a piece at its end | Each request repeats the one before and adds to its end, so the provider can read the repeated part from its cache. |
+| `permission-order.svg` | Diagram: an action of agent code meets the deny, ask and allow rules in this order, and then the mode | A deny rule comes first, then ask, then allow; the mode decides what no rule names. |

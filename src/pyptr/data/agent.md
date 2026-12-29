@@ -1,6 +1,6 @@
 # pyptr for agents
 
-Your code runs in the user's live Python process. Work on the objects already there; do not load data again. These calls go inside `python` code.
+Your code runs in the user's live Python process. Work on the objects already there; do not load data again. These calls go inside `python` code; pass whatever has a default by name.
 
 ```python
 peter.sh(cmd, timeout=None, cwd=None, input=None, env=None)  # .stdout .stderr .code .ok

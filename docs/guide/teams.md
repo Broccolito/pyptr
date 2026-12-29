@@ -106,10 +106,9 @@ returns:
 Report missing values, duplicated rows and impossible numbers.
 ```
 
-The front matter takes `name`, `description`, `model`, `mode`, `tools`, `skills`, `max_turns`, `thinking` and
-`returns`; the text below it is the instruction. Files in the `agents` folders of `.agents`, `.claude` and
-`.codex` are read too. `pyptr.agents()` lists what there is. A project's files count once you have called
-`pyptr.trust()`, because an agent file is an instruction to a model.
+`name` and `description` are required, and the text below the front matter is the instruction. [Agent
+files](skills-plugins.md#agent-files) lists the other fields and the folders. `pyptr.agents()` lists what there is, and
+a project's files count once you [trust it](configuration.md#trust-a-project).
 
 `pyptr.agent()` makes the same thing in code, from a file or from nothing:
 
@@ -180,8 +179,9 @@ from `"1"`. A DataFrame is split into rows, and each `item` is a table of one ro
   does not see your earlier session or the other members, so put what it must know into the prompt.
 - **Your objects, not copies.** Nothing is sent or duplicated for a large table.
 - **Its own assignments.** A name that a member assigns stays with it, in `member.objects`. Bring results back with
-  `peter.ret()`, which fills `value`. Sub-agents may not change a shared object in place; they are told to work
-  on a copy.
+  `peter.ret()`, which fills `value`. In a team, code that would change a shared object in place is
+  refused, in every mode, and the member is told to work on a copy. Only its own `item` of `parallel=` may be changed.
+  A single sub-agent and a fork are not refused: what they change in place changes for you too.
 - **One call at a time.** Members wait for their models side by side, but only one piece of agent code runs
   at a moment, so two of them never touch an object together. A fan-out saves the time of the models, not that of
   long computations. For those, let the agent start programs with
@@ -283,10 +283,35 @@ asyncio.run(main())
 
 A notebook already runs a loop, so write `await peter.aio(...)` in a cell.
 
+## Follow a run event by event
+
+`peter.stream()` runs the same task and yields its events while it works. Use it for a progress display of your own,
+a web page or a log:
+
+```python
+highest = pyptr.fake([run("top = trial.response.max()"), "The highest response is 9.0."])
+for event in peter.stream("What is the highest response?", trial, model=highest):
+    if event.type == "tool_start":
+        print("runs:", event.args["code"])
+    elif event.type == "text":
+        print(event.delta, end="")
+    elif event.type == "run_end":
+        print(f"\n{event.status}")
+```
+
+```text
+runs: top = trial.response.max()
+The highest response is 9.0.
+done
+```
+
+[Extending pyptr](extending.md#a-hook) lists the events. Leaving the loop early stops the run, and `pyptr.last()` is its
+session. A team, `parallel=`, `until=` and `background=True` cannot be streamed.
+
 ## Background work
 
 `background=True` returns the session at once, and you keep the prompt. What the agent assigns appears in your
-session when its code runs.
+Python session when its code runs.
 
 ```python
 means = pyptr.fake([
@@ -397,12 +422,12 @@ len(clean), line.turns
 (8, 2)
 ```
 
-[Execution model](execution.md) says what undo can and cannot restore.
+[Execution model](execution.md#what-can-be-undone) says what undo can and cannot restore.
 
 ## Budgets and usage
 
-A budget stops a run that takes more than the task is worth. `budget=` takes `tokens`, `cost` in US dollars and
-`turns`, the model requests. A team shares one budget. For a limit per member, give an agent `max_turns`, or pass
+A budget stops a run that takes more than the task is worth. [Token
+efficiency](tokens.md#budgets) explains `budget=`. A team shares one budget. For a limit per member, give an agent `max_turns`, also in model requests, or pass
 sessions with a `budget` of their own to `pyptr.parallel()`.
 
 ```python

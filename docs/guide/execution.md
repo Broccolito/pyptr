@@ -1,13 +1,13 @@
 ---
 title: "Execution model"
-description: "What one model turn does, and where objects live."
+description: "What one turn does, and where objects live."
 ---
 
 # Execution model
 
 Peter runs inside your Python process. The model itself runs elsewhere, at a provider or in Ollama, and
 never touches your objects: it asks for Python code to be run, pyptr runs that code on your objects, and
-the model reads what came back. This page follows one such exchange and says what is shared, what is
+the model reads what came back. This page follows one turn and says what is shared, what is
 copied, what is sent and what is kept.
 
 ## One turn
@@ -153,7 +153,9 @@ len(trial["cars"]), len(cars)
 ```
 
 A sub-agent, a [team member](teams.md) and a fork read the names of their parent and keep their own
-assignments. An object they change in place changes for everybody, because there is only one of it.
+assignments. There is only one of each object, so one that a sub-agent or a fork changes in place changes
+for everybody. In a team, whose members work side by side, pyptr [refuses such
+changes](teams.md#what-each-member-sees).
 
 ## What the model is shown
 
@@ -168,7 +170,8 @@ describes:
 - the date, platform, working directory and installed packages, the skills, agents and MCP tools it may use, and
   your instruction files.
 
-`pyptr.describe()` returns the text for one object:
+`pyptr.describe()` returns the text for one object, and [Token efficiency](tokens.md#object-descriptions) says how it is
+made:
 
 ```python
 print(pyptr.describe(cars[["wt", "mpg"]]))
@@ -215,7 +218,7 @@ ndarray 10 x 1,000, 80 KB, float64
 
 ## How results come back
 
-The result of a call is what a notebook cell would show, followed by what the call did to your session.
+The result of a call is what a notebook cell would show, followed by what the call did to your objects.
 
 | The code | The model reads |
 |---|---|
@@ -246,11 +249,11 @@ KeyError: 'hp'
 
 A syntax error runs nothing. An error in agent code does not raise in yours: the model reads it and usually
 corrects itself. `peter()` raises when the run itself cannot go on, such as when a
-[budget](tokens.md) is spent.
+[budget](tokens.md#budgets) is spent.
 
 Figures are drawn off screen and closed when the call ends. Your own open figures and your matplotlib
 backend are left alone. `session.value` carries an object back to you: the agent calls `peter.ret(x)`,
-and you get `x` itself, not a description of it. With `returns=` you can ask for a type.
+and you get `x` itself, not a description of it. With [`returns=`](#ask-for-a-type) you can ask for a type.
 
 ```python
 code = "peter.ret(np.polyfit(cars.wt, cars.mpg, 1))"
@@ -261,6 +264,36 @@ fit.round(2)
 ```text
 array([-6.36, 39.12])
 ```
+
+### Ask for a type
+
+`returns=` names the type that `session.value` must have, so that code after the call can rely on it. `peter.ret()`
+checks the value and refuses one that does not fit; the model reads the reason and tries again.
+
+```python
+from typing import TypedDict
+
+
+class Line(TypedDict):
+    slope: float
+    intercept: float
+
+
+code = """
+slope, intercept = np.polyfit(cars.wt, cars.mpg, 1).round(2).tolist()
+peter.ret({"slope": slope, "intercept": intercept})
+"""
+session = peter("Fit mpg on wt.", cars, model=scripted(code), returns=Line)
+session.value
+```
+
+```text
+{'slope': -6.36, 'intercept': 39.12}
+```
+
+A type is a class such as `float` or `pd.DataFrame`, a container with its elements such as `list[str]`, a union, a
+`Literal`, a `TypedDict` or a dataclass. The value is checked, never converted. A model that gives no fitting value is
+reminded once. The run then ends as usual with a warning and `session.value` is `None`, so test for that before you go on.
 
 ## What the session retains
 
@@ -279,13 +312,13 @@ array([-6.36, 39.12])
 The two files are written as the session goes, and the values of variables are in neither. That is on
 purpose: a table can be large or private, and a stored copy says nothing about where it came from. What is kept
 is the code, so an analysis can be [replayed](replay.md) on the same inputs and give the same objects without a
-model. `pyptr.resume()` brings back the conversation of an earlier session. To have the objects as well, replay
-the notebook, or save what was expensive to compute.
+model. `pyptr.resume()` brings back the conversation of an earlier session. To have the objects as well, [replay
+its notebook](replay.md#come-back-after-a-restart), or save what was expensive to compute.
 
 ## Interruption and time limits
 
-Ctrl-C, or the stop button of a notebook, stops the model or the code, whichever is running. The session
-is `aborted` and `KeyboardInterrupt` reaches your code. Names that were already assigned stay, the call can
+Ctrl-C stops the model or the code, whichever is running. The stop button of a notebook [pauses the run
+first](jupyter.md#pause-steer-or-stop) and lets you continue, steer or stop. After a stop the session is `aborted` and `KeyboardInterrupt` reaches your code. Names that were already assigned stay, the call can
 be undone, and `pyptr.last()` returns the session, which you can call again to go on.
 
 `timeout=60` limits each piece of agent code to 60 seconds. Without it there is no limit while you are there
@@ -321,12 +354,14 @@ the ones it can see:
 
 - an object larger than 100 MB that is changed in place, unless the setting `undo.capture_max` allows it;
 - iterators, open files, connections and other objects whose state is in compiled code;
-- rows changed in an existing database, and files that may hold secrets;
+- rows changed in an existing database, files that may hold secrets, and files changed by a command in a project of
+  more than 5,000 files;
 - the working folder, environment variables, package options and the random state;
 - what happened outside: a request that was sent, a commit that was pushed, a program that runs.
 
 The last 20 turns are kept, in up to 1 GB of memory. Teach undo about a class of your own with
-[`pyptr.preimage`](extending.md).
+[`pyptr.preimage`](extending.md#undo-for-your-own-objects). Undo is a convenience. Version control and backups remain
+the safety net.
 
 ## Threads, async and permissions
 
@@ -365,13 +400,13 @@ A sub-agent has at most the permissions of its parent, and its questions come to
 ## In a notebook
 
 In Jupyter the namespace is that of the kernel, so every cell sees what the agent made. The answer appears
-while it is written, questions appear in the cell's input box, and the stop button works like Ctrl-C. A cell
+while it is written, questions appear in the cell's input box, and the stop button pauses the run. A cell
 that a kernel runs without a person, as `nbconvert` does, has nobody to ask. See [Jupyter](jupyter.md).
 
 ## Limits
 
-- **It is your process.** Code that exhausts memory or crashes a compiled extension takes your session
-  with it. Save what you cannot afford to lose.
+- **It is your process.** Code that exhausts memory or crashes a compiled extension takes your
+  Python session with it. Save what you cannot afford to lose.
 - **Compiled code cannot be stopped halfway.** Ctrl-C and time limits act when it returns to Python.
 - **Some output is not captured:** text that a C library or `os.write()` sends to the terminal, and what
   processes started by `multiprocessing` print.
@@ -381,6 +416,5 @@ that a kernel runs without a person, as `nbconvert` does, has nobody to ask. See
   a team or of `pyptr.parallel()` draw from states of their own. Set a seed where a result depends on it.
 - **Memory is what Python needs.** pyptr copies no table to show it to the agent, but a sort or a merge makes a new
   one, and undo holds the old content of what changed.
-- **A fork of the process** (`os.fork()`) inside agent code goes on as a second copy of your session, as it
+- **A fork of the process** (`os.fork()`) inside agent code goes on as a second copy of your Python session, as it
   would in your own code.
-- pyptr is tested on macOS with Python 3.13. Windows and Linux have had less testing.

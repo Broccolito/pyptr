@@ -35,7 +35,7 @@ round(float(slope), 2)
 ```
 
 With a real model only `model=` changes. The code runs on `plates` itself, and `slope` stays in your
-session.
+Python session.
 
 ## Choose and connect a model
 
@@ -43,7 +43,7 @@ session.
 
 `pyptr.setup()` connects a provider. It asks whether prompts and session context may go there, asks
 for the key without showing it, has the provider check the key free of charge, and saves both for
-later sessions. The first provider or model you set up becomes the default:
+later Python sessions. The first provider or model you set up becomes the default:
 
 ```python no-run
 pyptr.setup("openai")
@@ -201,7 +201,7 @@ peter("Fit a dose-response curve.", plates, model="codex")
 ```
 
 The command supplies the model and nothing else. Its own file, shell and web tools are turned off, and
-it gets pyptr's tools instead, so Python code still runs in your session on your objects, passes
+it gets pyptr's tools instead, so Python code still runs in your Python session on your objects, passes
 your [permission mode](configuration.md#modes), can be undone and is recorded. Without a model name you
 get the model that the command itself is set to. Name another after a slash, `claude-code/<model>`;
 `pyptr.models("codex")` asks the command which ones your account has.
@@ -213,7 +213,7 @@ Four things differ from an API provider:
   key.
 - **Costs and budgets.** The cost shown for Claude Code is the command's own estimate at API prices, not what
   your plan charges, and Codex reports none. A budget is checked only when the command has finished its whole
-  answer. To stop a long one midway, give the call `max_turns=`, which counts each step.
+  answer. To stop a long one midway, give the call `max_turns=`, which counts model requests.
 - **What is sent.** The commands add to each request what `pyptr.prompt()` cannot show: Claude Code the email
   address of your account, Codex your global `AGENTS.md` and several thousand tokens of its own instructions.
   Both also keep the conversation in their own folders.
@@ -222,6 +222,9 @@ Four things differ from an API provider:
 
 Both routes follow programs that change often, so treat them as experimental. If the command is not on
 your `PATH`, name it: `pyptr.config(cli_path={"claude": "/opt/tools/claude"}, scope="user")`.
+
+A `model_provider` in your Codex configuration is kept. Name its key there with `env_key` or `env_http_headers`; a key
+written into the file itself is not passed on, and pyptr says so.
 
 ### Local models
 
@@ -294,62 +297,9 @@ into settings. `headers` adds fixed request headers, and `api` names another pro
 
 ### A provider in code
 
-When a service speaks none of these protocols, write the route yourself. A provider is a class with a
-`name` and a `stream()` that yields pieces of the reply as they arrive and then one complete message:
-
-```python
-@pyptr.provider("echo", local=True)
-class Echo:
-    name = "echo"
-
-    def models(self):
-        return [pyptr.ModelInfo("echo", "v1", context_window=8_000, local=True)]
-
-    def stream(self, request):
-        text = f"You asked: {request.messages[-1].content[-1].text}"
-        yield pyptr.Delta("text", text)
-        yield pyptr.Message(
-            "assistant",
-            [pyptr.Text(text)],
-            stop_reason="stop",
-            usage=pyptr.Usage(input=12, output=6, cost=0.0),
-        )
-
-peter("Is the server up?", model="echo/v1").text
-```
-
-```text
-'You asked: Is the server up?'
-```
-
-`local=True`, on the provider and its models, says that nothing leaves the computer. Without it pyptr asks for
-consent as for any remote provider. A [plugin](skills-plugins.md) can carry the class, so that a group shares one route.
-
-A **router** picks a model for each request. Here a strong model reads the task and a small one does
-the steps after it:
-
-```python
-strong = pyptr.fake("A plan.", name="strong")
-small = pyptr.fake("Done.", name="small")
-pyptr.provider("strong", lambda: strong, local=True)
-pyptr.provider("small", lambda: small, local=True)
-
-@pyptr.router("thrifty")
-def thrifty(request):
-    return "strong/scripted" if len(request.messages) == 1 else "small/scripted"
-
-routed = peter("Plan the analysis.", model="thrifty")
-routed("Do it.")
-list(pyptr.usage(routed)["models"])
-```
-
-```text
-['strong/scripted', 'small/scripted']
-```
-
-A router that returns `None` or fails leaves the request to your default model. It cannot choose Claude
-Code or Codex. Switching models in
-the middle of a session gives up the [prompt cache](#prompt-caching), so few switches are cheaper than many.
+A service that speaks none of these protocols, or a model that you have loaded in Python, needs a small class of yours.
+A **router** is a model name behind which your function picks the model for each request, for example a local one for
+text about patients. [Extending pyptr](extending.md#models) shows both.
 
 ## Work with a session
 
@@ -410,11 +360,9 @@ support raises a `ConfigError` rather than answering about a picture it never go
 
 ### Prompt caching
 
-Each request repeats the whole conversation, and providers charge much less for a beginning they have
-seen before. pyptr keeps that beginning unchanged: history is only appended to, and changes in your
-objects are sent as new text at the end. It also sets the cache marks that Anthropic, OpenAI,
-OpenRouter and Bedrock use. There is nothing to configure. `pyptr.usage()` shows the effect as
-`cache_read` and `cache_write`, and [Token efficiency](tokens.md) explains what else keeps requests small.
+Providers charge much less for the start of a request that they have seen before. pyptr keeps that start unchanged and
+sets the marks that providers need, so there is nothing to configure. A new model in the middle of a session starts
+again without the cache. [Token efficiency](tokens.md#three-caches) has the details.
 
 ### Costs and budgets
 
@@ -433,28 +381,9 @@ used["requests"], used["cost"], list(used["models"])
 The cost is computed from the model list. `None` means unknown, never zero: a model without a listed
 price has no cost.
 
-A budget ends a run that would otherwise go on. It limits `cost`, `tokens` or `turns` (model requests),
-and an exhausted one raises an error that carries the session, so nothing is lost:
-
-```python
-def busy(request):
-    return {"name": "python", "args": {"code": "plates.describe()"}}
-
-try:
-    model = pyptr.fake(busy)
-    peter("Look until you are sure.", plates, model=model, budget={"turns": 3})
-except pyptr.BudgetExceeded as error:
-    print(error)
-    partial = error.session
-```
-
-```text
-The run stopped at its turns budget: 3 of 3 used.
-To go on, raise it: budget={"turns": ...}.
-```
-
-There is no cost limit unless you set one, for a call or for all of them:
-`pyptr.config(budget={"cost": 2}, scope="user")`.
+There is no cost limit unless you set one: `budget={"cost": 2}` in a call, or
+`pyptr.config(budget={"cost": 2}, scope="user")` for all. A run that reaches it raises `BudgetExceeded`, which carries
+the session. [Token efficiency](tokens.md#budgets) shows how to go on from there.
 
 ## Calls in functions and scripts
 
@@ -489,8 +418,6 @@ that must give the same result tomorrow, [replay the recorded code](replay.md) a
 
 - Costs are estimates from public list prices. Your invoice, discounts and plan limits may differ, and
   a request that you interrupt may still be billed.
-- A budget is checked before each request, against what was used so far, so the last request can exceed
-  it. A cost budget cannot count a model without a known price.
 - The model list for Azure and Bedrock cannot be refreshed from your account. On Bedrock, thinking levels
   work only for Anthropic's models.
 - Ollama may run a model with a smaller context than the model was trained for, and then cuts long

@@ -1,8 +1,5 @@
 # pyptr <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Broccolito/pyptr/main/docs/assets/logo-dark.svg"/><img src="https://raw.githubusercontent.com/Broccolito/pyptr/main/docs/assets/logo.svg" align="right" width="120" height="89" alt="pyptr logo"/></picture>
 
-> **Status:** under construction. The first release is not on PyPI yet; until it is, this page describes the
-> interface being built, and `pip install pyptr` does not work.
-
 <!-- --8<-- [start:intro] -->
 pyptr is a coding agent, like Claude Code or Codex, that lives inside your Python session. It works
 with the model you choose (Claude, OpenAI, Gemini, a private OpenAI-compatible endpoint, a local
@@ -31,11 +28,18 @@ pyptr requires Python 3.12 or later and has no compiled code.
 pip install pyptr
 ```
 
-Until the first release is on PyPI, install the development version:
+<!-- --8<-- [start:status] -->
+pyptr 0.1.0 is not on PyPI yet. Until its first release, install it from the repository, with an extra in
+square brackets if you want one:
 
 ```bash
-pip install "git+https://github.com/Broccolito/pyptr"
+pip install "pyptr @ git+https://github.com/Broccolito/pyptr"
+pip install "pyptr[jupyter] @ git+https://github.com/Broccolito/pyptr"
 ```
+
+The plugins for Claude Code and Codex and the Biorouter extension come with the release. Until then,
+register the command `pyptr mcp` in the agent, for example with `claude mcp add --scope user pyptr -- pyptr mcp`.
+<!-- --8<-- [end:status] -->
 
 Optional extras: `pyptr[jupyter]` for work in notebooks, `pyptr[app]` for apps on your live objects,
 `pyptr[images]` for large images, and `pyptr[keyring]` to keep keys in the system's credential store.
@@ -113,11 +117,11 @@ The returned objects have different roles:
 Agent code runs in your Python process. Python computes on the full objects, while the model receives
 size-limited descriptions, previews and tool output that may include data values.
 
-In the default `auto` mode, agent code runs without asking, except critical actions (such as deleting
-files outside the project) and reads of files and variables that hold secrets, which ask for approval.
-`manual` asks before every change and `yolo` asks even less; choose one with
+In the default `auto` mode, agent code runs without asking, except critical actions, such as deleting files
+outside the project or reading a secret, which ask for your approval. `manual` asks before anything that does
+more than read the project and assign new names, and `yolo` asks least; choose one with
 `pyptr.config(mode="manual", scope="user")` or `/mode` in the chat. Agent code can never change pyptr's
-own configuration. The check is advisory and is not a sandbox; see
+own settings. The check is advisory and is not a sandbox; see
 [Security and privacy](https://broccolito.github.io/pyptr/guide/security/).
 
 ## Record and replay an analysis
@@ -131,7 +135,7 @@ session = peter("Fit mpg on wt in cars and store the model as fit.", cars)
 session("Summarize the residuals in fit.")
 ```
 
-The record is a plain file that you review, version and share like any other notebook. In a new Python
+The recording is a plain file that you review, version and share like any other notebook. In a new Python
 session, load the data and replay the recorded code:
 
 ```python no-run
@@ -193,7 +197,7 @@ harness to one readable file. See [Harnesses and coaching](https://broccolito.gi
 
 ## Work from Claude Code, Codex or Biorouter
 
-Serve your session, and Claude Code, Codex or Biorouter work in it through pyptr, on the same objects,
+Serve your Python session, and Claude Code, Codex or Biorouter work in it through pyptr, on the same objects,
 while your prompt or notebook is idle:
 
 ```python no-run
@@ -224,8 +228,9 @@ run offline with a scripted model.
 | Chat, use commands and steer a running agent | [Console](https://broccolito.github.io/pyptr/guide/console/) |
 | Work in notebooks | [Jupyter](https://broccolito.github.io/pyptr/guide/jupyter/) |
 | Set defaults, scopes and permissions | [Configuration](https://broccolito.github.io/pyptr/guide/configuration/) |
-| Call MCP servers, or serve your session | [MCP](https://broccolito.github.io/pyptr/guide/mcp/) |
+| Call MCP servers, or serve your Python session | [MCP](https://broccolito.github.io/pyptr/guide/mcp/) |
 | Look up a function | [Reference](https://broccolito.github.io/pyptr/reference/ask-peter/) and [cheat sheet](https://broccolito.github.io/pyptr/cheatsheet.html) |
+| Give an agent the essentials | [Cheat sheet for agents](https://broccolito.github.io/pyptr/agent-sheet/) and [llms.txt](https://broccolito.github.io/pyptr/llms.txt) |
 
 ## Why Peter?
 

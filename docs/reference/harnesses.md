@@ -21,8 +21,6 @@ write one, coach it and share it.
 ::: pyptr._coach.coach
     options:
       heading_level: 3
-      docstring_options:
-        returns_multiple_items: false
 
 The default of `focus` is `("procedure", "domain")`.
 

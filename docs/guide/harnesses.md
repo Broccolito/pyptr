@@ -367,8 +367,8 @@ so far.
 
 Every run is a Python process of its own, in an empty temporary folder, with copies of the objects you
 pass and of the tools, hooks, policies and providers that you added to pyptr. It cannot change your
-session. It does not see the rest of your namespace or your project folder, so pass data as objects and
-install what the task needs first. Of a project you [trust](security.md) it gets the instruction files,
+Python session. It does not see the rest of your namespace or your project folder, so pass data as objects and
+install what the task needs first. Of a project you [trust](configuration.md#trust-a-project) it gets the instruction files,
 skills and plugins.
 
 Nobody can approve anything there. A run that needs an approval ends as blocked, so most tasks need
@@ -446,7 +446,7 @@ A file cannot hold an object such as a function, a tool or a provider among the 
 says how to save without it. Name models and tools by text when a harness is to be shared.
 
 Treat a harness from somebody else like a script from them: it changes what the agent is told. A file
-inside a project is loaded only when you [trust](security.md) the project, unless this Python process
+inside a project is loaded only when you [trust](configuration.md#trust-a-project) the project, unless this Python process
 wrote it. Loading shows the fixed arguments that load code or loosen checks, such as `plugins`, `system` or
 `mode="yolo"`. `.id` stands for the content, so two people can tell whether they use the same harness.
 

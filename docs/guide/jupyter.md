@@ -17,7 +17,9 @@ extension to install in JupyterLab, VS Code or Positron, and the same cells are 
 pip install "pyptr[jupyter]"
 ```
 
-The extra adds `ipykernel`. A kernel that already runs notebooks needs only `pip install pyptr`. `pyptr.setup()` in a
+--8<-- "README.md:status"
+
+The extra adds `ipykernel`. A kernel that already runs notebooks needs only pyptr without the extra. `pyptr.setup()` in a
 cell [connects a model](models.md); its questions appear under the cell, and a key stays hidden while you type it.
 
 ## Load the magics
@@ -92,7 +94,7 @@ Both magics go on with the session that ran last in a cell, also when `peter(...
 |---|---|
 | `%%peter mode="manual"` | Asks before changes, from this turn on. |
 | `%%peter model="opus"` | Goes on with another model. |
-| `%%peter budget={"cost": 0.50}` | Stops this call once it has cost 0.50 dollars. |
+| `%%peter budget={"cost": 0.50}` | Stops this call once it has cost 0.50 US dollars. |
 | `%%peter session=None` | Starts a new conversation. |
 | `%%peter agents=["explorer", "reviewer"]` | Asks a [team](teams.md), which is a new session. |
 
@@ -146,7 +148,7 @@ It needs your approval: manual mode asks before code that is not known to be rea
 Allow it? y yes · n no, or n and what to do instead:
 ```
 
-The answers are those of the [console](console.md#approve-changes): `y`, `a` for the session, `p` for the project, `n`, or
+The answers are those of the [console](console.md#approve-changes): `y`, `a` for this Python process, `p` for the project, `n`, or
 `n` and a text that tells the agent what to do instead. An empty answer means no. A question that the agent asks you comes
 in the same box, with numbered options; answer with a number or in your own words.
 
@@ -241,7 +243,7 @@ both files. A cell whose prompt you changed asks the model. `%%peter replay="liv
 The objects are computed anew and the words are not. If the data has changed since, `ic50` is the new value while the answer above it
 still states the old one; ask again with `replay="live"`.
 
-Record to another file than the notebook you have open. The editor would overwrite the record, so pyptr refuses that file. Without
+Record to another file than the notebook you have open. The editor would overwrite the recording, so pyptr refuses that file. Without
 `pyptr.record()`, a cell that you run again asks the model again.
 
 [Record, replay and export](replay.md) covers replaying a file with `pyptr.replay()`, exporting it as a script, and rerunning a
@@ -251,11 +253,11 @@ notebook with `nbconvert`.
 
 - **A team shows its progress, not its answers.** The cell names each member and says when it is done. Show the session in the
   next cell, `pyptr.last()`, to read what they wrote.
-- **There is no plan menu.** With `mode="plan"` the plan appears in the cell between `<proposed_plan>` tags. To carry it out, go on with
+- **There is no plan menu.** With `mode="plan"` the plan appears in the cell, and `pyptr.last().plan` holds it. To carry it out, go on with
   `%%peter mode="auto"` and a prompt such as `Go ahead.`
 - **Long runs share their last output.** After about 40 blocks, the rest of a cell's output is drawn in one block.
 - **A reloaded browser page** shows what had arrived until then. The run goes on in the kernel; `pyptr.last()` has the answer.
 - **A run started in the subshell console** cannot be paused with the stop button.
 - **Two notebooks are two processes.** They share the project's settings and recordings, but no objects.
-- pyptr was tried with ipykernel 7 in JupyterLab 4 on macOS. Jupyter Notebook, VS Code, Positron, Colab, JupyterHub and Windows have
-  not been tried yet. In VS Code, the first press of the stop button is expected to end the run instead of pausing it.
+- The magics were tried by hand with ipykernel 7 in JupyterLab 4 on macOS. Jupyter Notebook, VS Code, Positron, Colab
+  and JupyterHub have not been tried yet. In VS Code, the first press of the stop button is expected to end the run instead of pausing it.

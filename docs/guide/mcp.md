@@ -1,6 +1,6 @@
 ---
 title: "MCP"
-description: "Use MCP servers as Python functions, or serve your live session to Claude Code, Codex, Biorouter."
+description: "Use MCP servers as Python functions, or serve your Python session to Claude Code, Codex, Biorouter."
 ---
 
 # MCP
@@ -9,8 +9,8 @@ The [Model Context Protocol](https://modelcontextprotocol.io) (MCP) is how agent
 other. pyptr speaks it in both directions:
 
 - **Peter uses MCP servers.** A database, a literature search or an instrument that offers an MCP server becomes a set of Python
-  functions in your session, and their results are Python objects.
-- **Other agents use your session.** Claude Code, Codex or Biorouter runs its Python on the objects that you have in memory, instead
+  functions in your Python session, and their results are Python objects.
+- **Other agents use your Python session.** Claude Code, Codex or Biorouter runs its Python on the objects that you have in memory, instead
   of loading everything again in a script.
 
 <figure markdown="span">
@@ -222,6 +222,8 @@ the code as a whole.
 
 [Hooks](extending.md#a-hook) see every call under the name `mcp__panel__find-genes`.
 
+[Discovery and MCP](../reference/discovery.md) lists the functions of this page with all their arguments.
+
 ## Authenticate
 
 For a remote server, sign in once:
@@ -243,7 +245,7 @@ If a server does not start, the error says why. Once it runs, `pyptr.mcp("catalo
 ## Serve your session
 
 An agent such as Claude Code normally works in a shell. For an analysis this means that it writes a script and loads the data anew, and that nothing it
-computes is in your session. With one call you let it work in the Python session you have open:
+computes is in your Python session. With one call you let it work in the Python session you have open:
 
 ```python no-run
 pyptr.serve()
@@ -262,7 +264,7 @@ The agent gets seven tools:
 | Tool | Does |
 |---|---|
 | `inspect` | lists your objects, describes some by name, or runs code that only reads |
-| `python` | runs code in your session and returns its output and figures |
+| `python` | runs code in your Python session and returns its output and figures |
 | `status` | tells the mode, the folder and what is running, with the last error at your prompt |
 | `history` | shows recent turns of Peter or of the agent itself |
 | `sessions` | lists the Python sessions that are served |
@@ -278,14 +280,14 @@ The same permission check as for Peter judges each call, in the mode of `pyptr.s
 
 | Mode | The agent's code |
 |---|---|
-| `"plan"` | runs if it only reads |
-| `"manual"` | may also create new names; it cannot change your objects or files |
+| `"plan"` | runs if it only reads or assigns new names, which are thrown away |
+| `"manual"` | the same, and keeps the new names; it cannot change your objects or files |
 | `"edits"` | may also change files of the project with `peter.edit()` and `peter.write()` |
-| `"auto"` (default) | runs, except for critical actions such as deleting files outside the project |
+| `"auto"` | runs, except for [critical actions](configuration.md#modes) such as deleting files outside the project |
 
-There is no `"yolo"` here. Nobody is asked while an agent of another program works, so what would need your approval is refused, and the agent is told to
+Without `mode=` the server uses your configured mode. There is no `"yolo"` here; a configured `yolo` becomes `auto`. Nobody is asked while an agent of another program works, so what would need your approval is refused, and the agent is told to
 ask you. You can run it yourself, or allow it with a rule such as `pyptr.permissions(allow="write(results/**)")`. Calling `serve()` again with another mode
-restarts the server with that mode.
+restarts the server with that mode; without `mode=` it keeps the one it has.
 
 The server ends with `pyptr.serve(stop=True)`, or with Python:
 
@@ -303,7 +305,9 @@ A script has no idle prompt. There, `pyptr.serve(block=True)` waits and serves u
 
 ### Connect an agent
 
-Each agent starts the small program `pyptr mcp`, which finds your served session. Install it once.
+Each agent starts the small program `pyptr mcp`, which finds the Python session that you serve. Install it once.
+
+--8<-- "README.md:status"
 
 **Claude Code**, as a plugin with a skill that explains when to use it, or only the server:
 
@@ -354,12 +358,12 @@ Then start the agent in the folder of your project and ask it something that you
 an address or a token. The server listens on this computer only, and answers nothing without the token. The file is readable only
 by you and disappears with the server. Treat it like a password: whoever can read it can run Python as you.
 
-`pyptr mcp` works in the session that is served from the same project. If there are several, the agent gets the list and has to ask you which one; labels help. If
+`pyptr mcp` works in the Python session that is served from the same project. If there are several, the agent gets the list and has to ask you which one; labels help. If
 there is none, it says how you can serve one, and works in a Python process of its own until then. It never moves
-to another session unasked.
+to another Python session unasked.
 
 If the agent is started outside your project, as desktop apps are, set the variable `PYPTR_PROJECT_ROOT` in its configuration to the project folder, or serve only one
-session.
+Python session.
 
 ## Limits
 
@@ -368,10 +372,9 @@ session.
 - `inspect` runs code that the check takes for read-only. It reads the code, and unusual forms can slip through, for example
   `list(map(xs.append, [1]))`, which changes `xs`. The modes `plan`, `manual` and `edits` rest on it too.
 - Code runs for up to 280 seconds, or as long as the agent asks, at most an hour. If you stop the agent, code that it has already sent
-  runs on until it ends or you press Ctrl-C in your session. While your own code runs, a call waits five seconds and is then refused; it is
+  runs on until it ends or you press Ctrl-C in your Python session. While your own code runs, a call waits five seconds and is then refused; it is
   never run later.
 - As a client, pyptr uses the tools of a server. It has no resources, prompts, sampling or questions of the server to you, and does not
   connect to servers that offer only the old HTTP+SSE transport; the list calls them `unsupported (sse)`.
 - After you change the entry of a server, a key that you stored for it has to be stored again.
 - Signing in is tested against a simulated server. Services differ, so try it before you depend on it.
-- Serving is tested on macOS. Windows and Linux use the same code, but have not been tried.

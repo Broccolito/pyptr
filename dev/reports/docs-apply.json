@@ -1,0 +1,237 @@
+{
+ "unit": "docs-apply",
+ "apply": {
+  "applied": 233,
+  "not_applied": [],
+  "changed_files": [
+   "README.md",
+   "dev/docs.py",
+   "dev/figures.py",
+   "docs/agent-sheet.md",
+   "docs/assets/brand.css",
+   "docs/assets/figures/README.md",
+   "docs/assets/figures/app-versions.svg",
+   "docs/assets/figures/coach-loop.svg",
+   "docs/assets/figures/decision-threshold.svg",
+   "docs/assets/figures/growing-prompt.svg",
+   "docs/assets/figures/mcp-two-ways.svg",
+   "docs/assets/figures/one-turn.svg",
+   "docs/assets/figures/permission-order.svg",
+   "docs/assets/figures/pipe-fork.svg",
+   "docs/assets/figures/point-agents.svg",
+   "docs/assets/figures/point-coach.svg",
+   "docs/assets/figures/point-live.svg",
+   "docs/assets/figures/point-record.svg",
+   "docs/assets/figures/settings-layers.svg",
+   "docs/assets/pyptr-cheatsheet.pdf",
+   "docs/changelog.md",
+   "docs/cheatsheet.html",
+   "docs/examples/live-data.md",
+   "docs/examples/mcp-live-session.md",
+   "docs/examples/replay-notebook.md",
+   "docs/examples/results-app.md",
+   "docs/examples/review-team.md",
+   "docs/examples/screening.md",
+   "docs/examples/unattended.md",
+   "docs/guide/configuration.md",
+   "docs/guide/console.md",
+   "docs/guide/execution.md",
+   "docs/guide/extending.md",
+   "docs/guide/getting-started.md",
+   "docs/guide/jupyter.md",
+   "docs/guide/mcp.md",
+   "docs/guide/models.md",
+   "docs/guide/replay.md",
+   "docs/guide/security.md",
+   "docs/guide/skills-plugins.md",
+   "docs/guide/system-one.md",
+   "docs/guide/teams.md",
+   "docs/guide/tokens.md",
+   "docs/guide/tools-and-apps.md",
+   "docs/guide/why-peter.md",
+   "docs/reference/agent-code.md",
+   "docs/reference/discovery.md",
+   "docs/reference/extension.md",
+   "docs/reference/glossary.md",
+   "docs/reference/harnesses.md",
+   "docs/reference/recording.md",
+   "docs/reference/results.md",
+   "docs/reference/sessions.md",
+   "docs/reference/setup.md",
+   "src/pyptr/data/agent.md",
+   "tests/test_figures.py",
+   "zensical.toml"
+  ],
+  "checks": [
+   {
+    "command": "python3 scratch/docs-unify/apply/verify.py replay",
+    "result": "Before applying: every target file in the repository was byte-equal to the editors' base (clean/). The lane edits replayed on that base give merged/, apart from blank lines at the edges of quoted passages. So the merged version was taken for every file; no file needed edits one by one."
+   },
+   {
+    "command": "python3 scratch/docs-unify/apply/verify.py check",
+    "result": "232 of 233 edits confirmed by text: new text present, old text gone. The one exception has no text to compare: S03 on docs/assets/pyptr-cheatsheet.pdf, an instruction to print the PDF, which was done."
+   },
+   {
+    "command": "uv run python dev/figures.py",
+    "result": "13 figures and their README written, two of them new. A second run gives identical files."
+   },
+   {
+    "command": "uv run python dev/cheatsheet.py pdf; uv run python dev/cheatsheet.py check",
+    "result": "PDF written; two pages, nothing cut off."
+   },
+   {
+    "command": "uv run pytest tests/test_docs.py tests/test_figures.py tests/test_cheatsheet.py -q -p no:cacheprovider -o addopts=\"\" --timeout 900",
+    "result": "177 passed, 2 warnings, on the final state."
+   },
+   {
+    "command": "uv run pytest tests/test_members.py tests/test_gateway.py tests/test_compact.py tests/test_notebook.py -q -p no:cacheprovider -o addopts=\"\" --timeout 900",
+    "result": "320 passed. Run as an extra because agent.md changed; not repeated after the last edit, which was one CSS comment."
+   },
+   {
+    "command": "python dev/docs.py build, in a copy of the repository under docs-unify/apply/repo",
+    "result": "Strict build: No issues found, exit 0. agent-sheet and reference/glossary are built; llms.txt is 31.8 kB with its five headings. The repository's site/ was not written."
+   },
+   {
+    "command": "uv run ruff check dev tests",
+    "result": "All checks passed."
+   },
+   {
+    "command": "uv run ruff format --check tests dev/docs.py dev/figures.py dev/cheatsheet.py",
+    "result": "72 files already formatted."
+   },
+   {
+    "command": "node scratch/docs-unify/apply/cdp.mjs (headless Chrome on the built copy, 39 pages at 1440 and 375 px)",
+    "result": "No broken images. No sideways overflow at 1440 px; at 375 px one page overflows by 3 px (see open). The light/dark switch works with one click, and the choice carries from page to sheet and back. The two new figures and the link mark on a heading look right."
+   }
+  ],
+  "open": [
+   {
+    "title": "The site does not keep following the system's light or dark setting after the first visit",
+    "where": "zensical.toml, project.theme.palette (ruling S32); docs/cheatsheet.html reads the same stored key",
+    "severity": "should",
+    "evidence": "In a fresh Chrome profile with a dark system the first page is dark, and localStorage already holds /.__palette with scheme slate although nobody used the switch. After the system changes to light, the next page is still dark. The other direction behaves the same, and the cheat sheet follows the stored value. S32 says the pages follow the system until the reader uses the switch. The theme's own script stores the value, so a fix needs a decision."
+   },
+   {
+    "title": "The Extending page scrolls 3 px sideways on a phone",
+    "where": "docs/assets/brand.css, .md-typeset .headerlink { position: absolute } (ruling S31); seen on guide/extending/",
+    "severity": "nice",
+    "evidence": "At 375 px scrollWidth minus clientWidth is 3 on this page and 0 on the other 38. With the link mark set back to position: static it is 0. The rule was applied as ruled and not changed."
+   },
+   {
+    "title": "Source requests of the rulings are not applied",
+    "where": "dev/reports/docs-rulings.json, source_requests",
+    "severity": "should",
+    "evidence": "23 of the 24 requests concern src/, plugins/ or dev/CONTRACT.md and were left for other engineers as told. Only the one for tests/test_figures.py was done."
+   }
+  ],
+  "notes": "Two additions go beyond the 233 edits. tests/test_figures.py now lists growing-prompt and permission-order in NAMES; the rulings ask for this together with S28. The comment above the code block rule in docs/assets/brand.css now says about 87 characters instead of 90; S31 asks for a measured count, and 87.2 was measured at 1440 px. So brand.css differs from merged/ in that one comment. The PDF also differs from merged/, because merged/ still held the old print.\n\nAll old figure files changed because S27 changes the shared animation style.\n\n`ruff format --check dev` reports 11 files in dev/ that would be reformatted, for example dev/reports.py. The three dev scripts changed here are not among them, and the others were not touched.\n\nNothing was committed, staged, stashed or reset. The index holds the older staged versions, so these changes are unstaged on top of it, and four new files are untracked: docs/agent-sheet.md, docs/reference/glossary.md and the two new figures. HEAD moved to 0d7deb8 while I worked; that commit is not mine. All processes I started are stopped. The full test suite was not run."
+ },
+ "check": {
+  "applied": 233,
+  "not_applied": [],
+  "changed_files": [
+   "README.md",
+   "docs/guide/execution.md",
+   "docs/guide/models.md",
+   "docs/guide/console.md",
+   "docs/guide/jupyter.md",
+   "docs/guide/harnesses.md",
+   "docs/guide/mcp.md",
+   "docs/guide/tools-and-apps.md",
+   "docs/guide/teams.md",
+   "docs/guide/security.md",
+   "docs/guide/skills-plugins.md",
+   "docs/examples/live-data.md",
+   "docs/examples/mcp-live-session.md",
+   "docs/examples/results-app.md",
+   "docs/examples/unattended.md",
+   "docs/changelog.md",
+   "docs/cheatsheet.html",
+   "docs/assets/pyptr-cheatsheet.pdf",
+   "docs/assets/brand.css"
+  ],
+  "checks": [
+   {
+    "command": "python3 check/edits.py (own script, before my edits)",
+    "result": "232 present, 0 missing. The one free-text edit (S03, print the PDF) is done, so 233."
+   },
+   {
+    "command": "python3 check/edits.py (after my edits)",
+    "result": "229 match word for word. 3 differ only because I corrected their text: S31 (one comment in brand.css), F01 (the anchor sentence in mcp.md now says Python session; the added paragraph is there), F17 (skills-plugins.md, which files end trust)."
+   },
+   {
+    "command": "library probes with the scripted fake provider, fresh HOME and PYPTR_HOME",
+    "result": "Modes, serve(), trust, rewind, replay, recording and the event list behave as the pages say after my fixes. One exception: a team of one member (see open)."
+   },
+   {
+    "command": "dev/docs.py build (--clean --strict) in check/repo, a fresh copy of the final files",
+    "result": "No issues found."
+   },
+   {
+    "command": "check/look.py over all 40 built pages, 1440 and 390 px, light and dark",
+    "result": "4,101 internal links, 0 broken links or anchors. No overflow, no image not loaded, no console error. It lists cheatsheet.html once per view for showing both figure variants; that is a false alarm, because its figures are inline SVG."
+   },
+   {
+    "command": "check/over.py at widths from 320 to 1440 px",
+    "result": "No overflow after the CSS fix. Before it, ten pages overflowed by 1 to 8 px at some widths. The cheat sheet was not tested at 320 px."
+   },
+   {
+    "command": "figures of the 11 guide pages, viewed at first paint (1440 and 390 px, light and dark) and in the printed PDF",
+    "result": "All complete and legible, none half drawn."
+   },
+   {
+    "command": "screenshots viewed: home, glossary, cheat sheet, cheat sheet for agents, and ten sections with changed tables or text, at 1440 and 390 px, light and dark",
+    "result": "Good. The modes table of security.md is wider than a phone and scrolls in its box, as S31 rules. The full-page shots of home and cheat sheet were viewed scaled down."
+   },
+   {
+    "command": "navigation order in the built site against ruling S01",
+    "result": "Matches."
+   },
+   {
+    "command": "check/tab.py: built agent-sheet page against src/pyptr/data/agent.md, and peter.help() against the same file",
+    "result": "Both code blocks are identical and all 5 prose paragraphs are present (whitespace and code marks normalized). peter.help() returns the text of the file."
+   },
+   {
+    "command": "uv run python dev/cheatsheet.py check, and both PDF pages viewed",
+    "result": "Two pages, nothing cut off."
+   },
+   {
+    "command": "uv run pytest tests/test_docs.py tests/test_figures.py tests/test_cheatsheet.py -q -p no:cacheprovider -o addopts=\"\" --timeout 900",
+    "result": "177 passed, 2 warnings, 158.62 s."
+   }
+  ],
+  "open": [
+   {
+    "title": "The site does not follow the system colour scheme after the first visit (S32 is only half met)",
+    "where": "zensical.toml, palette; docs/cheatsheet.html reads the same stored key",
+    "severity": "should",
+    "evidence": "On a first visit with a dark system the page stores the dark palette in localStorage. After the system changes to light, the open page and the next page stay dark. It needs a decision or a small script."
+   },
+   {
+    "title": "The source requests of the rulings are not applied",
+    "where": "dev/reports/docs-rulings.json (23 requests for src/)",
+    "severity": "should",
+    "evidence": "Left as told. One example visible on the site: the summary of serve in docs/reference/discovery.md comes from the docstring and still says \"Serve the live session\". The source defects listed in that file, such as replay=\"off\" using cached decisions, also remain."
+   },
+   {
+    "title": "A team of one member may change shared objects in place",
+    "where": "docs/guide/teams.md, and the team code under src/pyptr",
+    "severity": "nice",
+    "evidence": "In a probe, agents={...} with one entry returned a Team, but an in-place change of a shared object was not refused. The page says that a team refuses it. With two members it is refused."
+   },
+   {
+    "title": "One row of the cheat sheet uses the old sense of session",
+    "where": "docs/cheatsheet.html, slash commands, /mcp [serve]",
+    "severity": "nice",
+    "evidence": "It says \"Servers; serve this session\". \"Python session\" does not fit on the line, so I left it."
+   }
+  ],
+  "notes": "I read the whole documentation in navigation order. Most of my edits put \"Python session\" where the running process is meant. The others correct facts that I checked by running the library: what plan and manual keep when another agent is served; that a connection after using a secret asks even in yolo, while plan refuses it; that record=False is for a new session; which files end trust; and that agent code can never change pyptr's own settings (it said configuration). Two links about trust now go to its home in configuration.md. In brand.css I added position: relative and overflow-x: clip to .md-content, because the link mark of S31 widened ten pages. I printed the cheat sheet PDF again after the change to its text. I changed nothing under src/ or tests/. The changes there in the working tree belong to others. The final build ran in a scratch copy, so the repository's own site folder was not rebuilt. Nothing is committed. No process of mine is left running. All work files are in scratch/docs-unify/check/."
+ },
+ "needs_from_others": [
+  "zensical.toml, palette; docs/cheatsheet.html reads the same stored key: The site does not follow the system colour scheme after the first visit (S32 is only half met). On a first visit with a dark system the page stores the dark palette in localStorage. After the system changes to light, the open page and the next page stay dark. It needs a decision or a small script.",
+  "dev/reports/docs-rulings.json (23 requests for src/): The source requests of the rulings are not applied. Left as told. One example visible on the site: the summary of serve in docs/reference/discovery.md comes from the docstring and still says \"Serve the live session\". The source defects listed in that file, such as replay=\"off\" using cached decisions, also remain.",
+  "docs/guide/teams.md, and the team code under src/pyptr: A team of one member may change shared objects in place. In a probe, agents={...} with one entry returned a Team, but an in-place change of a shared object was not refused. The page says that a team refuses it. With two members it is refused.",
+  "docs/cheatsheet.html, slash commands, /mcp [serve]: One row of the cheat sheet uses the old sense of session. It says \"Servers; serve this session\". \"Python session\" does not fit on the line, so I left it."
+ ]
+}

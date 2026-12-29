@@ -39,6 +39,12 @@ pyptr-orchestration by name only
 shiny-python visible
 ```
 
+| Skill | Helps with |
+|---|---|
+| `high-performance-python` | large tables and slow code: polars, DuckDB, PyArrow, NumPy, Numba, memory and parallel work; it compares times and results before and after |
+| `shiny-python` | apps with `peter.app()`: layout, plots and keyboard access |
+| `pyptr-orchestration` | sub-agents, teams, parallel work and decisions in code; it loads only by name, because work with many agents is your choice |
+
 Peter chooses skills on its own. The prompt contains only the name and description of each, about a line, and Peter reads the
 rest when the task calls for it. This way many skills cost little. When you know which one is needed, load it with the task:
 
@@ -56,7 +62,8 @@ pyptr looks in these folders. If two skills have the same name, the first one wi
 2. The same four in your home folder, and the folders of the setting `skills.paths`.
 3. Plugins, then the skills that come with pyptr.
 
-Skills of a project count once you [trust it](#trust-and-precedence).
+Skills of a project count once you [trust it](#trust-and-precedence). [Discovery and MCP](../reference/discovery.md) has
+`pyptr.skills()`, `pyptr.agents()` and `pyptr.plugins()` in full.
 
 ## Write a skill
 
@@ -179,6 +186,33 @@ starts a `PETER.md` for you.
 
 Instructions guide the model but do not bind it. Where a rule must hold, use a
 [permission rule or a policy](extending.md#a-policy).
+
+### Change the system prompt
+
+Instructions are enough for most work. Two more ways change the system prompt itself. `system=` adds text to the end of
+the system prompt of one new session. A file `.pyptr/SYSTEM.md`, or `~/.pyptr/SYSTEM.md` for all projects, replaces the
+text that pyptr ships:
+
+```python
+print(pyptr.prompt("Check the plate.", system="Answer in German.").split("# Tools")[0][-20:])
+```
+
+```text
+Answer in German.
+```
+
+| You want | Use |
+|---|---|
+| facts and conventions of a project | `AGENTS.md` |
+| the procedure of one kind of task | a [skill](#write-a-skill) |
+| a peter for one repeated task | the note of a [harness](harnesses.md) |
+| one instruction for one session | `system=` |
+| another agent altogether | `SYSTEM.md` |
+
+pyptr's own text tells the model how to use its helpers, so a `SYSTEM.md` has to say what it needs of that. In the file,
+`{modes}` becomes the text about permissions and `{more}` the lines about decision models, apps and your own helpers.
+Tools, project instructions and the permission check stay as they are. A project's file counts while you trust the
+project, and a change to it ends that trust.
 
 ## Prompt templates
 
@@ -317,7 +351,7 @@ loaded already stays until Python ends.
 
 `pyptr.plugins()` lists all of them with what they registered, without running any code of theirs. Code is loaded when the
 first session starts. A changed folder or file is loaded again at the next call; a changed package needs a new Python process. If the code fails, everything it had registered is taken back,
-the state is `failed` with the error, and your session goes on.
+the state is `failed` with the error, and everything else goes on.
 
 In `plugin.json` and `.mcp.json`, `${PYPTR_PLUGIN_ROOT}` stands for the folder of the plugin, for example in the command of an MCP
 server, and `"pyptr": {"api": ">= 1.0, < 2"}` in `plugin.json` names the versions of the plugin interface that it works with. Commands of a
@@ -364,11 +398,9 @@ pyptr.trust()
 ['project']
 ```
 
-Trust ends when a file in `.pyptr/agents` or `.pyptr/plugins`, or one with settings, MCP servers or environment variables, is changed, also
-when you changed it yourself. pyptr names the file at the next call and uses nothing from the project, plugins included, until you
-have looked at the change and called `pyptr.trust()` again. A changed skill, template or `AGENTS.md` does not end trust, nor does a
-plugin that you keep in another folder.
-[Configuration](configuration.md#trust-a-project) has the details.
+A changed agent file or plugin in `.pyptr/` ends trust, also when you changed it yourself. A changed skill, template or `AGENTS.md` does not,
+nor does an agent file or a plugin in another folder. pyptr names the file at the next call and uses nothing from the project until you have
+called `pyptr.trust()` again. [Configuration](configuration.md#trust-a-project) has the full list.
 
 Where names collide, the nearer one wins: the project before your home folder, that before plugins, and those before what
 comes with pyptr. A plugin never replaces something that you have registered yourself.

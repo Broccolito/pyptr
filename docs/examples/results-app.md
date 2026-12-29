@@ -11,7 +11,7 @@ a [Shiny for Python](https://shiny.posit.co/py/) app from a thread of your own P
 objects themselves: there is no export, no second copy of the data to keep in step and no server to
 set up.
 
-It needs `pip install "pyptr[app]"`. The example runs offline: `pyptr.fake()` replies from a script in
+It needs the [extra](../index.md#installation) `pyptr[app]`. The example runs offline: `pyptr.fake()` replies from a script in
 the place of a model.
 
 ## The result
@@ -82,10 +82,10 @@ print(app.version, app.running, app.checks["launch"], app.errors)
 ```
 
 The last line of the agent's code shows `page`, so the model reads what the checks of the app found, too.
-`app.url` is the address, and in a session with a person the page opens in the browser. The address holds
+`app.url` is the address, and in a Python session with a person the page opens in the browser. The address holds
 a token and answers on this computer only.
 
-The file has no line that loads data. `genes` is the object that had this name in your session when the app
+The file has no line that loads data. `genes` is the object that had this name in your Python session when the app
 started.
 
 ## Change it, and go back
@@ -157,7 +157,7 @@ Things to try next:
 - The app runs in your process: a slow computation in it competes with your own, and an app that changes an
   object changes yours.
 - It is for you and this computer. To give an app to others, deploy the file with Shiny's own tools, and
-  have it load the data that it finds in your session here.
+  have it load the data that it finds in your Python session here.
 - Up to 200 MB of objects are kept with a version.
 
 [Tools and apps](../guide/tools-and-apps.md) has the details of versions and checks.

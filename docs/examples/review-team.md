@@ -7,7 +7,7 @@ description: "Three sub-agents check the same live objects, for design, data and
 
 A reviewer who looks for everything tends to report the first thing they find. Sub-agents with one
 narrow job each are easier to steer and to check: one reads the design, one the data, one the code.
-They work at the same time, on the objects in your session, so each can recompute a number instead of
+They work at the same time, on the objects in your Python session, so each can recompute a number instead of
 arguing about it.
 
 The example runs offline. Each reviewer gets a scripted model from `pyptr.fake()`; the code in the

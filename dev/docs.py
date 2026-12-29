@@ -33,6 +33,10 @@ def build(root: Path = ROOT) -> None:
     info = project(root)
     for page in site.rglob("index.html"):
         page.write_text(finish(page.read_text(), info), encoding="utf-8")
+    sheet = site / "cheatsheet.html"  # not a page of the theme: only its head is finished
+    address = f'<link rel="canonical" href="{info["urls"]["Homepage"]}cheatsheet.html">\n</head>'
+    page = sheet.read_text().replace("</head>", address, 1)
+    sheet.write_text(page.replace("</head>", social(page, info) + "</head>", 1), encoding="utf-8")
     missing = site / "404.html"
     missing.write_text(not_found(missing.read_text(), info["urls"]["Homepage"]), encoding="utf-8")
     (site / "llms.txt").write_text(llms(root), encoding="utf-8")
@@ -55,21 +59,27 @@ def about(page: str) -> tuple[str, str, str]:
     return title, description, url
 
 
-def finish(page: str, info: dict) -> str:
-    """Add the social tags and, on the home page, JSON-LD; adjust tables, short code and the repository link."""
+def social(page: str, info: dict) -> str:
+    """The social tags of a page."""
     title, description, url = about(page)
-    home = info["urls"]["Homepage"]
     tags = {
         "og:site_name": info["name"],
         "og:type": "website",
         "og:title": title,
         "og:description": description,
         "og:url": url,
-        "og:image": home + CARD,
+        "og:image": info["urls"]["Homepage"] + CARD,
         "og:image:alt": f"The pyptr mark beside the words {' '.join(LINES)}",
     }
     head = "".join(f'<meta property="{name}" content="{html.escape(text)}">\n' for name, text in tags.items())
-    head += '<meta name="twitter:card" content="summary_large_image">\n'
+    return head + '<meta name="twitter:card" content="summary_large_image">\n'
+
+
+def finish(page: str, info: dict) -> str:
+    """Add the social tags and, on the home page, JSON-LD; adjust tables, short code and the repository link."""
+    _, description, url = about(page)
+    home = info["urls"]["Homepage"]
+    head = social(page, info)
     if url == home:
         data = {
             "@context": "https://schema.org",
@@ -96,11 +106,14 @@ def finish(page: str, info: dict) -> str:
         head += f'<script type="application/ld+json">{json.dumps(data)}</script>\n'
     page = page.replace("</head>", head + "</head>", 1).replace("<table>", '<table tabindex="0">')
     page = page.replace(SOURCE, "")
+    # Under a heading of our own the signature starts with that name: peter(...), not __call__(...).
+    named = r'(class="doc doc-heading">\s*)([\w.]+)(\s*<a [^>]*>&para;</a></h3>\s*<div [^>]*><pre><span></span><code><span class="nf">)\w+'
+    page = re.sub(named, r"\1\2\3\2", page)
     return re.sub(r"<code>(?=(?:&#?\w+;|[^<&\n]){1,32}</code>)", '<code class="short">', page)
 
 
 def llms(root: Path = ROOT) -> str:
-    """The home page, then one line per reference entry and per guide, from the built pages."""
+    """The home page, the call, the sheet for agents, then a line per reference entry and guide, from the built pages."""
     site = root / "site"
     parts = [re.sub(r" !\[.*", "", (site / "index.md").read_text().strip(), count=1)]  # no logo in the heading
     index, guides = ["# Package index"], ["# Guides"]
@@ -120,6 +133,10 @@ def llms(root: Path = ROOT) -> str:
                 lines.append(f"- [{title}]({url}index.md): {description}")
         if lines:
             guides += [f"## {group}", "\n".join(lines)]
+    page = (site / "reference/ask-peter/index.md").read_text()
+    call = page.split("## The call\n")[1].split("### What a call returns")[0].strip().replace("__call__(", "peter(")
+    sheet = (root / "src/pyptr/data/agent.md").read_text().partition("\n")[2].strip()
+    parts += ["# The call", call, "# Inside agent code", sheet]
     return "\n\n".join(parts + index + guides) + "\n"
 
 

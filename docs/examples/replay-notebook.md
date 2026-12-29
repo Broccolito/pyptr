@@ -77,7 +77,7 @@ plate
 5   300    94.0       0.5
 ```
 
-## Look at the record
+## Look at the recording
 
 `pyptr.turns()` lists the prompts without running anything:
 
@@ -114,7 +114,7 @@ True
 ```
 
 The objects are there to work with, not only the numbers in a report. With a second plate in the same
-format, the same record becomes a pipeline:
+format, the same recording becomes a pipeline:
 
 ```python
 Path("plate.csv").write_text("""conc,signal
@@ -167,7 +167,7 @@ plate["residual"] = (plate.signal - fitted).round(1)
 ## With a real model
 
 Leave out `model=`. The first run asks the model and records it. When the same script or notebook runs
-again, each unchanged call is answered from the record, so a run from top to bottom costs nothing until
+again, each unchanged call is answered from the recording, so a run from top to bottom costs nothing until
 you change a prompt.
 
 ```python no-run
@@ -181,7 +181,7 @@ Things to try next:
 - `pyptr.replay("ec50.ipynb", live=True)` asks the model each prompt again. Comparing the two EC50s shows
   how much the result depends on the model.
 - `pyptr.replay("report.ipynb")` for a notebook of your own that calls `peter()`: its calls are answered
-  from the record.
+  from the recording.
 - Record to `ec50.py` or `ec50.qmd` when you prefer a script or a Quarto document to a notebook.
 
 ## What a replay does not promise
@@ -189,7 +189,7 @@ Things to try next:
 - The code runs with everything it does, such as writing files and starting programs, and without
   asking. Read a notebook from someone else before you replay it, as you would any script.
 - Objects that you made yourself outside the notebook are not in it. Here everything starts from
-  `plate.csv`; when a call uses an object from your session, make it in a cell or load it from a file.
+  `plate.csv`; when a call uses an object from your Python session, make it in a cell or load it from a file.
 - Versions of packages and the state of the outside world are not recorded. Keep a lock file beside the
   notebook, and set seeds in the code.
 

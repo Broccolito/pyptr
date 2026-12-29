@@ -9,17 +9,23 @@ exclude_docs = "/assets/figures/README.md"
 extra_css = ["assets/brand.css"]
 nav = [
   { "Home" = "index.md" },
-  { "Get started" = ["guide/getting-started.md", "guide/why-peter.md"] },
+  { "Get started" = ["guide/getting-started.md", "guide/execution.md", "guide/why-peter.md"] },
   { "Ask Peter" = [
     "guide/models.md",
-    "guide/system-one.md",
+    "guide/configuration.md",
     "guide/console.md",
     "guide/jupyter.md",
-    "guide/configuration.md",
+    "guide/system-one.md",
   ] },
-  { "Build workflows" = ["guide/replay.md", "guide/teams.md", "guide/harnesses.md", "guide/tools-and-apps.md"] },
-  { "Extend" = ["guide/skills-plugins.md", "guide/mcp.md", "guide/extending.md"] },
-  { "Understand" = ["guide/execution.md", "guide/tokens.md", "guide/security.md"] },
+  { "Build workflows" = [
+    "guide/tools-and-apps.md",
+    "guide/replay.md",
+    "guide/skills-plugins.md",
+    "guide/teams.md",
+    "guide/harnesses.md",
+  ] },
+  { "Extend" = ["guide/extending.md", "guide/mcp.md"] },
+  { "Understand" = ["guide/tokens.md", "guide/security.md"] },
   { "Examples" = [
     "examples/live-data.md",
     "examples/screening.md",
@@ -41,8 +47,10 @@ nav = [
     "reference/agent-code.md",
     "reference/extension.md",
     "reference/cli.md",
+    "reference/glossary.md",
   ] },
   { "Cheat sheet" = "cheatsheet.html" },
+  { "Cheat sheet for agents" = "agent-sheet.md" },
   { "Changelog" = "changelog.md" },
 ]
 
@@ -53,12 +61,14 @@ font = false
 features = ["content.code.copy", "navigation.footer", "navigation.sections", "search.highlight", "toc.follow"]
 
 [[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
 scheme = "default"
 primary = "custom"
 accent = "custom"
 toggle = { icon = "lucide/moon", name = "Switch to dark" }
 
 [[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
 scheme = "slate"
 primary = "custom"
 accent = "custom"
@@ -79,9 +89,9 @@ pymdownx.superfences.relaxed_headers = true
 
 [project.plugins.mkdocstrings.handlers.python]
 paths = ["src"]
-options = { docstring_style = "google", show_root_heading = true, show_root_full_path = false, show_source = false, separate_signature = true, show_signature_annotations = true }
+options = { docstring_style = "google", show_root_heading = true, show_root_full_path = false, show_source = false, separate_signature = true, show_signature_annotations = true, docstring_section_style = "list", show_labels = false, docstring_options = { returns_multiple_items = false } }
 
 [project.plugins.llmstxt.sections]
-Guides = ["index.md", "guide/*.md"]
+Guides = ["index.md", "guide/*.md", "agent-sheet.md"]
 Examples = ["examples/*.md"]
 Reference = ["reference/*.md"]

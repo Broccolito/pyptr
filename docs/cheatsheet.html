@@ -7,9 +7,9 @@
 <meta name="description" content="Agents in your Python session with pyptr, a coding agent that lives inside Python: setup, the console, peter() calls, System 1 and System 2 models, providers, permissions, recorded notebooks and replay, tools, MCP, teams and coached harnesses.">
 <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
 <script>
-  // The site's own light switch: the same storage key and value; light by default.
+  // The site's own light switch: the same storage key and value; the system's scheme until the reader chooses.
   const paletteKey = new URL(".", location).pathname + ".__palette";
-  let dark = false;
+  let dark = matchMedia("(prefers-color-scheme: dark)").matches;
   try { dark = JSON.parse(localStorage.getItem(paletteKey)).color.scheme === "slate"; } catch {}
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 </script>
@@ -182,7 +182,7 @@ figure svg { display: block; width: 100%; max-width: 360px; height: auto; }
         <h2>Set up</h2>
         <p><a href="#offline">Try it offline</a> needs no key and defines <code>cars</code>, <code>fake</code> and <code>s</code> for both pages.</p>
         <dl>
-          <dt data-kind="shell">pip install pyptr</dt><dd>Python 3.12 or later. Extras: <code>"pyptr[jupyter]"</code>, <code>"pyptr[app]"</code>, <code>"pyptr[keyring]"</code>.</dd>
+          <dt data-kind="shell">pip install pyptr</dt><dd>Python 3.12 or later. Extras: <code>"pyptr[jupyter]"</code>, <code>"pyptr[app]"</code>, <code>"pyptr[images]"</code>, <code>"pyptr[keyring]"</code>. The home page says how to install an unreleased version.</dd>
           <dt data-kind="person">pyptr.setup()</dt><dd>Choose a provider, allow sending it prompts and session context, enter its key (hidden).</dd>
           <dt data-kind="service">pyptr.setup("openai", ack=True,
   key="~/keys/openai.txt")</dt><dd>The same with nobody to ask: a key file, and <code>ack</code> for your consent.</dd>
@@ -355,7 +355,7 @@ cars[heavy]</dt><dd>One answer per row, on the same index.</dd>
         <h2>Models and providers</h2>
         <figure>
           <svg viewBox="17 0 240 38" role="img" aria-label="A model reference is provider slash model id, with an optional colon and thinking level.">
-            <text class="tm" x="18" y="11" style="font-size: 10px" textLength="204" lengthAdjust="spacingAndGlyphs">"anthropic/claude-sonnet-5-5:high"</text>
+            <text class="tm" x="18" y="11" style="font-size: 10px" textLength="204" lengthAdjust="spacingAndGlyphs">"anthropic/claude-sonnet-5-6:high"</text>
             <path class="edge" d="M25 16v4h52v-4M85 16v4h100v-4M193 16v4h22v-4"/>
             <text class="tl" x="51" y="31" text-anchor="middle">provider</text>
             <text class="tl" x="135" y="31" text-anchor="middle">model id</text>
@@ -384,10 +384,10 @@ cars[heavy]</dt><dd>One answer per row, on the same index.</dd>
         <h2>Permissions and trust</h2>
         <table id="modes">
           <tr><td><code>plan</code></td><td>Reads only; the answer is a plan</td></tr>
-          <tr><td><code>manual</code></td><td>Asks before code that is not read-only</td></tr>
+          <tr><td><code>manual</code></td><td>Reads, new names; asks for the rest</td></tr>
           <tr><td><code>edits</code></td><td>As manual; file edits in the project run</td></tr>
-          <tr><td><code>auto</code></td><td>Default; critical acts and secrets ask</td></tr>
-          <tr><td><code>yolo</code></td><td>Asks before the most destructive acts</td></tr>
+          <tr><td><code>auto</code></td><td>Default; critical actions ask</td></tr>
+          <tr><td><code>yolo</code></td><td>Also secrets and configuration</td></tr>
         </table>
         <dl>
           <dt>peter("Clean the data.", cars,
@@ -396,7 +396,7 @@ cars[heavy]</dt><dd>One answer per row, on the same index.</dd>
   deny="write(data/raw/**)",
   scope="session")</dt><dd>Rules: deny beats ask beats allow.</dd>
           <dt>print(pyptr.risk("shutil.rmtree('out')"))</dt><dd>From 0 (reads) to 4 (critical); runs nothing.</dd>
-          <dt>run.rewind()</dt><dd>Undo one step: names, objects changed in place, files. What it cannot restore is named. Limits: <code>pyptr.config(undo={"turns": 20})</code>.</dd>
+          <dt>run.rewind(-1)</dt><dd>Undo the last turn: names, objects, files; without <code>-1</code>, only the last change. What it cannot restore is named. Limits: <code>pyptr.config(undo={"turns": 20})</code>.</dd>
         </dl>
         <p>With nobody to ask, what would ask is refused. Advisory, not a sandbox: compiled code and other processes are not watched.</p>
       </section>
@@ -447,7 +447,7 @@ Compare a linear and a log model.</dt><dd>A cell as the prompt; options as in a 
           <dt>peter.search("mcp server")
 print(peter.help("sql"))</dt><dd>Search helpers, skills and MCP tools; read the help of one, as Peter does.</dd>
         </dl>
-        <p>Guides: <a href="https://broccolito.github.io/pyptr/guide/getting-started/">start</a>, <a href="https://broccolito.github.io/pyptr/guide/harnesses/">harnesses</a>, <a href="https://broccolito.github.io/pyptr/guide/security/">security</a>; <a href="https://broccolito.github.io/pyptr/reference/ask-peter/">reference</a>.</p>
+        <p><a href="https://broccolito.github.io/pyptr/guide/getting-started/">Start</a>, <a href="https://broccolito.github.io/pyptr/guide/harnesses/">harnesses</a>, <a href="https://broccolito.github.io/pyptr/guide/security/">security</a>; <a href="https://broccolito.github.io/pyptr/reference/ask-peter/">reference</a>, <a href="https://broccolito.github.io/pyptr/agent-sheet/">agents</a>.</p>
       </section>
     </div>
 
@@ -481,7 +481,7 @@ job.status; pyptr.jobs()</dt><dd>Run a program, or start one in the background; 
 pyptr.mcp("docs", tools=True)</dt><dd>Or <code>command=</code>, <code>args=</code>. Servers set up in Claude Code or Codex are found too.</dd>
           <dt data-kind="template">peter.mcp.SERVER.TOOL(query="…")</dt><dd>MCP tools are Python functions.</dd>
           <dt>server = pyptr.serve()
-server.stop()</dt><dd>Let Claude Code, Codex or Biorouter work in this live session. What needs approval is refused.</dd>
+server.stop()</dt><dd>Let Claude Code, Codex or Biorouter work in this Python session. What needs approval is refused.</dd>
           <dt data-kind="shell">claude mcp add pyptr -- pyptr mcp</dt><dd>Connect it; <code>codex mcp add</code> takes the same.</dd>
           <dt>@pyptr.tool
 def shout(text: str) -&gt; str:
@@ -563,7 +563,7 @@ h = pyptr.tailor("units.yaml")</dt><dd>One file you can read, share and load.</d
     dark = !dark;
     show();
     const scheme = dark ? "slate" : "default";
-    const value = { index: Number(dark), color: { media: "None", scheme, primary: "custom", accent: "custom" } };
+    const value = { index: Number(dark), color: { media: `(prefers-color-scheme: ${dark ? "dark" : "light"})`, scheme, primary: "custom", accent: "custom" } };
     try { localStorage.setItem(paletteKey, JSON.stringify(value)); } catch {}
   });
 </script>

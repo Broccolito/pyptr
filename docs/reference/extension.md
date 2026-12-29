@@ -5,7 +5,7 @@ description: "Decorators that add to pyptr, and the records they use."
 
 # Extension API
 
-Decorators that add tools, hooks, policies, commands, prompt sections and models to pyptr, and the records
+Decorators that add tools, hooks, policies, commands, prompt blocks and models to pyptr, and the records
 that these functions receive and return. The guide [Extending pyptr](../guide/extending.md) shows each of them
 at work.
 
@@ -89,8 +89,6 @@ a parameter `budget`, and returns text. Its first lines matter most, because the
 ::: pyptr._undo.preimage
     options:
       heading_level: 3
-      docstring_options:
-        returns_multiple_items: false
 
 ## Models
 

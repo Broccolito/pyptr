@@ -31,14 +31,10 @@ import pyptr
 ::: pyptr._skills.skills
     options:
       heading_level: 3
-      docstring_options:
-        returns_multiple_items: false
 
 ::: pyptr._team.agents
     options:
       heading_level: 3
-      docstring_options:
-        returns_multiple_items: false
 
 ::: pyptr._team.agent
     options:
@@ -47,8 +43,6 @@ import pyptr
 ::: pyptr._plugins.plugins
     options:
       heading_level: 3
-      docstring_options:
-        returns_multiple_items: false
 
 ## MCP
 
@@ -63,8 +57,6 @@ works in this Python session. The guide [MCP](../guide/mcp.md) covers both.
 ::: pyptr._mcp.namespace.mcp
     options:
       heading_level: 3
-      docstring_options:
-        returns_multiple_items: false
 
 ::: pyptr._mcp.config.mcp_add
     options:
@@ -79,5 +71,3 @@ The default of `timeout` is 60 seconds.
 ::: pyptr._mcp.server.serve
     options:
       heading_level: 3
-      docstring_options:
-        returns_multiple_items: false

@@ -7,20 +7,15 @@ description: "Settings, scopes and precedence; environment variables and credent
 
 pyptr works without any configuration beyond a [model](models.md). This page covers what you can change,
 where each choice is kept, and what a project that you downloaded may decide for you: very little, until
-you trust it.
-
-<style>
-[data-md-color-scheme="slate"] img[src$="settings-layers.svg"] {
-  content: url("../../assets/figures/settings-layers.svg#dark");
-}
-</style>
+you trust it. [Setup and status](../reference/setup.md) lists the functions with all their arguments.
 
 ## Scope and precedence
 
 A setting can come from several places:
 
 <figure markdown="span">
-  ![Diagram: settings layers, from the call argument over the session, the project file and the user file down to the defaults](../assets/figures/settings-layers.svg){ width="432" }
+  ![Diagram: settings layers, from the call argument over the session, the project file and the user file down to the defaults](../assets/figures/settings-layers.svg#only-light){ width="432" }
+  ![Diagram: settings layers, from the call argument over the session, the project file and the user file down to the defaults](../assets/figures/settings-layers.svg#dark){ width="432" }
   <figcaption markdown="span">The strongest layer that sets a value wins: the call, then `pyptr.config()` for this Python session, the project's `.pyptr/settings.json`, your `~/.pyptr/settings.json` and the defaults. Until you trust a project, its file can only make settings stricter.</figcaption>
 </figure>
 
@@ -108,8 +103,12 @@ its turn limit was ignored. With somebody at the keyboard, pyptr asks about trus
 a project that has such files.
 
 Trust covers instructions (`AGENTS.md`, `CLAUDE.md`, `.pyptr/PETER.md`), settings, skills, agents,
-plugins, MCP servers and `.env`. It ends when a file that can change settings, start a program or run
-code changes, for example after `git pull`; pyptr then names the file and asks again. `pyptr.trust(check=True)`
+plugins, MCP servers and `.env`. It ends when a file that can change settings, start a program or run code
+is added, changed or deleted, for example by `git pull`; pyptr then names the file and asks again. In `.pyptr/` these
+are `settings.json`, `mcp.json`, `SYSTEM.md`, `.env`, `agents/` and `plugins/`, and in the project its `.env` and the
+MCP files of other agents, such as `.mcp.json`. A change to `AGENTS.md`, `PETER.md`, a skill or a prompt template does
+not end trust, so look at those after you pull. What you change through pyptr, as with `pyptr.config()` or
+`pyptr.permissions()`, keeps it. `pyptr.trust(check=True)`
 tells the state without changing it, and `pyptr.trust(revoke=True)` ends it.
 
 Even a trusted project cannot do three things: set the mode `yolo`, allow Ollama's remote models, or send
@@ -132,10 +131,22 @@ To allow it, run in a terminal: pyptr setup openai --ack
 To take it back: `pyptr.config(consent={"openai": False}, scope="user")`. Local models need no consent.
 
 The setting `context` limits what a request says about your objects: `"summary"` describes them, `"names"` only
-names them, and `"none"` leaves them out. Your prompt, the project's instructions, facts about the computer such
-as the working folder, and whatever the agent's code prints are sent in any case. `pyptr.prompt("...")` shows
-the full text of a first request without sending it, and [Security and privacy](security.md#data-sent-to-providers) lists
-who receives what.
+names them, and `"none"` leaves them out. It does not limit your prompt or what the agent's code prints.
+[Security and privacy](security.md#data-sent-to-providers) lists who receives what, and how to look before you send.
+
+### Where files are
+
+| In `.pyptr/` of the project | Holds | In Git |
+|---|---|---|
+| `PETER.md`, `skills/`, `agents/` | instructions, skills and agents | yes, after `pyptr.setup("project")` |
+| `settings.json`, `mcp.json`, `prompts/`, `plugins/`, `SYSTEM.md` | what you configure for the project | if you [add them](skills-plugins.md#share-through-git) |
+| `sessions/` | each session as `.ipynb` and `.jsonl`, long outputs, and copies for undo | no |
+| `plans/`, `artifacts/`, `cache/` | accepted plans, versions of apps, stored answers of typed decisions | no |
+| `.env` | keys for this project | never |
+
+`~/.pyptr/` holds your own `settings.json`, `mcp.json`, `AGENTS.md`, `SYSTEM.md`, `skills/`, `agents/`, `prompts/` and
+`plugins/`, which count in every project, and what only pyptr writes: `auth.json` with your keys, `trust.json`, the
+history of the chat, the served sessions and a cache. The environment variable `PYPTR_HOME` names another folder.
 
 ## Settings by purpose
 
@@ -162,7 +173,7 @@ Names with a dot belong to a group: `pyptr.config(undo={"turns": 50})`.
 | `budget` | `{}` | Limits per call for `cost`, `tokens`, `turns` and `runs`, the rounds of `until=`. |
 | `max_turns` | `50` | Model requests per call. |
 | `max_turns_console` | `200` | The same for a prompt in the chat. |
-| `max_nested_calls` | `20` | `peter()` calls that agent code may make in one call of yours. |
+| `max_nested_calls` | `20` | `peter()` calls to an agent that one piece of agent code may make. Typed decisions do not count. |
 | `subagents.max_depth` | `1` | How deep agents may start agents: 0, 1 or 2. |
 | `subagents.max_active` | `8` | Sub-agents at work at one time. |
 
@@ -177,7 +188,7 @@ Names with a dot belong to a group: `pyptr.config(undo={"turns": 50})`.
 | `result.images` | `3` | Figures of one tool call that the model gets. |
 | `result.image_side` | `1568` | Longest side of a figure, in pixels. |
 
-### Undo, records and display
+### Undo, recordings and display
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -215,6 +226,8 @@ Names with a dot belong to a group: `pyptr.config(undo={"turns": 50})`.
 | `s1_max_elements` | `10000` | Most inputs of one typed decision. |
 | `wire_log` | `false` | Write requests and replies to `~/.pyptr/cache/wire.jsonl`, with known secrets replaced. For debugging: it holds your prompts. |
 
+If a slow model ends with "went silent", raise `first_byte_timeout` or `idle_timeout`.
+
 ## Environment and credentials
 
 These environment variables change pyptr itself:
@@ -227,7 +240,7 @@ These environment variables change pyptr itself:
 
 API keys come from the [variables of the providers](models.md#api-providers) or from `pyptr.setup()`, which
 keeps them in `~/.pyptr/auth.json`, readable only by you. With `scope="keyring"` a key goes into the
-credential store of your system (install `pyptr[keyring]`), and with `scope="session"` it is not written
+credential store of your system (it needs the [extra](../index.md#installation) `pyptr[keyring]`), and with `scope="session"` it is not written
 anywhere. `pyptr.logout("openai")` removes a stored key; it cannot remove one from your environment.
 
 Never put a key into a script, a notebook or a settings file, where it will be shared with the analysis.
@@ -268,8 +281,8 @@ curl -H 'X-Token: [secret:DEMO_SERVICE_TOKEN]' example.org
 
 ### Find a key that reached a file
 
-pyptr can only replace a secret it knows: one in the environment, one that this Python process has loaded or
-used, or a text in the form of a common key. A log or a session written before the key was loaded may still
+pyptr can only replace a secret it knows: one in the environment, one that `setup()` stored, one that this
+Python process has loaded or used, or a text in the form of a common key. A log or a session written before the key was loaded may still
 hold it. `pyptr.scrub()` searches what pyptr keeps for the project, or a file or folder you name, and reports
 the names and counts:
 
@@ -295,9 +308,9 @@ print(log.read_text())
 connected with [secret:DEMO_SERVICE_TOKEN]
 ```
 
-Run it before you share a folder of sessions, and call `pyptr.providers()` first, which reads the keys that
-`setup()` stored. If a key did leave your computer, replacing the text is not
-enough: revoke the key with its provider.
+Run it before you share a folder of sessions. If a key did leave your computer, replacing the text is not enough:
+revoke the key with its provider. [Security and privacy](security.md#secrets-and-redaction) says how pyptr keeps keys
+out of prompts and files, and what it cannot recognize.
 
 ## Modes
 
@@ -306,14 +319,16 @@ each step teaches you to answer without reading; it stops you only for actions t
 
 | Mode | Runs without asking | Use it to |
 |---|---|---|
-| `plan` | what only reads; the rest is refused | get a plan before anything changes |
-| `manual` | what only reads and assigns new names | watch each step on data you cannot replace |
+| `plan` | what only reads the project or assigns new names; the rest is refused | get a plan before anything changes |
+| `manual` | what only reads the project or assigns new names | watch each step on data you cannot replace |
 | `edits` | the same, and the `write` and `edit` tools inside the project | work on code in a Git repository |
 | `auto` | everything but critical actions | do an analysis |
-| `yolo` | nearly everything | work in a container that you can throw away |
+| `yolo` | also reading secrets and changing configuration; the other critical actions still ask | work in a container that you can throw away |
 
-Critical actions include deleting the project or files outside it that the run did not make, leaving the
-project folder, changing the files that configure Python, Git or the shell, and reading a secret. Some things are
+A critical action is hard to take back or touches what pyptr protects: deleting the project or files outside it
+that the run did not make, leaving the project folder, clearing the namespace, connecting after using a secret,
+reading a secret, and changing the files that configure Python, Git, the shell or pyptr.
+[Security and privacy](security.md#modes) has the exact table. Some things are
 refused in every mode: ending Python, showing a secret, and changing pyptr's settings or trust.
 
 In `plan` mode the agent's attempt to write a file is refused:
@@ -354,8 +369,8 @@ allow write(results/**)  [session]
 
 Without `scope`, rules go into the project's settings, so that they stay with the data; `allow` rules count there
 only while you trust the project. A rule can also name a Python function, `python(fn:os.remove)`, a host,
-`net(*.example.org)`, or an MCP tool, `mcp(github.search_issues)`. [Security and privacy](security.md) has the full policy and
-the way to test a rule.
+`net(*.example.org)`, or an MCP tool, `mcp(github.search_issues)`. [Security and
+privacy](security.md#your-own-rules) lists every kind of rule and shows how to ask what a piece of code would do.
 
 ## Limits
 

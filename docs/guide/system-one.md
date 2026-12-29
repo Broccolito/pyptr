@@ -18,7 +18,7 @@ steps, code or an explanation. Both are `peter()` calls, and the model you name 
 | Returns | one value per input, with a probability | a `Session` |
 | Requests | one per distinct input, eight at a time | one per step, in order |
 | Sees | the inputs themselves | descriptions, and what its code prints |
-| Runs code | no | yes, in your session |
+| Runs code | no | yes, in your Python session |
 
 The examples on this page run without a key. A scripted model stands in for a real one, so the outputs show the
 interface and say nothing about how well a model classifies.
@@ -170,7 +170,6 @@ is sent as null, and the model still answers: drop the rows without text before 
 doubtful cases go to a person instead of being counted. For a yes or no, `min_confidence=0.8` keeps P(yes) of at least
 0.9 or at most 0.1.
 
-<style>[data-md-color-scheme="default"] img[src$=".svg#dark"] { display: none }</style>
 <figure markdown="span">
 ![Diagram: the probabilities of three answers and the band that min_confidence leaves without an answer](../assets/figures/decision-threshold.svg#only-light)
 ![Diagram: the probabilities of three answers and the band that min_confidence leaves without an answer](../assets/figures/decision-threshold.svg#dark)
@@ -502,7 +501,7 @@ salted hash, never the question or the input. The model, the question, its optio
 part of the key. `threshold`, `min_confidence` and `uncertain` are not: change them freely, and no request is made. A
 scripted model is not cached.
 
-- `replay="live"` asks again. `replay="replay"` never asks: an answer that is not in the cache raises `ReplayError`.
+- `replay="live"` asks again; `"off"` does not. `replay="replay"` never asks: an answer that is not in the cache raises `ReplayError`.
 - Cached answers need no key, no consent and no network. With `pyptr.config(cache_commit=True, scope="user")`, set
   before the first question, Git takes the answers with the project, and a colleague who clones it runs the same
   script to the same labels without a model.
@@ -511,8 +510,8 @@ scripted model is not cached.
 - `pyptr.cache.info()` shows the size, `pyptr.cache.prune(days=90)` removes what was not used for that long, and
   `pyptr.cache.clear()` removes everything.
 
-**Cost.** The hosted Jev costs 0.042 USD per million input tokens and nothing for output, at the prices of December
-2026. An abstract with its question is about 400 tokens, so 10,000 of them cost about 0.17 USD. Ask about ten first
+**Cost.** The hosted Jev costs 0.042 US dollars per million input tokens and nothing for output, at the prices of December
+2026. An abstract with its question is about 400 tokens, so 10,000 of them cost about 0.17 US dollars. Ask about ten first
 and read `answers.meta["usage"].cost`; `budget={"cost": 1}` stops a batch at a limit, and the answers so far stay in
 the cache. Clef on your own computer costs nothing per call.
 

@@ -7,7 +7,7 @@ description: "What changed in each release of pyptr."
 
 ## 0.1.0
 
-The first version, in development and not on PyPI yet. pyptr is the Python counterpart of the R package
+The first version. pyptr is the Python counterpart of the R package
 [gptr](https://github.com/Broccolito/gptr): the same ideas and features, built from Python's own means.
 It contains:
 
@@ -17,7 +17,7 @@ It contains:
   and returns a `Session` with the answer, the result as a Python object, and the names it made. Calling
   the session, or `session | "..."`, adds a turn; `fork()`, `rewind()`, `steer()` and `cancel()` control it.
 - Calls can stream events, run in the background or be awaited, and `returns=` checks the type of the result.
-- Long conversations are summarised before the model's window is full, and the record keeps all of them.
+- Long conversations are summarized before the model's window is full, and the recording keeps all of them.
   `budget=` and `max_turns=` limit a run.
 - Sub-agents share your objects: teams of named agents, one agent per element with `parallel=`, and
   different tasks at once with `pyptr.parallel()`.
@@ -32,12 +32,12 @@ It contains:
 - Decisions come from hosted Jev, a local Clef model through Ollama, or a chat model with `emulate:`.
   Answers are cached in the project, so that the same question about the same input is asked once.
 
-### Records that run again
+### Recordings that run again
 
 - Every session is recorded as a Jupyter notebook, and `pyptr.record()` writes to a notebook, a percent script
   or a Quarto document that you choose.
 - `pyptr.replay()` runs the recorded code without a model, `pyptr.export()` writes a plain script, and a
-  script that calls `peter()` is answered from its record when it runs again.
+  script that calls `peter()` is answered from its recording when it runs again.
 - `until=` and `/goal` repeat work until a condition holds, `/loop` until a round has nothing left to do, and
   `pyptr.improve()` revises a document in rounds and keeps the best version.
 
@@ -54,7 +54,7 @@ It contains:
   and Amazon Bedrock; Ollama, LM Studio, llama.cpp and vLLM; other servers with an OpenAI-compatible API; and
   an existing Claude Code or Codex login. `pyptr.setup()` connects each of them.
 - Five permission modes, `plan`, `manual`, `edits`, `auto` (the default) and `yolo`, with rules of your own.
-  Remote providers need your consent, registered secrets are removed from what is sent and recorded, and
+  Remote providers need your consent, known secrets are replaced in what is sent and recorded, and
   changes can be undone within stated limits.
 
 ### Where you work
@@ -68,4 +68,4 @@ It contains:
 
 - The permission check is advisory and not a sandbox.
 - Code of agents runs one call at a time in a process, also in a team; only the requests to models overlap.
-- Tests run on Linux and macOS. Windows is not tested yet.
+- Tests run on Linux and macOS. Windows has not been tested.

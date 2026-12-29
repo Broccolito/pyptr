@@ -111,10 +111,27 @@
   font-weight: 600;
 }
 
-/* A block shows 90 characters in the text column. */
+/* A block shows about 87 characters in the text column. */
 .md-typeset pre > code {
   padding-inline: 1em;
   font-size: 0.82em;
+}
+
+/* Room for the copy button at the end of a line, where there is one. */
+@media (hover: hover) {
+  .md-typeset .highlight pre > code {
+    padding-inline-end: 3.5em;
+  }
+}
+
+/* The hidden link mark takes no line of its own, and does not widen the page. */
+.md-typeset .headerlink {
+  position: absolute;
+}
+
+.md-content {
+  position: relative;
+  overflow-x: clip;
 }
 
 @media (max-width: 44.984375em) {
@@ -129,9 +146,9 @@
   }
 }
 
-/* The labels of the reference, such as "property": the theme fades them below WCAG AA. */
-.md-typeset .doc-label {
-  opacity: 1;
+/* A name in the reference is code, also under a heading of our own. */
+.md-typeset .doc-heading {
+  font-family: var(--md-code-font-family);
 }
 
 /* Short inline code stays on one line (dev/docs.py marks it). */

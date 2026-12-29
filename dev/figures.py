@@ -29,12 +29,12 @@ text{{fill:var(--ink);font:500 8px "IBM Plex Mono",ui-monospace,"SF Mono",Menlo,
 .t{{font:600 8.5px system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}}
 .n{{fill-opacity:.75;font:7.5px system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}}
 [pathLength]{{stroke-dasharray:1}}
-.a1,.a2,.a3,.a4,.a5,.a6,.a7{{animation:d .7s .2s linear both}}
-.a2{{animation-delay:1s}}.a3{{animation-delay:1.8s}}.a4{{animation-delay:2.6s}}
-.a5{{animation-delay:3.4s}}.a6{{animation-delay:4.2s}}.a7{{animation-delay:5s}}
+.a1,.a2,.a3,.a4,.a5,.a6,.a7{{animation:d .5s 1s linear both}}
+.a2{{animation-delay:1.5s}}.a3{{animation-delay:2s}}.a4{{animation-delay:2.5s}}
+.a5{{animation-delay:3s}}.a6{{animation-delay:3.5s}}.a7{{animation-delay:4s}}
 :is(.a1,.a2,.a3,.a4,.a5,.a6,.a7)[marker-end]{{animation-name:d,m}}
-@keyframes d{{from{{opacity:0;stroke-dashoffset:1}}}}
-@keyframes m{{from,99%{{marker-end:none}}}}
+@keyframes d{{1%{{opacity:0;stroke-dashoffset:1}}}}
+@keyframes m{{1%,99%{{marker-end:none}}}}
 @media (prefers-reduced-motion:reduce){{*{{animation:none!important}}}}
 </style>
 <defs><marker id="h" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="ln" d="M1.5 1 5 3 1.5 5"/></marker></defs>
@@ -166,21 +166,21 @@ FIGURES = {
         """
 <text class="t" x="0" y="27">session</text>
 <path class="ln" d="M40 24H236"/>
-<g class="a1"><circle class="dot" cx="80" cy="24" r="2.5"/><text x="80" y="14" text-anchor="middle">s = peter("fit")</text></g>
-<g class="a2"><circle class="dot" cx="164" cy="24" r="2.5"/><text x="164" y="14" text-anchor="middle">s | "plot"</text></g>
+<g class="a1"><circle class="dot" cx="80" cy="24" r="2.5"/><text x="80" y="14" text-anchor="middle">s = peter("clean")</text></g>
+<g class="a2"><circle class="dot" cx="164" cy="24" r="2.5"/><text x="164" y="14" text-anchor="middle">s | "count"</text></g>
 <text class="t" x="0" y="57">fork</text>
 <path class="ln a3" pathLength="1" d="M164 24C164 44 172 54 188 54H236"/>
 <text class="a3" x="178" y="67">f = s.fork()</text>
 <rect class="ln" x="48.5" y="82.5" width="76" height="30" rx="3"/>
 <text class="t" x="56" y="95">namespace</text>
-<text x="56" y="107">cars</text>
-<text class="a1" x="85" y="107">fit</text>
+<text x="56" y="107">trial</text>
+<text class="a1" x="90" y="107">clean</text>
 <rect class="ln a3" pathLength="1" x="160.5" y="82.5" width="76" height="30" rx="3"/>
 <text class="t a3" x="168" y="95">its own names</text>
 <path class="ln a4" pathLength="1" d="M157 97H128" marker-end="url(#h)"/>
 <text class="n a4" x="142.5" y="92" text-anchor="middle">reads</text>
-<g class="a5"><circle class="dot" cx="214" cy="54" r="2.5"/><text x="214" y="45" text-anchor="middle">f | "log"</text></g>
-<g class="a6"><text x="168" y="107">log_fit</text><text class="n" x="236" y="124" text-anchor="end">assignments stay here</text></g>""",
+<g class="a5"><circle class="dot" cx="214" cy="54" r="2.5"/><text x="214" y="45" text-anchor="middle">f("ranks")</text></g>
+<g class="a6"><text x="168" y="107">clean</text><text class="n" x="236" y="124" text-anchor="end">assignments stay here</text></g>""",
     ),
     "decision-threshold": Figure(
         260,
@@ -207,7 +207,7 @@ FIGURES = {
 <text class="a4" x="164" y="77" text-anchor="middle">min_confidence=0.8</text>
 <text class="n a4" x="93" y="86" text-anchor="end">0.1</text>
 <text class="n a4" x="235" y="86">0.9</text>
-<g class="a5"><text x="0" y="101">screened</text><text x="91.8" y="101" text-anchor="middle">False</text><text x="172.4" y="101" text-anchor="middle">no answer</text><text x="237.9" y="101" text-anchor="middle">True</text></g>""",
+<g class="a5"><text x="0" y="101">sure</text><text x="91.8" y="101" text-anchor="middle">False</text><text x="172.4" y="101" text-anchor="middle">no answer</text><text x="237.9" y="101" text-anchor="middle">True</text></g>""",
     ),
     "settings-layers": Figure(
         240,
@@ -286,9 +286,9 @@ FIGURES = {
 <text class="n" x="50" y="16.5">working copy</text>
 <rect class="ln" x="170.5" y="4.5" width="89" height="115" rx="3"/>
 <text class="t" x="178" y="17">Python session</text>
-<text x="178" y="32">survey</text>
+<text x="178" y="32">counts</text>
 <path class="ln a1" pathLength="1" d="M6 23V56.5H12" marker-end="url(#h)"/>
-<text class="a1" x="14" y="37">peter.app("survey-view")</text>
+<text class="a1" x="14" y="37">peter.app("counts")</text>
 <g class="a2"><rect class="ln" x="14.5" y="46.5" width="72" height="20" rx="2"/><text class="t" x="20" y="59">v001/</text><text x="50" y="59">app.py</text></g>
 <path class="ln a3" pathLength="1" d="M89 56.5H179" marker-end="url(#h)"/>
 <text class="n a3" x="129" y="52" text-anchor="middle">served</text>
@@ -381,6 +381,49 @@ FIGURES = {
 <text class="n a6" x="121" y="137" text-anchor="middle">answer</text>
 <text class="a7" x="121" y="153" text-anchor="middle">session.text</text>""",
     ),
+    "growing-prompt": Figure(
+        252,
+        112,
+        "Requests of a session",
+        "Diagram: three requests to a model; each repeats the one before and adds a piece at its end",
+        "Each request repeats the one before and adds to its end, so the provider can read the repeated part from its cache.",
+        """
+<text class="n" x="0" y="30">request 1</text>
+<text class="n" x="0" y="66">request 2</text>
+<text class="n" x="0" y="102">request 3</text>
+<g class="a1"><text class="n" x="45" y="16">system, tools, first message</text><rect class="s2" x="45" y="20" width="96" height="14"/></g>
+<path class="ln a2" pathLength="1" d="M125 37V53" marker-end="url(#h)"/>
+<g class="a2"><text class="n" x="45" y="52">read from the cache</text><rect class="ln" x="45.5" y="56.5" width="95" height="13"/></g>
+<g class="a3"><text class="n" x="141" y="52">+ code, output</text><rect class="s2" x="141" y="56" width="46" height="14"/></g>
+<path class="ln a4" pathLength="1" d="M125 73V89" marker-end="url(#h)"/>
+<g class="a4"><text class="n" x="45" y="88">read from the cache</text><rect class="ln" x="45.5" y="92.5" width="141" height="13"/></g>
+<g class="a5"><text class="n" x="187" y="88">+ code, output</text><rect class="s2" x="187" y="92" width="46" height="14"/></g>""",
+    ),
+    "permission-order": Figure(
+        260,
+        84,
+        "The order of the permission check",
+        "Diagram: an action of agent code meets the deny, ask and allow rules in this order, and then the mode",
+        "A deny rule comes first, then ask, then allow; the mode decides what no rule names.",
+        """
+<text class="t" x="0" y="37">action</text>
+<path class="ln a1" pathLength="1" d="M31 34H61" marker-end="url(#h)"/>
+<g class="a1"><rect class="dot" x="66" y="25" width="2" height="18"/><text x="67" y="17" text-anchor="middle">deny</text></g>
+<path class="ln a1" pathLength="1" d="M67 47V61" marker-end="url(#h)"/>
+<text class="n a1" x="67" y="73" text-anchor="middle">refused</text>
+<path class="ln a2" pathLength="1" d="M71 34H113" marker-end="url(#h)"/>
+<g class="a2"><rect class="dot" x="118" y="25" width="2" height="18"/><text x="119" y="17" text-anchor="middle">ask</text></g>
+<path class="ln a2" pathLength="1" d="M119 47V61" marker-end="url(#h)"/>
+<text class="n a2" x="119" y="73" text-anchor="middle">you decide</text>
+<path class="ln a3" pathLength="1" d="M123 34H165" marker-end="url(#h)"/>
+<g class="a3"><rect class="dot" x="170" y="25" width="2" height="18"/><text x="171" y="17" text-anchor="middle">allow</text></g>
+<path class="ln a3" pathLength="1" d="M171 47V61" marker-end="url(#h)"/>
+<text class="n a3" x="171" y="73" text-anchor="middle">runs</text>
+<path class="ln a4" pathLength="1" d="M175 34H217" marker-end="url(#h)"/>
+<text class="t a4" x="222" y="37">mode</text>
+<text class="n a4" x="230" y="73" text-anchor="middle">decides the rest</text>
+<path class="ln a4" pathLength="1" d="M230 47V61" marker-end="url(#h)"/>""",
+    ),
 }
 
 
@@ -403,7 +446,7 @@ def readme() -> str:
     """The alternative text and the caption of every figure."""
     rows = "".join(f"| `{name}.svg` | {figure.alt} | {figure.caption} |\n" for name, figure in FIGURES.items())
     return (
-        "# Figures\n\nWritten by `dev/figures.py`: edit that file, not these. `<file>.svg#dark` shows the dark colours."
+        "# Figures\n\nWritten by `dev/figures.py`: edit that file, not these. `<file>.svg#dark` shows the dark colors."
         f"\n\n| File | Alt text | Caption |\n|---|---|---|\n{rows}"
     )
 

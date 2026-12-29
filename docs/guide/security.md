@@ -1,6 +1,6 @@
 ---
 title: "Security and privacy"
-description: "Modes, the exact gate rules, what data is sent, secrets, undo limits."
+description: "Modes, the exact permission rules, what data is sent, secrets, undo limits."
 ---
 
 # Security and privacy
@@ -42,13 +42,14 @@ def seen(session):
 
 A mode says how much may happen without you. Set it for one call with `peter("...", mode="plan")`, for a
 session with `session.mode = "manual"`, and for good with `pyptr.config(mode="manual", scope="user")`.
+[Configuration](configuration.md#modes) helps you choose one; this section says exactly what each allows.
 
 - **`plan`** only looks. Use it to have an analysis explained or a change planned. The plan is in `session.plan`, and
   `session("Go ahead.", mode="auto")` carries it out.
-- **`manual`** asks before any code that may change something. Use it on data without a backup.
+- **`manual`** asks before anything that does more than read the project and assign new names. Use it on data without a backup.
 - **`edits`** is `manual`, except that the agent may edit the project's files. Use it to work on a package.
-- **`auto`**, the default, runs everything except critical actions. Use it for everyday analysis.
-- **`yolo`** also skips the question about secrets and configuration files. Use it in a container.
+- **`auto`**, the default, runs everything except critical actions: those that the column `auto` of the table marks with "asks". Use it for everyday analysis.
+- **`yolo`** also reads secrets and changes configuration without asking. The other critical actions still ask. Use it in a container.
 
 | What the agent does | `plan` | `manual` | `edits` | `auto` | `yolo` |
 |---|---|---|---|---|---|
@@ -98,7 +99,7 @@ print(readings.mv.min())
 
 When you are asked, the question shows the action, the reason, and the names of objects that undo could not
 restore. You can answer yes, no, or no with an instruction, which the model reads as yours. Where a rule can
-express your answer you can also allow it for the session or the project.
+express your answer you can also allow it for this Python session or the project.
 
 ### Two layers
 
@@ -152,8 +153,8 @@ A secret file is recognized by its name or folder, links to it included. Public 
 
 - Programs started with `peter.sh()` and `peter.bg()` do not receive your secret variables; pass one on
   with `env=` when a program needs it. Programs started with `subprocess` receive them, as usual.
-- In `auto` the agent may connect anywhere, as you may. When code has used a secret, a connection asks in every
-  mode, because that is how a key would leave. This holds for the same call, and for later code that uses a name
+- In `auto` the agent may connect anywhere, as you may. When code has used a secret, a connection asks even in
+  `yolo`, because that is how a key would leave. This holds for the same call, and for later code that uses a name
   assigned in it. Restrict hosts with a `net()` rule.
 - pyptr's own requests to providers are not agent code and are not asked about.
 - Tools of an [MCP server](mcp.md) ask in `manual` and `edits`, and are refused in `plan`. What a server says about
@@ -162,6 +163,12 @@ A secret file is recognized by its name or folder, links to it included. Public 
 ### Your own rules
 
 Rules say in advance what you would answer. Deny wins over ask, and ask over allow.
+
+<figure markdown="span">
+  ![Diagram: an action of agent code meets the deny, ask and allow rules in this order, and then the mode](../assets/figures/permission-order.svg#only-light)
+  ![Diagram: an action of agent code meets the deny, ask and allow rules in this order, and then the mode](../assets/figures/permission-order.svg#dark)
+  <figcaption markdown="span">A deny rule comes first, then ask, then allow; the mode decides what no rule names.</figcaption>
+</figure>
 
 | Rule | Matches |
 |---|---|
@@ -194,8 +201,9 @@ Permission denied: your rule write(data/raw/**) refuses it.
 rules = pyptr.permissions(remove="write(data/raw/**)", scope="session")
 ```
 
-The rule speaks about paths below `data/raw`. A command that removes or renames a folder above it, such as
-`rm -r data`, does not match it, so deny that folder as well: `write(./data)`.
+The rule also covers removing or renaming a folder above it, as `rm -r data` would. A rule that only names a kind of
+file does not reach that far: with `write(*.csv)` a folder that holds such files can still be deleted, so name the
+folder.
 
 An allow rule cannot cover what every mode asks about, and it covers a secret only when it names it. So `write(**)`
 does not allow deleting the project, and `read(**)` does not allow reading `.env`. Rules are saved for the project,
@@ -270,12 +278,10 @@ pyptr.trust()
 pyptr.trust(revoke=True)
 ```
 
-When somebody can answer, the first run in such a project asks, and the answer is kept. Trust ends when a file that
-can run code or change settings has changed since: settings, MCP servers, plugins, agents, the system prompt or
-`.env`. A change to `AGENTS.md` or to a skill does not end it, so look at those after you pull. Without trust, a
-project's settings can only make pyptr stricter, for example with `mode` set to `plan` or with a deny rule. A project
-can never turn on `yolo`, and an address it sets for a provider is asked about separately, because your key would go
-there.
+When somebody can answer, the first run in such a project asks, and the answer is kept. Trust ends when a file that can
+run code or change settings changes; a change to `AGENTS.md` or to a skill does not end it. Without trust, a project's
+settings can only make pyptr stricter, and even a trusted project can never turn on `yolo`.
+[Configuration](configuration.md#trust-a-project) lists the files and the exceptions.
 
 ### Run unattended
 
@@ -297,7 +303,7 @@ blocked
 ```
 
 Give such a job what it needs with rules and not with `yolo`: `python(secret:LAB_API_KEY)` for one key,
-`write(results/**)` for one folder. Set a [budget](tokens.md) as well. When pyptr serves
+`write(results/**)` for one folder. Set a [budget](tokens.md#budgets) as well. When pyptr serves
 [other agents over MCP](mcp.md), the same holds: their calls pass your rules, nobody is asked, and
 `yolo` is not available.
 
@@ -316,7 +322,7 @@ or a document with hidden instructions, could get code past it.
 | The model makes a mistake | the check, `manual` mode, undo, version control |
 | The model reads hostile text and follows it | the check, and secrets that are asked about; for certainty, a container |
 | A cloned project brings hostile files | trust, which you give or not |
-| A web page or another user connects to the served session | a server on 127.0.0.1 only, with a token, that refuses browser requests |
+| A web page or another user connects to the served Python session | a server on 127.0.0.1 only, with a token, that refuses browser requests |
 | Untrusted code, or a package you do not know | a container or virtual machine, without your keys |
 | Somebody who can already use your account | nothing in pyptr |
 
@@ -334,7 +340,7 @@ What the check cannot see:
   followed.
 
 For work you do not trust, run Python in a container that holds only the data it needs, and there `yolo` is a
-reasonable choice. In your own session, no mode makes untrusted code safe.
+reasonable choice. In your own Python session, no mode makes untrusted code safe.
 
 ## Data sent to providers
 
@@ -353,7 +359,7 @@ rows, which matters when a table holds names or patient identifiers. To send les
 - **Look first.** `pyptr.prompt("...", df)` shows what a call would send, without sending it.
 - **Describe less.** `context="names"` sends names without values, and `context="none"` no objects at all. This limits
   the description; code can still print a value.
-- **Keep identifiers out of the session.** Load a table without the columns the analysis does not need. What is
+- **Keep identifiers out of the Python session.** Load a table without the columns the analysis does not need. What is
   not in the process cannot be printed.
 - **Stay on your computer.** With [Ollama](models.md) the model runs locally, so neither prompts nor results go out.
 
@@ -365,7 +371,7 @@ governed by your agreement with it; check that before you use clinical or otherw
 
 Sessions are stored in `.pyptr/sessions` in the project, in files only you can read and that git ignores. They hold
 the prompts, the code, and the output that was printed, in plain text. Give them the care you give the data.
-`record=False` for a call, or `pyptr.config(record=False)`, stores nothing. In the home folder, which is never a
+`record=False` for a new session, or `pyptr.config(record=False)`, stores nothing. In the home folder, which is never a
 project, sessions go to a temporary folder that is deleted when Python ends. Undo keeps copies of changed files beside
 the sessions; copies that nobody has used for 30 days are deleted at a later start.
 
@@ -387,38 +393,23 @@ pyptr.redact("Authorization: Bearer abcdef0123456789abcdef")
 
 A secret in your own prompt is replaced too. With `pyptr.config(prompt_secrets="ask")` pyptr asks before it sends such
 a prompt, and sends nothing when nobody can answer. A key that was written to a file before pyptr knew it can be found
-later. `pyptr.scrub()` searches what pyptr stored for the project and reports file and name, never the value;
-`write=True` replaces it.
-
-```python
-pyptr.scrub()
-```
-
-```text
-[]
-```
+later with [`pyptr.scrub()`](configuration.md#find-a-key-that-reached-a-file).
 
 Redaction knows values, not meanings. A key that code has reversed, cut or encrypted is no longer recognized, and
 neither is a value shorter than eight characters or a password in a file with an ordinary name. If a key may have
 been sent, replace it at the provider.
 
 Stored keys are in `auth.json` in pyptr's folder in your home, readable only by you, or in the system's keyring
-with `pyptr.login(..., scope="keyring")`. Agent code cannot read that file. See [Configuration](configuration.md).
+with `pyptr.login(..., scope="keyring")`. Agent code cannot read that file. See
+[Configuration](configuration.md#environment-and-credentials) for the ways to give pyptr a key.
 
 ## What cannot be undone
 
-`session.rewind()` restores objects and files, and [Execution model](execution.md#what-can-be-undone) shows how.
-Do not count on it for these:
-
-- **Effects outside:** a message, a push, a row in a remote database, a request that cost money.
-- **Databases** that existed before and were changed in place.
-- **Files that may hold secrets**, because pyptr does not copy them, and files changed by a command in a project
-  of more than 5,000 files.
-- **Large objects:** by default over 100 MB, when they are changed in place.
-- **State of the process:** the folder, environment variables, options, open files and connections.
-
-In `manual` and `edits` the question names the objects that could not be restored. Undo is a convenience, and your
-version control and your backups remain the safety net.
+`session.rewind()` restores names, objects and files. It cannot take back a message, a push, a row in a remote
+database or a request that cost money, and it leaves out very large objects, files that may hold secrets and the state
+of the process. In `manual` and `edits` the question names the objects that could not be restored.
+[Execution model](execution.md#what-can-be-undone) has the full list. Your version control and your backups remain the
+safety net.
 
 ## Limits
 
@@ -430,7 +421,6 @@ The limits of the check are listed under [Not a sandbox](#not-a-sandbox). Some m
   that reads the file and for the names that code assigned.
 - Codex and Claude Code run as programs of their own. pyptr switches their own tools off and starts Codex in its
   read-only sandbox, so that their work goes through the same check; those switches are theirs and may change.
-- pyptr is tested on macOS with Python 3.13. Windows and Linux have had less testing.
 
 To report a vulnerability, see
 [SECURITY.md](https://github.com/Broccolito/pyptr/blob/main/SECURITY.md) in the repository.

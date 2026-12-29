@@ -26,8 +26,6 @@ would change a setting, a credential, a rule or trust raises `PermissionDenied`.
 ::: pyptr._providers.providers
     options:
       heading_level: 3
-      docstring_options:
-        returns_multiple_items: false
 
 ::: pyptr._providers.models
     options:
@@ -59,8 +57,6 @@ All settings with their defaults are in [Settings by purpose](../guide/configura
 ::: pyptr._config.trust
     options:
       heading_level: 3
-      docstring_options:
-        returns_multiple_items: false
 
 ::: pyptr._gate.permissions
     options:
@@ -89,6 +85,5 @@ All settings with their defaults are in [Settings by purpose](../guide/configura
     options:
       heading_level: 3
 
-`scrub()` finds the secrets that pyptr knows: those in the environment, those loaded or used in this Python
-process, and texts that look like keys. Call `providers()` first to include the keys that `setup()` stored, and load
-a retired key once more to search for it.
+`scrub()` finds the secrets that pyptr knows: those in the environment, those that `setup()` stored, those loaded or
+used in this Python process, and texts that look like keys. Load a retired key once more to search for it.

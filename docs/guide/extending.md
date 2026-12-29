@@ -16,8 +16,8 @@ Choose by what you want to change:
 | to give Peter a procedure of your lab | [`pyptr.tool`](#a-tool) |
 | to refuse or allow what a rule cannot express | [`pyptr.policy`](#a-policy) |
 | to watch, log, change or stop the steps of a run | [`pyptr.hook`](#a-hook) |
-| to tell the model something in every session | [`pyptr.prompt_block`](#commands-and-prompt-sections) |
-| a slash command in the chat | [`pyptr.command`](#commands-and-prompt-sections) |
+| to tell the model something in every session | [`pyptr.prompt_block`](#commands-and-prompt-blocks) |
+| a slash command in the chat | [`pyptr.command`](#commands-and-prompt-blocks) |
 | to say how objects of your class look | [`pyptr.describer`](#describe-your-own-objects) |
 | undo for objects that pyptr cannot copy | [`pyptr.preimage`](#undo-for-your-own-objects) |
 | a model that pyptr does not know, or a choice between models | [`pyptr.provider`, `pyptr.router`](#models) |
@@ -94,7 +94,7 @@ Work out how much stock solution to pipette.
 - `readonly=True` declares that the tool changes nothing. It then also runs in the
   [modes](configuration.md#modes) `plan` and `manual`. Other tools are asked about there, or refused.
 - The function stays an ordinary function: `dilution(50, 2)` works in your own code. The model's code can call it
-  too, as a member of `peter`.
+  too, as a helper of `peter`.
 
 ### Give text to the model and an object to Python
 
@@ -136,7 +136,7 @@ model.requests[1].messages[-1].text
 ### A function for the model's code only
 
 Tools that the model calls directly take JSON, so a DataFrame cannot be an argument. With `model_facing=False`
-the function is instead a member of `peter` for the code that the model writes. It then takes any object, and
+the function is instead a helper of `peter` for the code that the model writes. It then takes any object, and
 costs one line of the prompt instead of a schema:
 
 ```python
@@ -315,7 +315,7 @@ len(tokens)
 1
 ```
 
-## Commands and prompt sections
+## Commands and prompt blocks
 
 A command adds a word with a slash to the [chat](console.md). It gets the chat and the text after its name. Return text to
 show it, or `{"prompt": "..."}` to send it to the model. The first line of the docstring is its help:
@@ -343,7 +343,7 @@ peter> /rows wells
 If a command only sends text, a [prompt template](skills-plugins.md#prompt-templates) does it without code. The built-in
 commands keep their names.
 
-A prompt section tells the model something that your code knows and that changes, such as the state of an instrument or the
+A prompt block tells the model something that your code knows and that changes, such as the state of an instrument or the
 version of a reference. For fixed text, `AGENTS.md` is simpler.
 
 ```python
@@ -404,8 +404,9 @@ description.
 ## Undo for your own objects
 
 [Rewinding](execution.md#what-can-be-undone) a session puts changed objects back. pyptr copies lists, dicts, arrays, tables and plain classes before
-code changes them. It cannot copy an object whose content lives in compiled code or in an open file. For these, write a function
-that returns another function, which restores the state:
+code changes them. It cannot copy an object whose content lives in compiled code or in an open file. For these, register a
+copier with `pyptr.preimage`, whose name means the content before a change. It is a function that returns another function, which
+restores the state:
 
 ```python
 class Buffer:
@@ -504,6 +505,9 @@ From the cloud model.
 The function gets the whole request, so it can also count messages or read `request.tools`. If it returns `None` or fails,
 the default model answers. When the choice
 protects data, as here, make sure that the default is a model that may see them. A word list is a help, not a guarantee.
+Each change of model within a session gives up the [prompt cache](tokens.md#three-caches), so few switches are cheaper
+than many. `local=True` says that nothing leaves the computer; without it pyptr asks for consent as for any remote
+provider.
 
 ## See and remove what was added
 

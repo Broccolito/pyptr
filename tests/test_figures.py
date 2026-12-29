@@ -27,6 +27,8 @@ NAMES = [
     "app-versions",
     "coach-loop",
     "one-turn",
+    "growing-prompt",
+    "permission-order",
 ]
 LIGHT = {"--ink": "#1c1e22", "--bg": "#fff", "--s1": "#d9a53a", "--s2": "#4f81b6"}  # contract R21
 DARK = {"--ink": "#efede7", "--bg": "#1c1e22", "--s1": "#e0b04a", "--s2": "#6a9bd0"}

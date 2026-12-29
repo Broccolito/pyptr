@@ -5,7 +5,7 @@ description: "Yes/no answers and labels with probabilities as columns of a table
 
 # Screen and label records in pandas
 
-A literature search gave hundreds of abstracts, and the review needs the randomised trials with the
+A literature search gave hundreds of abstracts, and the review needs the randomized trials with the
 tissue each one studied. That is one question per row, not a conversation. A decision model (System 1)
 gives one typed answer per input, with a probability, and the answers fit into the table as columns.
 
@@ -22,12 +22,12 @@ from pyptr import peter
 
 papers = pd.DataFrame({
     "abstract": [
-        "We randomised 200 adults with fatty liver to drug or placebo.",
+        "We randomized 200 adults with fatty liver to drug or placebo.",
         "We followed 5000 nurses for 20 years and recorded asthma.",
         "Patients used two inhalers in random order, two weeks each.",
         "A case report of an unusual lung nodule.",
         "Double-blind trial: 80 patients with cirrhosis, assigned by computer.",
-        "We review the randomised evidence on statins and the liver.",
+        "We review the randomized evidence on statins and the liver.",
     ],
 }, index=["p1", "p2", "p3", "p4", "p5", "p6"])
 
@@ -35,7 +35,7 @@ def judge(state, question):
     text = str(state).lower()
     if question["type"] == "choice":
         return "liver" if "liver" in text or "cirrhosis" in text else "lung"
-    chances = {"we randomised": 0.97, "double-blind": 0.93, "random order": 0.55,
+    chances = {"we randomized": 0.97, "double-blind": 0.93, "random order": 0.55,
                "we review": 0.62}
     return next((p for words, p in chances.items() if words in text), 0.04)
 
@@ -48,7 +48,7 @@ Give a column, and a column comes back, with the same index. `pyptr.prob()` give
 yes; take it from what `peter()` returned, because a filtered copy no longer carries it:
 
 ```python
-question = "Is this a report of a randomised controlled trial?"
+question = "Is this a report of a randomized controlled trial?"
 trial = peter(question, papers["abstract"], model=model)
 papers["trial"], papers["p"] = trial, pyptr.prob(trial)
 papers[["trial", "p"]].sort_values("p")
@@ -78,7 +78,7 @@ print(*to_read["abstract"], sep="\n")
 
 ```text
 Patients used two inhalers in random order, two weeks each.
-We review the randomised evidence on statins and the liver.
+We review the randomized evidence on statins and the liver.
 ```
 
 With a real model this second call costs nothing: the answers to the same question about the same
@@ -103,7 +103,7 @@ wrong: ['p6']
 right among the sure: 4 of 4
 ```
 
-The one error is p6, a review about randomised evidence, and it is in the pile that a person reads
+The one error is p6, a review about randomized evidence, and it is in the pile that a person reads
 anyway. Six rows show the method only; use enough hand labels to see the errors that matter to you,
 and choose `min_confidence` on them rather than on the rows you want to report.
 

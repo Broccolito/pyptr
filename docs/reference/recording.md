@@ -28,8 +28,6 @@ To record nothing, use `peter(..., record=False)` for one new session or `pyptr.
 ::: pyptr._replaying.turns
     options:
       heading_level: 3
-      docstring_options:
-        returns_multiple_items: false
 
 ## Replay and export
 

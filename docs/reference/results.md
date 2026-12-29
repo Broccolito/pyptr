@@ -66,8 +66,6 @@ with `isinstance(answer, pyptr.NoAnswer)`. In a pandas or polars Series it is a 
 ::: pyptr._system1.prob
     options:
       heading_level: 3
-      docstring_options:
-        returns_multiple_items: false
 
 ## What a model is told
 
@@ -104,8 +102,6 @@ not look like a key, and is not the value of one that pyptr knows, stays as it i
 ::: pyptr._gate.risk
     options:
       heading_level: 3
-      docstring_options:
-        returns_multiple_items: false
 
 The levels are 0 read-only, 1 local, 2 mutating, 3 dangerous and 4 critical. pyptr reads the text of
 the code; your mode and rules decide what then asks. See [Security and privacy](../guide/security.md).

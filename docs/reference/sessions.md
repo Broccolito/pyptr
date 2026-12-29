@@ -10,12 +10,12 @@ earlier one can be opened again. [What can be undone](../guide/execution.md#what
 `rewind()`.
 
 - `Session.stream`: Run the next turn and yield its events.
-- `Session.step`: Advance a session by a number of model turns.
+- `Session.step`: Let a session make a number of model requests, then pause.
 - `Session.wait`: Wait until a background session settles.
 - `Session.steer`: Send a message to a running session.
 - `Session.cancel`: Stop a running session.
 - `Session.fork`: Start a second session from the same history.
-- `Session.rewind`: Undo turns: restore objects and files, move the conversation back.
+- `Session.rewind`: Undo the last call or whole turns: restore objects and files, move the conversation back.
 - `Session.redo`: Take the last rewind back.
 - `Session.compact`: Summarize earlier turns to free context.
 - `Session.on`: Call a function on a session's events.
@@ -102,13 +102,13 @@ carries.
     options: { heading_level: 3 }
 
 ::: pyptr._store.sessions
-    options: { heading_level: 3, docstring_options: { returns_multiple_items: false } }
+    options: { heading_level: 3 }
 
 ::: pyptr._store.resume
     options: { heading_level: 3, docstring_options: { returns_multiple_items: false, returns_named_value: false } }
 
 ::: pyptr._store.jobs
-    options: { heading_level: 3, docstring_options: { returns_multiple_items: false } }
+    options: { heading_level: 3 }
 
 ::: pyptr._store.usage
     options: { heading_level: 3, docstring_options: { returns_multiple_items: false, returns_named_value: false } }

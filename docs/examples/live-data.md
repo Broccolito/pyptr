@@ -1,14 +1,14 @@
 ---
-title: "Explore a data set in a live session"
+title: "Explore a data set in a live Python session"
 description: "Look at a table with an agent, repair a unit error, fit a slope per group, and go on with the objects in your own code."
 ---
 
-# Explore a data set in a live session
+# Explore a data set in a live Python session
 
 You have a table of body weights in memory and want to know whether it is sound, what it says, and to
 have the fitted numbers at hand afterwards. A chat window needs a file and gives back text. Here the
-agent works on the data frame that you already loaded, and what it makes stays in your session as
-Python objects.
+agent works on the data frame that you already loaded, and what it makes stays there as Python
+objects.
 
 The example runs offline. `pyptr.fake()` takes the place of the model and replies from a script, so
 that the page gives the same result each time; the code in the script is what a model could write.
@@ -97,7 +97,7 @@ session.value
 ```
 
 `session.value` is the object that the agent chose as its result, with `peter.ret()`. The names that
-its code assigned are ordinary variables of your session now, and the original table is as it was:
+its code assigned are ordinary variables of your Python session now, and the original table is as it was:
 
 ```python
 print(clean.loc[4, "weight"], mice.loc[4, "weight"])
@@ -171,11 +171,11 @@ session("Do the diets differ by more than the mice do?")
 
 Things to try next:
 
-- Ask for a figure: `session("Plot weight against week, one line per mouse, coloured by diet.")`. The
+- Ask for a figure: `session("Plot weight against week, one line per mouse, colored by diet.")`. The
   agent sees the figure it drew and can correct it.
 - Ask a cheaper model to do the routine turns, and a stronger one the hard turn: `model=` can differ in
   every turn.
-- Call `session.rewind()` when a turn went wrong. It takes back the names and, within limits, the
+- Call `session.rewind(-1)` when a turn went wrong. It takes back the names and, within limits, the
   changes in place.
 
 Two things to keep in mind. The description and the output of the code go to the provider, and they can

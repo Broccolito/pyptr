@@ -108,7 +108,7 @@ A line is a prompt unless it starts with one of these marks:
 | Input | What it does |
 |---|---|
 | `text` | Sends a prompt. |
-| `!code` | Runs your Python in the session. Peter sees the code and its output with the next prompt. |
+| `!code` | Runs your own Python on the same objects. Peter sees the code and its output with the next prompt. |
 | `!!code` | The same, and Peter is not told. |
 | ```` ```python ... ``` ```` | Runs a block of Python, as `!` does. |
 | `""" ... """` | Sends a prompt of several lines. |
@@ -120,8 +120,8 @@ Inside a prompt, a mark in front of a name points to something:
 | Mark | What it does |
 |---|---|
 | `@cells` | Attaches the object `cells`. |
-| `@notes.md`, `@"my notes.md"`, `@raw/` | Names a file or a folder. Peter reads it with his own tools, so nothing of it is sent before that. |
-| `$name` | Tells Peter to read this [skill](skills-plugins.md) before he starts. |
+| `@notes.md`, `@"my notes.md"`, `@raw/` | Names a file or a folder. Peter reads it with its own tools, so nothing of it is sent before that. |
+| `$name` | Tells Peter to read this [skill](skills-plugins.md) before it starts. |
 
 A name that is both a file and an object means the file. Under the prompt the chat says what each mark stands
 for, and when an `@name` was not found.
@@ -145,7 +145,7 @@ Escape then Enter starts a new row in any input. A pasted text of many lines sta
 your own functions opens the debugger, and the chat goes on after it.
 
 **Completion** opens with Tab, and only after a mark: commands after `/`, objects and files after `@`, skills
-after `$`, members of the `peter` object after `peter.`, and Python on a line that starts with `!`. In plain words
+after `$`, helpers after `peter.`, and Python on a line that starts with `!`. In plain words
 Tab offers nothing.
 
 ```text
@@ -194,13 +194,13 @@ read, without the secrets pyptr knows.
 | `/export [file.py]` | Writes the code that ran as a plain script. |
 | **Parts of pyptr** | |
 | `/skills`, `/agents`, `/plugins`, `/mcp` | What Peter can use. |
-| `/mcp serve` | Lets [other agents](mcp.md#serve-your-session) work in this session. Their code runs while no answer does. |
+| `/mcp serve` | Lets [other agents](mcp.md#serve-your-session) work in your Python session. Their code runs while no answer does. |
 | `/quit`, `/exit`, `/q` | Leaves the chat. |
 
 `/goal` and `/loop` stop after five rounds unless your budget says otherwise, or a number such as
 `/loop 3x tidy one file`; see [Goals and loops](replay.md#goals-and-loops-in-words-goal-and-loop). Prompt templates
 are commands too: `/explain` and `/review` come with pyptr, and [your own](skills-plugins.md) appear in `/help`. A command in
-Python is a function with [`@pyptr.command`](extending.md#commands-and-prompt-sections).
+Python is a function with [`@pyptr.command`](extending.md#commands-and-prompt-blocks).
 
 ## Follow the tool calls
 
@@ -232,7 +232,7 @@ The rows are for you. What the model gets of an output has its own limit; see
 
 ## Approve changes
 
-In `auto` mode the agent's code runs without asking, except for critical actions and reads of secrets. In `manual`
+In `auto` mode the agent's code runs without asking, except for [critical actions](configuration.md#modes). In `manual`
 mode you decide about every call that is not known only to read or to assign new names. That is the mode for data
 you cannot easily get back. Here the agent wants to add a column, save the table and delete a folder:
 
@@ -425,7 +425,8 @@ peter> a draft that stays
 
 When you leave, the chat names the background sessions and programs that still run. The session is recorded in
 `.pyptr/sessions/` as a notebook that you can [replay](replay.md), and `/resume` in a later chat goes on with the
-conversation. The objects of an earlier process are gone by then; replay the notebook to make them again.
+conversation. The objects of an earlier process are gone by then; [replay the
+notebook](replay.md#come-back-after-a-restart) to make them again.
 
 ## A terminal without an input line
 
@@ -449,4 +450,4 @@ or [pipe it to `pyptr`](../reference/cli.md#pyptr).
 - **`/redo` works until the next prompt.** From then on, what was undone cannot be brought back.
 - **`@name` attaches a description** of an object with some of its values, not the object. The agent's code works on
   the object itself.
-- The chat is tested on macOS, in a pseudo-terminal. The line-by-line chat has not been run on Windows yet.
+- The line-by-line chat has not been run on [Windows](getting-started.md#limits).

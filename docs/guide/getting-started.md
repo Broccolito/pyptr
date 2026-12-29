@@ -6,13 +6,13 @@ description: "Install pyptr, run a first agent call offline, then connect Claude
 # Getting started
 
 pyptr is a coding agent, like Claude Code or Codex, that lives inside your Python session. You give
-`peter()` a task in words and the objects it is about. The agent writes Python and runs it in your
-session, on those objects, and what it makes is yours to inspect, reuse or change.
+`peter()` a task in words and the objects it is about. The agent writes Python and runs it there,
+on those objects, and what it makes is yours to inspect, reuse or change.
 
 A table of several gigabytes is therefore loaded once and stays where it is. Your code and the agent's
 use the same table, while the model receives descriptions, previews and the output of the code, all
-limited in size. These can include values from your data; [Execution model](execution.md) says what is
-sent.
+limited in size. These can include values from your data; [Security and
+privacy](security.md#data-sent-to-providers) says what is sent.
 
 This page takes one small analysis, the standard curve of a protein assay, from the installation to a
 notebook that anyone can run again. It works without a key: a scripted model stands in for a real one.
@@ -25,7 +25,9 @@ pyptr needs Python 3.12 or later:
 pip install pyptr
 ```
 
-The [home page](../index.md#installation) lists the optional extras and the development version.
+--8<-- "README.md:status"
+
+The [home page](../index.md#installation) lists the optional extras.
 
 ## Connecting a real model
 
@@ -77,7 +79,7 @@ session = peter(task, assay)
 ### Try it offline
 
 `pyptr.fake()` is a scripted model. Its list holds the code and the answers a real model would write, in
-order; it does not read the prompt. Everything else is real: the code runs in your session, passes the
+order; it does not read the prompt. Everything else is real: the code runs in your Python session, passes the
 permission check and is recorded.
 
 ```python
@@ -129,7 +131,7 @@ and what the call used.
   done · fake/scripted · 2 requests · 2.6k tokens · 99% context left
 ```
 
-The objects the agent made are now in your session, like any you made yourself:
+The objects the agent made are now in your Python session, like any you made yourself:
 
 ```python
 print(round(slope, 3), round(intercept, 3))
@@ -148,8 +150,8 @@ needs the objects as well:
 | `session.value` | the object the agent chose to return with `peter.ret()`, here `0.098` |
 | `session.objects` | the objects its code made or changed, by name |
 | `session.status` | `done`, or why the run stopped |
-| `session.cost`, `pyptr.usage(session)` | the cost in USD, and the requests and tokens |
-| `session.notebook` | the file with [the record](#record-and-replay) |
+| `session.cost`, `pyptr.usage(session)` | the cost in US dollars, and the requests and tokens |
+| `session.notebook` | the path of the [recording](#record-and-replay) |
 
 ```python
 print(session.value, session.status, list(session.objects))
@@ -158,6 +160,18 @@ print(session.value, session.status, list(session.objects))
 ```text
 0.098 done ['intercept', 'slope']
 ```
+
+### The words for this
+
+What you just made is one **call**. It added one **turn**, a prompt and all that follows until its answer, to a
+**session**, the conversation that `peter()` returns. The work inside the turn is a **run**. It took two **model
+requests**: the first reply was a **tool call**, which asked pyptr to run a piece of **agent code**, and the second
+was the answer. Limits that are named `turns`, such as `max_turns=10` and `budget={"turns": 5}`, count model
+requests.
+
+Your running Python process with its objects is the *Python session*, to tell the two apart. Its names are the
+**namespace**, which agent code shares. How much the agent may do without asking you is the **mode**. The
+[glossary](../reference/glossary.md) has these and the other words of this documentation.
 
 ## Follow-up turns
 
@@ -181,7 +195,7 @@ unknown
 `session("...")` does the same as the pipe and takes options. A new `model=` or `mode=` stays in force for
 the turns after it.
 
-The agent added the column to `unknown` itself, not to a copy. `session.rewind()` would take that turn
+The agent added the column to `unknown` itself, not to a copy. `session.rewind(-1)` would take that turn
 back: pyptr keeps what it needs to undo the last turns, and names what it could not restore.
 
 To try something without changing the conversation, fork it. The fork starts with the same history and
@@ -197,14 +211,7 @@ print(branch.text, session.turns, branch.turns)
 Linear. 2 3
 ```
 
-<style>[data-md-color-scheme="default"] img[src$=".svg#dark"] { display: none }</style>
-<figure markdown="span">
-![Diagram: a session with two turns and a fork that takes its own turn](../assets/figures/pipe-fork.svg#only-light)
-![Diagram: a session with two turns and a fork that takes its own turn](../assets/figures/pipe-fork.svg#dark)
-<figcaption>Each prompt piped into a session adds a turn to it. session.fork() starts a second session that
-reads the names of the first and keeps its own assignments; an object changed in place changes for
-both.</figcaption>
-</figure>
+[Teams and background work](teams.md#pipes-and-forks) says what a fork shares and what it keeps.
 
 ## A first decision
 
@@ -244,8 +251,8 @@ computer.
 
 ## Stopping instead of guessing
 
-The default mode is `auto`: code runs without asking, except for critical actions, such as deleting
-the project, and for reading secrets. In `manual` mode the agent asks before any code that does more
+The default mode is `auto`: code runs without asking, except for [critical
+actions](configuration.md#modes), such as deleting the project or reading a secret. In `manual` mode the agent asks before any code that does more
 than read and assign new names. In a terminal the question looks like this; `n` followed by a few words
 tells the agent what to do instead:
 
@@ -294,10 +301,9 @@ finally:
 blocked
 ```
 
-`plan` mode reads and proposes, and changes nothing; `edits` lets the agent edit files of the project
-without asking. Whatever the mode, instructions, skills and plugins that come with a project are used only
-after you trust it with `pyptr.trust()`. [Security and privacy](security.md) has the whole policy, and
-[Configuration](configuration.md) shows how to choose a mode for good.
+`plan` mode only reads and proposes. [Configuration](configuration.md#modes) compares the five modes and shows how
+to choose one for good, and [Security and privacy](security.md) has the whole policy. Instructions, skills and
+plugins that come with a project are used only after you [trust it](configuration.md#trust-a-project).
 
 ## Record and replay
 
@@ -306,7 +312,7 @@ the code that ran. pyptr therefore records every session as a Jupyter notebook, 
 `.pyptr/sessions/` of your project: each prompt, the code with its output, and the answer.
 `session.notebook` is its path, and `pyptr.recordings()` lists all of them.
 
-To keep a record beside your analysis, name the file before you start:
+To keep a recording beside your analysis, name the file before you start:
 
 ```python
 pyptr.record("curve.ipynb")
@@ -321,7 +327,7 @@ pyptr.record(False)  # stop writing to this file
 `curve.ipynb` is an ordinary notebook. Open it in Jupyter, review it, put it under version control or
 send it to a colleague.
 
-`pyptr.replay()` runs the recorded code again, in order, in your session:
+`pyptr.replay()` runs the recorded code again, in order, in your Python session:
 
 ```python
 del slope, intercept
@@ -354,8 +360,8 @@ Python script.
 
 ## In the chat
 
-Without a prompt, `peter()` opens a chat in the terminal, on the objects of your session. Calling a
-session opens the chat on that conversation, and `/exit` returns the session to Python:
+Without a prompt, `peter()` opens a chat in the terminal, on the objects of your Python session. Calling a
+session opens the chat on that conversation, and `/exit` returns to Python with that session:
 
 ```python no-run
 session = peter()  # a new conversation
@@ -404,22 +410,23 @@ Recording and replay work as in the terminal, `pyptr.replay(pyptr.last().noteboo
   the task.
 - The permission check guards against accidents. It is not a sandbox, and agent code runs with your
   rights.
-- A record holds what the agent ran, not what you typed between the calls, and a replay repeats the side
+- A recording holds what the agent ran, not what you typed between the calls, and a replay repeats the side
   effects of the code, such as writing files, without asking.
-- `pyptr.resume()` brings back the conversation of an earlier Python session, not its objects. Replay the
-  notebook to get those.
+- `pyptr.resume()` brings back the conversation of an earlier Python session, not its objects. [Replay
+  the notebook](replay.md#come-back-after-a-restart) to get those.
 - In your home folder, sessions are kept in a temporary folder that is removed when Python ends. Start
   Python in the folder of your project, or name a file with `pyptr.record()`.
-- pyptr is tested on Linux and macOS. It has not been tested on Windows yet.
+- pyptr's tests run on Linux with Python 3.12 to 3.15 and on macOS with Python 3.13. Windows has not been tested.
 
 ## Where to go next
 
+- [Execution model](execution.md): where objects live, what the model sees, what can be undone.
 - [Models](models.md): connect a route, name models, use sessions in functions and scripts.
-- [Typed decisions](system-one.md): yes or no, labels and scores inside `if`, `for` and pandas.
+- [Configuration](configuration.md): settings, modes and trust.
 - [Console](console.md) and [Jupyter](jupyter.md): the two places to work with the agent.
+- [Typed decisions](system-one.md): yes or no, labels and scores inside `if`, `for` and pandas.
+- [Tools and apps](tools-and-apps.md): your own functions as tools, and apps on live objects.
 - [Record, replay and export](replay.md): analyses that others can run again.
 - [Harnesses and coaching](harnesses.md): your own peter, improved on your own task.
-- [Configuration](configuration.md) and [Security and privacy](security.md): settings, permissions and
-  what each provider receives.
-- [Token efficiency](tokens.md): budgets, and how to keep requests small.
-- [Extending pyptr](extending.md): your own tools, hooks and plugins.
+- [Token efficiency](tokens.md) and [Security and privacy](security.md): keep requests small, and see what each
+  provider receives.

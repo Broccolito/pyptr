@@ -14,12 +14,12 @@ text{fill:var(--ink);font:500 8px "IBM Plex Mono",ui-monospace,"SF Mono",Menlo,C
 .t{font:600 8.5px system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
 .n{fill-opacity:.75;font:7.5px system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
 [pathLength]{stroke-dasharray:1}
-.a1,.a2,.a3,.a4,.a5,.a6,.a7{animation:d .7s .2s linear both}
-.a2{animation-delay:1s}.a3{animation-delay:1.8s}.a4{animation-delay:2.6s}
-.a5{animation-delay:3.4s}.a6{animation-delay:4.2s}.a7{animation-delay:5s}
+.a1,.a2,.a3,.a4,.a5,.a6,.a7{animation:d .5s 1s linear both}
+.a2{animation-delay:1.5s}.a3{animation-delay:2s}.a4{animation-delay:2.5s}
+.a5{animation-delay:3s}.a6{animation-delay:3.5s}.a7{animation-delay:4s}
 :is(.a1,.a2,.a3,.a4,.a5,.a6,.a7)[marker-end]{animation-name:d,m}
-@keyframes d{from{opacity:0;stroke-dashoffset:1}}
-@keyframes m{from,99%{marker-end:none}}
+@keyframes d{1%{opacity:0;stroke-dashoffset:1}}
+@keyframes m{1%,99%{marker-end:none}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
 <defs><marker id="h" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="ln" d="M1.5 1 5 3 1.5 5"/></marker></defs>
@@ -41,5 +41,5 @@ text{fill:var(--ink);font:500 8px "IBM Plex Mono",ui-monospace,"SF Mono",Menlo,C
 <text class="a4" x="164" y="77" text-anchor="middle">min_confidence=0.8</text>
 <text class="n a4" x="93" y="86" text-anchor="end">0.1</text>
 <text class="n a4" x="235" y="86">0.9</text>
-<g class="a5"><text x="0" y="101">screened</text><text x="91.8" y="101" text-anchor="middle">False</text><text x="172.4" y="101" text-anchor="middle">no answer</text><text x="237.9" y="101" text-anchor="middle">True</text></g>
+<g class="a5"><text x="0" y="101">sure</text><text x="91.8" y="101" text-anchor="middle">False</text><text x="172.4" y="101" text-anchor="middle">no answer</text><text x="237.9" y="101" text-anchor="middle">True</text></g>
 </svg>
