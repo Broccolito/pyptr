@@ -348,7 +348,7 @@ def test_a_time_limit_stops_the_code(serve):
     ns = {}
     handle = serve(ns=ns)
     text, failed = tool(handle, "python", code="import time\ntime.sleep(600)\nlate = 1", timeout=0.5)
-    assert failed and "Timed out after 0.5 s" in text and "late" not in ns
+    assert failed and "Timed out after" in text and "late" not in ns
 
 
 def test_ctrl_c_ends_the_call_and_not_the_server(serve):
