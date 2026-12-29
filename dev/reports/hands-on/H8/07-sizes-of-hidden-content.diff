@@ -1,0 +1,86 @@
+diff -ruN a/src/pyptr/_describe.py b/src/pyptr/_describe.py
+--- a/src/pyptr/_describe.py	2026-12-29 08:26:53
++++ b/src/pyptr/_describe.py	2026-12-29 10:04:13
+@@ -90,6 +90,7 @@
+     def __init__(self) -> None:
+         self.seen: dict[int, Any] = {}  # holds the parts, or the id of a dead one would be used again
+         self.about = False
++        self.hidden = False  # it holds an object of a package, such as a compiled model, that does not tell its size
+         self.start = 0.0
+ 
+     def size(self, x: Any, most: int, depth: int = 10) -> int | None:
+@@ -105,6 +106,8 @@
+             own, held = sys.getsizeof(x), (x,)
+         elif isinstance(x, dict):
+             own, held = sys.getsizeof(x), (dict.keys(x), dict.values(x))
++            if cls is not dict and (fields := getattr(x, "__dict__", None)):  # as a sparse `dok_matrix` has
++                held = *held, list(fields.values())
+         elif (
+             not isinstance(x, CODE)
+             and cls.__module__.partition(".")[0] not in sys.stdlib_module_names
+@@ -113,12 +116,14 @@
+             own, held, whole = sys.getsizeof(x), (list(fields.values()),), True
+         else:
+             return None
++        outside, self.hidden = self.hidden, False
+         for items in held:
+             size, complete = self.items(items, max(1, most // len(held)), depth)
+-            if whole and not complete:  # such as the handle of a compiled model
++            if whole and (self.hidden or not complete):  # such as the handle of a compiled model
+                 return None
+             self.about |= not complete
+             own += size
++        self.hidden |= outside
+         return own
+ 
+     def items(self, items: Collection[Any], most: int, depth: int) -> tuple[int, bool]:
+@@ -136,7 +141,9 @@
+         else:
+             for x in new.values():
+                 part = self.size(x, max(1, most // len(new)), depth - 1)
+-                complete &= part is not None or isinstance(x, CODE)
++                if part is None and not isinstance(x, CODE):
++                    complete = False
++                    self.hidden |= type(x).__module__.partition(".")[0] not in sys.stdlib_module_names
+                 size += sys.getsizeof(x, 0) if part is None else part
+         if len(some) < len(items):
+             self.about = True
+@@ -171,6 +178,11 @@
+ @_held.register("pyarrow.Table", "pyarrow.ChunkedArray", "pyarrow.Array")
+ def _(x: Any) -> tuple[int, Sequence[Collection[Any]]]:
+     return int(x.nbytes), (x.flat,) if getattr(x, "dtype", None) == "object" else ()
++
++
++@_held.register("numpy.MaskedArray")
++def _(x: Any) -> tuple[int, Sequence[Collection[Any]]]:
++    return int(x.nbytes) + (x._mask.nbytes if x._mask.shape else 0), ()
+ 
+ 
+ @_held.register("torch.Tensor")
+diff -ruN a/tests/test_describe.py b/tests/test_describe.py
+--- a/tests/test_describe.py	2026-12-29 08:26:53
++++ b/tests/test_describe.py	2026-12-29 10:04:13
+@@ -418,6 +418,23 @@
+     assert nbytes(handle) is None  # what is behind it is not known
+ 
+ 
++def test_sizes_of_what_is_behind_a_class_of_a_package():
++    np = pytest.importorskip("numpy")
++    forest = Model()
++    forest.trees = [[np.random.RandomState(0)]]
++    assert nbytes(forest) is None  # compiled content in a list is as unknown as in an attribute
++    assert nbytes([forest, Model()])
++    masked = np.ma.masked_greater(np.arange(1000.0), 5)
++    assert nbytes(masked) == 9000
++
++    class Matrix(dict):
++        pass
++
++    matrix = Matrix()
++    matrix.items_of_it = {i: float(i) for i in range(1000)}
++    assert nbytes(matrix) > 50_000
++
++
+ def test_an_object_that_holds_itself():
+     node = Model()
+     node.block, node.children = "x" * 1_000_000, [Model()]

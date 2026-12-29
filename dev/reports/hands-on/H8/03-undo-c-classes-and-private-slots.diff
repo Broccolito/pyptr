@@ -1,0 +1,95 @@
+diff -ruN a/src/pyptr/_undo.py b/src/pyptr/_undo.py
+--- a/src/pyptr/_undo.py	2026-12-29 08:26:53
++++ b/src/pyptr/_undo.py	2026-12-29 10:04:09
+@@ -87,9 +87,10 @@
+     x.update(old)
+ 
+ 
+-def _slots(cls: type) -> set[str]:
+-    named = [vars(c).get("__slots__", ()) for c in cls.__mro__]
+-    return {s for names in named for s in ((names,) if isinstance(names, str) else names)} - {"__dict__", "__weakref__"}
++def _slots(cls: type) -> list[str]:
++    """The names of the slots as they are stored, `_Class__name` for a private one."""
++    made = [vars(c) for c in cls.__mro__ if "__slots__" in vars(c)]
++    return [name for c in made for name, x in c.items() if isinstance(x, types.MemberDescriptorType)]
+ 
+ 
+ def _fields(x: Any) -> dict[str, Any]:
+@@ -205,14 +206,14 @@
+ """
+ 
+ 
+-_HEAP_TYPE = 1 << 9  # the flag of classes made by a `class` statement
+-
+-
+ @typed
+ def _how(x: Any) -> How | str | None:
+     """How to save an object, None for one that never changes, or why it cannot be saved."""
+-    compiled = any(not c.__flags__ & _HEAP_TYPE for c in type(x).__mro__[:-1])  # it has content we cannot see
+-    if compiled or isinstance(x, collections.abc.Iterator) or not (hasattr(x, "__dict__") or _slots(type(x))):
++    slots = _slots(type(x))
++    compiled = type(x).__basicsize__ > object.__basicsize__ + len(slots) * tuple.__itemsize__  # content we cannot see
++    if compiled and callable(x) and isinstance(getattr(x, "__qualname__", None), str):
++        return None  # a function
++    if compiled or isinstance(x, collections.abc.Iterator) or not (hasattr(x, "__dict__") or slots):
+         return "its content cannot be copied"
+     return How(
+         _fields,
+diff -ruN a/tests/test_undo.py b/tests/test_undo.py
+--- a/tests/test_undo.py	2026-12-29 08:26:53
++++ b/tests/test_undo.py	2026-12-29 10:04:09
+@@ -5,7 +5,9 @@
+ import collections
+ import linecache
+ import os
++import random
+ import re
++import socket
+ import sys
+ import types
+ from dataclasses import dataclass, field
+@@ -91,6 +93,19 @@
+         self.x = x
+ 
+ 
++class Private:
++    __slots__ = ("__x",)
++
++    def __init__(self):
++        self.__x = 1
++
++    def set(self):
++        self.__x = 2
++
++    def __repr__(self):
++        return f"Private {self.__x}"
++
++
+ class Model:
+     def __init__(self):
+         self.coef = np.zeros(2)
+@@ -120,6 +135,7 @@
+     "dataclass": (lambda: Point(1, [1]), "x.x = 5; x.tags.append(2); x.new = 1"),
+     "frozen": (lambda: Frozen([1]), "x.x.append(2)"),
+     "slots": (lambda: Slotted(1), "x.x = 2"),
++    "private slot": (Private, "x.set()"),
+     "object": (Model, "x.fit(np.ones(2))"),
+     "np set": (lambda: np.arange(6.0), "x[2] = 9"),
+     "np iadd": (lambda: np.arange(6.0), "x += 1"),
+@@ -771,6 +787,16 @@
+     a.flags.writeable = False
+     report = calls.rewind()
+     assert calls.ns["rows"] == [1] and "read-only" in report.not_restored["object a"]
++
++
++def test_what_a_c_class_with_attributes_holds_is_named():
++    a, b = socket.socketpair()
++    dice = random.Random(1)
++    calls = Calls(a=a, dice=dice)
++    calls("a.close(); dice.note = 1; dice.random()")
++    b.close()
++    report = calls.rewind()  # a class of C code can look like one made by a `class` statement
++    assert report.not_restored.keys() == {"object a", "object dice"} and not report.restored
+ 
+ 
+ def test_an_object_with_compiled_content_is_named():

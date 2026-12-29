@@ -1,0 +1,33 @@
+--- a/docs/guide/mcp.md	2026-12-29 08:26:53
++++ b/docs/guide/mcp.md	2026-12-29 09:38:13
+@@ -286,7 +286,7 @@
+ | `"auto"` | runs, except for [critical actions](configuration.md#modes) such as deleting files outside the project |
+ 
+ Without `mode=` the server uses your configured mode. There is no `"yolo"` here; a configured `yolo` becomes `auto`. Nobody is asked while an agent of another program works, so what would need your approval is refused, and the agent is told to
+-ask you. You can run it yourself, or allow it with a rule such as `pyptr.permissions(allow="write(results/**)")`. Calling `serve()` again with another mode
++ask you. You can run it yourself, or allow it with a rule such as `pyptr.permissions(allow="write(results/**)", scope="session")`. Calling `serve()` again with another mode
+ restarts the server with that mode; without `mode=` it keeps the one it has.
+ 
+ The server ends with `pyptr.serve(stop=True)`, or with Python:
+--- a/src/pyptr/_mcp/server.py	2026-12-29 08:26:53
++++ b/src/pyptr/_mcp/server.py	2026-12-29 09:38:13
+@@ -58,7 +58,7 @@
+ )
+ NOBODY_TEXT = (
+     "Nobody can approve it while pyptr serves other agents. Tell the user: they can run it themselves, or allow it "
+-    'with pyptr.permissions(allow="...").'
++    'with pyptr.permissions(allow="...", scope="session").'
+ )
+ READS_TEXT = "inspect runs only code that is known to read, as plan mode does; python runs the rest."
+ LOOSER_TEXT = ' To allow changes in general, they can serve again with mode="auto".'
+--- a/tests/test_mcp_server.py	2026-12-29 08:26:53
++++ b/tests/test_mcp_server.py	2026-12-29 09:38:13
+@@ -323,7 +323,7 @@
+     text, failed = tool(handle, "python", code="xs.append(2)")
+     assert failed and "Nothing in this call ran" not in text.partition("no one can approve")[0]
+     assert "pyptr.permissions(allow=" in text and 'mode="auto"' in text
+-    assert ns["xs"] == [1]
++    assert ns["xs"] == [1] and 'scope="session"' in text  # a rule of the project counts only once that is trusted
+     _config.config(noninteractive_ask="stop")  # it is for runs of the person's own agent
+     assert "pyptr.permissions(allow=" in tool(handle, "python", code="xs.append(2)")[0]
+ 

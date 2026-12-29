@@ -1,0 +1,67 @@
+--- a/src/pyptr/_plugins.py	2026-12-29 08:26:53
++++ b/src/pyptr/_plugins.py	2026-12-29 09:26:33
+@@ -223,6 +223,7 @@
+ 
+     An entry is one of `mcpServers` in Claude's format, with the folder of the plugin filled in.
+     """
++    _choose()
+     return [
+         (plugin.name, "project" if plugin.source == "project" else "user", file, servers)
+         for plugin in _used()
+@@ -274,12 +275,7 @@
+         for plugin in list(_known.values()):
+             if plugin.path and not plugin.entry and plugin.stamp != _stamp(plugin.path):
+                 _forget(plugin)
+-        for text in _config.get("plugins"):
+-            if not text.startswith("-"):
+-                try:
+-                    _named(text, _config.project_root())
+-                except PyptrError as error:
+-                    _tell(FAILED_TEXT.format(text, error))
++        _choose()
+         for plugin in known():
+             if plugin.loaded and plugin.blocked:
+                 _forget(plugin)
+@@ -294,6 +290,17 @@
+             _load(plugin)
+ 
+ 
++def _choose() -> None:
++    """Find the plugins that the setting names. One that is not there is news for the person."""
++    with _lock:
++        for text in _config.get("plugins"):
++            if not text.startswith("-"):
++                try:
++                    _named(text, _config.project_root())
++                except PyptrError as error:
++                    _tell(FAILED_TEXT.format(text, error))
++
++
+ def _forget(plugin: _Plugin) -> None:
+     """Take back what a plugin added, so that it is read again."""
+     _told.discard(FAILED_TEXT.format(plugin.name, plugin.error))
+@@ -415,6 +422,7 @@
+     from . import _team
+     from ._mcp.namespace import Listing
+ 
++    _choose()
+     there, notes = known(), []
+     added: dict[str, list[str]] = {}
+     for row in _registry.listing():
+--- a/tests/test_plugins.py	2026-12-29 08:26:53
++++ b/tests/test_plugins.py	2026-12-29 09:26:33
+@@ -131,6 +131,14 @@
+         assert row("lab")["state"] == "loaded"
+ 
+ 
++def test_a_plugin_of_the_setting_is_there_before_the_first_session(isolated, tmp_path):
++    from pyptr._mcp.config import load
++
++    plugin(tmp_path / "far", {"name": "far", "mcpServers": {"scan": {"command": "scan-server"}}})
++    with _config.override(plugins=[str(tmp_path / "far")]):
++        assert load()["scan"].source == "plugin:far" and row("far")["state"] == "found"
++
++
+ def test_a_path_in_the_settings_starts_at_the_project(isolated, monkeypatch):
+     plugin(isolated / "tools/lab", extensions__a_py=TOOL.format(name="count_mice"))
+     (isolated / "sub").mkdir()

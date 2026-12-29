@@ -1,0 +1,46 @@
+--- a/src/pyptr/_mcp/bridge.py	2026-12-29 08:26:53
++++ b/src/pyptr/_mcp/bridge.py	2026-12-29 09:26:08
+@@ -28,6 +28,7 @@
+     "in their Python session: import pyptr; pyptr.serve()"
+ )
+ OWN_TEXT = "session={} is pyptr's own process, which has none of the user's objects."
++SERVE_TEXT = "The user serves one by running in it: import pyptr; pyptr.serve()"
+ ASK_TEXT = "Ask the user which one to work in, then give its number as `session`. Do not choose one yourself."
+ _SESSION = {
+     "type": "integer",
+@@ -99,9 +100,11 @@
+             return None
+         if pid in by_pid:
+             return by_pid[pid]
+-        others = f"{listing(served)}\n{ASK_TEXT} {OWN_TEXT.format(os.getpid())}"
++        own = OWN_TEXT.format(os.getpid())
++        others = f"{listing(served)}\n{ASK_TEXT} {own}"
+         if pid is not None:
+-            raise _Unclear(f"Session {pid} is not served (any more), so nothing ran. Served now:\n{others}")
++            now = f"Served now:\n{others}" if served else f"No session is served now. {SERVE_TEXT}\n{own}"
++            raise _Unclear(f"Session {pid} is not served (any more), so nothing ran. {now}")
+         here = [record for record in served if record["here"]]
+         if not here and _homeless():
+             here = served
+@@ -119,7 +122,7 @@
+         if away:
+             text += f"\nOf other folders:\n{listing(away, self.attached)}"
+         if not served:
+-            text += "\nThe user serves one by running in it: import pyptr; pyptr.serve()"
++            text += f"\n{SERVE_TEXT}"
+         return f"{text}\nName the one for a call as `session`; {OWN_TEXT.format(os.getpid())}"
+ 
+     def cancel(self, id: Any = None) -> None:
+--- a/tests/test_mcp_bridge.py	2026-12-29 08:26:53
++++ b/tests/test_mcp_bridge.py	2026-12-29 09:26:08
+@@ -266,6 +266,10 @@
+     text, failed = client.tool("python", code="who")  # it never goes over to the other by itself
+     assert failed and f"Session {two.pid} is not served" in text and "'one'" not in text
+     assert "'one'" in client.tool("python", code="who", session=one.pid)[0]
++    one.kill()
++    one.wait()
++    text, failed = client.tool("python", code="who")
++    assert failed and "pyptr.serve()" in text and "which one" not in text  # there is none to choose
+ 
+ 
+ def test_a_session_of_another_project_is_not_taken(start, session, tmp_path):

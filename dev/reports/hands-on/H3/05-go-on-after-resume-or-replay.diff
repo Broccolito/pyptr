@@ -1,0 +1,125 @@
+--- a/src/pyptr/_jupyter.py
++++ b/src/pyptr/_jupyter.py
+@@ -57,6 +57,12 @@
+     """Whether the cell that runs now already showed the session's answer while it arrived."""
+     here = _here()
+     return here is not None and session.state.get("jupyter") == (here[1]["header"]["msg_id"], session.turns)
++
++
++def go_on_with(session: Session) -> None:
++    """The next `%peter` goes on with this session: it was resumed, or its last turn comes from a recording."""
++    global _current
++    _current = session
+ 
+ 
+ def _shell() -> Any:
+--- a/src/pyptr/_gateway.py
++++ b/src/pyptr/_gateway.py
+@@ -444,10 +444,12 @@
+                 back()
+                 raise
+             if session is not None:
+-                return session.follow(played)
+-            model = played.model
+-            played.configure({"mode": _config.get("mode"), **options})
+-            played.model, played.home = model, home
++                played = session.follow(played)
++            else:
++                model = played.model
++                played.configure({"mode": _config.get("mode"), **options})
++                played.model, played.home = model, home
++        part("_jupyter", "go_on_with", "The notebook front end")(played)
+         return played
+ 
+     def _chat(self) -> Any:
+--- a/src/pyptr/_session.py
++++ b/src/pyptr/_session.py
+@@ -894,6 +894,7 @@
+ 
+     def follow(self, turn: Session) -> Session:
+         """Take over a turn that was replayed from a recording as the next one of this conversation."""
++        _store.remember(self)
+         self._starts += [len(self.messages) + start for start in turn._starts]
+         self.messages += turn.messages
+         self._names |= turn._names
+--- a/src/pyptr/_store.py
++++ b/src/pyptr/_store.py
+@@ -344,7 +344,8 @@
+ 
+ 
+ def resume(which: str | Path | None = None, *, ns: dict[str, Any] | None = None) -> Session:
+-    """Go on with an earlier session. The conversation comes back; the objects do not.
++    """Go on with an earlier session. The conversation comes back; the objects do not. In a notebook the next `%peter`
++    goes on with it.
+ 
+     Args:
+         which: The id of a session or its start, or the path of its file. None is the last used of this project.
+@@ -361,17 +362,18 @@
+         >>> session = pyptr.resume()
+         >>> session("Now plot the residuals")
+     """
++    from ._jupyter import go_on_with
+     from ._session import Session
+     from ._workspace import caller_frame, of_frame
+ 
+-    if isinstance(which, Session):
+-        return which
+-    if (session := _here(which)) is not None:
+-        return session
+-    stored = read(find(which))
+-    if (session := _here(stored.header["id"])) is not None:
+-        return session
+-    return Session.restored(stored, of_frame(caller_frame()) if ns is None else ns)
++    session = which if isinstance(which, Session) else _here(which)
++    if session is None:
++        stored = read(find(which))
++        session = _here(stored.header["id"])
++        if session is None:
++            session = Session.restored(stored, of_frame(caller_frame()) if ns is None else ns)
++    go_on_with(session)
++    return session
+ 
+ 
+ def _here(id: Any) -> Session | None:
+--- a/docs/guide/jupyter.md
++++ b/docs/guide/jupyter.md
+@@ -205,6 +205,9 @@
+ - `await peter.aio("...")` runs in the loop of the notebook, so several calls can share one cell. It shows nothing while it
+   works.
+ 
++After a restart of the kernel, `pyptr.resume()` brings back the conversation, and the next `%peter` goes on with it. The objects are
++gone until your cells, or a [replay](replay.md), make them again.
++
+ ### A chat in one cell
+ 
+ `peter()` alone, or `%peter` without text, asks in the input box again and again, for quick questions that need no cell of
+--- a/tests/test_jupyter.py
++++ b/tests/test_jupyter.py
+@@ -816,6 +816,27 @@
+     assert _magic("session=None, model=m", "Start again") is not other
+ 
+ 
++def test_magics_go_on_after_a_resume_and_after_a_replay(notebook, monkeypatch):
++    from pyptr._notebook import record
++    from pyptr._store import last, resume
++
++    monkeypatch.setitem(_config.DEFAULTS, "record", True)
++    notebook.shell.user_ns["m"] = model = fake(["1", "2", "3", "4"])
++    first = peter("One", model=model, ns={})
++    peter("Other", model=fake("Other."), ns={})
++    assert resume(first.id) is first and _magic("Go on") is first and first.text == "2"
++    try:
++        record("kept.ipynb")
++        peter("Two", model=model, ns={})("Three")
++        record("kept.ipynb")
++        again = peter("Two", model=fake("never"), ns={})
++        assert last() is again and again("Three") is again is last() and again.text == "4"
++    finally:
++        record(False)
++    notebook.shell.user_ns["m"] = fake("5")
++    assert _magic("model=m", "Then?") is again and again.text == "5"
++
++
+ def test_a_team_starts_anew_in_a_notebook_with_a_session(notebook, monkeypatch):
+     calls = []
+     monkeypatch.setattr(_gateway, "typed", lambda text, **options: calls.append(options))

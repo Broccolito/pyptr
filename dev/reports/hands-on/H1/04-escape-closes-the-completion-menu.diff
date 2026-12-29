@@ -1,0 +1,30 @@
+diff -ruN a/src/pyptr/_console/composer.py b/src/pyptr/_console/composer.py
+--- a/src/pyptr/_console/composer.py	2026-12-29 09:29:41
++++ b/src/pyptr/_console/composer.py	2026-12-29 09:29:41
+@@ -490,6 +490,11 @@
+             else:
+                 self.draft.start_completion(insert_common_part=True)
+ 
++        @keys.add("escape", filter=drafting & has_completions, eager=True)
++        def _(event: KeyPressEvent) -> None:
++            self.draft.cancel_completion()
++            event.key_processor.feed(event.key_sequence[0], first=True)  # Escape Enter still starts a row
++
+         @keys.add("up", filter=drafting & empty & queued)
+         def _(event: KeyPressEvent) -> None:
+             queues: Iterable[deque[tuple[float, str]]] = (self._steers, self._next)
+diff -ruN a/tests/test_console_chat.py b/tests/test_console_chat.py
+--- a/tests/test_console_chat.py	2026-12-29 09:29:41
++++ b/tests/test_console_chat.py	2026-12-29 09:29:41
+@@ -325,6 +325,11 @@
+     talk("x", ("peter>", typed + TAB), (shown[len(typed) :], ""), ns={"fitted": 7, "df": [], "other": 1})
+ 
+ 
++def test_escape_closes_the_menu(talk):
++    steps = ("peter>", "/re" + TAB), ("rewind", TAB), ("redo", ESC + ENTER + "x" + ENTER)
++    assert "peter> /re\n       x\n" in talk("x", *steps, ("/help lists them", "")).text
++
++
+ def test_no_completion_in_plain_words(talk):
+     talk("x", ("peter>", "fi" + TAB + "x" + ENTER), ("peter> fix\n", ""), ("done ·", ""), ns={"fitted": 7})
+ 

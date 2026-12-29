@@ -1,0 +1,32 @@
+--- a/src/pyptr/_config.py
++++ b/src/pyptr/_config.py
+@@ -234,8 +234,10 @@
+         if not private and path.exists():
+             shutil.copymode(path, new)
+         os.replace(new, path)
+-    except BaseException:
++    except BaseException as error:
+         new.unlink(missing_ok=True)
++        if isinstance(error, OSError) and error.filename == str(new):
++            error.filename = str(path)  # the one that the person knows
+         raise
+ 
+ 
+--- a/tests/test_config.py
++++ b/tests/test_config.py
+@@ -663,6 +664,15 @@
+     assert consent("openai") and not trusted()
+ 
+ 
++@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs a folder that cannot be written")
++def test_a_file_that_cannot_be_written_is_named(tmp_path):
++    tmp_path.chmod(0o500)
++    with pytest.raises(PermissionError) as error:
++        _config.write_file(tmp_path / "out.py", "x = 1")
++    tmp_path.chmod(0o700)
++    assert error.value.filename == os.path.realpath(tmp_path / "out.py")  # not the temporary file beside it
++
++
+ # ---------------------------------------------------------------- who is there
+ 
+ 

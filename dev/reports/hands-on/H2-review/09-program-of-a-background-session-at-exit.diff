@@ -1,0 +1,74 @@
+--- a/src/pyptr/_tools/proc.py
++++ b/src/pyptr/_tools/proc.py
+@@ -99,6 +99,7 @@
+             source.seek(0)
+         process = spawn(cmd, cwd, env, stdin=subprocess.DEVNULL if input is None else source, stdout=out, stderr=err)
+         try:
++            _waited[process] = os.getpid()
+             while (code := process.poll()) is None:
+                 spent = time.monotonic() - begun
+                 if timeout is not None and spent >= timeout:
+@@ -111,6 +112,7 @@
+         finally:
+             if code is None:
+                 kill(process)
++            _waited.pop(process, None)
+         return ShResult(_content(out), _content(err), code, time.monotonic() - begun, note)
+ 
+ 
+@@ -185,6 +187,7 @@
+ # ---------------------------------------------------------------- jobs
+ 
+ _jobs: dict[str, Job] = {}
++_waited: dict[subprocess.Popen[bytes], int] = {}  # the programs that `sh` waits for, and the process that started them
+ 
+ 
+ class Job:
+@@ -322,8 +325,6 @@
+         >>> job = peter.bg(["python", "-m", "http.server"]).wait(30, until="Serving")  # doctest: +SKIP
+     """
+     job = Job(cmd, name, cwd, stdin)
+-    if not _jobs:
+-        atexit.register(stop_all)
+     _jobs[job.id] = job
+     return job
+ 
+@@ -338,8 +339,12 @@
+     return list(_jobs.values())
+ 
+ 
++@atexit.register
+ def stop_all() -> None:
+-    """Kill the jobs, at exit. A forked child has the list too, but the jobs are not its own."""
++    """Kill the jobs and what `sh` still waits for, at exit. A forked child has the lists too, but owns none of them."""
++    for process, owner in list(_waited.items()):
++        if owner == os.getpid():
++            kill(process)
+     for job in jobs():
+         if job._owner == os.getpid():
+             job.kill()
+--- a/tests/test_tools_proc.py
++++ b/tests/test_tools_proc.py
+@@ -290,6 +290,22 @@
+     shell, child, file = result.stdout.split()
+     until(lambda: not alive(int(shell)) and not alive(int(child)))
+     assert not os.path.exists(file)
++
++
++@posix
++def test_a_program_of_a_background_session_is_killed_at_exit():
++    """Its thread is a daemon: Python ends without letting `sh` clean up."""
++    code = (
++        "import os, time, pyptr\n"
++        "from pyptr import peter\n"
++        "run = 'peter.sh(\"echo $$ > pid; sleep 300\")'\n"
++        "model = pyptr.fake([{'name': 'python', 'args': {'code': run}}, 'ok'])\n"
++        "peter('Go', ns={}, model=model, mode='yolo', background=True)\n"
++        "while not (os.path.exists('pid') and open('pid').read()): time.sleep(0.01)\n"
++        "print(open('pid').read())"
++    )
++    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=60)
++    until(lambda: not alive(int(result.stdout)))
+ 
+ 
+ def test_sh_from_several_threads():

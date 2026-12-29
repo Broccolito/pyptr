@@ -1,0 +1,36 @@
+diff -ruN a/src/pyptr/_console/composer.py b/src/pyptr/_console/composer.py
+--- a/src/pyptr/_console/composer.py	2026-12-29 09:29:41
++++ b/src/pyptr/_console/composer.py	2026-12-29 09:29:41
+@@ -41,7 +41,7 @@
+     Window,
+ )
+ from prompt_toolkit.layout.menus import CompletionsMenu
+-from prompt_toolkit.layout.processors import ConditionalProcessor, PasswordProcessor
++from prompt_toolkit.layout.processors import ConditionalProcessor, PasswordProcessor, TabsProcessor
+ from prompt_toolkit.output import ColorDepth
+ from prompt_toolkit.output.vt100 import Vt100_Output
+ from prompt_toolkit.styles import Style
+@@ -314,7 +314,7 @@
+ 
+         def line(buffer: Buffer, label: Callable[[], str]) -> Window:
+             return Window(
+-                BufferControl(buffer, input_processors=[secret]),
++                BufferControl(buffer, input_processors=[secret, TabsProcessor(char1=" ", char2=" ")]),
+                 wrap_lines=True,
+                 dont_extend_height=True,
+                 height=lambda: Dimension(max=max(1, self._size.rows // 2)),
+diff -ruN a/tests/test_console_chat.py b/tests/test_console_chat.py
+--- a/tests/test_console_chat.py	2026-12-29 09:29:41
++++ b/tests/test_console_chat.py	2026-12-29 09:29:41
+@@ -343,6 +343,11 @@
+     assert model.requests[0].messages[-1].text.endswith("a\nb\nc")
+ 
+ 
++def test_a_pasted_tab_is_a_gap(talk):
++    screen = talk("ok", ("peter>", paste("a\tb")), ("b", ENTER), ("done ·", ""))
++    assert "^I" not in screen.text and screen.session.messages[0].text.endswith("a\tb")
++
++
+ def test_a_model_that_is_not_there_does_not_end_the_chat(talk):
+     session = new_session(ns={}, model="fake2/none")
+     screen = talk("x", ("peter>", "hello" + ENTER), ("error: ", "!6 * 7" + ENTER), ("    42", ""), session=session)

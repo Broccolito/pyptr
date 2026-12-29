@@ -1,0 +1,57 @@
+--- a/src/pyptr/_mcp/client.py	2026-12-29 08:26:53
++++ b/src/pyptr/_mcp/client.py	2026-12-29 09:26:05
+@@ -23,7 +23,7 @@
+ from .._errors import Cancelled, ConfigError, McpError, ProviderError, PyptrError
+ from .._redact import redact, register_secret
+ from .._types import Image
+-from .config import ServerSpec, expand, names_secret, ours
++from .config import ServerSpec, expand, names_secret, ours, unset
+ 
+ MODERN = "2026-07-28"
+ LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+@@ -197,6 +197,7 @@
+         self._name, self._handle = spec.name, handle
+         self._url = expand(spec.url or "")
+         self._headers = {}
++        self._unset = [name for value in spec.headers.values() for name in unset(value)]
+         for name, value in spec.headers.items():
+             self._headers[name.lower()] = text = expand(value).strip()
+             if names_secret(name):
+@@ -256,7 +257,10 @@
+         if error.status == 401:
+             self.alive = False  # the next use reads the configuration and the variables in it again
+             if "authorization" in self._headers:
+-                return McpError(f"MCP server {self._name} refused the Authorization header of its configuration (401).")
++                why = f" The environment variable {self._unset[0]} is not set." if self._unset else ""
++                return McpError(
++                    f"MCP server {self._name} refused the Authorization header of its configuration (401).{why}"
++                )
+             return McpError(
+                 f'MCP server {self._name} needs a sign-in. Run pyptr.login("mcp:{self._name}"), then retry.'
+             )
+--- a/src/pyptr/_mcp/config.py	2026-12-29 08:26:53
++++ b/src/pyptr/_mcp/config.py	2026-12-29 09:26:05
+@@ -324,6 +324,12 @@
+     return "".join(out) + text[at:]
+ 
+ 
++def unset(text: str) -> list[str]:
++    """The variables in a text that are not set and have no default."""
++    found = [match for match in _PLACEHOLDER.finditer(text) if text[match.end() : match.end() + 1] == "}"]
++    return [match[1] for match in found if match[1] not in ("userHome", "workspaceFolder", *os.environ)]
++
++
+ def _closing_brace(text: str, start: int) -> int:
+     depth = 1
+     for at in range(start, len(text)):
+--- a/tests/test_mcp_client.py	2026-12-29 08:26:53
++++ b/tests/test_mcp_client.py	2026-12-29 09:26:05
+@@ -622,7 +622,7 @@
+ def test_a_header_without_its_variable():
+     with serve(tokens=["Bearer right"]) as (url, _):
+         write("s", {"url": url, "headers": {"Authorization": "Bearer ${NOT_SET}"}})
+-        with pytest.raises(McpError, match="refused the Authorization header"):
++        with pytest.raises(McpError, match=r"refused the Authorization header .* variable NOT_SET is not set\.$"):
+             _mcp.namespace().s.say(text="x")
+         write("s", {"url": url, "headers": {"X-Lab": "Zürich\n"}})
+         with pytest.raises(McpError, match="x-lab header holds"):

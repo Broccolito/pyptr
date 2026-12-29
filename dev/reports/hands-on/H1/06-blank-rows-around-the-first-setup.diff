@@ -1,0 +1,40 @@
+diff -ruN a/src/pyptr/_console/chat.py b/src/pyptr/_console/chat.py
+--- a/src/pyptr/_console/chat.py	2026-12-29 09:29:41
++++ b/src/pyptr/_console/chat.py	2026-12-29 09:29:41
+@@ -256,6 +256,7 @@
+         with self.term, captured(self.term), debugging(self.term):
+             self.term.label = self._label()
+             self._work(self._welcome)
++            self.term.write("\n")
+             while not self.left:
+                 self.term.label = self._label()
+                 if (text := self.term.read(self._idle)) is None:
+@@ -330,7 +331,6 @@
+         if session.mode == "yolo":
+             rows += ["", YOLO_TEXT]
+         self.renderer.say("\n".join(rows))
+-        self.term.write("\n")
+         if self.term.person:
+             self.ready()
+ 
+diff -ruN a/tests/test_console_chat.py b/tests/test_console_chat.py
+--- a/tests/test_console_chat.py	2026-12-29 09:29:41
++++ b/tests/test_console_chat.py	2026-12-29 09:29:41
+@@ -266,6 +266,17 @@
+     assert "peter> hello\n" in screen.text and "steer>" not in screen.text and screen.session.turns == 1
+ 
+ 
++def test_one_blank_row_around_what_opens_the_chat(talk, monkeypatch):
++    def ready(chat):
++        chat.ask("Which provider?")
++        chat.renderer.say("It is set up.")
++        return True
++
++    monkeypatch.setattr(Chat, "ready", ready)
++    screen = talk("ok", ("Which provider?", "this" + ENTER), ("It is set up.", ""))
++    assert "twice leaves\n\n  ? Which provider?" in screen.text and "It is set up.\n\npeter>" in screen.text
++
++
+ def test_ctrl_o_shows_the_last_call_in_full(talk):
+     screen = talk(
+         [python("for i in range(9):\n    print('row', i)"), "ok"],

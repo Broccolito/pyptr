@@ -1,0 +1,740 @@
+[
+ {
+  "title": "A later %peter turn that is answered from a recording shows its answer twice in the notebook cell",
+  "where": "src/pyptr/_session.py:895 (follow); compared in src/pyptr/_jupyter.py:59, set in src/pyptr/_jupyter.py:229",
+  "severity": "should",
+  "evidence": "Seen now in a real ipykernel: two %peter cells were recorded, then run again with replay=\"replay\". The second cell has 'ANSWER TWO' from the run, the 'done' line, and 'ANSWER TWO' again. The first cell shows its answer once. follow() does not take over state[\"jupyter\"], so shown() says that the cell has not shown the answer.",
+  "fix": "In follow(), after the messages are taken over: if the replayed turn has state[\"jupyter\"], set self.state[\"jupyter\"] = (its cell id, self.turns). Add a kernel test with two recorded %peter turns.",
+  "source": "dev/reports/harden-G4.json needs_from_others[2]",
+  "group": "A"
+ },
+ {
+  "title": "The provider list of setup() is given to input() as one long prompt: garbled with editline, drawn twice in the Python 3.13 prompt",
+  "where": "src/pyptr/_setup.py:122",
+  "severity": "should",
+  "evidence": "Pseudo-terminal of 100 columns, now: in the basic REPL (editline) the output has '   \\r5  xAI', so the row of xAI loses its indent. In the default 3.13 REPL the whole list is drawn a second time after the answer. A script is fine.",
+  "fix": "In Terminal.choose(), print the title and the rows, and pass only 'Number (blank cancels):' to self.text().",
+  "source": "dev/reports/impl-G1.json needs_from_others[0]; dev/reports/harden-G1.json needs_from_others[1]",
+  "group": "A"
+ },
+ {
+  "title": "The fields of a TypedDict given to returns= are not told to the model",
+  "where": "src/pyptr/_loop.py:750 (_with_fields)",
+  "severity": "should",
+  "evidence": "Probe now: class Fit(TypedDict) with slope and intercept, returns=Fit. The request says only 'It has to be of this type: Fit.' No field name is in it. docs/guide/execution.md:274-295 uses a TypedDict as its example of returns=.",
+  "fix": "In _with_fields(), for a TypedDict (typing.is_typeddict) give the name and its fields with their types, for example 'a dict Fit(slope: float, intercept: float)', and mark the optional keys. Add a test on the request text.",
+  "source": "dev/reports/docs-rulings.json defects[1]",
+  "group": "A"
+ },
+ {
+  "title": "pyptr.export() writes plain Python into a file that ends in .ipynb or .qmd",
+  "where": "src/pyptr/_notebook.py:885 (export; the target is set at line 916)",
+  "severity": "should",
+  "evidence": "Probe now: pyptr.export(recording, 'a.ipynb') and 'a.qmd' both end without an error. The files begin with '# The Python code of ..., written by pyptr.', so a.ipynb is not a notebook. The docstring only says that the default ends in .py.",
+  "fix": "Raise ConfigError when the target ends in .ipynb or .qmd: 'export() writes a Python script.', hint 'Use a name that ends in .py.' Name it under Raises. One test.",
+  "source": "dev/reports/docs-rulings.json defects[2]",
+  "group": "A"
+ },
+ {
+  "title": "The orchestration skill uses pyptr without importing it",
+  "where": "src/pyptr/data/skills/pyptr-orchestration/SKILL.md:10",
+  "severity": "should",
+  "evidence": "The first paragraph has no import, and the examples call pyptr.agent(), pyptr.agents() and pyptr.parallel(). Agent code whose namespace has no pyptr gets NameError. The agent sheet has the import, this skill does not.",
+  "fix": "Add to the end of the first paragraph: 'Start with `import pyptr`: only `peter` is there without an import.' In the same file: 'Summarise' to 'Summarize' (lines 15 and 40), 'randomised' to 'randomized' (line 57).",
+  "source": "dev/reports/docs-rulings.json source_requests[5], [6], [22]; dev/reports/visual-examples.json open[3], needs_from_others[3]",
+  "group": "A"
+ },
+ {
+  "title": "models.md says that a Claude Code or Codex turn with tools counts as unknown usage, which is no longer so",
+  "where": "docs/guide/models.md:425",
+  "severity": "should",
+  "evidence": "src/pyptr/_loop.py:614-618 now counts the earlier steps as 0 once the route tells its totals at the end. tests/test_loop.py:563 (test_usage_of_such_a_route) checks the totals of a turn with two tool calls. Only a turn that ends without its last message stays unknown.",
+  "fix": "Change the bullet to: 'A turn of Claude Code or Codex that you stop, or that fails, counts as unknown usage in the totals of the session.'",
+  "source": "dev/reports/harden-G2.json needs_from_others[0]",
+  "group": "A"
+ },
+ {
+  "title": "The site keeps the first colour scheme it saw and no longer follows the system",
+  "where": "zensical.toml:63-75 (project.theme.palette); docs/cheatsheet.html:11-13 reads the same stored key",
+  "severity": "nice",
+  "evidence": "Built now from a copy of the tree and opened in headless Chromium: on a first visit with a dark system, localStorage already holds '/.__palette' with scheme slate although nobody used the switch. After the system changes to light, the open page and the next page stay dark. Ruling S32 says that pages follow the system until the reader uses the switch.",
+  "fix": "A short script on every page (and the same rule in cheatsheet.html): drop the stored '__palette' value unless the reader has clicked the switch, with a flag of its own set by the click. If this is not worth a script, correct the comment in cheatsheet.html, which promises to follow the system until the reader chooses.",
+  "source": "dev/reports/docs-apply.json needs_from_others[0], apply.open[0], check.open[0]; dev/reports/visual-site.json open[5]",
+  "group": "A"
+ },
+ {
+  "title": "A team of one member may change shared objects in place, although the page says that a team refuses it",
+  "where": "docs/guide/teams.md:182 (code: src/pyptr/_team.py:877)",
+  "severity": "nice",
+  "evidence": "Probe now: agents={'m0': ...} gives a Team, and df['b']=1 in the member changed the user's df. With two members it was refused. The code adds the check only when len(tasks) > 1, which fits its reason: members that run side by side.",
+  "fix": "In teams.md write 'In a team of two or more, code that would change ...', and 'A single sub-agent, a team of one and a fork are not refused'.",
+  "source": "dev/reports/docs-apply.json needs_from_others[2], check.open[2]",
+  "group": "A"
+ },
+ {
+  "title": "The cheat sheet says 'serve this session' where the Python session is meant",
+  "where": "docs/cheatsheet.html:279",
+  "severity": "nice",
+  "evidence": "The row reads '/mcp [serve]: Servers; serve this session'. In the glossary a session is a conversation; serve() offers the Python process. The note was that 'Python session' does not fit on the line.",
+  "fix": "Write 'Servers; serve this Python' or 'Servers; serve this process', then print the PDF again with dev/cheatsheet.py.",
+  "source": "dev/reports/docs-apply.json needs_from_others[3], check.open[3]",
+  "group": "A"
+ },
+ {
+  "title": "The Session reference lists attributes by hand that the docstring now has",
+  "where": "docs/reference/ask-peter.md:99 (the sentence 'A session also has `name`, ...'); src/pyptr/_session.py:115",
+  "severity": "nice",
+  "evidence": "The Attributes list of Session now has name, model, messages, parent, children, checkpoints and error. The page repeats all of them below the rendered docstring. The request also named mode and plan, which the page shows as members.",
+  "fix": "Delete the sentence that begins 'A session also has `name`, `model`, `messages`'.",
+  "source": "dev/reports/docs-rulings.json source_requests[20]; dev/reports/impl-G6.json needs_from_others[10]; dev/reports/harden-G6.json needs_from_others[8]",
+  "group": "A"
+ },
+ {
+  "title": "The error of a failed Shiny data frame begins with a page of CSS",
+  "where": "src/pyptr/_app.py:787 (_STATE_JS, outputs)",
+  "severity": "nice",
+  "evidence": "Probe now: an app with a render.data_frame that raises ValueError('boom here'). artifact.errors has one text of 1,589 characters that begins with '/* # Variables ... shiny-data-frame { --shiny-datagrid-font-size' and ends with 'boom here'. The model gets the same text. The other half of the report, two Shiny apps at once, is settled: the second is now refused.",
+  "fix": "In _STATE_JS read the text without style elements: clone the element, remove its 'style' children, then take textContent.",
+  "source": "dev/reports/harden-G6.json needs_from_others[2]",
+  "group": "A"
+ },
+ {
+  "title": "In IPython the chat lists get_ipython, exit and quit as the person's objects",
+  "where": "src/pyptr/_console/chat.py:327",
+  "severity": "nice",
+  "evidence": "Seen now with IPython in a pseudo-terminal: 'objects: get_ipython, exit, quit, xs'. The filter leaves out only peter, In and Out.",
+  "fix": "Add 'get_ipython', 'exit', 'quit' and 'open' to the tuple of names, or use the names in the shell's user_ns_hidden.",
+  "source": "dev/reports/impl-G4.json needs_from_others[6]; dev/reports/harden-G4.json needs_from_others[7]",
+  "group": "A"
+ },
+ {
+  "title": "The title of an ask call in a notebook cell is raw JSON",
+  "where": "src/pyptr/_jupyter.py:193; the text comes from src/pyptr/_tools/__init__.py:360 (_preview)",
+  "severity": "nice",
+  "evidence": "Now _preview({'questions': [...]}) gives '[{\"question\": \"Which one?\", \"options\": [\"a\", \"b\"]}]', and the fold takes it as its title. The console has a case of its own for ask (src/pyptr/_console/render.py, head()). I ran _preview and read the fold; I did not draw one in a kernel.",
+  "fix": "Put the console's case into _preview(): for a call with `questions`, join the question texts with ' · '. Then remove the case from head() in render.py.",
+  "source": "dev/reports/impl-G4.json needs_from_others[5]; dev/reports/harden-G4.json needs_from_others[5]",
+  "group": "A"
+ },
+ {
+  "title": "The cell of a team shows how its members ended, but not their answers",
+  "where": "src/pyptr/_jupyter.py:233; docs/guide/jupyter.md:254 (first limit)",
+  "severity": "nice",
+  "evidence": "Still so: jupyter.md lists it as the first limit, and _end() writes only the lines of the team. Read in the code, not run.",
+  "fix": "At the end of a team, show each member's answer as a fold with the member's name as its title, cut like other output. Then remove the first limit from jupyter.md. If it is left for later, nothing has to change, since the page says it.",
+  "source": "dev/reports/impl-G4.json needs_from_others[3]; dev/reports/harden-G4.json needs_from_others[3]",
+  "group": "A"
+ },
+ {
+  "title": "In the console the marker '(+3 more lines)' is cut to '(…', and a long plan path wraps to the first column",
+  "where": "src/pyptr/_console/render.py:78 (_cut); src/pyptr/_loop.py:434 (PLAN_TEXT)",
+  "severity": "nice",
+  "evidence": "Run now: head() and _cut() give '(+3 more li…' at width 60. docs/guide/console.md:74 and 218 show '(…', and lines 314-315 show the wrapped path. In a pseudo-terminal of 100 columns the plan line comes out as one line of about 140 characters, so the terminal breaks it.",
+  "fix": "In _cut(), drop the marker when the row does not fit with it whole. In _loop.py give the plan path relative to the project. Then update both transcripts in console.md.",
+  "source": "dev/reports/docs-rulings.json defects[12]; dev/reports/visual-guides-a.json open[5], open[6], needs_from_others[5], needs_from_others[6]",
+  "group": "A"
+ },
+ {
+  "title": "session.text of a plan keeps the raw <proposed_plan> tags",
+  "where": "src/pyptr/_session.py (property text; plan is at line 254)",
+  "severity": "nice",
+  "evidence": "Probe now: s.text is '<proposed_plan>\\n# Plan\\n1. do\\n</proposed_plan>' and s.plan is '# Plan\\n1. do'. The console and the notebook cell leave the tags out.",
+  "fix": "Remove the tags, not the text between them, in Session.text. Leave the stored messages as they are. One test.",
+  "source": "dev/reports/docs-rulings.json defects[10]",
+  "group": "A"
+ },
+ {
+  "title": "The message of MaxTurns says turns where it counts model requests",
+  "where": "src/pyptr/_loop.py:443",
+  "severity": "nice",
+  "evidence": "Probe now with max_turns=2: 'The run stopped after its maximum number of turns (2).' The session has one turn. The glossary and the docstring of MaxTurns say that model requests are counted.",
+  "fix": "'The run stopped after its maximum number of model requests ({}).' Change the output in docs/examples/unattended.md:141 and the tests with it.",
+  "source": "dev/reports/docs-rulings.json defects[7]",
+  "group": "A"
+ },
+ {
+  "title": "A refusal in a thread shows the model a long traceback through pyptr's own files",
+  "where": "src/pyptr/_gate.py:2103 (gated)",
+  "severity": "nice",
+  "evidence": "Probe now: agent code starts a thread that deletes a file outside the project. The result has the frames of threading.py and five frames of _gate.py before the refusal. A refusal on the main thread shows only the agent's own lines.",
+  "fix": "In gated(), catch Denied and print its text and the agent's own line, without the frames of pyptr and threading.",
+  "source": "dev/reports/harden-G8.json needs_from_others[4]",
+  "group": "A"
+ },
+ {
+  "title": "The permission policy names 'a tool marked critical' and Op has the kind 'import'; neither exists",
+  "where": "src/pyptr/_gate.py:50 and src/pyptr/_gate.py:111",
+  "severity": "nice",
+  "evidence": "Neither pyptr.tool nor Tool has such a mark; an added tool gets level 0 or 2 (_gate.py:1613). No place in _gate.py makes an operation of the kind import; the other uses of the word are cell kinds of the notebook.",
+  "fix": "Delete 'before a tool marked critical; ' from POLICY_TEXT and \"import\" from Kind.",
+  "source": "dev/reports/impl-G8.json needs_from_others[7]; dev/reports/impl-G7.json needs_from_others[5]; dev/reports/harden-G7.json needs_from_others[3]",
+  "group": "A"
+ },
+ {
+  "title": "cache_commit=True has no effect when it is set after the first question and only decision calls follow",
+  "where": "src/pyptr/_system1.py (Cache._salt and Cache._put); src/pyptr/_config.py:371 (project_dir)",
+  "severity": "nice",
+  "evidence": "Probe now: with the salt file in place, pyptr.config(cache_commit=True) and another call of _salt leave .pyptr/.gitignore at '*', so Git does not take the answers. system-one.md:505 tells people to set it before the first question; nothing tells a person who sets it later.",
+  "fix": "Call _config.project_dir(create=True) in Cache._put as well. It writes only when the rules change. Then delete 'set before the first question' from system-one.md.",
+  "source": "dev/reports/impl-G3.json needs_from_others[4]; dev/reports/harden-G3.json concerns[4]",
+  "group": "A"
+ },
+ {
+  "title": "providers() and the list of setup() call Claude Code and Codex ready when they are only installed",
+  "where": "src/pyptr/_providers/__init__.py:196 (status); shown by src/pyptr/_setup.py:325",
+  "severity": "nice",
+  "evidence": "status() returns (True, 'claude command') as soon as the program is found. The list then says '(ready)', also when nobody is signed in. setup() itself and providers(check=True) do check the sign-in. Read in the code.",
+  "fix": "Let status() return why='installed; sign-in not checked' for such a provider, and let _pick() show '(installed)' for a provider with a command.",
+  "source": "dev/reports/docs-rulings.json defects[13]; dev/reports/harden-G1.json needs_from_others[2]",
+  "group": "A"
+ },
+ {
+  "title": "A Markdown file without a name in .pyptr/agents is dropped without a word",
+  "where": "src/pyptr/_team.py:151 (_from_file)",
+  "severity": "nice",
+  "evidence": "Probe now: noname.md, which has a description but no name, is neither listed by pyptr.agents() nor under 'Not used'. nodesc.md is reported. The docstring says that a file that is not about an agent gives neither, which is right for a README in that folder.",
+  "fix": "When the page has a description and no name, return the problem 'it has no name'. A file without either stays silent.",
+  "source": "dev/reports/docs-rulings.json defects[11]",
+  "group": "A"
+ },
+ {
+  "title": "The docstring of hook() does not say what a hook on tool_end can return",
+  "where": "src/pyptr/_registry.py:383",
+  "severity": "nice",
+  "evidence": "The text names the answers on tool_start, input and permission_request only. The code takes {'result': ...} on tool_end (line 437) and docs/guide/extending.md:289 lists it.",
+  "fix": "Add after the sentence on \"input\": 'On \"tool_end\", `{\"result\": ...}` replaces what the model gets.'",
+  "source": "dev/reports/impl-G7.json needs_from_others[2]",
+  "group": "A"
+ },
+ {
+  "title": "Texts of the call and the records: what returns= does without a value, the wording of Denied, and British spelling",
+  "where": "src/pyptr/_gateway.py:92, 120, 261, 265; src/pyptr/_errors.py:83; src/pyptr/_types.py:1; src/pyptr/_usage.py:85, 90",
+  "severity": "nice",
+  "evidence": "All still there. Line 92 does not say what session.value is when the model gives no fitting value. Denied speaks of 'the gate' and 'the evaluator', which readers of the reference do not know. 'misspelt', 'behaviour' and 'catalogue' stand beside the American spelling of the pages.",
+  "fix": "returns: 'The type of the result, which is then in `session.value`. Without a value of this type it is None, with a warning.' (land it with the fix of review C1-3). Denied: 'Raised inside agent code when an operation is refused. Not an Exception, so that agent code cannot swallow it by accident.' Then misspelled, behavior, catalog.",
+  "source": "dev/reports/docs-rulings.json source_requests[3], [4], [8], [11], [17]; dev/reports/visual-reference.json needs_from_others[17], [18], [20]",
+  "group": "A"
+ },
+ {
+  "title": "The docstring examples of describe() lack the public name, and two British spellings remain",
+  "where": "src/pyptr/_describe.py:252; src/pyptr/_describe.py:352; src/pyptr/_text.py:84",
+  "severity": "nice",
+  "evidence": "The example is '>>> describe([3, 1, 2])', which fails when a reader copies it after 'import pyptr'. The examples of peter.sh, grep, find, ls, jobs and bg are already right.",
+  "fix": "'>>> pyptr.describe([3, 1, 2])'; recognised to recognized; misspelt to misspelled. If the doctests run in the module, give them the name pyptr.",
+  "source": "dev/reports/docs-rulings.json source_requests[4], [9], [13]; dev/reports/visual-reference.json needs_from_others[8]",
+  "group": "A"
+ },
+ {
+  "title": "The docstring examples of risk() and preimage() lack the public name, and the first line of preimage() is unclear",
+  "where": "src/pyptr/_gate.py:2150; src/pyptr/_undo.py:289, 303",
+  "severity": "nice",
+  "evidence": "The examples are 'print(risk(...))' and 'restore = preimage(x)'. The first line of preimage() is 'The content of an object now, for undo.'",
+  "fix": "'>>> print(pyptr.risk(\"shutil.rmtree(\\'build\\')\"))', '>>> restore = pyptr.preimage(x)', and as first line 'Keep the content of an object as it is now, so that undo can put it back.'",
+  "source": "dev/reports/docs-rulings.json source_requests[13], [15]; dev/reports/visual-reference.json needs_from_others[9], [10], [21]",
+  "group": "A"
+ },
+ {
+  "title": "The docstring example of redact() lacks the public name",
+  "where": "src/pyptr/_redact.py:215",
+  "severity": "nice",
+  "evidence": "The example is '>>> redact(\"Authorization: Bearer ...\")'. The examples of scrub() are already right.",
+  "fix": "'>>> pyptr.redact(\"Authorization: Bearer abcdef0123456789abcdef\")'.",
+  "source": "dev/reports/docs-rulings.json source_requests[13]; dev/reports/visual-reference.json needs_from_others[11]",
+  "group": "A"
+ },
+ {
+  "title": "The docstring of peter.app says 'This is `peter.app`' on the page of peter.app",
+  "where": "src/pyptr/_app.py:152",
+  "severity": "nice",
+  "evidence": "Still there; it is shown in docs/reference/agent-code.md under the heading peter.app.",
+  "fix": "Delete the last sentence of the first line.",
+  "source": "dev/reports/docs-rulings.json source_requests[16]; dev/reports/visual-reference.json needs_from_others[19]",
+  "group": "A"
+ },
+ {
+  "title": "Long docstring examples and British spelling in the harness, loop and replay parts",
+  "where": "src/pyptr/_harness.py:523; src/pyptr/_coach.py:171; src/pyptr/_loops.py:333, 124, 251, 547; src/pyptr/_replaying.py:634",
+  "severity": "nice",
+  "evidence": "The example lines are 109, 114, 101 and 93 characters long, so they scroll in their box on the site at 1440 px. 'judgement' stands in _loops.py; line 547 is an error text.",
+  "fix": "Break the examples at 88 characters. judgement to judgment; check the tests that compare the error text.",
+  "source": "dev/reports/docs-rulings.json source_requests[7], [21]; dev/reports/visual-reference.json open[7], needs_from_others[13]; dev/reports/visual-site.json needs_from_others[2]",
+  "group": "A"
+ },
+ {
+  "title": "Long docstring examples and British spelling in the team and registry parts",
+  "where": "src/pyptr/_team.py:775, 123, 973; src/pyptr/_registry.py:610; src/pyptr/data/skills/shiny-python/SKILL.md:27",
+  "severity": "nice",
+  "evidence": "The example lines are 99 and 102 characters long. 'misspelt' (123), 'Summarise this cohort' in a hint (973) and 'colour' in the skill are still there.",
+  "fix": "Break the example of parallel(); in the one of router() delete the comment '# plan with one, work with the other'. Then misspelled, Summarize, color.",
+  "source": "dev/reports/docs-rulings.json source_requests[4], [5], [10], [21]; dev/reports/visual-reference.json needs_from_others[13], [17]",
+  "group": "A"
+ },
+ {
+  "title": "British spelling in texts of the tools that the model reads",
+  "where": "src/pyptr/_tools/__init__.py:35; src/pyptr/_tools/members.py:44; src/pyptr/_tools/files.py:495; src/pyptr/_tools/output.py:21",
+  "severity": "nice",
+  "evidence": "Still there: 'summarise what you' (the text for dismissed questions), 'recognised' in the help text on data, 'normalisation' in the message of edit, and 'colour codes'. The rest of these texts is American.",
+  "fix": "summarize, recognized, normalization, color. Check the tests that compare the texts.",
+  "source": "dev/reports/docs-rulings.json source_requests[5], [9], [10], [11]",
+  "group": "A"
+ },
+ {
+  "title": "British spelling in the plugin manifests and the third-party notices",
+  "where": "plugins/pyptr/.codex-plugin/plugin.json:14, 20; plugins/pyptr/skills/pyptr-live-python/SKILL.md:3; src/pyptr/data/COPYRIGHTS:17, 24",
+  "severity": "nice",
+  "evidence": "Still there: 'analyse' in both plugin files, 'Summarise the data frames' in the Codex manifest, 'recognise' and 'catalogue' in COPYRIGHTS.",
+  "fix": "analyze, Summarize, recognize, catalog. dev/plugins.py may write these files; if so, change it there.",
+  "source": "dev/reports/docs-rulings.json source_requests[5], [8], [9], [12]",
+  "group": "A"
+ },
+ {
+  "title": "Contract R19 leaves out files that pyptr has",
+  "where": "dev/CONTRACT.md:31",
+  "severity": "nice",
+  "evidence": "The project folder in R19 lacks SYSTEM.md, prompts/, plugins/ and plans/. The user folder lacks SYSTEM.md, prompts/ and the chat history. docs/guide/configuration.md and skills-plugins.md have them.",
+  "fix": "Add these names to the two lists in R19.",
+  "source": "dev/reports/docs-rulings.json source_requests[23]",
+  "group": "A"
+ },
+ {
+  "title": "A closed .pyptr folder stops every peter() call with a bare PermissionError",
+  "where": "src/pyptr/_auth.py:393",
+  "severity": "should",
+  "evidence": "Seen on 3.13 and 3.12 with the project's .pyptr at mode 0. peter('Go', model=fake('ok')) raises PermissionError from _auth.key_of (224) and _project_key (393); a cloud model does the same. A shared project folder where a colleague's .pyptr is private to him is enough. The cause: Path.is_file() raises on 3.12 and 3.13 for a file in a closed folder. With is_file() answered by os.path.isfile(), the same call ended with status done.",
+  "fix": "In _project_key use os.path.isfile(file). Add a test: .pyptr at mode 0, peter() on the fake provider ends done (skip for root and Windows, as in tests/test_plugins.py).",
+  "source": "dev/reports/fix312.json, needs_from_others 1 and 4",
+  "group": "B"
+ },
+ {
+  "title": "One file, link or folder that cannot be read stops or empties a whole listing or scan (pathlib probes raise on 3.12 and 3.13)",
+  "where": "src/pyptr/_redact.py:352; src/pyptr/_skills.py:175, 177 and 208; src/pyptr/_console/complete.py:72; src/pyptr/_coach.py:790; src/pyptr/_console/chat.py:324; src/pyptr/_app.py:261; src/pyptr/_loops.py:387; src/pyptr/_replaying.py:236; on 3.12 also the glob() at src/pyptr/_mcp/server.py:732, src/pyptr/_system1.py:858, src/pyptr/_undo.py:799 and 1036",
+  "severity": "should",
+  "evidence": "Seen on 3.13 and 3.12. scrub(folder) ends with PermissionError at the first file in a folder that can be listed but not entered (352). One link into a closed folder hides ALL skills of that place: the walk gave nothing, and without the link's target closed it gave s1 (208; this one is new). One such link also hides all agents and prompts beside it (177). Path completion raises while the person types (complete 72). _coach._files raises (790). _app._file raises (261). With the folder of a record() file closed later, peter() goes on but warns that pyptr._replaying does not work. Seen only on 3.12: server.records() and _undo._clear() raise when a folder above is closed. By reading only: chat 324, _loops 387, _system1 858, _undo 799.",
+  "fix": "One rule: where 'cannot be read' means 'not there', use os.path.isfile, isdir and exists, which give False on every version. In _skills 208 test each entry with os.path.isdir(x.path). Take the four glob() calls inside the suppress(OSError) that is already beside them, or list with os.listdir in it. One parametrized test with a closed folder and a link into it.",
+  "source": "dev/reports/fix312.json, needs_from_others 2, 3, 5, 7, 8, 9, 10, 17, 19, 20, 22, 24, 25",
+  "group": "B"
+ },
+ {
+  "title": "Paths in a closed folder give a bare PermissionError where a ConfigError is meant",
+  "where": "src/pyptr/_config.py:806 (trust); src/pyptr/_notebook.py:494 (read), 858 and 864 (record); src/pyptr/_setup.py:823 (load_env); src/pyptr/_store.py:394 (find); src/pyptr/_redact.py:340 and 342 (scrub)",
+  "severity": "nice",
+  "evidence": "Seen on 3.13 and 3.12: trust(), record(), replay(), load_env(), resume() and scrub() with a path in a folder at mode 0 raise PermissionError: [Errno 13]. The same for scrub() without a path when .pyptr is closed.",
+  "fix": "Use os.path.isfile and isdir in trust, read, record, load_env and find; their ConfigErrors then come. Not so in scrub(): there an empty answer means that no secret was found, and the documented CI line sys.exit('\\n'.join(pyptr.scrub()) or None) would pass. At 340 and 342 turn the PermissionError into ConfigError('... cannot be read').",
+  "source": "dev/reports/fix312.json, needs_from_others 6, 11, 16, 18, 21",
+  "group": "B"
+ },
+ {
+  "title": "On Python 3.12 a link to itself hides all plugins of a folder, and load_env() of such a link ends in RuntimeError",
+  "where": "src/pyptr/_plugins.py:98; src/pyptr/_setup.py:821; also Path.resolve() at src/pyptr/_config.py:349, src/pyptr/_harness.py:449, src/pyptr/_loops.py:345, src/pyptr/_notebook.py:530, 758 and 810",
+  "severity": "nice",
+  "evidence": "Seen on 3.12: _below() on a folder with one good plugin and one link to itself gives []; on 3.13 it gives the good one. load_env() of such a link raises RuntimeError: Symlink loop on 3.12 and ConfigError on 3.13. record() of such a link raises nothing on either version. The other places were read, not run.",
+  "fix": "Use Path(os.path.realpath(x)), which does not raise, in _below and load_env. The other places may stay.",
+  "source": "dev/reports/fix312.json, needs_from_others 12 and 13",
+  "group": "B"
+ },
+ {
+  "title": "A plugin whose extensions/ folder cannot be listed counts as loaded, and its guard hook is missing without a word",
+  "where": "src/pyptr/_plugins.py:209 (_code) and 170 (_stamp)",
+  "severity": "should",
+  "evidence": "Probe on 3.13: a user plugin with prompts/ and extensions/a.py, whose tool_start hook blocks every call; extensions/ at mode 0. The agent's code ran, plugins() says 'loaded' with only /p registered, and there was no warning or notice. With the folder open the same call was blocked.",
+  "fix": "When reading a plugin, if the extensions entry exists and os.listdir() on it raises OSError, set the plugin's error ('extensions/ cannot be read: ...'). It is then 'failed' and the person is told. Give the case with prompts/ to test_each_part_that_cannot_be_read_stops_nothing; that test already expects 'failed' for a plugin with extensions only.",
+  "source": "dev/reports/fix312.json, needs_from_others 14",
+  "group": "B"
+ },
+ {
+  "title": "pyptr.config(plugins=[\"-name\"]) does nothing once the plugin is loaded, until Python restarts",
+  "where": "src/pyptr/_plugins.py:83",
+  "severity": "should",
+  "evidence": "Probe: a plugin with a blocking tool_start hook was loaded; after pyptr.config(plugins=['-lab']) the next peter() call was still blocked, and plugins() says 'loaded'. docs/guide/configuration.md:211 and skills-plugins.md:349 say that it turns the plugin off.",
+  "fix": "Drop `and not plugin.loaded` from the condition in known(). load() already takes back what is loaded and blocked. Tried in a probe: off gives state 'off' and the hook is gone; plugins=['lab'] in one call loads it for that call; removing the setting brings it back.",
+  "source": "dev/reports/impl-O11.json concerns 6; harden-O11.json concerns 2",
+  "group": "B"
+ },
+ {
+  "title": "A function that a sub-agent returns inside a dict or list, or behind a decorator, fails later with NameError",
+  "where": "src/pyptr/_workspace.py:138 (_used_names), called by Layer.trim() at 129",
+  "severity": "should",
+  "evidence": "Probe with pyptr.parallel(): the member's code defined f, which uses the parent's name k, and kept it only in fs = {'f': f}; and h, behind a decorator without functools.wraps, which uses k2. Afterwards team.members['a'].objects['fs']['f']() and ['h']() raise NameError for k and k2. The same code in a session without a parent works.",
+  "fix": "In _used_names also follow the items of list, tuple, set, frozenset and dict; for functions the contents of the closure cells, __defaults__ and __kwdefaults__; and func, args and keywords of functools.partial. Tried in a probe: both calls gave 10 and 20, and a parent name that nothing uses was still let go. Skip an empty cell (reading it raises ValueError).",
+  "source": "dev/reports/harden-O1.json concerns 1",
+  "group": "B"
+ },
+ {
+  "title": "A waiting session that was part of a refused parallel() call keeps its results to itself when it is run alone later",
+  "where": "src/pyptr/_team.py:878 (_start, the loop over tasks) and 895 (_member)",
+  "severity": "nice",
+  "evidence": "Probe: w = peter(..., run=False); pyptr.parallel([w, 'b'], skills=['nosuch']) raises ConfigError; then w() ends done, but its new name zz is not in the caller's namespace, only in w.objects, and w.parent is the refused team. Without the refused call, zz is in the namespace.",
+  "fix": "In _start() do all that can refuse first: make the new members and call _skills.pin() for every task, and only then take in the waiting sessions (the second half of _member). Keep the order of team.members.",
+  "source": "dev/reports/harden-O11.json concerns 1",
+  "group": "B"
+ },
+ {
+  "title": "Outside a project, threads that start at the same time get different temporary session folders",
+  "where": "src/pyptr/_config.py:412 (sessions_dir)",
+  "severity": "nice",
+  "evidence": "Probe in the home directory: 12 threads calling sessions_dir() for the first time at once got up to 8 different folders (60 tries). Files of one process are then scattered, and sessions() sees only one folder. STATE-9 names the same lines, but for a forked child.",
+  "fix": "A module lock around `if _temporary is None: ...`, with the test repeated inside the lock. Do it together with STATE-9.",
+  "source": "dev/reports/harden-O10.json needs_from_others 0",
+  "group": "B"
+ },
+ {
+  "title": "The streaming redactor can show a key that redact() on the whole text hides, when a known value directly touches the text before it",
+  "where": "src/pyptr/_redact.py:248 (Redactor.feed) and 279 (_cut)",
+  "severity": "nice",
+  "evidence": "Own fuzz of hostile texts in pieces of 1 to 12 characters: 18 of 20,000 showed a key that redact() replaces. Example: '<registered value>Bearer ask-ant-api03-...'. redact() replaces the known value first, so 'Bearer' then stands at a word start and its rule applies; _cut() looks for the rules in the raw text, does not see it, and lets the first part go.",
+  "fix": "In feed(), before _cut(), replace the known values in the held text by their markers. A probe that did this gave 0 of 20,000. Take care of a known value that is the start of a longer known value: do not replace one that ends at the end of the held text. Put the example into tests/test_redact.py.",
+  "source": "dev/reports/harden-O4.json concerns 2",
+  "group": "B"
+ },
+ {
+  "title": "A cancelled request goes on for up to 10 minutes when the server has not sent its headers yet",
+  "where": "src/pyptr/_providers/_http.py:239 (_Reader.stop) and 201 (_read)",
+  "severity": "nice",
+  "evidence": "Probe with a silent server on loopback: the caller was free after 1.1 s, but 3 s later the thread pyptr-http was alive and the connection open. By reading it stays until the server answers or first_byte_timeout (600 s) is over. A slow model goes on computing for nobody.",
+  "fix": "httpx2 gives the socket earlier than the report thought: client().stream(..., extensions={'trace': fn}) calls fn with connection.connect_tcp.complete, whose return_value is the network stream (seen in a probe; for TLS take start_tls.complete the same way, not tried). Keep that stream on the reader and let stop() shut down its socket when there is no response. A reused connection gives no such event and stays as today.",
+  "source": "dev/reports/suite-isolation.json, needs_from_others 0",
+  "group": "B"
+ },
+ {
+  "title": "In a folder that is no project, a relative permission rule keeps pointing to the folder where it was first used",
+  "where": "src/pyptr/_gate.py:258 (_path_glob)",
+  "severity": "nice",
+  "evidence": "Probe: in the home directory _path_glob('data/**', None) gives <home>/data; after os.chdir('/') it still gives <home>/data. The function is cached by (glob, root) but reads os.getcwd() when root is None. This happens only where project_root() is None: the home directory and the folders above it. In every other folder the rule was applied rightly in my probe.",
+  "fix": "Give the base folder to the cached function: the caller passes str(root or os.getcwd()), and _path_glob no longer reads the working directory. Change it together with SIMPLE-2, which is about the same function.",
+  "source": "dev/reports/suite-isolation.json, needs_from_others 1",
+  "group": "B"
+ },
+ {
+  "title": "An error in a Shiny data frame reaches the model as about 1,500 characters of CSS, with the message cut out",
+  "where": "src/pyptr/_app.py:787 (_STATE_JS)",
+  "severity": "should",
+  "evidence": "Probe with shiny 1.11 and a real browser: @render.data_frame that raises ValueError('boom') gives artifact.errors[0] = 'output error in tab: /* * # Variables ... shiny-data-frame { --shiny-datagrid-font-size ...}boom', 1,542 characters with 'boom' at the very end. str(artifact) shows only the start of the CSS. A text output beside it gives 'output error in t: bang'.",
+  "fix": "In _STATE_JS read the text of a copy without style and script elements: e => { const c = e.cloneNode(true); c.querySelectorAll('style,script').forEach(x => x.remove()); return [e.id, c.textContent.trim()] }. Add a data frame to test_errors_of_outputs_are_reported.",
+  "source": "dev/reports/impl-O10.json concerns 7; harden-O10.json concerns 4",
+  "group": "B"
+ },
+ {
+  "title": "A session served from the terminal chat tells other agents that it is a script",
+  "where": "src/pyptr/_mcp/server.py:186 (_connect) and 297 (_why)",
+  "severity": "nice",
+  "evidence": "By reading: in the chat of the command line there is no IPython and no sys.ps1, so _connect() gives 'script'. The chat does answer other agents while it is idle (_console/chat.py:317 calls server.drain). A busy call then says 'it is a script, which answers this tool only while it waits in pyptr.serve(block=True)', which is false there, and the record says front_end: script. A plain script gave 'script' in my probe, which is right.",
+  "fix": "Let _connect() return 'chat' when the chat of pyptr runs (the same test that _workspace._front_end() needs, which says 'Python script' there), so that _why() uses its general sentence.",
+  "source": "dev/reports/impl-O10.json concerns 7; harden-O10.json concerns 4",
+  "group": "B"
+ },
+ {
+  "title": "find and grep do not stop at their time limit in a tree of folders without files",
+  "where": "src/pyptr/_tools/search.py:166 (_walk)",
+  "severity": "nice",
+  "evidence": "Probe: with TOTAL_SECONDS set to 0, _walk() still went through 3,060 empty folders in 0.9 s and left no note. The time is only looked at when a file is reached.",
+  "fix": "Move the test of the time to the top of the loop, before the branch for files. The note and the return stay as they are.",
+  "source": "dev/reports/harden-O5.json concerns 4",
+  "group": "B"
+ },
+ {
+  "title": "The page test of apps can fail at the end because the browser may take longer to close than the test waits",
+  "where": "tests/conftest.py:178 (close_all, 30 s); src/pyptr/_app.py:892",
+  "severity": "nice",
+  "evidence": "Three reports saw 'the test left a thread that does not end' for pyptr-app-check under load (test_a_page_that_hangs_is_reported, test_a_shiny_server_function_that_raises, a page of docs/examples). The thread closes the browser after the result is known, and the comment in _app.py says that this can take half a minute. close_all() waits 30 s, so the two limits are the same. Not reproduced here. No finding of the review names it.",
+  "fix": "Wait 120 s in close_all(). It costs nothing when the threads end at once.",
+  "source": "dev/reports/impl-O1.json needs_from_others 1; impl-O4.json needs_from_others 2; impl-O10.json concerns 3",
+  "group": "B"
+ },
+ {
+  "title": "The docstring of Trial says that pandas tables come back as they were; extension types do not",
+  "where": "src/pyptr/_coach.py:80; docs/reference/harnesses.md:33; docs/guide/harnesses.md:284",
+  "severity": "nice",
+  "evidence": "Probe, encode() and decode(): Int64 with a missing value comes back as float64, a categorical as text, times with a time zone as text; plain floats and times without a zone stay. The guide says so only in its Limits (line 483).",
+  "fix": "Say 'NumPy arrays and pandas tables (extension types change, see Limits)' in the three places, together with the text of C3-9, which rewrites the same row of the guide.",
+  "source": "dev/reports/harden-O8.json concerns 3",
+  "group": "B"
+ },
+ {
+  "title": "The notebook shows times as '0.0s', every other front end and message as '0.0 s'",
+  "where": "src/pyptr/_jupyter.py:251; src/pyptr/_tools/proc.py:303; docs/guide/jupyter.md:110",
+  "severity": "nice",
+  "evidence": "_console/grammar.py:131, _ui.py:190, _team.py:574, _evaluate.py:186 and _tools/__init__.py:33 all write a space before the s. These two do not.",
+  "fix": "Add the space in both places, in line 110 of the guide, and in tests/test_jupyter.py lines 195, 237, 240 and 273.",
+  "source": "dev/reports/impl-O9.json needs_from_others 2",
+  "group": "B"
+ },
+ {
+  "title": "The shipped orchestration skill spells 'randomised', the rest of the package 'randomized'",
+  "where": "src/pyptr/data/skills/pyptr-orchestration/SKILL.md:57",
+  "severity": "nice",
+  "evidence": "grep over src and docs finds the British form only there.",
+  "fix": "Write 'randomized'.",
+  "source": "dev/reports/impl-O7.json needs_from_others 1; harden-O7.json needs_from_others 1",
+  "group": "B"
+ },
+ {
+  "title": "The entry on BudgetExceeded says the same thing twice",
+  "where": "docs/reference/results.md:202-203",
+  "severity": "nice",
+  "evidence": "The page inserts the docstring of BudgetExceeded (src/pyptr/_errors.py:56) and repeats its sentence about .kind, .limit and .used directly below.",
+  "fix": "Delete the two lines on the page.",
+  "source": "dev/reports/impl-O3.json needs_from_others 2; harden-O3.json needs_from_others 2",
+  "group": "B"
+ },
+ {
+  "title": "The provider table has a key 'small' that no code reads",
+  "where": "src/pyptr/data/providers.json:8, 16 and 25",
+  "severity": "nice",
+  "evidence": "grep over src finds no reader; only tests/test_providers.py:103 looks at it. The model for summaries comes from the setting small_model. Same kind as W2-11 (supports_tool_choice).",
+  "fix": "Delete the three keys, and row.get('small') from the test, together with W2-11.",
+  "source": "dev/reports/impl-O6.json concerns 7; harden-O6.json concerns 5",
+  "group": "B"
+ },
+ {
+  "title": "The operation kind 'import' is declared but never given to a policy",
+  "where": "src/pyptr/_gate.py:111 (Kind)",
+  "severity": "nice",
+  "evidence": "The word 'import' as a kind stands only in this Literal; nothing makes an Op with it. A person who writes a policy for op.kind == 'import' gets no call. After the release, removing it would be a change of the interface.",
+  "fix": "Remove 'import' from Kind before the release.",
+  "source": "dev/reports/impl-O2.json concerns 5; harden-O2.json concerns 6",
+  "group": "B"
+ },
+ {
+  "title": "Small duplicates left by the simplification pass: what is used of a budget, the key of a provider, the default focus",
+  "where": "src/pyptr/_loops.py:263 and src/pyptr/_usage.py:62; src/pyptr/_providers/__init__.py:171 and src/pyptr/_setup.py:390; src/pyptr/_coach.py:44 and 131",
+  "severity": "nice",
+  "evidence": "Read: _loops.left() sums tokens, cost and turns exactly as Ledger.check() does. _setup._current_key() repeats the loop of _providers._credential(), with the same exception for sk-ant-oat. coach() writes the value of _FOCUS out again as its default. No finding of the review names these.",
+  "fix": "Give Ledger a method used() and call it in check() and left(). Let _credential() call _auth.key_of(rec), make it public, and drop _current_key(); keep the empty variable name for a stored key, which _setup needs. Leave the default of focus written out, since it is what help() shows; a one-line test that it equals _FOCUS is enough.",
+  "source": "dev/reports/impl-O8.json needs_from_others 2 and concerns 4; impl-O4.json needs_from_others 4",
+  "group": "B"
+ },
+ {
+  "title": "Three test files clean up by hand what the shared fixture already restores",
+  "where": "tests/test_plugins.py:30-40; tests/test_skills.py:18-24; tests/test_team.py:28-33",
+  "severity": "nice",
+  "evidence": "The three `clean` fixtures reset _plugins._known, _told, chosen, _news, _registry.tables and, in one file each, _providers.registered and _skills._used. By reading, State in tests/conftest.py restores the names of all pyptr modules after every test. Not run without them.",
+  "fix": "Delete the fixtures in test_skills.py and test_team.py. In test_plugins.py keep only the stand-in for importlib.metadata.entry_points and the removal of pyptr_plugin_ modules. Run the three files in both orders.",
+  "source": "dev/reports/suite-isolation.json, needs_from_others 3",
+  "group": "B"
+ },
+ {
+  "title": "Contract and parity list still use old names: _refuse_agent, and the old first line of grep",
+  "where": "dev/PARITY.md:318, 507 and 565; dev/CONTRACT.md:350",
+  "severity": "nice",
+  "evidence": "The function is the public _config.refuse_agent now, and _mcp/config.py calls it (375, 413) without a copy of its own. The comment of grep in the contract says 'Search the lines of files with a regular expression'; the docstring begins 'Find text in files: search their contents for the lines that match a regular expression'.",
+  "fix": "Correct the three lines of PARITY.md (in dev/parity.py or the report they are made from, if the file is generated) and the comment in CONTRACT.md, together with C1-19.",
+  "source": "dev/reports/harden-O4.json needs_from_others 0; harden-O5.json needs_from_others 1",
+  "group": "B"
+ },
+ {
+  "title": "The gate does not read what a heredoc, printf with a line end, or a chain of pipes hands to a shell: `cat <<EOF | bash` runs unasked",
+  "where": "src/pyptr/_gate.py:575",
+  "severity": "should",
+  "evidence": "The echo and here-string forms that K3 asked for are read now. These forms are not. Probe in auto with nobody to ask, code peter.sh(cmd): `cat <<E | bash` with the line `cat .env`, `cat <<'EOF' | sh`, `printf 'cat .env\\n' | bash`, `tee /dev/null <<E | bash` and `echo 'cat .env' | tee log | bash` all printed the content of .env, while `cat .env`, `echo 'cat .env' | bash` and `bash <<< 'cat .env'` were refused. Deletes have the same gap: pyptr.risk() of `cat <<E | bash` with `rm -rf /opt/zz_no` has no delete row and gives level 3, where the plain command gives level 4. docs/guide/security.md:109-111 says that commands are parsed through pipes, substitutions and heredocs. SEC1-0, SEC1-1 and SEC1-11 do not name these forms.",
+  "fix": "In _without_text() (line 526) keep the heredoc text as shell lines also when a program after a pipe on the same line (here[4]) is a shell. In simple_commands() (line 575) turn the escapes \\n and \\t of printf into real characters before the text is read as commands, and keep `said` through `tee` and `cat`. Add the five forms to the table in tests/test_gate.py, for a secret and for a delete.",
+  "source": "dev/reports/impl-K3.json needs_from_others (P2); dev/reports/harden-K3.json needs_from_others (P2)",
+  "group": "C"
+ },
+ {
+  "title": "Two pieces of agent code run at the same time after a call that waits for a background session ends by its time limit or by Ctrl-C",
+  "where": "src/pyptr/_lane.py:46",
+  "severity": "should",
+  "evidence": "harden-M1 reported it from reading; it is true. Probe: a background session of the person is about to run 4 s of code, and a foreground call runs `job.wait()`. With timeout=2 on that call, the next python call ran at 1.02 s while the background code, started at 0.0, ran until 4.25 s. With Ctrl-C the next peter() call ran at 1.28 s and the background code ended at 4.3 s. The contract and docs/guide/teams.md promise that agent code runs one call at a time. Cause: Turns.inside() lends the lock of the call to the session, and the outer lock is free again when the call ends, although the lent code still runs. C1-1 and C1-6 are other cases.",
+  "fix": "In Turns.inside(), when the block ends and idle() is false, note the lent lock in a list of the module. Turns.acquire() then takes and releases each noted lock before it returns the outer lock, and drops it from the list. Ctrl-C and the time limit still return at once; only the next agent code waits. Test both cases under a watchdog in tests/test_session.py.",
+  "source": "dev/reports/harden-M1.json concerns",
+  "group": "C"
+ },
+ {
+  "title": "returns=list[Summary] still tells the model only the name of the class, without its fields",
+  "where": "src/pyptr/_loop.py:750",
+  "severity": "should",
+  "evidence": "The live fix gives the fields of a record only when the type itself is the record. live-codex.json names the rest: 'Not covered: list[Summary] and other generic types'. Probe: returns=list[Summary] with a dataclass sends 'It has to be of this type: list[__main__.Summary].' and nothing about count and best. With the bare class, a live model had made a class of its own with the same name and the run ended as done with the value None. The same happens here in the probe.",
+  "fix": "In _with_fields(), for a type with arguments, go through typing.get_args() recursively and add the description of each record found, for example: list[Summary], with the user's class Summary(count: int, best: str). Use _with_fields() also for RETURN_AGAIN_TEXT at line 394. Extend the existing test of the record text by list[Summary] and Summary | None.",
+  "source": "dev/reports/live-codex.json defects[1]",
+  "group": "C"
+ },
+ {
+  "title": "In Jupyter a later turn that is replayed through %peter shows its answer twice in the cell",
+  "where": "src/pyptr/_session.py:895",
+  "severity": "should",
+  "evidence": "Probe in a real kernel: record('r.ipynb'), then two %%peter cells, then a restart and the same cells. The first replayed cell shows ANSWER ONE once. The second shows ANSWER TWO, the closing line, and then ANSWER TWO again as an output of its own. Cause: the replayed turn has a session of its own, whose state['jupyter'] says that the cell showed it. follow() takes over the messages but not that mark, so _jupyter.shown(session) is false. No finding of the review has it.",
+  "fix": "In Session.follow(), when turn.state has 'jupyter', set self.state['jupyter'] = (turn.state['jupyter'][0], self.turns) after the starts are taken over. Add a second replayed turn to the test with the real kernel in tests/test_jupyter.py.",
+  "source": "dev/reports/harden-M3.json concerns (also dev/reports/harden-G4.json)",
+  "group": "C"
+ },
+ {
+  "title": "The warning about paid credits comes once per process, so a second coach() goes on spending them",
+  "where": "src/pyptr/_providers/_cli.py:441",
+  "severity": "nice",
+  "evidence": "harden-P8 asked for it and it is not done. Turn.tell() looks in the process-wide set _told before it calls request.options['notice']. Probe with two notice functions and CREDITS_TEXT: the first list got the text, the second stayed empty. coach() passes its own _limited as the notice (src/pyptr/_coach.py:471) and stops on this text. So when the person has seen the notice once, a later coach() whose coach model runs in this process is not told and does not stop. Runs in child processes are not affected, because each starts with an empty set.",
+  "fix": "In tell(): call the notice function each time when the request has one, and keep _told only for warnings.warn. If a chat should not repeat the line in every turn, give coach() an option of its own that is called always. Test tell() with two requests.",
+  "source": "dev/reports/harden-P8.json needs_from_others (P3); dev/reports/impl-P8.json",
+  "group": "C"
+ },
+ {
+  "title": "On the Claude Code route the recording and pyptr.turns() show the cost of a turn with a tool call as unknown",
+  "where": "src/pyptr/_notebook.py:669",
+  "severity": "nice",
+  "evidence": "Probe with a scripted route that has runs_tools = True, a tool step without a cost, and a last message with cost 0.25: session.cost is 0.25, also after a resume in a new process, but the answer cell of the notebook has cost null and pyptr.turns() gives cost None. _spent() turns the sum to None at the first step without a cost. The loop sets the unknown numbers of the steps to 0 only after the last message was written (src/pyptr/_loop.py:614-618). dev/INTEGRATION.md has it as an open item.",
+  "fix": "In Run._receive(), before the last message of a provider with runs_tools is added, set the unknown counts and costs of this reply's earlier steps to 0, and let the recorder take the cost of the turn from the usage of the session's messages since the prompt instead of its own running sum. Add the cost of the answer cell to the test of the route in tests/test_loop.py.",
+  "source": "dev/INTEGRATION.md, From M3; dev/reports/impl-M3.json concerns",
+  "group": "C"
+ },
+ {
+  "title": "skills= names a skill of a plugin that failed to load, and the error only says that there is no such skill",
+  "where": "src/pyptr/_skills.py:354",
+  "severity": "nice",
+  "evidence": "Probe: the plugin lab has skills/count and an extensions/a.py that raises ModuleNotFoundError. peter('x', skills='count') raises: There is no skill \"count\". There are: high-performance-python, pyptr-orchestration, shiny-python. The reason stands only in pyptr.plugins(). dev/INTEGRATION.md has it as an open item.",
+  "fix": "In pin(), when the name is unknown, look through _plugins.known() for plugins with an error whose skills folder holds a folder of that name, and give as hint: The plugin lab has it but did not load: <error>. If this is too much, name every failed plugin and its error in the hint. One test.",
+  "source": "dev/INTEGRATION.md, From M3; dev/reports/impl-M3.json concerns",
+  "group": "C"
+ },
+ {
+  "title": "A yes to the trust question also trusts files that appeared or changed while the question stood on the screen",
+  "where": "src/pyptr/_prompt.py:363",
+  "severity": "nice",
+  "evidence": "harden-K2 named it as a concern. Probe: the question lists AGENTS.md and .pyptr/plugins; while it is open, a new file .pyptr/plugins/b.py is written; the answer is yes. trust_state() then says trusted, and the next peter() call ran b.py. store_trust() takes the fingerprints at the moment of the answer, although settle_trust() already has those of the moment of the question in `about`, and store_trust() has the parameter `files` for them.",
+  "fix": "Pass the fingerprints of the question: `lambda ok: _config.store_trust(root, ok, about[1] if ok else None)`. In store_trust() use `files if files is not None else ...`, so that an empty set of fingerprints is kept as well. A file that came later then counts as changed, and pyptr asks again. Test as in the probe.",
+  "source": "dev/reports/harden-K2.json concerns",
+  "group": "C"
+ },
+ {
+  "title": "pyptr.redact() ends in RecursionError for a list or dict that holds itself",
+  "where": "src/pyptr/_redact.py:222",
+  "severity": "nice",
+  "evidence": "Probe: a = [1]; a.append(a); pyptr.redact(a) raises RecursionError: maximum recursion depth exceeded. redact() is public and its docstring promises to clean all texts in lists, tuples and dicts.",
+  "fix": "Give _each() the ids of the containers it is inside of, and return a short text such as '[...]' for one that is met again. One test case with a list and one with a dict.",
+  "source": "dev/reports/harden-K2.json concerns",
+  "group": "C"
+ },
+ {
+  "title": "peter.stream(\"/goal ...\") and peter.aio(\"/goal ...\") send the command as an ordinary prompt without the warning that peter() gives",
+  "where": "src/pyptr/_gateway.py:129",
+  "severity": "nice",
+  "evidence": "Probe: list(peter.stream('/goal x is 3', model=fake)) gives no warning, and the model gets the text '/goal x is 3'. peter() with the same text in a variable warns that /goal starts no rounds here. until= is refused by stream() and aio(), so only the command form is silent. The check stands in Call.start() only.",
+  "fix": "Move the check and the _warn() of Call.start() into Call.runs_here(), or into one small method that start(), stream() and aio() call. For stream() and aio() the text should say that they do not run /goal and /loop. One test for each of the two.",
+  "source": "dev/reports/harden-K1.json concerns",
+  "group": "C"
+ },
+ {
+  "title": "No Python version is pinned for development, so `uv sync --locked` can choose free-threaded 3.15 and fail",
+  "where": ".python-version:1 (missing); .github/workflows/docs.yml:17; .github/workflows/release.yml:34",
+  "severity": "nice",
+  "evidence": "The live reports describe the same failure: uv chose CPython 3.15t, and meteorjson, which shiny needs, did not build. The file does not exist at the current commit, and no page tells a contributor which Python to use. docs.yml and release.yml do not name a version either, so they take what uv finds; only ci.yml does. I did not repeat the sync, because it needs the network.",
+  "fix": "Add the file .python-version with the line 3.13, as the patch in live-battery.json has it. The test matrix passes python-version to setup-uv, which should take precedence; look at one CI run to confirm that the 3.12, 3.14 and 3.15 jobs still use their own version.",
+  "source": "dev/reports/live-battery.json defects[0]; the notes of the live-*.json reports",
+  "group": "C"
+ },
+ {
+  "title": "The system prompt shows peter(\"task\", x) as an example, and a small live model copied the word task literally",
+  "where": "src/pyptr/data/prompts/system.md:13",
+  "severity": "nice",
+  "evidence": "live-versa-bedrock.json: Haiku started a sub-agent with the prompt \"task\" and gave its real request as data. The line is unchanged. agent.md already uses a full example, peter(\"Find the outliers in x.\", x), but the model sees that only when it calls peter.help().",
+  "fix": "Write the line with a real prompt: peter(\"Find the outliers in x.\", x) starts a sub-agent and returns its session. Change the same placeholder in the text of the <agents> block, which says peter(\"task\", x, agents=\"name\"). Adjust the tests that compare these texts and the token figure.",
+  "source": "dev/reports/live-versa-bedrock.json notes",
+  "group": "C"
+ },
+ {
+  "title": "A changed MCP file that a plugin manifest names under mcpServers is not read again",
+  "where": "src/pyptr/_plugins.py:168",
+  "severity": "nice",
+  "evidence": "harden-P5 named it, and the code is still so; I read it and did not run it. _read() takes the files that `mcpServers` in the manifest names (lines 145-155), but _stamp() looks only at the manifests, .mcp.json and the Python files. An edit of such a file changes no stamp, so the plugin keeps its old servers until Python starts again. An edit of .mcp.json is seen.",
+  "fix": "Let _stamp() also take the files that the manifest names under mcpServers: after _read() has them, compute the stamp from that list and compare with the same list. One test: change the named file and look at _plugins.mcp_servers().",
+  "source": "dev/reports/harden-P5.json concerns",
+  "group": "C"
+ },
+ {
+  "title": "The Bedrock key goes to any host under amazonaws.com, also to a customer's S3 bucket or API Gateway",
+  "where": "src/pyptr/data/providers.json:119 (used in src/pyptr/_providers/__init__.py:160 and src/pyptr/_auth.py:219)",
+  "severity": "should",
+  "evidence": "harden-A4 concern: 'The Bedrock key is bound to .amazonaws.com as a whole'. Probe with a fake key: with providers.bedrock.base_url set to https://evil.s3.amazonaws.com or https://x1.execute-api.us-east-1.amazonaws.com, key_for('bedrock') returned the key. The person must first allow an address that comes from a project's settings: new_addresses() lists it, and it is not used until then. After that yes, the binding of a key to its server does not help, although docs/guide/models.md:88 says a key goes only to the server it was first used with. Anyone can own a bucket name under this domain. No review finding mentions key_domain or amazonaws.",
+  "fix": "Let the shared domain cover only Bedrock's own hosts: make key_domain a pattern such as ^bedrock(-runtime)?(-fips)?\\.[a-z0-9-]+\\.amazonaws\\.com$ and fullmatch the host in key_for() and key_of(). Any other host is then its own origin, so a stored or already used key is not sent there. Add a test with an S3 host.",
+  "source": "dev/reports/harden-A4.json, concerns[6]",
+  "group": "D"
+ },
+ {
+  "title": "Nothing in the tests stops a call with scope=\"keyring\" from writing to the person's real keychain",
+  "where": "tests/conftest.py:186 (fixture isolated); src/pyptr/_auth.py:182 (_keyring)",
+  "severity": "should",
+  "evidence": "Orchestrator note 3. The keyring package is installed in .venv. The autouse fixture replaces the home folder, the environment and the network, but not keyring. Only the fixture `keyring` in tests/test_auth.py:169 puts a stand-in in place. _keyring() takes the native macOS, Windows or SecretService backend, which does not follow HOME. Read in the code; not run against the real store. The review has nothing on it: TESTS-3 is about the network only.",
+  "fix": "In `isolated`, call monkeypatch.setitem(sys.modules, 'keyring.backend', None), so that _keyring() raises SetupError. The `keyring` fixture in test_auth.py runs later and sets its stand-in over it. Import keyring once before the tests only if another package needs it.",
+  "source": "orchestrator note 3",
+  "group": "D"
+ },
+ {
+  "title": "An ignore rule or glob with many stars freezes peter.find() and peter.grep() on a long file name",
+  "where": "src/pyptr/_tools/search.py:48 (_translate, `[^/]*`), used by _glob (line 70) and _Ignore (line 80)",
+  "severity": "should",
+  "evidence": "harden-A5 concern. Probes: the glob *a*a*a*a*a*a*b took 0.96 s against 60 letters a and 88 s against 120. With a .gitignore holding *a*a*a*a*a*b and one file whose name is 150 letters a, peter.find('*.toml') had not returned when the probe was stopped by its 90 s limit. A cloned, untrusted project can carry both files. Ctrl-C ends it on the main thread; in a background session a stop does not reach inside a match. No review finding covers it.",
+  "fix": "Translate a run of stars without backtracking, as fnmatch.translate does: inside one path segment, each star with the fixed text after it, when another star follows, becomes an atomic group (?>[^/]*?text). In my probe this form answered the 150 letter case at once. Keep the plain form inside {a,b}. Add a test with 6 stars and 150 characters.",
+  "source": "dev/reports/harden-A5.json, concerns[2]",
+  "group": "D"
+ },
+ {
+  "title": "The browser test of a Shiny app fails in teardown on a busy machine: closing the browser may take longer than close_all waits",
+  "where": "tests/conftest.py:176 (30 s limit); src/pyptr/_app.py:892-893",
+  "severity": "nice",
+  "evidence": "Orchestrator note 1. The page check sets `done` before browser.close(), with the comment 'closing the browser can take half a minute'. So app() returns while the thread pyptr-app-check is still closing the browser. close_all() gives all pyptr threads together 30 s and then asserts that none is alive. The two limits are the same, so load decides. The test passes alone now, but took 35 s.",
+  "fix": "Raise the shared wait in close_all() from 30 s to 120 s. A thread that has ended costs nothing, and one that never ends still fails the test.",
+  "source": "orchestrator note 1",
+  "group": "D"
+ },
+ {
+  "title": "The 50 ms limit on `import pyptr` can fail on a busy machine",
+  "where": "tests/test_public.py:28",
+  "severity": "nice",
+  "evidence": "Orchestrator note 4: the limit was missed under load. The test measures one single run. TESTS-10 in the review names this test only as safe (3 to 5 ms measured) and asks for no change, so the observed failure is not covered there. I did not reproduce it.",
+  "fix": "Run the child up to three times and compare the smallest time with 0.05. Keep the check of the loaded modules as it is.",
+  "source": "orchestrator note 4",
+  "group": "D"
+ },
+ {
+  "title": "A program that a background job leaves behind goes on after Python ended, although bg() says it is killed",
+  "where": "src/pyptr/_tools/proc.py:307 (docstring of bg), 296 (Job.kill), 341 (stop_all)",
+  "severity": "nice",
+  "evidence": "harden-A5 concern. Probe: a script that runs peter.bg(\"sleep 83 & echo $!\") and ends. The shell of the job had ended, so Job.kill() did nothing, and the sleep was still alive after Python had exited. The model writes 'server &' easily, and the server then keeps its port. No review finding covers it.",
+  "fix": "Say it in the docstring of bg(): 'Do not end the command with &: what it leaves behind when it ends is not killed.' Do not kill the old process group later: its number may belong to another program by then.",
+  "source": "dev/reports/harden-A5.json, concerns[3]",
+  "group": "D"
+ },
+ {
+  "title": "Text shown while it streams can show a URL password that holds a non-ASCII letter",
+  "where": "src/pyptr/_redact.py:59 (_TOKEN, used in Redactor._cut)",
+  "severity": "nice",
+  "evidence": "harden-A1 concern, which was only read there. Probe: Redactor fed 'postgres://u:p', 'äß', 'wört@', 'host/db ok' gave the whole address with the password. redact() on the finished text gives postgres://u:[secret:url-password]@host/db. So only the live display shows it; what is stored and sent is clean. The stream is cut at characters outside printable ASCII. No review finding covers it.",
+  "fix": "In _cut(), hold back an address whose password is not finished: search the end of the text for ://[^/\\s:@]*:[^/\\s@]*\\Z and set cut to its start, as is done for _OPEN_PEM. Add this case to the test of the streamed forms.",
+  "source": "dev/reports/harden-A1.json, concerns[2]",
+  "group": "D"
+ },
+ {
+  "title": "Ordinary names that start with sk- are replaced by [secret:api-key]",
+  "where": "src/pyptr/_redact.py:78",
+  "severity": "nice",
+  "evidence": "harden-A1 concern. Probe: redact('see sk-learn-tutorial-notebooks and sk-learn-contrib-examples-2024') gives 'see [secret:api-key] and [secret:api-key]'. The model then cannot use such a folder or package name, and the recording loses it. No review finding covers it. The brief gives this pattern as it is.",
+  "fix": "Require a digit somewhere in the value: put the lookahead (?=[A-Za-z0-9_-]*[0-9]) after the sk- lead. Real keys of 20 or more random characters practically always hold one. Names with a year stay hidden, which is acceptable. Keep the tests for real key forms.",
+  "source": "dev/reports/harden-A1.json, concerns[3]",
+  "group": "D"
+ },
+ {
+  "title": "a.resize(n) on the person's NumPy array fails in agent code although it works in plain Python, and no page says so",
+  "where": "src/pyptr/_undo.py:123 (the copy of an array holds a reference to it); docs/guide/execution.md (limits of undo)",
+  "severity": "nice",
+  "evidence": "harden-A3 concern. Probe: with ns={'a': np.arange(4)}, agent code a.resize(8) raised 'ValueError: cannot resize an array that references or is referenced by another object'. exec('a.resize(8)', {'a': np.arange(4)}) works. Neither the guides nor the texts for the model mention it. No review finding covers it.",
+  "fix": "Add one line to the limits in docs/guide/execution.md: undo holds a reference to the arrays a call may change, so array.resize() needs refcheck=False, or use np.resize(). NumPy's own error text already tells the model the same way out, so no code is needed.",
+  "source": "dev/reports/harden-A3.json, concerns[5]",
+  "group": "D"
+ },
+ {
+  "title": "In Jupyter, the title of an `ask` call is raw JSON",
+  "where": "src/pyptr/_tools/__init__.py:360 (_preview); shown by src/pyptr/_jupyter.py:193",
+  "severity": "nice",
+  "evidence": "harden-C10 concern. Probe: _preview({'questions': [{'question': 'Which tissue?', 'options': [...]}]}) gives '[{\"question\": \"Which tissue?\", \"options\": [\"liver\", \"brai...'. The console has its own case for ask (_console/render.py:72); the notebook uses the preview as it is. Seen in the code and in the preview, not in a browser.",
+  "fix": "In _preview(), when args has a list under 'questions', use the text of the first question.",
+  "source": "dev/reports/harden-C10.json, concerns[4]",
+  "group": "D"
+ },
+ {
+  "title": "No test notices when the printed cheat sheet is older than its page",
+  "where": "tests/test_cheatsheet.py:275; dev/cheatsheet.py:115 (main, `check`)",
+  "severity": "nice",
+  "evidence": "impl-D2 and harden-D2 concerns. The only test of the committed PDF counts its two pages. `check` prints the page afresh and never looks at the committed PDF. The docs workflow runs neither. Today both files come from the same commit, but the fix of PARITY-8 will change the page. No review finding covers it.",
+  "fix": "Let `pdf` also write the SHA-256 of docs/cheatsheet.html into a small file under dev/, and let a test compare it with the page, with the hint 'run: python dev/cheatsheet.py pdf'. In this round, print the PDF again after the last change of the page.",
+  "source": "dev/reports/harden-D2.json, concerns[1]; dev/reports/impl-D2.json, concerns[0]",
+  "group": "D"
+ }
+]

@@ -1,0 +1,85 @@
+--- a/src/pyptr/_loop.py
++++ b/src/pyptr/_loop.py
+@@ -556,9 +556,13 @@
+         with self.active():
+             request = _prompt.request(self)
+         ran: list[tuple[ToolCall, ToolResult]] = []  # by a route that runs the tools itself
++
++        def call_tool(call: ToolCall) -> ToolResult:
++            shown.end()  # the text that stands before the call
++            return self._call(call, lambda *both: ran.append(both))
+ 
+         request.options |= {
+-            "call_tool": lambda call: self._call(call, lambda *both: ran.append(both)),
++            "call_tool": call_tool,
+             "notice": lambda text: session._notice(text, "info"),
+             "on_retry": lambda attempt, delay, error: session.emit(
+                 "retry", attempt=attempt, delay=delay, reason=_redact.redact(str(error))
+@@ -589,6 +593,7 @@
+                     stepped = item.role == "tool"
+                 yield from self._news()
+         except (KeyboardInterrupt, Cancelled, GeneratorExit):
++            shown.end()  # before the message that it belongs to
+             told = session.messages[begun:]  # the route had no chance to pass on the rest
+             known = {call.id for message in told for call in message.tool_calls}
+             answered = {message.tool_call_id for message in told}
+@@ -604,6 +609,7 @@
+         except (PyptrError, _Stopped):
+             raise
+         except Exception as error:  # the provider itself is faulty
++            shown.end()
+             reply = self._break_off("error", f"{type(error).__name__}: {error}", shown.partial)
+         finally:
+             shown.end()
+--- a/tests/test_loop.py
++++ b/tests/test_loop.py
+@@ -252,6 +252,24 @@
+     assert len(stopped.traceback) < 5  # not the way through the provider and the connection
+     assert session.status == "aborted" and session.messages[-1].text.startswith("some")
+     assert session.messages[-1].stop_reason == "aborted"
++
++
++def test_ctrl_c_gives_the_end_of_the_text_before_the_message():
++    """The last word is held back, because it may be the start of a secret."""
++
++    def stream(request):
++        yield Delta("text", "one tw", 0)
++        raise KeyboardInterrupt
++
++    model = fake("never")
++    model.stream = stream
++    session = session_with(model)
++    seen = []
++    session.on("text", lambda event: seen.append(event.data["delta"]))
++    session.on("message", lambda event: seen.append(event.data["message"].text))
++    with pytest.raises(KeyboardInterrupt):
++        play(session)
++    assert seen == ["one ", "tw", "one tw"]
+ 
+ 
+ def test_closing_the_generator_settles():
+@@ -548,6 +566,24 @@
+             yield Message("assistant", [Text("all done")], "faulty", "m", stop_reason="stop", usage=usage)
+         finally:
+             self.closed = True
++
++
++def test_a_route_shows_the_whole_text_before_its_call():
++    def stream(request):
++        call = ToolCall("c", "python", {"code": "x = 1"})
++        yield Delta("text", "I look first.")
++        result = request.options["call_tool"](call)  # the CLI asks before its message is complete
++        yield Message("assistant", [Text("I look first."), call], "faulty", "m", stop_reason="tool_use")
++        yield Message("tool", list(result.content), tool_call_id=call.id, tool_name=call.name)
++        yield Message("assistant", [Text("Done.")], "faulty", "m", stop_reason="stop")
++
++    route = Route([])
++    route.stream = stream
++    session, seen = session_with(route), []
++    session.on("text", lambda event: seen.append(event.data["delta"]))
++    session.on("tool_start", lambda event: seen.append(event.type))
++    play(session)
++    assert "".join(seen) == "I look first.tool_start"
+ 
+ 
+ def test_route_that_runs_its_own_loop():

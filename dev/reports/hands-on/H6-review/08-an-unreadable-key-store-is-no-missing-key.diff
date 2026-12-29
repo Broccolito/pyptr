@@ -1,0 +1,61 @@
+--- a/src/pyptr/_auth.py
++++ b/src/pyptr/_auth.py
+@@ -81,6 +81,15 @@
+     return None
+ 
+ 
++def unreadable() -> str:
++    """Why `auth.json` cannot be read and what to do, '' when it can."""
++    try:
++        _config.read_object(_file())
++    except ConfigError as error:
++        return f"{error} Correct the file, or delete it and set your keys again."
++    return ""
++
++
+ def known() -> None:
+     """Let redaction know every stored credential, also those that this process has not used."""
+     from ._gate import trusted
+--- a/src/pyptr/_providers/__init__.py
++++ b/src/pyptr/_providers/__init__.py
+@@ -177,10 +177,11 @@
+             why = f'{name} holds a Claude subscription token, which the API refuses. Use an API key, or model="claude-code".'
+         elif value:
+             return value, name
+-    from .._auth import stored_key
++    from .._auth import stored_key, unreadable
+ 
+-    key = stored_key(rec.name)
+-    return (key, f"{rec.name} key") if key else (None, why)
++    if key := stored_key(rec.name):
++        return key, f"{rec.name} key"
++    return None, why or unreadable()
+ 
+ 
+ def status(rec: ProviderRecord) -> tuple[bool, str]:
+--- a/tests/test_auth.py
++++ b/tests/test_auth.py
+@@ -68,6 +68,13 @@
+ # ---------------------------------------------------------------- the store
+ 
+ 
++def test_a_store_that_cannot_be_read_is_no_missing_key(isolated):
++    _config.home().mkdir(exist_ok=True)
++    (_config.home() / "auth.json").write_text("{")
++    with pytest.raises(SetupError, match=r"^Cannot read .*auth\.json: .*\. Correct the file, or delete it"):
++        _providers.resolve("anthropic")
++
++
+ def test_store_keeps_the_file_private_and_the_key_out_of_text():
+     _auth.store("openai", api_key(access="access-0123456789"))
+     if os.name == "posix":
+--- a/tests/test_providers.py
++++ b/tests/test_providers.py
+@@ -79,6 +79,7 @@
+     kept: dict[str, str] = {}
+     module = types.ModuleType("pyptr._auth")
+     module.stored_key = kept.get
++    module.unreadable = str
+     module.key_pair = lambda rec: {}
+     monkeypatch.setitem(sys.modules, "pyptr._auth", module)
+     monkeypatch.setattr(sys.modules["pyptr"], "_auth", module, raising=False)

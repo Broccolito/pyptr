@@ -1,0 +1,57 @@
+--- a/src/pyptr/_loop.py
++++ b/src/pyptr/_loop.py
+@@ -589,6 +589,7 @@
+                     stepped = item.role == "tool"
+                 yield from self._news()
+         except (KeyboardInterrupt, Cancelled, GeneratorExit):
++            shown.end()  # the last word goes before the message
+             told = session.messages[begun:]  # the route had no chance to pass on the rest
+             known = {call.id for message in told for call in message.tool_calls}
+             answered = {message.tool_call_id for message in told}
+@@ -604,6 +605,7 @@
+         except (PyptrError, _Stopped):
+             raise
+         except Exception as error:  # the provider itself is faulty
++            shown.end()
+             reply = self._break_off("error", f"{type(error).__name__}: {error}", shown.partial)
+         finally:
+             shown.end()
+--- a/tests/test_loop.py
++++ b/tests/test_loop.py
+@@ -4,6 +4,7 @@
+ 
+ import threading
+ import time
++from contextlib import suppress
+ from dataclasses import dataclass
+ 
+ import pytest
+@@ -252,8 +253,28 @@
+     assert len(stopped.traceback) < 5  # not the way through the provider and the connection
+     assert session.status == "aborted" and session.messages[-1].text.startswith("some")
+     assert session.messages[-1].stop_reason == "aborted"
++
++
++@pytest.mark.parametrize("stop", [KeyboardInterrupt, OSError])
++def test_the_last_word_is_shown_before_the_message(stop):
++    """The end of a text is held back while it may be a secret."""
+ 
++    class Broken:
++        name, models = "fake", fake().models
+ 
++        def stream(self, request):
++            yield Delta("text", "Scales are ")
++            yield Delta("text", "useful")
++            raise stop
++
++    seen, session = [], session_with(Broken())
++    session.on("text", lambda event: seen.append(event.data["delta"]))
++    session.on("message", lambda event: seen.append(event.data["message"].text))
++    with suppress(KeyboardInterrupt):
++        play(session)
++    assert seen[-3:] == ["Scales are ", "useful", "Scales are useful"]
++
++
+ def test_closing_the_generator_settles():
+     session = session_with([code("1"), "ok"])
+     session.put(Input("prompt", "go"))

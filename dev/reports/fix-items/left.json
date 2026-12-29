@@ -1,0 +1,147 @@
+[
+ {
+  "id": "SIMPLE-3",
+  "title": "Teams read code for in-place changes with a scanner of their own, and it misses an alias",
+  "why": "docs/guide/teams.md already states the limit: an object changed through another name is not noticed. Closing it needs alias tracking, or `Reading.surely`, which refuses ordinary pandas code; that is chasing a case at the price of false refusals (5). The gate's reading answers \"may this write\", the team's answers \"which shared name changed\"; one reader would need both outputs, so no lines are saved (1). The documents need no change."
+ },
+ {
+  "id": "SIMPLE-5",
+  "title": "Maintainer decides: leave coach() out of the first release (1,016 code lines)",
+  "why": "coach() is the fourth pillar (recursive self-improvement), decision D17 and contract C12, and principle 2 names it among the ideas pyptr keeps. gptr's shrink plan does not cut its counterpart. The finding names no defect. It is the largest candidate (1,016 lines) if the maintainer reopens the line target; that one question is SIMPLE-23. The documents need no change."
+ },
+ {
+  "id": "SIMPLE-6",
+  "title": "Maintainer decides: subscription routes through the Claude Code and Codex programs (989 code lines)",
+  "why": "Decision D18 and contract R17 name the routes through the Claude Code and Codex programs. They let a person with a subscription and no API key use pyptr, and gptr's shrink plan keeps its CLI routes. The finding itself advises to keep them. Their one real fault in this subject is ruled in SIMPLE-11. Listed in SIMPLE-23 as a candidate (989 lines). The documents need no change."
+ },
+ {
+  "id": "SIMPLE-8",
+  "title": "Maintainer decides: improve(), the loop that rewrites a document (156 code lines)",
+  "why": "improve() is in the contract (line 666), closes a parity gap with gptr 1.5.0's document loop, and is 156 lines on top of the loop code that /goal and /loop need anyway. No defect is named. Listed in SIMPLE-23 as a candidate. The documents need no change."
+ },
+ {
+  "id": "SIMPLE-9",
+  "title": "Maintainer decides: recording into .py and .qmd files (about 102 code lines)",
+  "why": "Contract R11 and decision D13 name the three recording formats (.ipynb, .py with percent cells, .qmd). The two text formats cost about 102 lines and are what a person without Jupyter, or with Quarto, records into. No defect is named. Listed in SIMPLE-23 as a candidate. The documents need no change."
+ },
+ {
+  "id": "SIMPLE-14",
+  "title": "Maintainer decides: login() for providers repeats setup()",
+  "why": "`login()` for a provider is 17 lines over the same store as `setup()`, is in the contract (line 637), and docs/guide/configuration.md says how it differs: it stores a key without a request, so it works offline and in scripts. gptr keeps `gptr_login()` beside `gptr_setup()` on shared code. Removing a public name for 17 lines has no clear gain (3). Touches R1. The documents need no change."
+ },
+ {
+  "id": "SIMPLE-15",
+  "title": "Maintainer decides: random streams for the members of a team (52 code lines)",
+  "why": "The contract (line 729, `Team.apart`) and the teams guide promise each member its own random stream, so a team's result does not depend on which member drew first. It is 52 lines with a bounded cost per member. Without it members share one global state, and a member that sets a seed resets the others: a silent change of the person's results (7). The documents need no change."
+ },
+ {
+  "id": "SIMPLE-16",
+  "title": "Maintainer decides: undo of files that other programs change (about 65 code lines)",
+  "why": "Contract R8 promises that undo also covers files changed by programs the agent starts. The scan is bounded by `SCAN_MAX`, so its cost does not grow with the project (6). gptr's shrink plan keeps its project scan. Without it, undo's report after a shell command or a subprocess would be dishonest (7). The documents need no change."
+ },
+ {
+  "id": "SIMPLE-17",
+  "title": "Maintainer decides: describers for statsmodels, xarray, AnnData, lazy tables and database connections (about 55 code lines)",
+  "why": "About 55 lines of small leaves with no shared state. The describers for lazy tables and database connections exist so that describing an object does not run a computation or a query (6, 7); the others give the model the facts of a common scientific object in one line (2). No defect is named. The documents need no change."
+ },
+ {
+  "id": "SIMPLE-18",
+  "title": "Maintainer decides: pyptr.router() (about 40 code lines)",
+  "why": "`router()` is in the contract (lines 116 and 801) and closes a parity gap with `gptr_router()`. It is about 40 lines. No defect is named; moving the choice into `_loop` can come after release, because the module is private. The documents need no change."
+ },
+ {
+  "id": "SIMPLE-19",
+  "title": "Skills, agents and plugins each build the same listing, and the table class lives in the MCP module",
+  "why": "The three listings differ in their columns and in what they hide, so one `collected()` would need a switch per caller (1). Moving `Listing` out of `_mcp/namespace.py` saves no line; today's place costs about 7 ms of import, measured. Private modules can move after release (3). API-18 (R1) may move `Listing` to `_text.py` for its own reasons; this ruling does not oppose that. The documents need no change."
+ },
+ {
+  "id": "SIMPLE-20",
+  "title": "Knowledge about arrays and tables is kept in three tables of types",
+  "why": "The three tables answer different questions: how to describe an object, how to mark it for undo, how to size it. Undo's mark must not read whole arrays (6), so a joined table would need a column per use and would not be smaller. No user-visible fault is named. The documents need no change."
+ },
+ {
+  "id": "SIMPLE-21",
+  "title": "Five ways to read a file again only after it changed",
+  "why": "The five readers differ in what counts as changed (time and size, a digest, a folder listing). One helper would take those as options and save little (1). The known miss needs two edits of the same size inside one time stamp; that is an exotic case (5). The documents need no change."
+ },
+ {
+  "id": "API-8",
+  "title": "The caller of stream() has no way to get the session",
+  "why": "refuted by the independent check"
+ },
+ {
+  "id": "API-11",
+  "title": "Session publishes about 15 internal methods that a release would freeze",
+  "why": "No rename and no `__dir__`. The internal methods are the unit interfaces of contract section 3 and are called in well over a hundred places with generic names (`append`, `open`, `put`, `go`), so a rename in the last round is much risk for no change in behaviour (principle 3). A `__dir__` does not do the job: I tried it, and the completers of plain Python and of IPython also list the methods of the class, so it would hide only instance attributes, at the price of a second list of names (principle 1). What keeps these names from being frozen is a sentence, and the documents must say it: (1) `docs/reference/sessions.md`, at the top: `A session has more names than this page and Ask peter list. They are interfaces inside pyptr: do not call them; they can change in any release.` (2) Contract section 4, after `Session methods are in section 3.`: `Public are those that the reference pages list; the others are interfaces between units and can change.` (3) The Attributes of the `Session` docstring get `ns: The namespace its code runs in.`, because `docs/guide/extending.md` uses `session.ns`. The part on what is public in the changelog is ruled under API-16. With that sentence a rename stays possible in any later release. Same root as D2-16 of another lane (R2)."
+ },
+ {
+  "id": "API-17",
+  "title": "Eight exported records have no use for a caller",
+  "why": "refuted by the independent check"
+ },
+ {
+  "id": "SEC2-2",
+  "title": "Decisions planted in .pyptr/cache/s1 of a cloned, untrusted project are returned as the model's answer",
+  "why": "Sharing stored answers with a clone is the documented purpose of `cache_commit`, and `meta[\"cached\"]` shows which answers came from the cache. Tying the cache to trust would break that case and raise a trust question in every own project that used System 1. The documents must say it. Add after the `cache_commit` item in docs/guide/system-one.md, and in \"Trust a project\" of docs/guide/security.md: \"Stored answers of a cloned project are used as they are, like the outputs of a notebook. Use `replay=\"live\"` to ask again when you do not know who made them.\""
+ },
+ {
+  "id": "SEC2-4",
+  "title": "Agent code can change a recording without a question; the next run executes it without the permission check",
+  "why": "In `auto` the agent may write any file of the project. A recording is the person's own notebook, editing it is a normal request, and the scripts beside it carry the same risk. A special rule for recordings would be one more special case that closes little (principles 1 and 5). The pickles of apps are closed by SEC2-0. The documents must state the limit. Add to \"Not a sandbox\" in docs/guide/security.md and to Limits in docs/guide/replay.md: \"In `auto` the agent may change any file of the project, your scripts and recordings included. A replay or a later run executes what is in them without the permission check, so look at the diff first.\" Touches R3a."
+ },
+ {
+  "id": "SEC2-13",
+  "title": "A recorded session of an untrusted project brings its own system prompt when it is resumed",
+  "why": "A session file is a whole conversation. Its user messages and tool results steer the model as much as its system text, so a hash of the system text alone closes little. Dropping the text whenever the project is not trusted would lose the person's own `system=` in most of their projects, where trust was never asked. The documents must state it. Add to \"Trust a project\" in docs/guide/security.md: \"A session file from somebody else is a conversation you did not have, with a system prompt you did not write. Do not resume it; read its notebook instead.\""
+ },
+ {
+  "id": "SEC2-14",
+  "title": "Encoded forms of a known key that ordinary programs write are not replaced",
+  "why": "Each further spelling is one more search of every text, for forms that ordinary programs rarely write, and the list would never be complete (principles 1 and 6). The documents must be exact instead: the two paragraphs given under SEC2-7 say \"URL, JSON and one-line base64 forms\" and name what is not recognized: a key broken over lines, hex, HTML entities and percent codes in lower case."
+ },
+ {
+  "id": "SEC2-15",
+  "title": "An existing .pyptr/.gitignore from a clone is kept, so the recordings go into Git",
+  "why": "`.pyptr/.gitignore` is the one file that decides, and skills-plugins.md tells people to edit it. A second `*` inside `sessions/` would override the project's own choice: in the check's probe it took sessions out of Git that the project's rules had put in. gptr also writes its ignore file only when there is none. The documents must not promise more. docs/guide/security.md: \"that Git ignores unless the project's own `.pyptr/.gitignore` says otherwise\" (in the text under PRIV-6). docs/guide/replay.md: \"The folder is ignored by Git, unless the project's own `.pyptr/.gitignore` says otherwise.\""
+ },
+ {
+  "id": "SEC1-3",
+  "title": "atexit and signal handlers set by agent code run later without the gate and as the person",
+  "why": "A handler is one door of a class with no end: `weakref.finalize`, `__del__`, a callback given to a library, `sys.excepthook`, a function that the person calls later. Wrapping `atexit.register` and `signal.signal` closes two of them with a frame test and a wrapper, and the check itself excludes `finalize`. No small general rule closes the class: a rule by the origin of the code would walk the stack on every event of the person's own session (principle 6) and would refuse functions that the person calls on purpose. The ordinary use, `atexit.register(shutil.rmtree, tmp)`, is harmless; the harmful one is written to get around the check (principle 5). The documents must change: text D1 replaces the absolute sentence under What the agent can never change, and bullet D3 is added to What the check cannot see (both in the notes)."
+ },
+ {
+  "id": "SEC1-4",
+  "title": "One line on the running guard turns the gate off: _loop.current_run().guard is reachable from agent code",
+  "why": "A list of modules cannot close this. Every module that imports `_gate` hands it on (`pyptr._tools._gate`), and `sys.modules[...]` is not read, so five more names leave the same hole. Refusing every `pyptr._*` name would close the direct import but stops work on pyptr itself inside a session. Only code written to switch the check off does this, and SECURITY.md excludes that case once the page names it (principle 5). `_INTERNALS` stays as it is. The documents must change: text D1 and bullet D4 of the notes."
+ },
+ {
+  "id": "SEC1-12",
+  "title": "Raw threads can also change pyptr's settings, not only pass the file check",
+  "why": "`_thread.start_new_thread` in agent code is written to get around the check; ordinary code uses `threading`, which is followed and marked. A refusal for the direct call still leaves raw threads inside packages, so the bullet stays in any case (principles 1 and 5). The documents must change: bullet D5 says that a bare thread is neither followed nor counted as the agent, and text D1 limits the promise to threads started with `threading`."
+ },
+ {
+  "id": "SEC1-13",
+  "title": "os.open with dir_fd is judged in the wrong folder, so pyptr's settings and denied files can be written",
+  "why": "`os.open` with `dir_fd` is rare in analysis code and only deliberate code uses it against the check. A refusal in the text of the code is passed by `getattr(os, 'open')` or `**kwargs`, so it would be a special case that does not close the class (principle 5). The audit event does not report `dir_fd`; that is a limit of the hook. The documents must change: bullet D6 and text D1."
+ },
+ {
+  "id": "SEC1-17",
+  "title": "Agent code may overwrite the installed gate itself without a question",
+  "why": "Every installed package is as writable as pyptr's own and runs at the next start, so guarding one folder closes one door of many. A rule for all installed packages would also meet the files that an import writes there and needs cases of its own. The level-3 write outside the project is the stated policy of `auto`. The documents must change: text D1 replaces the absolute promise, and bullet D4 says that installed packages, pyptr's own files included, are changed like any file outside the project."
+ },
+ {
+  "id": "PARITY-6",
+  "title": "Decisions leave no trace in the recording (gap still open)",
+  "why": "A cell for each decision would add an element to the recording format and a path to replay, for a gap of low weight; decisions already replay from the cache in `.pyptr/cache/`. Not in 0.1.0 (1, 3). The documents must say it, because replayable recordings are a pillar (5). docs/guide/replay.md, the bullet at line 607, becomes: \"**System 1 answers** come from the cache in `.pyptr/cache/`, not from the recording. The recording does not show that a decision model was asked.\" The gap at dev/PARITY.md line 181 gets a `parity_lines` entry in the report of the fix: \"<gap title> | left: not in 0.1.0; decisions replay from the cache and the guide says the recording does not show them\"; regenerate with dev/parity.py."
+ },
+ {
+  "id": "D2-16",
+  "title": "A session shows its internal methods as public names",
+  "why": "No renaming and no `__dir__`. Renaming a dozen methods that the whole package calls is churn with risk and no gain a user feels (principle 3). A `__dir__` does not do what this ruling first asked of it: the completers of plain Python (`rlcompleter`) and of IPython (`dir2`) add the names of the class to what `__dir__` returns. Probe by the editor: a class whose `__dir__` lists one method still completes both. It would only be a second list of names (principle 1). The documents change as API-11 says, with its texts: the sentence at the top of docs/reference/sessions.md, the sentence in contract section 4 and the `ns` line of the `Session` docstring. This ruling adds no second sentence, no `Team.__dir__` and no test of `dir(session)`."
+ },
+ {
+  "id": "TESTS-13",
+  "title": "`UI` is a public name with no test",
+  "why": "refuted by the independent check"
+ }
+]

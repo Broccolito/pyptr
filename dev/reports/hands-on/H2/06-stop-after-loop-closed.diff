@@ -1,0 +1,49 @@
+--- a/src/pyptr/_evaluate.py
++++ b/src/pyptr/_evaluate.py
+@@ -485,7 +485,8 @@
+             else:
+                 _raise_in(self.thread, _Stop)
+                 if self.loop:
+-                    self.loop.call_soon_threadsafe(int)  # wakes a loop that waits
++                    with contextlib.suppress(RuntimeError):  # it was closed meanwhile
++                        self.loop.call_soon_threadsafe(int)  # wakes a loop that waits
+ 
+     def _end(self) -> None:
+         """The code ended: from here on stop() does nothing."""
+--- a/tests/test_gateway.py
++++ b/tests/test_gateway.py
+@@ -785,6 +814,34 @@
+     s = asyncio.run(main())
+     s.wait(60)
+     assert s.status == "aborted"
++
++
++def test_aio_whose_loop_ends_before_its_code():
++    """Code that catches the first stops gets another one, though the loop is closed by then."""
++    ns = {"started": threading.Event()}
++    text = """
++import time
++started.set()
++for n in range(40):
++    try:
++        time.sleep(0.2)
++    except BaseException:
++        if n > 7:
++            raise
++"""
++
++    async def main():
++        task = asyncio.ensure_future(peter.aio("Go", ns=ns, model=fake([code(text), "ok"])))
++        await asyncio.to_thread(ns["started"].wait)
++        task.cancel()
++
++    loop = asyncio.new_event_loop()  # closed without waiting for the thread of the run, as the asyncio prompt does
++    loop.run_until_complete(main())
++    loop.run_until_complete(asyncio.sleep(0))
++    loop.close()
++    s = _store.last()
++    s.wait(60)
++    assert s.status == "aborted" and ns["n"] < 39
+ 
+ 
+ def test_aio_with_a_decision():

@@ -1,0 +1,56 @@
+--- a/src/pyptr/_loop.py
++++ b/src/pyptr/_loop.py
+@@ -556,9 +556,14 @@
+         with self.active():
+             request = _prompt.request(self)
+         ran: list[tuple[ToolCall, ToolResult]] = []  # by a route that runs the tools itself
++        shown = _Shown(session)
++
++        def call_tool(call: ToolCall) -> ToolResult:
++            shown.end()  # the message of the call may not have ended
++            return self._call(call, lambda *both: ran.append(both))
+ 
+         request.options |= {
+-            "call_tool": lambda call: self._call(call, lambda *both: ran.append(both)),
++            "call_tool": call_tool,
+             "notice": lambda text: session._notice(text, "info"),
+             "on_retry": lambda attempt, delay, error: session.emit(
+                 "retry", attempt=attempt, delay=delay, reason=_redact.redact(str(error))
+@@ -569,7 +574,6 @@
+             "request", provider=self.provider.name, model=self.model.id, tokens_est=last.total if last else None
+         )
+         yield from self._news()
+-        shown = _Shown(session)
+         reply: Message | None = None
+         stepped = False  # the results of a step were appended, and the reply goes on
+         stream = self.provider.stream(request)
+--- a/tests/test_loop.py
++++ b/tests/test_loop.py
+@@ -558,8 +558,27 @@
+     assert [message.role for message in session.messages] == ["user", *["assistant", "tool"] * 2, "assistant"]
+     assert len(route.requests) == 1 and session.turns == 1
+     assert [event.text for event in events if event.type == "notice"] == ["told once"]
++
+ 
++def test_the_text_before_a_call_is_shown_before_it():
++    """The end of a text is held back, as it may begin a secret, and such a route runs the call before its message."""
+ 
++    def stream(request):
++        yield Delta("text", "It is viability / 100.")
++        call = ToolCall("c", "python", {"code": "1"})
++        result = request.options["call_tool"](call)
++        yield Message("assistant", [Text("It is viability / 100."), call], "faulty", "m", stop_reason="tool_use")
++        yield Message("tool", list(result.content), tool_call_id="c", tool_name="python")
++        yield Message("assistant", [Text("ok")], "faulty", "m", stop_reason="stop")
++
++    provider = Faulty(stream)
++    provider.runs_tools = True
++    events = play(session_with(provider))
++    seen = [event.data.get("delta", event.type) for event in events if event.type in ("text", "tool_start")]
++    start = seen.index("tool_start")
++    assert "".join(seen[:start]) == "It is viability / 100." and seen[start:] == ["tool_start"]
++
++
+ def test_usage_of_such_a_route():
+     """It tells the counts of all its steps with its last message. What nobody tells stays unknown."""
+     session = session_with(Route(["x = 1", "x += 1"]))

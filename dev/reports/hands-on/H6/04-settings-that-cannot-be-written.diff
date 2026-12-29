@@ -1,0 +1,80 @@
+--- a/src/pyptr/_config.py
++++ b/src/pyptr/_config.py
+@@ -289,9 +289,22 @@
+     return value if isinstance(value, dict) else {}
+ 
+ 
++@contextmanager
++def _writing(path: Path) -> Iterator[None]:
++    """Say in one line that a file cannot be written: no permission, or a full disk."""
++    try:
++        yield
++    except OSError as error:
++        raise ConfigError(f"Cannot write {path}: {error.strerror or error}.") from None
++
++
+ def update_object(path: Path, change: Callable[[dict[str, Any]], None], *, private: bool = True) -> str:
+-    """Change the JSON object in a file under its lock and return the text written. A file that cannot be read stays."""
+-    with locked(path):
++    """Change the JSON object in a file under its lock and return the text written. A file that cannot be read stays.
++
++    Raises:
++        ConfigError: It cannot be read or written.
++    """
++    with _writing(path), locked(path):
+         value = read_object(path)
+         change(value)
+         text = json.dumps(value, indent=2, ensure_ascii=False) + "\n"
+@@ -632,8 +645,10 @@
+         if key == "providers" and any(entry.get("local_only") is False for entry in (value or {}).values()):
+             raise ConfigError("A project cannot set local_only to False.", hint='Use scope="session" or scope="user".')
+     was_trusted, _ = trust_state(root)
+-    project_dir(create=True)
+-    text = _save(root / ".pyptr" / "settings.json", changes, private=False)
++    file = root / ".pyptr" / "settings.json"
++    with _writing(file):
++        project_dir(create=True)
++    text = _save(file, changes, private=False)
+     for provider, entry in (new.get("providers") or {}).items():
+         if entry.get("base_url"):
+             set_address(provider, entry["base_url"])
+--- a/tests/test_config.py
++++ b/tests/test_config.py
+@@ -127,6 +127,16 @@
+     isolated.chmod(0o500)
+     try:
+         assert isolated.resolve() not in sessions_dir().parents
++    finally:
++        isolated.chmod(0o700)
++
++
++@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="the folder would be writable")
++def test_a_project_that_cannot_be_written(isolated):
++    isolated.chmod(0o500)
++    try:
++        with pytest.raises(ConfigError, match=r"^Cannot write .*settings\.json: Permission denied\.$"):
++            config(scope="project", mode="manual")
+     finally:
+         isolated.chmod(0o700)
+ 
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -151,6 +156,18 @@
+     assert "array([0, 1, 2])" in results[0]["content"][0]["text"]
+ 
+ 
++@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="the folder would be writable")
++def test_settings_that_cannot_be_written(isolated, capsys):
++    home = _config.home()
++    home.mkdir()
++    home.chmod(0o500)
++    try:
++        assert cli.main(["setup", "claude-code", "--ack"]) == 1
++    finally:
++        home.chmod(0o700)
++    assert capsys.readouterr().err == f"Cannot write {home / 'settings.json'}: Permission denied.\n"
++
++
+ def test_a_key_file_that_is_not_there():
+     done = run("setup", "openai", "--key", "nofile", "--ack")
+     assert done.returncode == 1 and done.stderr == "There is no file at that path.\n"

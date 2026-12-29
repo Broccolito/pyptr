@@ -1,0 +1,34 @@
+--- a/src/pyptr/_gateway.py
++++ b/src/pyptr/_gateway.py
+@@ -245,6 +248,10 @@
+         if given and isinstance(given[0], Session) and "session" not in options:
+             options["session"] = given.pop(0)
+             sources.pop(0)
++        if not isinstance(session := options.get("session"), Session | None):
++            raise ConfigError(f"session= is a session, not {session!r}.", hint='pyptr.resume("<id>") gives one.')
++        if not isinstance(ns := options.get("ns"), dict | None):
++            raise ConfigError(f"ns= is a dict such as globals(), not {type(ns).__name__}.")
+         # The first text is the prompt: `df.pipe(peter, "...")` gives df before it.
+         at = next((i for i, x in enumerate(given) if isinstance(x, str)), None)
+         if at is None and given:
+--- a/tests/test_gateway.py
++++ b/tests/test_gateway.py
+@@ -146,6 +146,18 @@
+     ns = {"peter": peter, "xs": [1], "n": 3, "model": fake("ok")}
+     exec("peter('Go', xs, n, model=model)", ns)
+     assert attached(ns["model"]) == ["xs", "data"] and ns["data"] == 3
++
++
++@pytest.mark.parametrize(
++    ("options", "message"),
++    [
++        ({"session": "s1234567890"}, r"session= is a session, not 's1234567890'\.\npyptr\.resume"),
++        ({"ns": globals}, r"ns= is a dict such as globals\(\), not builtin_function_or_method\.$"),
++    ],
++)
++def test_a_wrong_session_or_namespace(options, message):
++    with pytest.raises(ConfigError, match=message):
++        peter("Go", **options)
+ 
+ 
+ @pytest.mark.parametrize("library", ["pandas", "polars"])

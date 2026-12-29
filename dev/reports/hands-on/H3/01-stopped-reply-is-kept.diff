@@ -1,0 +1,59 @@
+--- a/src/pyptr/_prompt.py
++++ b/src/pyptr/_prompt.py
+@@ -50,6 +50,7 @@
+ UNTRUSTED_TEXT = "This project is not trusted, so pyptr does not use {}. pyptr.trust() allows it."
+ ADDRESS_ASK = "This project sends the requests to {}, with your key, to {}. Use this address?"
+ MANY_TEXT = "The project's instructions are about {} tokens, which every request carries."
++STOPPED_TEXT = "[Stopped here, before the answer was complete.]"
+ NO_RESULT_TEXT = "No result was recorded. The call may not have run, or only in part."
+ NO_IMAGE_TEXT = "(image omitted: this model does not accept images)"
+ 
+@@ -492,8 +493,8 @@
+ def sendable(messages: Sequence[Message], at: Sequence[int], run: Run, model: ModelInfo) -> list[Message]:
+     """The messages at these positions in the form every provider accepts. The session's own are not changed.
+ 
+-    Replies that failed are left out. A tool call without a result gets one. Images are dropped for a model that
+-    takes none, and reasoning where the service would refuse it.
++    Replies that failed are left out; of one that was stopped, the text stays. A tool call without a result gets one.
++    Images are dropped for a model that takes none, and reasoning where the service would refuse it.
+     """
+     sealed = _sealed(run, model, at)
+     out: list[Message] = []
+@@ -512,8 +513,10 @@
+         else:
+             close()
+         if message.role == "assistant":
+-            if message.stop_reason in ("error", "aborted"):
++            if message.stop_reason == "error":
+                 continue
++            if message.stop_reason == "aborted":  # else the model would answer the stopped prompt again
++                message = replace(message, content=[Text(f"{message.text}\n\n{STOPPED_TEXT}".strip())])
+             waiting.update((call.id, call.name) for call in message.tool_calls)
+         content = message.content
+         if i < sealed:
+--- a/tests/test_prompt.py
++++ b/tests/test_prompt.py
+@@ -698,11 +698,22 @@
+ 
+ def test_failed_replies_and_their_results_are_left_out():
+     session = Session()
+-    failed = Message("assistant", [Text("half"), ToolCall("a", "python")], stop_reason="aborted", error="cancelled")
++    failed = Message("assistant", [Text("half"), ToolCall("a", "python")], stop_reason="error", error="cut off")
+     session.messages = [Message("user", [Text("go")]), failed, result("a"), Message("user", [Text("again")])]
+     assert [m.text for m in _prompt.request(make_run(session)).messages] == ["go", "again"]
+ 
+ 
++@pytest.mark.parametrize("said", ["half", ""])
++def test_a_stopped_reply_ends_its_prompt(said):
++    """Without it the model answers both prompts: the one that the person stopped, and the new one."""
++    session = Session()
++    stopped = Message("assistant", [Thinking("so"), Text(said), ToolCall("a", "python")], stop_reason="aborted")
++    session.messages = [Message("user", [Text("go")]), stopped, result("a"), Message("user", [Text("another")])]
++    go, reply, another = _prompt.request(make_run(session)).messages
++    assert (go.text, another.text, reply.role) == ("go", "another", "assistant")
++    assert reply.content == [Text(f"{said}\n\n{_prompt.STOPPED_TEXT}".strip())] and stopped.text == said
++
++
+ def test_an_empty_result_still_answers_its_call():
+     session = Session()
+     session.messages = [Message("user", [Text("go")]), call("a"), Message("tool", [], tool_call_id="a")]

@@ -1,0 +1,58 @@
+--- a/src/pyptr/_providers/_http.py
++++ b/src/pyptr/_providers/_http.py
+@@ -32,10 +32,11 @@
+ ERROR_BYTES = 65536
+ SECRET_HEADER = re.compile(r"authorization|api-?key|token|secret|cookie", re.I)
+ REQUEST_ID = ("x-request-id", "request-id", "x-amzn-requestid", "x-typesafe-request-id", "apim-request-id")
+-# spending and plan limits: waiting a few seconds does not help
++# spending and plan limits, and a wait above `max_retry_delay`: a few seconds do not help
+ FINAL = re.compile(
+     r"spend_limit|usage_limit|credit_balance|credit balance|insufficient_quota|out of budget|available balance|"
+-    r"UsageLimitError|usage limit reached|hit (?:the session|your(?! rate)[^\n]{0,40}?) limit\b",
++    r"UsageLimitError|usage limit reached|hit (?:the session|your(?! rate)[^\n]{0,40}?) limit\b|"
++    r"\(the server asks to wait \d+ s\)",
+     re.I,
+ )
+ TRANSIENT = re.compile(
+--- a/docs/guide/configuration.md
++++ b/docs/guide/configuration.md
+@@ -220,8 +220,8 @@
+ | `connect_timeout` | `20` | Seconds to reach a server. |
+ | `first_byte_timeout` | `600` | Seconds until a reply starts. |
+ | `idle_timeout` | `300` | Seconds of silence within a reply. |
+-| `max_attempts` | `4` | Tries of a request that fails for a passing reason. |
+-| `max_retry_delay` | `60` | Longest wait that a server may ask for, in seconds. |
++| `max_attempts` | `4` | Tries of a request that fails for a passing reason. The agent then starts them again up to twice, after 2 and 4 seconds. |
++| `max_retry_delay` | `60` | Longest wait that a server may ask for, in seconds. A request that would need a longer one fails at once. |
+ | `s1_max_active` | `8` | Typed decisions asked at one time. |
+ | `s1_max_elements` | `10000` | Most inputs of one typed decision. |
+ | `wire_log` | `false` | Write requests and replies to `~/.pyptr/cache/wire.jsonl`, with known secrets replaced. For debugging: it holds your prompts. |
+--- a/tests/test_loop.py
++++ b/tests/test_loop.py
+@@ -338,7 +345,14 @@
+     assert session.reason == "The model call failed: HTTP 529: overloaded"
+ 
+ 
+-@pytest.mark.parametrize("text", ["HTTP 401: bad key", "HTTP 429: insufficient_quota"])
++@pytest.mark.parametrize(
++    "text",
++    [
++        "HTTP 401: bad key",
++        "HTTP 429: insufficient_quota",
++        "HTTP 429 rate_limit_error: Slow down (the server asks to wait 3600 s)",
++    ],
++)
+ def test_final_errors_are_not_tried_again(text):
+     model = fake([failure(text)])
+     session = session_with(model)
+--- a/tests/test_http.py
++++ b/tests/test_http.py
+@@ -491,7 +491,7 @@
+     server.replies = [reply(429, {}, retry_after="5")]
+     with _config.override(max_retry_delay=1), pytest.raises(ProviderError, match="asks to wait 5 s") as error:
+         list(events(server))
+-    assert not error.value.retryable
++    assert not error.value.retryable and not _http.retryable(str(error.value))
+ 
+ 
+ def test_a_wire_log_that_cannot_be_written_is_no_error(server, monkeypatch):

@@ -1,0 +1,51 @@
+--- a/src/pyptr/_errors.py
++++ b/src/pyptr/_errors.py
+@@ -2,9 +2,13 @@
+ 
+ from __future__ import annotations
+ 
++import os
++from types import TracebackType
+ from typing import Any
+ 
++_HERE = os.path.dirname(__file__) + os.sep
+ 
++
+ class PyptrError(Exception):
+     """Base of every error pyptr raises. `session` is the session it happened in, if any."""
+ 
+@@ -16,7 +20,20 @@
+         self.hint = hint
+         self.session = session
+ 
++    def _render_traceback_(self) -> list[str]:
++        """What IPython shows: the person's own code down to the call of pyptr, and the message."""
++        from IPython.core.getipython import get_ipython
+ 
++        shell: Any = get_ipython()
++        frames, tb, kept = [], self.__traceback__, None
++        while tb and not tb.tb_frame.f_code.co_filename.startswith(_HERE):
++            frames.append(tb)
++            tb = tb.tb_next
++        for each in reversed(frames):
++            kept = TracebackType(kept, each.tb_frame, each.tb_lasti, each.tb_lineno)
++        return shell.InteractiveTB.structured_traceback(type(self), self, kept)
++
++
+ class ConfigError(PyptrError):
+     """A setting, argument or file is wrong."""
+ 
+--- a/tests/test_jupyter.py
++++ b/tests/test_jupyter.py
+@@ -1000,6 +1000,11 @@
+         assert asked == ["you> ", "you> "] and "Hello." in str(outputs) and "peter>" not in str(outputs)
+         assert kernel.run("%peter", "")[1] == ["you> "]
+ 
++        # an error of pyptr: the line of the cell and the message, without the inside of pyptr
++        outputs, _ = kernel.run("x = 1\npeter('Hi', mode='wild', model=m)", error="ConfigError")
++        trace = re.sub(r"\x1b\[[\d;]*m", "", "\n".join(outputs[0]["traceback"]))
++        assert "line 2" in trace and 'The setting "mode" takes one of' in trace and "File" not in trace
++
+         # the stop button: a steer, then an end that the cells below notice
+         kernel.run(
+             'slow = code(\'import os\\nopen("busy", "w").close()\\nwhile not os.path.exists("go"): time.sleep(0.05)\\nleft = 1\')'

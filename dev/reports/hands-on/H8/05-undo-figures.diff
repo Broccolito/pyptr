@@ -1,0 +1,69 @@
+diff -ruN a/src/pyptr/_undo.py b/src/pyptr/_undo.py
+--- a/src/pyptr/_undo.py	2026-12-29 08:26:53
++++ b/src/pyptr/_undo.py	2026-12-29 10:04:11
+@@ -255,6 +255,19 @@
+ _how.register("pandas.DataFrame", "pandas.Series")(_pandas)
+ _how.register("polars.DataFrame", "polars.Series")(_polars)
+ _how.register("torch.Tensor")(_tensor)
++_how.register("matplotlib.RendererAgg")(_always(None))  # each drawing fills it anew
++_IDS = {"_cid_gen", "_counter", "_parents"}  # of a figure: counters, and dead parents that remove themselves
++_how.register("matplotlib.CallbackRegistry", "matplotlib._AxesStack", "matplotlib.TransformNode")(
++    _always(
++        How(
++            _fields,
++            _put_fields,
++            lambda x, old: _same_dict(_fields(x), old),
++            lambda content: [value for name, value in content.items() if name not in _IDS],
++            lambda x: 4000,
++        )
++    )
++)
+ 
+ 
+ class _Image:
+@@ -984,6 +997,8 @@
+             if again.content is not None:
+                 back.images.append(again)
+             done[image.label] = "restored"
++        for label in done.keys() & failed.keys():
++            failed[label] = f"only in part: {failed[label]}"
+         for name, (old, new) in point.names.items():
+             now = way.left.get(name, ns.get(name, MISSING))
+             if not (way.force or now is old or now is new()):
+diff -ruN a/tests/test_undo.py b/tests/test_undo.py
+--- a/tests/test_undo.py	2026-12-29 08:26:53
++++ b/tests/test_undo.py	2026-12-29 10:04:11
+@@ -3,6 +3,7 @@
+ from __future__ import annotations
+ 
+ import collections
++import gc
+ import linecache
+ import os
+ import re
+@@ -781,6 +782,25 @@
+     calls = Calls(x=Text(), e=ValueError("a"))
+     calls("x.y = 1; e.y = 1")
+     assert len(calls.notes) == 2 and "cannot be copied" in calls.notes[1]
++
++
++def test_a_figure_is_restored_and_an_object_in_part_is_named_so(capsys):
++    figure = pytest.importorskip("matplotlib.figure").Figure()
++    figure.subplots().plot([1, 2])
++    figure.savefig(os.devnull, format="png")
++    calls = Calls(figure=figure, x=Point(1, [ValueError("a")]))
++    calls("figure.axes[0].plot([3, 1]); figure.axes[0].set_title('new')")
++    report = calls.rewind()
++    assert report.restored == {"object figure": "restored"} and not report.not_restored
++    calls.redo()
++    figure.savefig(os.devnull, format="png")
++    calls.undo.rewind(calls.ns, force=True)
++    gc.collect()
++    assert capsys.readouterr().err == ""  # no callback of a transform that is gone fails
++    assert len(figure.axes[0].lines) == 1 and figure.axes[0].get_title() == ""
++    calls("x.x = 2")
++    assert calls.rewind().not_restored["object x"].startswith("only in part: it may have changed; ValueError: ")
++    assert calls.ns["x"].x == 1
+ 
+ 
+ def test_none_of_the_person_is_kept_when_the_new_object_is_gone():

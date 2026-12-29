@@ -1,0 +1,215 @@
+--- a/src/pyptr/_jupyter.py
++++ b/src/pyptr/_jupyter.py
+@@ -12,7 +12,7 @@
+ import threading
+ import time
+ from dataclasses import dataclass, replace
+-from typing import TYPE_CHECKING, Any
++from typing import TYPE_CHECKING, Any, NamedTuple
+ 
+ from . import _config, _redact, _text
+ from ._errors import Cancelled, PyptrError
+@@ -89,12 +89,24 @@
+     return f"<pre>{_html(text.rstrip())}</pre>" if shared else fence(text, language)
+ 
+ 
+-def _plain(rows: list[str]) -> str:
++def _rows(rows: list[str]) -> _Block:
+     """Lines of text. The block of HTML keeps Markdown in them, such as an image to load, from having an effect.
+ 
+     A blank line would end it.
+     """
+-    return f"<div>{'<br>'.join(_html(line.strip()) for row in rows for line in row.split(chr(10)))}</div>"
++    lines = [line.strip() for row in rows for line in row.split("\n")]
++    return _Block(f"<div>{'<br>'.join(map(_html, lines))}</div>", "\n".join(lines))
++
++
++class _Block(NamedTuple):
++    """What a display shows, and what stands for it where no Markdown is drawn."""
++
++    markdown: str = ""
++    plain: str = ""
++
++    def join(self, *others: _Block) -> _Block:
++        blocks = [block for block in (self, *others) if block.markdown]
++        return _Block("\n\n".join(b.markdown for b in blocks), "\n\n".join(b.plain for b in blocks))
+ 
+ 
+ @dataclass
+@@ -106,13 +118,15 @@
+     code: str
+     language: str
+ 
+-    def fold(self, state: str, output: str = "", *, opened: bool = False, shared: bool = False) -> str:
+-        title = _html(" ".join(f"{self.title} · {state}".split()))
++    def fold(self, state: str, output: str = "", *, opened: bool = False, shared: bool = False) -> _Block:
++        title = " ".join(f"{self.title} · {state}".split())
++        plain = "\n\n".join(filter(None, [title, self.code.rstrip(), output.rstrip()]))
+         body = [_quoted(self.code, self.language, shared)]
+         if output:
+             body += ["---", _quoted(output, "", shared)]
+         # The blank lines make the body Markdown in every renderer.
+-        return "\n\n".join([f"<details{' open' * opened}><summary>{title}</summary>", *body, "</details>"])
++        opening = f"<details{' open' * opened}><summary>{_html(title)}</summary>"
++        return _Block("\n\n".join([opening, *body, "</details>"]), plain)
+ 
+ 
+ def _call(id: str, name: str, line: str, code: str) -> _Call:
+@@ -148,7 +162,8 @@
+             _displays.clear()
+         self._blocks = _displays.setdefault(self._cell, {})  # also those of the runs before in this cell
+         self._drawing = threading.RLock()
+-        self._title = f"<div><b>{_html(' '.join(safe(title).split()))}</b></div>\n\n" if title else ""
++        name = " ".join(safe(title).split())
++        self._title = _Block(f"<div><b>{_html(name)}</b></div>", name) if title else _Block()
+         self._members: dict[str, NotebookUI] = {}
+         self._next()
+         self._text = ""  # of the model, in the live block
+@@ -156,7 +171,7 @@
+         self._drawn, self._every = 0.0, EVERY
+         self._call: _Call | None = None  # the one that runs
+         self._held: list[str] = []  # lines that wait for its end
+-        self._question, self._blank = "", ""  # what stands above a question, and what an empty answer means
++        self._question, self._blank = _Block(), ""  # what stands above a question, and what an empty answer means
+         self._rows: list[str] = []
+         self._typed: list[str] = []  # at the pause, for the model
+         self._ended = False  # nobody answers any more: the person stopped the run, or it is over
+@@ -175,7 +190,7 @@
+             self._context.copy().run(self.session.steer, self._typed.pop(0))
+         if name := data.get("member"):
+             self._member(name)._emit(kind, {key: value for key, value in data.items() if key != "member"})
+-        elif kind == "run_start" and not self._title:
++        elif kind == "run_start" and not self._title.markdown:
+             self._begin()
+         elif kind == "text":
+             self._text += data["delta"]
+@@ -230,7 +245,7 @@
+         if self._call:
+             self._show(self._call.fold("stopped", shared=self._shared), done=True)
+             self._call = None
+-        if self._title:  # the team says how its members ended
++        if self._title.markdown:  # the team says how its members ended
+             return self._say()
+         parts, rows = [status, self.session.model], self.session.usage.rows[self._since :]
+         if rows:
+@@ -267,16 +282,19 @@
+         """What follows gets a display of its own, or one that it shares when the cell has too many."""
+         self._live: str | None = None  # the display that still changes
+         self._past = self._title  # the finished blocks in it
+-        self._shared = bool(self._title) or len(self._blocks) >= BLOCKS - 1
+-
+-    def _show(self, markdown: str, *, done: bool = False) -> None:
++        self._shared = bool(self._title.markdown) or len(self._blocks) >= BLOCKS - 1
++
++    def _show(self, block: _Block, *, done: bool = False) -> None:
+         """Draw the live block. After it is done, what follows gets the next one."""
+-        markdown = self._past + markdown
++        block = self._past.join(block)
+         self._live = self._live or secrets.token_hex(8)
+-        self._publish(self._live, {"text/markdown": markdown} | ({"text/plain": markdown} if done else {}))
++        # A text that is still written has no plain form: that would double what is sent.
++        self._publish(
++            self._live, {"text/markdown": block.markdown} | ({"text/plain": block.plain} if block.plain else {})
++        )
+         self._drawn = time.monotonic()
+-        if done and self._shared and len(markdown) < SHARED:
+-            self._past = markdown + "\n\n"
++        if done and self._shared and len(block.markdown) < SHARED:
++            self._past = block
+         elif done:
+             self._next()
+ 
+@@ -294,10 +312,11 @@
+         if self._text.strip():
+             from ._notebook import defang
+ 
+-            begun, text = time.monotonic(), defang(safe(_PLAN.sub("", self._text)))
++            begun, plain = time.monotonic(), safe(_PLAN.sub("", self._text))
++            text = defang(plain)
+             if self._shared:  # next to other blocks a text can turn code of another one into HTML: no tag is left
+                 text = _TAG.sub(lambda mark: _INERT[mark[0]], text)
+-            self._show(text, done=done)
++            self._show(_Block(text, plain if done else ""), done=done)
+             self._every = max(EVERY, 10 * (self._drawn - begun))  # a long text takes a while to parse
+         if done:
+             self._text = ""
+@@ -309,8 +328,8 @@
+             return
+         self._show_text(done=True)
+         while self._held:
+-            line = _html(" ".join(safe(self._held.pop(0)).split()))
+-            self._show(f"<div><small>{line}</small></div>", done=True)
++            line = " ".join(safe(self._held.pop(0)).split())
++            self._show(_Block(f"<div><small>{_html(line)}</small></div>", line), done=True)
+ 
+     # ---- questions
+ 
+@@ -327,8 +346,8 @@
+         same = self._call is not None and self._call.code == call.code
+         answer = Answer(False)
+         self._show_text(done=True)
+-        self._question = "" if same or not self._call else self._call.fold("running", shared=self._shared) + "\n\n"
+-        self._question += call.fold("waiting for you", opened=True, shared=self._shared)
++        around = _Block() if same or not self._call else self._call.fold("running", shared=self._shared)
++        self._question = around.join(call.fold("waiting for you", opened=True, shared=self._shared))
+         self._blank = "n"  # VS Code sends an empty answer when the person presses Escape
+         try:
+             answer = super()._approve(replace(request, detail=request.summary))
+@@ -338,26 +357,26 @@
+ 
+     def _ask(self, question: Question) -> str:
+         self._show_text(done=True)
+-        self._question = self._call.fold("running", shared=self._shared) if self._call else ""
++        self._question = self._call.fold("running", shared=self._shared) if self._call else _Block()
+         try:
+             return super()._ask(question)
+         finally:
+-            self._answered(_plain(self._rows))
+-
+-    def _answered(self, question: str) -> None:
++            self._answered(_rows(self._rows))
++
++    def _answered(self, question: _Block) -> None:
+         """Take the question away from a call that goes on, or leave it as a block."""
+         if self._call:
+             self._show(self._call.fold("running", shared=self._shared))
+         else:
+             self._show(question, done=True)
+-        self._question, self._rows, self._blank = "", [], ""
++        self._question, self._rows, self._blank = _Block(), [], ""
+ 
+     def _line(self, text: str = "") -> None:
+         """A row of the question that is prepared."""
+         self._rows.append(text)
+ 
+     def _read(self, question: str) -> str:
+-        self._show("\n\n".join(filter(None, [self._question, _plain(self._rows)])))
++        self._show(self._question.join(_rows(self._rows)))
+         return self._box(question.strip()) or self._blank
+ 
+     def secret(self, question: str) -> str | None:
+--- a/tests/test_jupyter.py
++++ b/tests/test_jupyter.py
+@@ -212,6 +212,22 @@
+     assert [update for _, update, *_ in messages] == [False] + [True] * (len(messages) - 1)
+     assert [list(data) for _, _, data, _ in messages[:-1]] == [["text/markdown"]] * (len(messages) - 1)
+     assert messages[-1][2] == {"text/markdown": "word " * 200, "text/plain": "word " * 200}
++
++
++def test_plain_text_has_no_html(notebook, monkeypatch):
++    front = notebook.ui()
++    text(front, "Is a < b?")
++    start(front, "f(a, '<b>')")
++    call = notebook.pub.messages[-1][2]
++    assert call["text/plain"] == "python · f(a, '<b>') · running\n\nf(a, '<b>')"
++    notebook.answers = ["y"]
++    front.approve(Approval("python", "[2 object] f", detail="f(a, '<b>')", reason="it changes a"))
++    asked = next(data for _, _, data, _ in notebook.pub.messages if "waiting" in data["text/markdown"])
++    assert "f(a, '<b>')" in asked["text/plain"] and "It needs your approval: it changes a." in asked["text/plain"]
++    end(front, "3")
++    front.emit(Event("run_end", data={"status": "done"}))
++    shown = [data["text/plain"] for data in notebook.pub.outputs.values()]
++    assert shown == ["Is a < b?", "python · f(a, '<b>') · 1.9s\n\nf(a, '<b>')\n\n3", "done · fake/scripted"]
+ 
+ 
+ def test_blank_text_makes_no_block(notebook):

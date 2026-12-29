@@ -1,0 +1,76 @@
+diff -ruN a/src/pyptr/_describe.py b/src/pyptr/_describe.py
+--- a/src/pyptr/_describe.py	2026-12-29 08:26:53
++++ b/src/pyptr/_describe.py	2026-12-29 10:04:14
+@@ -260,13 +260,19 @@
+     fields = fields_of(obj)
+     lines = [_header(obj, head)]
+     if isinstance(fields, dict) and fields:
+-        lines += [f"  {name}: {_brief(value)}" for name, value in itertools.islice(fields.items(), 30)]
++        told = [name for name, value in fields.items() if name[:1] != "_" or not _is_empty(value)]
++        lines += [f"  {name}: {_brief(fields[name])}" for name in told[:30]]
+     methods = [name for name in dir(cls) if name[:1] != "_" and callable(inspect.getattr_static(cls, name, None))]
+     if methods:
+         lines.append("  methods: " + ", ".join(methods[:30]))
+     return "\n".join(lines)
+ 
+ 
++def _is_empty(x: Any) -> bool:
++    """None or an empty container. A torch module has a dozen of them for hooks, before its layers."""
++    return x is None or (isinstance(x, dict | list | set) and not x)
++
++
+ _plain = describe.__wrapped__
+ _register = describe.register
+ 
+@@ -545,7 +551,9 @@
+     columns = ((str(c), dtype, lambda i=i: part.iloc[:, i].tolist()) for i, (c, dtype) in enumerate(x.dtypes.items()))
+     index = ""
+     if type(x.index).__name__ != "RangeIndex":
+-        index = f"index: {_name(x.index)}{_stats(_items(x.index), len(x))}"
++        names = getattr(x.index, "names", ())
++        shown = f"levels {', '.join(map(str, names))}" if len(names) > 1 else None
++        index = f"index: {shown or _name(x.index) + _stats(_items(x.index), len(x))}"
+     return _table(x, columns, lambda: x.iloc[:3, :12].to_string(), budget, index)
+ 
+ 
+@@ -702,7 +710,7 @@
+         frame = getattr(x, part)
+         lines.append(f"  {part}: {_list((f'{c} {t}' for c, t in frame.dtypes.items()), frame.shape[1], 60)}")
+     for part in ("layers", "obsm", "varm", "obsp", "uns"):
+-        if keys := list(getattr(x, part).keys()):
++        if keys := [key for key in getattr(x, part) if key is not None]:  # `layers[None]` is X
+             lines.append(f"  {part}: {_list(map(str, keys), len(keys), 40)}")
+     return "\n".join(lines)
+ 
+diff -ruN a/tests/test_describe.py b/tests/test_describe.py
+--- a/tests/test_describe.py	2026-12-29 08:26:53
++++ b/tests/test_describe.py	2026-12-29 10:04:14
+@@ -218,6 +218,19 @@
+     assert nbytes(objects) > 1_000_000
+ 
+ 
++def test_the_levels_of_an_index_are_named():
++    pd = pytest.importorskip("pandas")
++    index = pd.MultiIndex.from_product([["a", "b"], [1, 2]], names=["gene", "dose"])
++    assert "\nindex: levels gene, dose\n" in describe(pd.DataFrame({"v": range(4)}, index=index))
++
++
++def test_empty_private_fields_leave_room_for_the_others():
++    module = Model()
++    module.__dict__ = {f"_hooks_{i}": {} for i in range(40)} | {"_layers": {"conv1": 1}, "size": None}
++    shown = describe(module)
++    assert "_hooks" not in shown and "\n  _layers: dict of 1: 'conv1'\n  size: None" in shown
++
++
+ def test_polars_and_arrow():
+     pl, pa = pytest.importorskip("polars"), pytest.importorskip("pyarrow")
+     df = pl.DataFrame({"a": [1, 2, None], "b": ["x", "y", "z"]})
+@@ -266,7 +279,7 @@
+         X=np.zeros((2, 3)),
+         obs=pd.DataFrame({"cell": ["a", "b"]}),
+         var=pd.DataFrame(index=[1, 2, 3]),
+-        layers={"raw": 1},
++        layers={None: 1, "raw": 1},
+         obsm={},
+         varm={},
+         obsp={},

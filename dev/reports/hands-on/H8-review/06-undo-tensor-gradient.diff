@@ -1,0 +1,62 @@
+--- a/src/pyptr/_undo.py	2026-12-29 10:08:26
++++ b/src/pyptr/_undo.py	2026-12-29 10:25:00
+@@ -176,15 +176,30 @@
+ def _tensor(x: Any) -> How:
+     torch: Any = sys.modules["torch"]
+ 
++    def state(x: Any) -> tuple[bool, Any]:
++        return x.requires_grad, x.grad if x.is_leaf else None  # torch warns when that of another is read
++
+     def put(x: Any, old: Any) -> None:
++        data, needs_grad, grad = old
+         with torch.no_grad():
+-            x.set_(old.clone()) if x.shape != old.shape else x.copy_(old)
++            x.set_(data.clone()) if x.shape != data.shape else x.copy_(data)
++        if not (needs_grad or x.is_leaf):
++            x.detach_()  # the call computed it from a tensor that needs a gradient
++        if x.is_leaf:
++            x.requires_grad_(needs_grad)
++            x.grad = grad
+ 
+-    def mark(x: Any) -> Any:
++    def values(x: Any) -> Any:
+         flat = x.detach().cpu().contiguous().reshape(-1)
+         return x.shape, x.dtype, zlib.crc32(flat.view(torch.uint8).numpy())
+ 
+-    return How(lambda x: x.detach().clone(), put, lambda x, old: mark(x) == mark(old), size=_bytes, mark=mark)
++    def same(x: Any, old: Any) -> bool:
++        return values(x) == values(old[0]) and _same_items(state(x), old[1:])
++
++    def mark(x: Any) -> Any:
++        return *values(x), *map(id, state(x))
++
++    return How(lambda x: (x.detach().clone(), *state(x)), put, same, lambda old: old[2:], _bytes, mark)
+ 
+ 
+ def _generator(x: Any) -> How:
+--- a/tests/test_undo.py	2026-12-29 10:08:26
++++ b/tests/test_undo.py	2026-12-29 10:25:00
+@@ -783,6 +783,23 @@
+     assert len(calls.notes) == 2 and "cannot be copied" in calls.notes[1]
+ 
+ 
++def test_a_tensor_with_its_gradient():
++    torch = pytest.importorskip("torch")
++    x = torch.ones(3, requires_grad=True)
++    calls = Calls(x=x)
++    calls("x.sum().backward()")
++    calls("x.sum().backward()")  # adds to the gradient in place
++    calls("x.requires_grad_(False); x[0] = 5")
++    assert calls.rewind().restored == {"object x": "restored"} and x.requires_grad and x.tolist() == [1, 1, 1]
++    assert calls.rewind().restored and x.grad.tolist() == [1, 1, 1]
++    assert calls.rewind().restored and x.grad is None
++    assert calls.redo().restored and x.grad.tolist() == [1, 1, 1]
++    y = torch.ones(3)
++    calls = Calls(y=y, x=torch.ones(3, requires_grad=True))
++    calls("y.mul_(x)")
++    assert y.requires_grad and calls.rewind().restored and not y.requires_grad
++
++
+ def test_none_of_the_person_is_kept_when_the_new_object_is_gone():
+     calls = Calls(Model=Model)
+     calls("m = Model()")

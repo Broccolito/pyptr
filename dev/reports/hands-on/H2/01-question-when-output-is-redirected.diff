@@ -1,0 +1,181 @@
+--- a/src/pyptr/_setup.py
++++ b/src/pyptr/_setup.py
+@@ -10,10 +10,10 @@
+ import subprocess
+ import sys
+ import warnings
+-from collections.abc import Mapping, Sequence
++from collections.abc import Iterator, Mapping, Sequence
+ from dataclasses import dataclass, field
+ from pathlib import Path
+-from typing import Protocol
++from typing import Protocol, TextIO
+ 
+ from . import _auth, _config, _providers
+ from ._auth import Dismissed, EnvVariable, shown, typed
+@@ -111,7 +111,11 @@
+     def text(self, q: str) -> str | None:
+         _forget_typed()
+         try:
+-            return input(f"{q} ")
++            with screen() as out:
++                if out is None:
++                    return input(f"{q} ")
++                print(q, end=" ", file=out, flush=True)
++                return sys.stdin.readline().rstrip("\n")
+         except EOFError:
+             return ""
+         except KeyboardInterrupt:
+@@ -125,6 +129,19 @@
+                 return int(answer) - 1
+             question = f"A number from 1 to {len(options)} (blank cancels):"
+         return None
++
++
++@contextlib.contextmanager
++def screen() -> Iterator[TextIO | None]:
++    """The terminal where a person types, when standard output goes elsewhere: nobody sees a question in a file."""
++    from ._evaluate import real_stdout
++
++    out = None
++    with contextlib.suppress(Exception):  # no terminal, or Windows
++        if sys.stdin.isatty() and not real_stdout().isatty():
++            out = open(os.ttyname(sys.stdin.fileno()), "w")  # noqa: SIM115
++    with out or contextlib.nullcontext():
++        yield out
+ 
+ 
+ def _forget_typed() -> None:
+--- a/src/pyptr/_ui.py
++++ b/src/pyptr/_ui.py
+@@ -9,7 +9,7 @@
+ import time
+ from collections.abc import Callable
+ from types import SimpleNamespace
+-from typing import TYPE_CHECKING, Any
++from typing import TYPE_CHECKING, Any, TextIO
+ 
+ from . import _config, _lane
+ from ._types import UI, Answer, Approval, Event, Question
+@@ -43,9 +43,13 @@
+     if (ui := attempt("_jupyter", "ui", asking) or attempt("_console", "ui", asking)) is not None:
+         return ui
+     person, verbose = _config.can_ask(), _config.get("verbose")
+-    return PlainUI(can_ask=person) if (person if verbose is None else verbose) else QuietUI()
++    if not (person if verbose is None else verbose):
++        return QuietUI()
++    from ._evaluate import real_stdout
+ 
++    return PlainUI(can_ask=person, aside=not (person and real_stdout().isatty()))
+ 
++
+ def safe(text: str) -> str:
+     """Text that cannot move the cursor, change the terminal or hide a part of itself."""
+     return _UNSAFE.sub(lambda match: f"<U+{ord(match[0]):04X}>", text.replace("\r\n", "\n"))
+@@ -81,12 +85,16 @@
+ 
+ 
+ class PlainUI:
+-    """Lines of text: the answer while it arrives, one line for each tool call, and questions on the terminal."""
++    """Lines of text: the answer while it arrives, one line for each tool call, and questions on the terminal.
+ 
+-    def __init__(self, *, can_ask: bool = True) -> None:
+-        self.can_ask = can_ask
++    With `aside` they go to standard error: what a script prints into a file stays its own.
++    """
++
++    def __init__(self, *, can_ask: bool = True, aside: bool = False) -> None:
++        self.can_ask, self.aside = can_ask, aside
+         self._calls: dict[str, str] = {}  # what each running call does
+         self._column = 0  # 0 at the start of a line
++        self._screen: TextIO | None = None  # where a question goes, when not to standard output
+ 
+     def emit(self, event: Event) -> None:
+         kind, data = event.type, event.data
+@@ -112,7 +120,7 @@
+         from ._evaluate import real_stdout
+ 
+         if text:
+-            out = real_stdout() if self.can_ask else sys.stderr  # what a script prints stays its own
++            out = self._screen or (sys.stderr if self.aside else real_stdout())
+             encoding = getattr(out, "encoding", None) or "utf-8"
+             out.write(text.encode(encoding, "replace").decode(encoding))
+             out.flush()
+@@ -125,8 +133,17 @@
+     # ---- questions
+ 
+     def approve(self, request: Approval) -> Answer:
+-        return as_person(lambda: self._approve(request))
++        return as_person(lambda: self._on_screen(lambda: self._approve(request)))
+ 
++    def _on_screen(self, ask: Callable[[], Any]) -> Any:
++        from ._setup import screen
++
++        with screen() as self._screen:
++            try:
++                return ask()
++            finally:
++                self._screen = None
++
+     def _approve(self, request: Approval) -> Answer:
+         self._line(f"  {request.tool}: {safe(request.summary)}")
+         rows = safe(request.detail).strip("\n").split("\n") if request.detail != request.summary else []
+@@ -153,7 +170,7 @@
+         return Answer(False)
+ 
+     def ask(self, questions: list[Question]) -> list[str]:
+-        return as_person(lambda: [self._ask(question) for question in questions])
++        return as_person(lambda: self._on_screen(lambda: [self._ask(question) for question in questions]))
+ 
+     def _ask(self, question: Question) -> str:
+         self._line(f"  {safe(question.question)}")
+--- a/tests/test_harness.py
++++ b/tests/test_harness.py
+@@ -540,9 +540,9 @@
+ 
+ def test_a_harness_that_loosens_checks_says_so(person, capsys):
+     tailor(mode="auto")
+-    assert "loosens checks" not in capsys.readouterr().out
++    assert "loosens checks" not in capsys.readouterr().err
+     tailor(mode="yolo", system="Be brief.")
+-    shown = capsys.readouterr().out
++    shown = capsys.readouterr().err
+     assert "loosens checks" in shown and "mode = 'yolo'" in shown and "Be brief." in shown
+ 
+ 
+--- a/tests/test_ui.py
++++ b/tests/test_ui.py
+@@ -2,6 +2,8 @@
+ 
+ from __future__ import annotations
+ 
++import shlex
++import sys
+ import threading
+ 
+ import pytest
+@@ -55,6 +57,24 @@
+     with _config.override(verbose=True):
+         ui = _ui.pick(None)
+     assert isinstance(ui, _ui.PlainUI) and not ui.can_ask
++
++
++@pytest.mark.skipif(sys.platform == "win32", reason="there a question goes to standard output")
++def test_a_person_sees_the_question_of_a_script_that_writes_to_a_file(tmp_path):
++    from ptyterm import ENTER, Term
++
++    script = (
++        "import pyptr\nfrom pyptr import peter\nprint('mine')\n"
++        "model = pyptr.fake([{'name': 'python', 'args': {'code': 'd[1] = 2'}}, 'Done.'])\n"
++        "d = {}\npeter('go', model=model, mode='manual')\nprint(d)\n"
++    )
++    (tmp_path / "job.py").write_text(script)
++    command = f"cd {shlex.quote(str(tmp_path))} && {shlex.quote(sys.executable)} job.py > out.txt 2> err.txt"
++    with Term(["/bin/sh", "-c", command]) as t:
++        t.wait("needs your approval", "Allow it?").send("y", ENTER)
++        assert t.exit_status() == 0
++    assert (tmp_path / "out.txt").read_text() == "mine\n{1: 2}\n"
++    assert "Done.\n" in (tmp_path / "err.txt").read_text()
+ 
+ 
+ def test_quiet():

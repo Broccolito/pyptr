@@ -1,0 +1,32 @@
+diff -ruN a/src/pyptr/cli.py b/src/pyptr/cli.py
+--- a/src/pyptr/cli.py	2026-12-29 09:53:50
++++ b/src/pyptr/cli.py	2026-12-29 09:53:51
+@@ -134,8 +134,12 @@
+ def _models(given: Namespace) -> int:
+     from ._providers import models
+ 
+-    for model in models(given.provider, refresh=given.refresh):
++    found = models(given.provider, refresh=given.refresh)
++    for model in found:
+         print(model.ref)
++    if given.provider and not found:
++        print(f"No model of {given.provider!r} is known. pyptr providers lists the providers.", file=sys.stderr)
++        return 1
+     return 0
+ 
+ 
+diff -ruN a/tests/test_cli.py b/tests/test_cli.py
+--- a/tests/test_cli.py	2026-12-29 09:53:50
++++ b/tests/test_cli.py	2026-12-29 09:53:51
+@@ -55,6 +55,11 @@
+     assert (isolated / "a.txt").exists() and list(isolated.glob(".pyptr/sessions/*.jsonl"))
+ 
+ 
++def test_no_model_of_that_name():
++    done = run("models", "nosuch")
++    assert (done.returncode, done.stdout) == (1, "") and "'nosuch'" in done.stderr
++
++
+ def test_events_as_json():
+     done = run("--json", stdin="Go", first=with_model({"name": "python", "args": {"code": "1 + 1"}}, "Two."))
+     events = [json.loads(line) for line in done.stdout.splitlines()]

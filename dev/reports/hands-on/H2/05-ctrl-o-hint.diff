@@ -1,0 +1,138 @@
+--- a/src/pyptr/_console/__init__.py
++++ b/src/pyptr/_console/__init__.py
+@@ -59,7 +59,7 @@
+     from .plain import Inline
+     from .render import Renderer
+ 
+-    return Renderer(Inline(), can_ask=person)
++    return Renderer(Inline(), can_ask=person, how="")  # after the call the keys are those of Python
+ 
+ 
+ def draws() -> bool:
+--- a/src/pyptr/_console/chat.py
++++ b/src/pyptr/_console/chat.py
+@@ -22,7 +22,7 @@
+ from . import draws
+ from .grammar import choices, mentions, parse
+ from .markdown import PLAN, Text, clean, render
+-from .render import Renderer, save_images
++from .render import CTRL_O, Renderer, save_images
+ 
+ if TYPE_CHECKING:
+     from .._session import Session
+@@ -213,14 +213,14 @@
+         if plain or not draws() or not _is_terminal():
+             from .plain import Plain
+ 
+-            self.term = Plain()
++            self.term, how = Plain(), "/calls shows all"
+         else:
+             from .complete import TriggerCompleter
+             from .composer import Composer, SafeHistory
+ 
+             completer = TriggerCompleter(lambda: self.session.ns, names, skills)
+-            self.term = Composer(completer, SafeHistory(str(_config.home() / "history")))
+-        self.renderer = Renderer(self.term)
++            self.term, how = Composer(completer, SafeHistory(str(_config.home() / "history"))), CTRL_O
++        self.renderer = Renderer(self.term, how=how)
+         self.term.more = self.renderer.whole
+         _registry.prompt_block("user_ran", _ran, when="turn")
+         _registry.prompt_block("user_skills", _wanted, when="turn")
+--- a/src/pyptr/_console/render.py
++++ b/src/pyptr/_console/render.py
+@@ -32,6 +32,7 @@
+ OUTPUT_ROWS = 5  # of what a call printed
+ DIFF_ROWS = 12  # of a change, or of code that needs approval
+ ERROR_ROWS = 6
++CTRL_O = "ctrl-o shows all"
+ KEPT = 20  # calls that can be shown in full
+ _TRIES = 5
+ _FILES = re.compile(r"\A--- .*\n\+\+\+ .*\n")  # the head of a unified diff
+@@ -94,7 +95,7 @@
+     return f"  (+{counted(lines, 'more line')})" if lines > 0 else ""
+ 
+ 
+-def call_rows(call: Call, width: int, *, whole: bool = False) -> str:
++def call_rows(call: Call, width: int, *, whole: bool = False, how: str = CTRL_O) -> str:
+     """A finished call: one row with its outcome and time, then a few rows of its output, its change or its error."""
+     result = call.result or ToolResult()
+     value = result.value if isinstance(result.value, EvalResult) else None
+@@ -115,9 +116,9 @@
+         if not call.declined:
+             rows.append(render(Text(_error(result, value), DIM if call.refused else RED), width, 4))
+     elif diff:
+-        rows += _folded(diff_text(diff), DIFF_ROWS, width)
++        rows += _folded(diff_text(diff), DIFF_ROWS, width, how)
+     elif value:
+-        rows += _folded(Text(_output(value.output)), OUTPUT_ROWS, width)
++        rows += _folded(Text(_output(value.output)), OUTPUT_ROWS, width, how)
+     rows += [render(Text(f"figure  {path}", DIM), width, 4) for path in call.images]
+     return "".join(rows)
+ 
+@@ -157,8 +158,8 @@
+     return Text("\n").join(Text(line, styles.get(line[:1], DIM)) for line in clean(diff).strip("\n").split("\n"))
+ 
+ 
+-def _folded(text: Text, most: int, width: int) -> list[str]:
+-    """The first rows, each on one line, and how many there are more."""
++def _folded(text: Text, most: int, width: int, how: str) -> list[str]:
++    """The first rows, each on one line, how many there are more, and how to see them."""
+     if not text.plain:
+         return []
+     lines = list(text.split("\n", allow_blank=True))
+@@ -166,7 +167,8 @@
+         _cut(line, width, 4)
+     rows = [render(Text("\n").join(lines[:most]), width, 4)]
+     if len(lines) > most:
+-        rows.append(render(Text(f"(+{len(lines) - most} more lines · ctrl-o shows all)", DIM), width, 4))
++        more = " · ".join(filter(None, [f"+{len(lines) - most} more lines", how]))
++        rows.append(render(Text(f"({more})", DIM), width, 4))
+     return rows
+ 
+ 
+@@ -238,10 +240,13 @@
+ 
+ 
+ class Renderer:
+-    """Shows what happens in a run and asks the person. `term` writes the rows and reads the answers."""
++    """Shows what happens in a run and asks the person. `term` writes the rows and reads the answers.
+ 
+-    def __init__(self, term: Any, *, can_ask: bool = True) -> None:
+-        self.term, self.can_ask = term, can_ask
++    `how` says how to see all of a call.
++    """
++
++    def __init__(self, term: Any, *, can_ask: bool = True, how: str = CTRL_O) -> None:
++        self.term, self.can_ask, self.how = term, can_ask, how
+         self.calls: deque[Call] = deque(maxlen=KEPT)
+         self.sent: list[str] = []  # steering messages whose receipt is shown
+         self.kind = ""  # of the block that was written last
+@@ -377,7 +382,7 @@
+         row = head(call)
+         _cut(row, width, 2)
+         last = _output("\n".join(call.output.rstrip("\n").rsplit("\n", OUTPUT_ROWS)[-OUTPUT_ROWS:]))
+-        rows = [render(row, width), *_folded(Text(last), OUTPUT_ROWS, width)]
++        rows = [render(row, width), *_folded(Text(last), OUTPUT_ROWS, width, self.how)]
+         self._put("call", "", "".join(rows).rstrip("\n"))
+ 
+     def _on_tool_end(self, event: Event) -> None:
+@@ -393,7 +398,7 @@
+                 call.images = save_images(session, images)
+             self.calls.append(call)
+             self.term.drain()  # what C code printed goes before the row
+-            self._put("call", call_rows(call, self.term.width(), whole=_everything()))
++            self._put("call", call_rows(call, self.term.width(), whole=_everything(), how=self.how))
+             self._doing("thinking")
+         self._stop_if_wanted(event)
+ 
+--- a/tests/test_console_render.py
++++ b/tests/test_console_render.py
+@@ -742,6 +742,8 @@
+     monkeypatch.setenv("TERM", "xterm")
+     session = peter("x", run=False, model=fake())
+     assert isinstance(_console.ui(session), Renderer)
++    peter("x", ns={}, model=fake([{"name": "python", "args": {"code": "print('row\\n' * 9)"}}, "ok"]))
++    assert "(+4 more lines)" in out.getvalue()  # no key shows them after a single call
+     _config.config(verbose=False)
+     assert _console.ui(session) is None
+     _config.config(verbose=None)

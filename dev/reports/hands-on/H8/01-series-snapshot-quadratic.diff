@@ -1,0 +1,29 @@
+diff -ruN a/src/pyptr/_workspace.py b/src/pyptr/_workspace.py
+--- a/src/pyptr/_workspace.py	2026-12-29 08:26:53
++++ b/src/pyptr/_workspace.py	2026-12-29 10:04:07
+@@ -381,7 +381,7 @@
+     step = x.size // max(1, len(x)) // 100 + 1
+     found = {}
+     for block in x._mgr.blocks:
+-        where, values = block.mgr_locs.as_array, block.values
++        where, values = block.mgr_locs.as_array[: None if x.ndim == 2 else 1], block.values  # of a series, all rows
+         for i in (where % step == 0).nonzero()[0]:
+             found[int(where[i])] = (
+                 _column(values[i]) if getattr(values, "ndim", 1) == 2 else (id(values), _column(values))
+diff -ruN a/tests/test_workspace.py b/tests/test_workspace.py
+--- a/tests/test_workspace.py	2026-12-29 08:26:53
++++ b/tests/test_workspace.py	2026-12-29 10:04:07
+@@ -252,6 +252,13 @@
+     assert edited(pd.DataFrame(np.zeros((3, 20_000))), lambda x: x.iloc.__setitem__((slice(None), slice(None)), 1))
+ 
+ 
++def test_a_series_is_read_once():
++    np, pd = pytest.importorskip("numpy"), pytest.importorskip("pandas")
++    text = [f"row {i}" for i in range(100_000)]
++    for x in (pd.Series(text), pd.Series(text, dtype=object), pd.Series(np.zeros(100_000))):
++        assert len(snapshot({"x": x}).rows["x"][2][-1]) == 1  # not once for each row, which took a minute
++
++
+ def test_edits_of_other_objects_between_prompts():
+     assert edited([1, 2, 3], lambda x: x.__setitem__(1, 9)) and edited({"a": 1}, lambda x: x.update(a=2))
+     assert edited({"a": 1}, lambda x: x.update(b=x.pop("a")))  # another key, the same value

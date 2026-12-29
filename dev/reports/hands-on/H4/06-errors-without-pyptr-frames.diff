@@ -1,0 +1,47 @@
+--- a/src/pyptr/_errors.py
++++ b/src/pyptr/_errors.py
+@@ -2,6 +2,7 @@
+ 
+ from __future__ import annotations
+ 
++from types import TracebackType
+ from typing import Any
+ 
+ 
+@@ -15,6 +16,22 @@
+         self.message = message
+         self.hint = hint
+         self.session = session
++
++    def _render_traceback_(self) -> list[str]:
++        """The traceback in IPython and Jupyter, without pyptr's own frames: the message says what to do."""
++        from IPython import get_ipython
++
++        from ._workspace import place
++
++        frames, tb, kept = [], self.__traceback__, None
++        while tb:
++            frames.append(tb)
++            tb = tb.tb_next
++        for each in reversed(frames):
++            if place(each.tb_frame.f_code.co_filename) != "pyptr":
++                kept = TracebackType(kept, each.tb_frame, each.tb_lasti, each.tb_lineno)
++        lines: list[str] = get_ipython().InteractiveTB.structured_traceback(type(self), self, kept, tb_offset=1)
++        return lines
+ 
+ 
+ class ConfigError(PyptrError):
+--- a/tests/test_jupyter.py
++++ b/tests/test_jupyter.py
+@@ -986,6 +986,11 @@
+         assert "done · fake/scripted · 3 requests" in status
+         assert all("text/plain" in data for data in outputs)
+ 
++        # an error is told without the insides of pyptr
++        outputs, _ = kernel.run("peter('Go', model='nobody/none')", error="SetupError")
++        trace = "\n".join(outputs[0]["traceback"])
++        assert "peter(" in trace and "_gateway.py" not in trace and "pyptr.models() lists them." in trace
++
+         # nobody to ask, and the session in the cell that streamed it and in another one
+         outputs, asked = kernel.run("s = peter('Look', model=fake([look, 'Not done.']))\ns", stdin=False)
+         assert not asked

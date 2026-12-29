@@ -1,0 +1,136 @@
+--- a/src/pyptr/_config.py
++++ b/src/pyptr/_config.py
+@@ -289,9 +289,22 @@
+     return value if isinstance(value, dict) else {}
+ 
+ 
++@contextmanager
++def writing(path: Path) -> Iterator[None]:
++    """Say in one line that a file cannot be written: no permission, or a full disk."""
++    try:
++        yield
++    except OSError as error:
++        raise ConfigError(f"Cannot write {path}: {error.strerror or error}.") from None
++
++
+ def update_object(path: Path, change: Callable[[dict[str, Any]], None], *, private: bool = True) -> str:
+-    """Change the JSON object in a file under its lock and return the text written. A file that cannot be read stays."""
+-    with locked(path):
++    """Change the JSON object in a file under its lock and return the text written. A file that cannot be read stays.
++
++    Raises:
++        ConfigError: It cannot be read or written.
++    """
++    with writing(path), locked(path):
+         value = read_object(path)
+         change(value)
+         text = json.dumps(value, indent=2, ensure_ascii=False) + "\n"
+@@ -632,8 +645,10 @@
+         if key == "providers" and any(entry.get("local_only") is False for entry in (value or {}).values()):
+             raise ConfigError("A project cannot set local_only to False.", hint='Use scope="session" or scope="user".')
+     was_trusted, _ = trust_state(root)
+-    project_dir(create=True)
+-    text = _save(root / ".pyptr" / "settings.json", changes, private=False)
++    file = root / ".pyptr" / "settings.json"
++    with writing(file):
++        project_dir(create=True)
++    text = _save(file, changes, private=False)
+     for provider, entry in (new.get("providers") or {}).items():
+         if entry.get("base_url"):
+             set_address(provider, entry["base_url"])
+--- a/src/pyptr/_setup.py
++++ b/src/pyptr/_setup.py
+@@ -299,18 +299,20 @@
+ 
+ def _project(ask: Ask) -> str:
+     """Make what a person may fill in of `.pyptr/`, and offer to trust the project. Existing files stay as they are."""
+-    folder = _config.project_dir(create=True)
++    folder = _config.project_dir()
+     if folder is None:
+         raise ConfigError("The home directory is not a project.", hint="Start Python in the folder of your project.")
+-    for name in ("skills", "agents"):
+-        (folder / name).mkdir(exist_ok=True)
+     file, ignored = folder / "PETER.md", folder / ".gitignore"
+-    if not file.exists():
+-        _config.write_file(file, PROJECT_TEXT)
+-    rules = ignored.read_text("utf-8")
+-    if rules in ("*\n", "*\n" + _config.CACHE_RULES):  # what a person writes can go into Git, sessions cannot
+-        ours = "*\n!.gitignore\n!PETER.md\n!skills/\n!skills/**\n!agents/\n!agents/**\n"
+-        _config.write_file(ignored, ours + rules[2:])
++    with _config.writing(folder):
++        _config.project_dir(create=True)
++        for name in ("skills", "agents"):
++            (folder / name).mkdir(exist_ok=True)
++        if not file.exists():
++            _config.write_file(file, PROJECT_TEXT)
++        rules = ignored.read_text("utf-8")
++        if rules in ("*\n", "*\n" + _config.CACHE_RULES):  # what a person writes can go into Git, sessions cannot
++            ours = "*\n!.gitignore\n!PETER.md\n!skills/\n!skills/**\n!agents/\n!agents/**\n"
++            _config.write_file(ignored, ours + rules[2:])
+     lines = [f"{folder} is ready. Tell the model about your project in {file.name}."]
+     question = "Trust this project: use its instructions, settings, skills, agents, plugins and MCP servers?"
+     if ask.can_prompt and _config.trust_state()[0] is not True and ask.confirm(question):
+--- a/src/pyptr/_mcp/config.py
++++ b/src/pyptr/_mcp/config.py
+@@ -472,7 +472,8 @@
+     private = scope == "user"
+     trusted = private or _config.trusted()
+     if not private:
+-        _config.project_dir(create=True)
++        with _config.writing(path):
++            _config.project_dir(create=True)
+     _config.update_object(path, edit, private=private)
+     forget(name)
+     if not trusted:
+--- a/tests/test_config.py
++++ b/tests/test_config.py
+@@ -11,6 +11,7 @@
+ 
+ import pytest
+ 
++import pyptr
+ from pyptr import _config
+ from pyptr._config import (
+     DEFAULTS,
+@@ -131,6 +132,20 @@
+         isolated.chmod(0o700)
+ 
+ 
++@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="the folder would be writable")
++def test_a_project_that_cannot_be_written(isolated):
++    isolated.chmod(0o500)
++    try:
++        with pytest.raises(ConfigError, match=r"^Cannot write .*settings\.json: Permission denied\.$"):
++            config(scope="project", mode="manual")
++        with pytest.raises(ConfigError, match=r"^Cannot write .*mcp\.json: Permission denied\.$"):
++            pyptr.mcp_add("lab", "lab-server", scope="project")
++        with pytest.raises(ConfigError, match=r"^Cannot write .*\.pyptr: Permission denied\.$"):
++            pyptr.setup("project")
++    finally:
++        isolated.chmod(0o700)
++
++
+ def test_temporary_sessions_are_removed_at_exit(tmp_path):
+     code = "from pyptr._config import sessions_dir as s; p = s(); (p / 'x').write_text('1'); print(p)"
+     done = subprocess.run(
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -151,6 +151,18 @@
+     assert "array([0, 1, 2])" in results[0]["content"][0]["text"]
+ 
+ 
++@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="the folder would be writable")
++def test_settings_that_cannot_be_written(isolated, capsys):
++    home = _config.home()
++    home.mkdir()
++    home.chmod(0o500)
++    try:
++        assert cli.main(["setup", "claude-code", "--ack"]) == 1
++    finally:
++        home.chmod(0o700)
++    assert capsys.readouterr().err == f"Cannot write {home / 'settings.json'}: Permission denied.\n"
++
++
+ def test_a_key_file_that_is_not_there():
+     done = run("setup", "openai", "--key", "nofile", "--ack")
+     assert done.returncode == 1 and done.stderr == "There is no file at that path.\n"

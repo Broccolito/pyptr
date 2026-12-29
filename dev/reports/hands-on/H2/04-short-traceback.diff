@@ -1,0 +1,49 @@
+--- a/src/pyptr/_gateway.py
++++ b/src/pyptr/_gateway.py
+@@ -17,7 +17,7 @@
+ from types import CodeType, FrameType, SimpleNamespace
+ from typing import TYPE_CHECKING, Any
+ 
+-from ._errors import ConfigError, NobodyToAsk
++from ._errors import ConfigError, NobodyToAsk, PyptrError
+ 
+ if TYPE_CHECKING:
+     from ._session import Session
+@@ -124,7 +124,10 @@
+             >>> if peter("Is this abstract about a trial?", abstract, model="jev"): ...
+         """
+         given = {key: value for key, value in locals().items() if key in OPTIONS and value is not None}
+-        return Call(prompt, data, named_data, given).run()
++        try:
++            return Call(prompt, data, named_data, given).run()
++        except (PyptrError, KeyboardInterrupt) as stop:  # it says all: the way through pyptr is no help
++            raise stop.with_traceback(None)  # noqa: B904
+ 
+     def stream(self, /, prompt: Any, *data: Any, **options: Any) -> Iterator[Event]:
+         """Like `peter()`, but gives the events while the run goes on. The last one is "run_end".
+--- a/tests/test_gateway.py
++++ b/tests/test_gateway.py
+@@ -752,6 +752,23 @@
+             call("Go", ns={}, model=fake(["ok"]), background=True)
+ 
+ 
++@pytest.mark.parametrize("call", [{"mode": "wrong"}, {"model": "nobody/nothing"}, {"max_turns": 1}])
++def test_the_traceback_of_a_refused_call_is_short(call):
++    with pytest.raises(PyptrError) as caught:
++        peter("Go", ns={}, **{"model": fake([code("1"), "ok"])} | call)
++    assert len(caught.traceback) == 2  # the person's line, and peter()
++
++
++def test_ctrl_c_shows_no_way_through_pyptr():
++    def stop(request):
++        raise KeyboardInterrupt
++
++    s = peter("Go", ns={}, model=fake("ok"))
++    with pytest.raises(KeyboardInterrupt) as caught:
++        s("Go on", model=fake(stop))
++    assert len(caught.traceback) == 3 and s.status == "aborted"
++
++
+ def test_aio():
+     async def main():
+         xs = [1]

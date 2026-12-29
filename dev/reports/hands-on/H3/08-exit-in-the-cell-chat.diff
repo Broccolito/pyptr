@@ -1,0 +1,43 @@
+--- a/src/pyptr/_jupyter.py
++++ b/src/pyptr/_jupyter.py
+@@ -422,11 +422,11 @@
+ 
+ 
+ def chat(session: Session) -> Session | None:
+-    """`peter()` in a cell: one question after the other in the input box, until an empty one."""
++    """`peter()` in a cell: one question after the other in the input box, until an empty one or /exit."""
+     from ._gateway import typed
+ 
+     here = ui(session)
+-    while here and (text := here._box("you>")):
++    while here and (text := here._box("you>")) not in (None, "", "/exit", "/quit"):
+         try:
+             typed(text, session=session)
+         except PyptrError as error:
+--- a/docs/guide/jupyter.md
++++ b/docs/guide/jupyter.md
+@@ -208,7 +208,7 @@
+ ### A chat in one cell
+ 
+ `peter()` alone, or `%peter` without text, asks in the input box again and again, for quick questions that need no cell of
+-their own. An empty answer ends it and returns the session.
++their own. An empty answer or `/exit` ends it and returns the session.
+ 
+ `%peter` goes on with the current conversation, `peter()` starts a new one. The box takes prompts, `/goal` and `/loop`. The
+ other commands of the [console](console.md#commands) do not exist here, and would go to Peter as a prompt. What they do is in
+--- a/tests/test_jupyter.py
++++ b/tests/test_jupyter.py
+@@ -792,6 +792,13 @@
+     assert chat(session.fork(0)) is None
+ 
+ 
++def test_exit_ends_the_chat(notebook):
++    session = peter("x", model=fake("1"), run=False, ns={})
++    session._queue.clear()
++    notebook.answers = ["One", "/exit"]
++    assert chat(session) is session and session.turns == 1
++
++
+ def test_an_error_does_not_end_the_chat(notebook, monkeypatch):
+     def refuse(text, session):
+         raise BudgetExceeded("The budget is used up.", kind="turns", limit=1, used=1)

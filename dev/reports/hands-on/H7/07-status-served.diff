@@ -1,0 +1,25 @@
+--- a/src/pyptr/_mcp/server.py	2026-12-29 08:26:53
++++ b/src/pyptr/_mcp/server.py	2026-12-29 09:26:11
+@@ -333,7 +333,7 @@
+         "Sessions of the user's agent:",
+     ]
+     for session in sorted(_all(), key=lambda session: session.used):
+-        if session is not own and session.messages:
++        if session.kind != "served" and session.messages:  # those are of other agents
+             turns = f"{session.turns} turn{'' if session.turns == 1 else 's'}"
+             state = f"{session.status}{_doing(session)}"
+             lines.append(f"  {session.id}: {state}, {turns}, model {session.model or 'unknown'}, mode {session.mode}")
+--- a/tests/test_mcp_server.py	2026-12-29 08:26:53
++++ b/tests/test_mcp_server.py	2026-12-29 09:26:11
+@@ -300,6 +300,11 @@
+     assert tool(handle, "python", code="n = 1")[1] is False and ("n" in ns) is (mode != "plan")
+ 
+ 
++def test_status_does_not_take_an_earlier_server_for_the_users_agent(serve):
++    assert tool(serve(ns={}), "python", code="1")[0] == "1"
++    assert tool(serve(ns={}, mode="manual"), "status")[0].endswith("The user's agent has no session here.")
++
++
+ def test_status_has_the_last_error_at_the_prompt(serve, monkeypatch):
+     handle = serve(ns={})
+     monkeypatch.delattr(sys, "last_exc", raising=False)

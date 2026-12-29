@@ -1,0 +1,137 @@
+--- a/src/pyptr/_replaying.py
++++ b/src/pyptr/_replaying.py
+@@ -5,6 +5,7 @@
+ import os
+ import sys
+ import threading
++import time
+ from collections.abc import Callable, Iterator, Mapping
+ from contextlib import contextmanager, nullcontext, suppress
+ from contextvars import ContextVar
+@@ -19,7 +20,7 @@
+ from ._notebook import Cell, about, failed, prompt_hash
+ from ._redact import redact
+ from ._tools.members import replayed
+-from ._types import Event, Message, Text, ToolCall
++from ._types import Event, Message, Text, ToolCall, ToolResult
+ 
+ if TYPE_CHECKING:
+     from ._session import Session
+@@ -438,7 +439,7 @@
+         session.messages.append(Message("user", [Text(recording.prompt)], meta={"kind": "prompt"}))
+         with _within(_Scope(agents=agents)):
+             for step in recording.steps:
+-                _step(session, step, recording)
++                _step(session, ui, step, recording)
+         if recording.answer is not None:
+             answer = Message("assistant", [Text(recording.answer)], stop_reason="stop")
+             session.messages.append(answer)
+@@ -453,21 +454,28 @@
+             scope.result.rows.append({"prompt": recording.prompt, "action": action})
+ 
+ 
+-def _step(session: Session, step: dict[str, Any], recording: Recording) -> None:
++def _step(session: Session, ui: UI, step: dict[str, Any], recording: Recording) -> None:
+     """Run one piece of code, and tell the model's side of the conversation about it."""
+     if "source" not in step:
+         session.messages.append(Message("assistant", [Text(step["text"])], stop_reason="stop"))
+         return
++    call = ToolCall(f"call_{len(session.messages)}", "python", {"code": step["source"]})
++
++    def show(type: str, **data: Any) -> None:  # hooks and listeners do not hear of it: no model called a tool
++        ui.emit(Event(type, session.id, session.turns, {"id": call.id, "name": call.name, **data}))
++
+     returned: list[Any] = []
+-    token = replayed.set(returned)
++    token, begun, ended = replayed.set(returned), time.perf_counter(), ToolResult.of("", is_error=True)
++    show("tool_start", args=call.args, preview=redact(step["source"].strip().partition("\n")[0]))
+     try:
+         result = _run(step["source"], session.ns, f'The code recorded for "{recording.title}"', fails=step["failed"])
++        ended = ToolResult([Text(redact(result.output))], is_error=result.status != "ok", value=result)
+     finally:
+         replayed.reset(token)
++        show("tool_end", result=ended, elapsed=time.perf_counter() - begun, refused=False)
+     session._names.update(result.changes.added, result.changes.modified)
+     if step.get("value") and returned:
+         session.value = returned[-1]
+-    call = ToolCall(f"call_{len(session.messages)}", "python", {"code": step["source"]})
+     said = session.messages.pop().content if session.messages[-1].role == "assistant" else []
+     output = [Text(step["output"] or "[no output]")]
+     session.messages += [
+--- a/src/pyptr/_jupyter.py
++++ b/src/pyptr/_jupyter.py
+@@ -232,7 +232,9 @@
+             self._call = None
+         if self._title:  # the team says how its members ended
+             return self._say()
+-        parts, rows = [status, self.session.model], self.session.usage.rows[self._since :]
++        from_file = getattr(self.session, "kind", None) == "replayed"
++        parts = [f"{status}, replayed from a recording" if from_file else status, self.session.model]
++        rows = self.session.usage.rows[self._since :]
+         if rows:
+             parts += [counted(len(rows), "request"), spent(rows)]
+         self._say(" · ".join(parts))
+--- a/src/pyptr/_session.py
++++ b/src/pyptr/_session.py
+@@ -899,6 +899,8 @@
+         self._names |= turn._names
+         self.value = self.value if turn.value is None else turn.value
+         self.status, self.reason, self.error = turn.status, turn.reason, None
++        if "jupyter" in turn.state:  # the cell has shown its answer
++            self.state["jupyter"] = turn.state["jupyter"][0], self.turns
+         return self
+ 
+     def events(self) -> Iterator[Event]:
+--- a/docs/guide/jupyter.md
++++ b/docs/guide/jupyter.md
+@@ -236,8 +236,8 @@
+ pyptr.record("analysis-record.ipynb")
+ ```
+ 
+-From then on, running a cell again replays it: the recorded code runs again on your data, the recorded answer is shown, and no model
+-is asked. *Restart Kernel and Run All Cells* then repeats the analysis without a key and without cost, also for a colleague who has
++From then on, running a cell again replays it: the recorded code runs again on your data, the calls, the new figures and the recorded
++answer are shown, the last line says `replayed from a recording`, and no model is asked. *Restart Kernel and Run All Cells* then repeats the analysis without a key and without cost, also for a colleague who has
+ both files. A cell whose prompt you changed asks the model. `%%peter replay="live"` asks again on purpose.
+ 
+ The objects are computed anew and the words are not. If the data has changed since, `ic50` is the new value while the answer above it
+--- a/tests/test_jupyter.py
++++ b/tests/test_jupyter.py
+@@ -709,8 +709,37 @@
+     assert shown(session)
+     notebook.n = 2
+     assert not shown(session)
++
++
++def test_a_replayed_cell_shows_what_the_first_run_showed(notebook, monkeypatch):
++    from dataclasses import replace
++
++    from pyptr import _evaluate
++    from pyptr._notebook import record
+ 
++    evaluate = _evaluate.evaluate
++    drawn = [Image(PNG, "image/png")]
++    monkeypatch.setattr(_evaluate, "evaluate", lambda *args, **kw: replace(evaluate(*args, **kw), images=drawn))
++    monkeypatch.setitem(_config.DEFAULTS, "record", True)
+ 
++    def cell(model):
++        record("kept.ipynb")
++        notebook.pub.outputs.clear()
++        session = peter("Go", model=model, ns={})("More")
++        assert shown(session)
++        return [list(data) for data in notebook.pub.outputs.values()], notebook.pub.shown
++
++    try:
++        kinds, live = cell(fake([code("n = 2\nn"), "It is 2.", code("m = 3\nm"), "It is 3."]))
++        notebook.n = 2
++        again, played = cell(fake("never"))
++    finally:
++        record(False)
++    assert again == kinds and "image/png" in again[1]
++    assert "<summary>python · n = 2 · 0." in played[0] and "```\n2\n" in played[0]
++    assert "done, replayed from a recording · fake" in played[3] and "replayed" not in str(live)
++
++
+ def test_reasoning_is_a_fold_for_those_who_want_it(notebook, monkeypatch):
+     script = [Message("assistant", [Thinking("I <b>add</b>."), Text("Two.")])]
+     run_of(notebook, script)

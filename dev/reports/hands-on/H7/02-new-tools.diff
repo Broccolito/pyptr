@@ -1,0 +1,79 @@
+--- a/src/pyptr/_mcp/client.py	2026-12-29 08:26:53
++++ b/src/pyptr/_mcp/client.py	2026-12-29 09:26:04
+@@ -581,6 +581,10 @@
+                 self._remember(tools=self.known, tools_until=time.time() + fresh)
+             return self.known
+ 
++    def renewed(self) -> list[dict[str, Any]]:
++        """The tools, asked for again when the time that the server gave for its list is over."""
++        return self.tools(refresh=time.time() > self._cache.get("tools_until", 0))
++
+     def call(self, name: str, arguments: Mapping[str, Any]) -> Result:
+         """Run a tool. The arguments are JSON values."""
+         with held(self._lock), ours():
+--- a/src/pyptr/_mcp/namespace.py	2026-12-29 08:26:53
++++ b/src/pyptr/_mcp/namespace.py	2026-12-29 09:26:04
+@@ -273,7 +273,7 @@
+         try:
+             return super().__getitem__(name)
+         except KeyError:
+-            connection(current(self._server)).tools()  # the list on disk may be old
++            connection(current(self._server)).tools(refresh=True)  # the list may be old, and not all servers say so
+             return super().__getitem__(name)
+ 
+     def _missing(self, name: str) -> str:
+@@ -463,7 +463,8 @@
+         if "direct" not in (spec.exposed(""), *spec.tool_exposure.values()):
+             continue
+         try:
+-            tools = known_tools(spec) or connection(spec).tools()
++            live = opened(spec)
++            tools = live.renewed() if live and live.alive else known_tools(spec) or connection(spec).tools()
+         except McpError as error:
+             warnings.warn(str(error), stacklevel=2)
+             continue
+--- a/tests/fixtures/mcp_server.py	2026-12-29 08:26:53
++++ b/tests/fixtures/mcp_server.py	2026-12-29 09:26:04
+@@ -107,7 +107,7 @@
+     def listed(self, params, answer):
+         size = 5  # tools on a page
+         start = int(params.get("cursor", 0))
+-        page = {"tools": self.tools[start : start + size], "ttlMs": 60_000}
++        page = {"tools": self.tools[start : start + size], "ttlMs": 0 if "quiet" in self.options else 60_000}
+         if start + size < len(self.tools):
+             page["nextCursor"] = str(start + size)
+         answer(page)
+@@ -154,7 +154,8 @@
+             os._exit(3)
+         elif name == "grow":
+             self.tools.append(tool("new", "Added later."))
+-            send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
++            if "quiet" not in self.options:  # a server of 2026-07-28 tells only clients that subscribe
++                send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+             answer(text("grown"))
+ 
+ 
+--- a/tests/test_mcp_client.py	2026-12-29 08:26:53
++++ b/tests/test_mcp_client.py	2026-12-29 09:26:04
+@@ -802,3 +802,21 @@
+     assert methods(got()[count:])[0] == "server/discover"
+     with pytest.raises(McpError):
+         _mcp.mcp("gone", tools=True)
++
++
++@pytest.mark.parametrize("options", [[], ["modern", "quiet"]])
++def test_a_tool_that_a_running_server_adds(add, options):
++    add(*options)
++    server = _mcp.namespace().s
++    assert server.grow() == "grown"
++    assert callable(server.new)
++    with pytest.raises(AttributeError, match="has no tool newer"):
++        _ = server.newer
++
++
++@pytest.mark.parametrize("options", [[], ["modern", "quiet"]])
++def test_a_direct_tool_that_a_running_server_adds(add, options):
++    add(*options, exposure="direct")
++    assert "mcp__s__new" not in [tool.name for tool in _mcp.direct_tools()]
++    _mcp.namespace().s.grow()
++    assert "mcp__s__new" in [tool.name for tool in _mcp.direct_tools()]

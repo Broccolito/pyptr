@@ -1,0 +1,79 @@
+--- a/src/pyptr/_describe.py	2026-12-29 10:08:26
++++ b/src/pyptr/_describe.py	2026-12-29 10:25:00
+@@ -7,11 +7,13 @@
+ from __future__ import annotations
+ 
+ import contextlib
++import contextvars
+ import inspect
+ import itertools
+ import math
+ import reprlib
+ import sys
++import threading
+ from collections import Counter, deque
+ from collections.abc import Callable, Collection, Iterable, Iterator, Sequence, Set, ValuesView
+ from datetime import date, timedelta
+@@ -629,7 +631,10 @@
+ def _(x: Any, budget: int) -> str:
+     """Data that is not in memory: its rows are neither read nor counted."""
+     if hasattr(x, "collect_schema"):
+-        columns = list(x.collect_schema().items())
++        found: list[tuple[str, Any]] | None = _within(5, lambda: list(x.collect_schema().items()))
++        if found is None:
++            return f"{type(x).__name__}: its columns cannot be read now, rows not counted"
++        columns = found
+     elif hasattr(x, "types"):
+         columns = list(zip(x.columns, x.types, strict=True))
+     else:
+@@ -637,8 +642,23 @@
+     head = f"{type(x).__name__}: {len(columns):,} columns, rows not counted"
+     shown = _list((f"{name} {dtype}" for name, dtype in columns), len(columns), budget - tokens(head) - 5)
+     return f"{head}\ncolumns: {shown}"
++
++
++def _within(seconds: float, read: Callable[[], Any]) -> Any:
++    """What a function returns, or None when it fails or takes longer: a scan of remote files waits for their server."""
++    found = []
+ 
++    def run() -> None:
++        with contextlib.suppress(Exception):
++            found.append(read())
+ 
++    # in this context, or agent code would run there unmarked
++    thread = threading.Thread(target=contextvars.copy_context().run, args=(run,), daemon=True)
++    thread.start()
++    thread.join(seconds)
++    return found[0] if found else None
++
++
+ _TABLES = {
+     "sqlite3": "SELECT name, sql FROM sqlite_master",
+     "sqlalchemy": "sqlalchemy.inspect(x).get_table_names()",
+--- a/tests/test_describe.py	2026-12-29 10:08:26
++++ b/tests/test_describe.py	2026-12-29 10:25:00
+@@ -335,8 +335,24 @@
+     con.execute("select 5")
+     assert describe(con).endswith("a database. Its tables are not listed here: SHOW ALL TABLES")
+     assert con.fetchall() == [(5,)]  # the person's query is still there
++
++
++def test_a_lazy_frame_whose_server_does_not_answer(monkeypatch):
++    never = threading.Event()
++    monkeypatch.setattr(_describe, "_within", lambda seconds, read, within=_describe._within: within(0.05, read))
++    lazy = fake("polars.LazyFrame", collect_schema=lambda self: never.wait(20))
++    assert describe(lazy) == "LazyFrame: its columns cannot be read now, rows not counted"
++    never.set()
++
+ 
++def test_the_schema_of_a_lazy_frame_is_read_as_agent_code():
++    from pyptr import _lane
+ 
++    lazy = fake("polars.LazyFrame", collect_schema=lambda self: {"agent": _lane.in_agent()})
++    with _lane.agent_code():
++        assert "agent True" in describe(lazy)
++
++
+ def test_connections_say_how_to_list_the_tables():
+     import sqlite3
+ 

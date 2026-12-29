@@ -1,0 +1,27 @@
+--- a/src/pyptr/_loop.py
++++ b/src/pyptr/_loop.py
+@@ -441,7 +449,7 @@
+         if self.turn >= self.most:
+             raise MaxTurns(
+                 f"The run stopped after its maximum number of turns ({self.most}).",
+-                hint='To go on: session("Go on"). To allow more: max_turns=...',
++                hint='To go on: pyptr.last()("Go on"). To allow more: max_turns=...',
+             )
+ 
+     def _check(self) -> None:
+--- a/tests/test_loop.py
++++ b/tests/test_loop.py
+@@ -176,6 +176,13 @@
+     assert events[-1].type == "run_end" and events[-1].status == "max_turns"
+ 
+ 
++def test_what_max_turns_says_to_run_works():
++    with pytest.raises(MaxTurns) as caught:
++        peter("Go", ns={}, model=fake([code("1"), "Done."]), max_turns=1)
++    line = caught.value.hint.partition(": ")[2].partition(". To allow")[0]
++    assert line == 'pyptr.last()("Go on")' and eval(line, {"pyptr": pyptr}).text == "Done."
++
++
+ def test_max_turns_does_not_matter_when_the_model_is_done():
+     session = session_with(["ok"], max_turns=1)
+     play(session)

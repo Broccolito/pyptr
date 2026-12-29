@@ -1,0 +1,120 @@
+diff -ruN a/src/pyptr/_console/composer.py b/src/pyptr/_console/composer.py
+--- a/src/pyptr/_console/composer.py
++++ b/src/pyptr/_console/composer.py
+@@ -114,6 +114,7 @@
+     """
+ 
+     person = True
++    more_with = " · ctrl-o shows all"
+ 
+     def __init__(self, completer: Completer, history: History) -> None:
+         self.rows: deque[str] = deque()  # finished rows, waiting to go above the input line
+diff -ruN a/src/pyptr/_console/plain.py b/src/pyptr/_console/plain.py
+--- a/src/pyptr/_console/plain.py
++++ b/src/pyptr/_console/plain.py
+@@ -34,6 +34,7 @@
+ 
+     live = state = spent = ""
+     interrupted = False
++    more_with = ""  # what shows a call in full: nothing after a single call
+     drain: Callable[[], None] = staticmethod(lambda: None)
+ 
+     def steers(self) -> list[str]:
+@@ -44,6 +45,7 @@
+     """The methods of `Composer`, in lines and without escape codes. What is typed while Peter works waits."""
+ 
+     label = "peter> "
++    more_with = " · /calls shows all"
+     more: Callable[[], str]
+ 
+     def __init__(self) -> None:
+diff -ruN a/src/pyptr/_console/render.py b/src/pyptr/_console/render.py
+--- a/src/pyptr/_console/render.py
++++ b/src/pyptr/_console/render.py
+@@ -94,7 +94,7 @@
+     return f"  (+{counted(lines, 'more line')})" if lines > 0 else ""
+ 
+ 
+-def call_rows(call: Call, width: int, *, whole: bool = False) -> str:
++def call_rows(call: Call, width: int, *, whole: bool = False, more: str = "") -> str:
+     """A finished call: one row with its outcome and time, then a few rows of its output, its change or its error."""
+     result = call.result or ToolResult()
+     value = result.value if isinstance(result.value, EvalResult) else None
+@@ -115,9 +115,9 @@
+         if not call.declined:
+             rows.append(render(Text(_error(result, value), DIM if call.refused else RED), width, 4))
+     elif diff:
+-        rows += _folded(diff_text(diff), DIFF_ROWS, width)
++        rows += _folded(diff_text(diff), DIFF_ROWS, width, more)
+     elif value:
+-        rows += _folded(Text(_output(value.output)), OUTPUT_ROWS, width)
++        rows += _folded(Text(_output(value.output)), OUTPUT_ROWS, width, more)
+     rows += [render(Text(f"figure  {path}", DIM), width, 4) for path in call.images]
+     return "".join(rows)
+ 
+@@ -157,8 +157,8 @@
+     return Text("\n").join(Text(line, styles.get(line[:1], DIM)) for line in clean(diff).strip("\n").split("\n"))
+ 
+ 
+-def _folded(text: Text, most: int, width: int) -> list[str]:
+-    """The first rows, each on one line, and how many there are more."""
++def _folded(text: Text, most: int, width: int, more: str = "") -> list[str]:
++    """The first rows, each on one line, and how many there are more, with what shows them."""
+     if not text.plain:
+         return []
+     lines = list(text.split("\n", allow_blank=True))
+@@ -166,7 +166,7 @@
+         _cut(line, width, 4)
+     rows = [render(Text("\n").join(lines[:most]), width, 4)]
+     if len(lines) > most:
+-        rows.append(render(Text(f"(+{len(lines) - most} more lines · ctrl-o shows all)", DIM), width, 4))
++        rows.append(render(Text(f"(+{len(lines) - most} more lines{more})", DIM), width, 4))
+     return rows
+ 
+ 
+@@ -393,7 +393,7 @@
+                 call.images = save_images(session, images)
+             self.calls.append(call)
+             self.term.drain()  # what C code printed goes before the row
+-            self._put("call", call_rows(call, self.term.width(), whole=_everything()))
++            self._put("call", call_rows(call, self.term.width(), whole=_everything(), more=self.term.more_with))
+             self._doing("thinking")
+         self._stop_if_wanted(event)
+ 
+diff -ruN a/tests/test_console_render.py b/tests/test_console_render.py
+--- a/tests/test_console_render.py
++++ b/tests/test_console_render.py
+@@ -54,6 +54,7 @@
+ 
+     state = spent = receipt = live = ""
+     interrupted = False
++    more_with = " · ctrl-o shows all"
+ 
+     def __init__(self, *answers: str) -> None:
+         self.answers, self.text, self.lives, self.sent = list(answers), "", [], []
+@@ -362,7 +363,8 @@
+     changes = Changes(added=["fit"], modified=["df"], removed=["a", "b", "c", "d", "e"])
+     value = EvalResult("ok", "".join(f"line {n}\n" for n in range(9)), changes=changes)
+     call = Call("python", {"code": "\nfit = ols(df)\nfit"}, result=ToolResult(value=value), seconds=3.14)
+-    rows = plain(call_rows(call, 100)).split("\n")
++    assert "    (+4 more lines)\n" in plain(call_rows(call, 100))
++    rows = plain(call_rows(call, 100, more=" · ctrl-o shows all")).split("\n")
+     assert rows[0] == "  ▎ python  fit = ols(df)  (+1 more line) · + fit  ~ df  - a, b, c, d and 1 more · 3.1 s"
+     assert rows[1:] == [*(f"    line {n}" for n in range(5)), "    (+4 more lines · ctrl-o shows all)", ""]
+     whole = plain(call_rows(call, 100, whole=True))
+diff -ruN a/tests/test_jupyter.py b/tests/test_jupyter.py
+--- a/tests/test_jupyter.py
++++ b/tests/test_jupyter.py
+@@ -714,6 +714,12 @@
+     assert not console.pub.messages and shown(session)
+ 
+ 
++def test_long_output_after_a_single_call_names_no_key(console, capsys):
++    """Ctrl-O and /calls exist in the chat of the terminal only."""
++    run_of(console, [{"name": "python", "args": {"code": "for i in range(9):\n    print(i)"}}, "Done."])
++    assert "(+4 more lines)" in capsys.readouterr().out
++
++
+ def test_a_figure_stands_alone_in_the_console(console, capsys):
+     """For the Plots pane. The row that is drawn over is gone before it: nothing after it can reach that row."""
+     front = ui(SimpleNamespace(state={}, turns=1, model="fake/scripted", _run=None))

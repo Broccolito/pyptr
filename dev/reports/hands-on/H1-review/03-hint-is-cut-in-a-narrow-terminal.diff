@@ -1,0 +1,57 @@
+diff -ruN a/src/pyptr/_console/composer.py b/src/pyptr/_console/composer.py
+--- a/src/pyptr/_console/composer.py	2026-12-29 09:39:12
++++ b/src/pyptr/_console/composer.py	2026-12-29 09:44:41
+@@ -45,6 +45,7 @@
+ from prompt_toolkit.output import ColorDepth
+ from prompt_toolkit.output.vt100 import Vt100_Output
+ from prompt_toolkit.styles import Style
++from rich.cells import cell_len
+ from rich.text import Text
+ 
+ from .._redact import redact
+@@ -408,6 +409,12 @@
+             hint = "↑ takes it back · ctrl-c stop"
+         else:
+             hint = "enter steer · tab follow-up · ctrl-c stop"
++        columns = self._out.get_size().columns
++        while cell_len(f"▌ {' · '.join(words)}   {hint}".rstrip()) > columns and (hint or words[1:]):
++            if hint:
++                hint = hint.partition(" · ")[2]  # whole parts; how to stop stays longest
++            else:
++                words.pop()  # what is queued stands above too
+         return [("class:state", "▌ "), ("", " · ".join(words)), ("class:hint", "   " + hint)]
+ 
+     def _works(self) -> bool:
+diff -ruN a/tests/test_console_chat.py b/tests/test_console_chat.py
+--- a/tests/test_console_chat.py	2026-12-29 09:39:12
++++ b/tests/test_console_chat.py	2026-12-29 09:44:41
+@@ -145,6 +145,29 @@
+     assert screen.text.count("use the median\n") == 1
+ 
+ 
++@pytest.mark.parametrize(
++    ("columns", "queued", "shown"),
++    [
++        (100, 0, "▌ thinking 0s · 1.2k tokens   enter steer · tab follow-up · ctrl-c stop"),
++        (58, 0, "▌ thinking 0s · 1.2k tokens   tab follow-up · ctrl-c stop"),
++        (45, 0, "▌ thinking 0s · 1.2k tokens   ctrl-c stop"),
++        (28, 0, "▌ thinking 0s · 1.2k tokens"),
++        (60, 1, "▌ thinking 0s · 1.2k tokens · 1 steer queued   ctrl-c stop"),
++        (40, 1, "▌ thinking 0s · 1.2k tokens"),
++        (9, 0, "▌ thinking 0s"),
++    ],
++)
++def test_the_status_row_loses_whole_parts_when_the_terminal_is_narrow(monkeypatch, columns, queued, shown):
++    with create_pipe_input() as keys:
++        output = FrameOutput(Screen(), lambda: Size(rows=20, columns=columns), term="xterm-256color", enable_cpr=False)
++        monkeypatch.setattr(Composer, "_keyboard", lambda self: keys)
++        monkeypatch.setattr(Composer, "_screen", lambda self: output)
++        term = Composer(None, None)
++        term._since, term.state, term.spent = composer.time.monotonic(), "thinking", "1.2k tokens"
++        term._steers.extend([(0.0, "x")] * queued)
++        assert "".join(part[1] for part in term._status()).rstrip() == shown
++
++
+ def test_up_takes_back_the_newest_message(talk):
+     go = threading.Event()
+     model = fake([lambda request: go.wait(SECONDS) and "one", "two"])

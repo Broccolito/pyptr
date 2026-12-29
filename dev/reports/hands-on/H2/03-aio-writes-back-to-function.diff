@@ -1,0 +1,45 @@
+--- a/src/pyptr/_gateway.py
++++ b/src/pyptr/_gateway.py
+@@ -155,13 +158,14 @@
+         session, back = call.build()  # now: the caller's names are known only here
+ 
+         async def work() -> Session:
+-            with undone(session, back):
+-                session.go(background=True, loop=asyncio.get_running_loop())
+-            try:
+-                return await session
+-            except asyncio.CancelledError:
+-                session.cancel()
+-                raise
++            with session._at_home(call.frame):
++                with undone(session, back):
++                    session.go(background=True, loop=asyncio.get_running_loop())
++                try:
++                    return await session
++                except asyncio.CancelledError:
++                    session.cancel()
++                    raise
+ 
+         return work()
+ 
+--- a/tests/test_gateway.py
++++ b/tests/test_gateway.py
+@@ -767,6 +784,18 @@
+     assert s.status == "done" and s.objects == {"got": "from the loop"} and ticks, s.messages[2].text
+ 
+ 
++def test_aio_gives_the_variables_of_a_function_their_new_values():
++    async def main():
++        a = b = 1
++        await asyncio.gather(
++            peter.aio("Go", model=fake([code("a = a + 1\nnew = 1"), "ok"])),
++            peter.aio("Go", model=fake([code("b = b + 2"), "ok"])),
++        )
++        return a, b, "new" in locals()
++
++    assert asyncio.run(main()) == (2, 3, False)
++
++
+ def test_aio_raises_and_cancels():
+     async def main():
+         with pytest.raises(MaxTurns):

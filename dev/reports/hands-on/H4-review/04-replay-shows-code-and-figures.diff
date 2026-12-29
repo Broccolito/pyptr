@@ -1,0 +1,127 @@
+--- a/docs/guide/jupyter.md
++++ b/docs/guide/jupyter.md
+@@ -236,8 +236,8 @@
+ pyptr.record("analysis-record.ipynb")
+ ```
+ 
+-From then on, running a cell again replays it: the recorded code runs again on your data, the recorded answer is shown, and no model
+-is asked. *Restart Kernel and Run All Cells* then repeats the analysis without a key and without cost, also for a colleague who has
++From then on, running a cell again replays it: the recorded code runs again on your data, its output and figures and the
++recorded answer are shown, and no model is asked. *Restart Kernel and Run All Cells* then repeats the analysis without a key and without cost, also for a colleague who has
+ both files. A cell whose prompt you changed asks the model. `%%peter replay="live"` asks again on purpose.
+ 
+ The objects are computed anew and the words are not. If the data has changed since, `ic50` is the new value while the answer above it
+--- a/src/pyptr/_replaying.py
++++ b/src/pyptr/_replaying.py
+@@ -19,7 +19,7 @@
+ from ._notebook import Cell, about, failed, prompt_hash
+ from ._redact import redact
+ from ._tools.members import replayed
+-from ._types import Event, Message, Text, ToolCall
++from ._types import Event, Message, Text, ToolCall, ToolResult
+ 
+ if TYPE_CHECKING:
+     from ._session import Session
+@@ -436,9 +436,14 @@
+         action = "replayed"
+         session._starts.append(len(session.messages))
+         session.messages.append(Message("user", [Text(recording.prompt)], meta={"kind": "prompt"}))
+-        with _within(_Scope(agents=agents)):
+-            for step in recording.steps:
+-                _step(session, step, recording)
++        try:
++            with _within(_Scope(agents=agents)):
++                for step in recording.steps:
++                    _step(session, ui, step, recording)
++        except BaseException as error:  # else the call that broke off would be shown as running for good
++            ended = "aborted" if isinstance(error, KeyboardInterrupt) else "error"
++            _show(session, ui, "run_end", status=ended, reason=None)
++            raise
+         if recording.answer is not None:
+             answer = Message("assistant", [Text(recording.answer)], stop_reason="stop")
+             session.messages.append(answer)
+@@ -453,21 +458,27 @@
+             scope.result.rows.append({"prompt": recording.prompt, "action": action})
+ 
+ 
+-def _step(session: Session, step: dict[str, Any], recording: Recording) -> None:
++def _step(session: Session, ui: UI, step: dict[str, Any], recording: Recording) -> None:
+     """Run one piece of code, and tell the model's side of the conversation about it."""
+     if "source" not in step:
+         session.messages.append(Message("assistant", [Text(step["text"])], stop_reason="stop"))
++        _show(session, ui, "text", delta=step["text"])
++        _show(session, ui, "message", message=session.messages[-1])
+         return
+     returned: list[Any] = []
++    call = ToolCall(f"call_{len(session.messages)}", "python", {"code": step["source"]})
++    line = redact(step["source"].strip().partition("\n")[0])
++    _show(session, ui, "tool_start", id=call.id, name="python", args=call.args, preview=line)
+     token = replayed.set(returned)
+     try:
+         result = _run(step["source"], session.ns, f'The code recorded for "{recording.title}"', fails=step["failed"])
+     finally:
+         replayed.reset(token)
++    now = ToolResult([Text(redact(result.output)), *result.images], is_error=result.status != "ok", value=result)
++    _show(session, ui, "tool_end", id=call.id, name="python", result=now, elapsed=result.elapsed, refused=False)
+     session._names.update(result.changes.added, result.changes.modified)
+     if step.get("value") and returned:
+         session.value = returned[-1]
+-    call = ToolCall(f"call_{len(session.messages)}", "python", {"code": step["source"]})
+     said = session.messages.pop().content if session.messages[-1].role == "assistant" else []
+     output = [Text(step["output"] or "[no output]")]
+     session.messages += [
+@@ -500,6 +511,11 @@
+     ui.emit(Event(type, session.id, session.turns, data))
+ 
+ 
++def _show(session: Session, ui: UI, type: str, **data: Any) -> None:
++    """Show a step of a recorded turn as it was shown, without the hooks: they are for what a model does."""
++    ui.emit(Event(type, session.id, session.turns, data))
++
++
+ # ---------------------------------------------------------------- public
+ 
+ 
+--- a/tests/test_replaying.py
++++ b/tests/test_replaying.py
+@@ -9,7 +9,7 @@
+ import pytest
+ 
+ import pyptr
+-from pyptr import _config, _notebook, _providers, _replaying
++from pyptr import _config, _notebook, _providers, _replaying, _ui
+ from pyptr._errors import ConfigError, ReplayError, SetupError
+ from pyptr._gateway import peter
+ from pyptr._notebook import record, recordings
+@@ -49,6 +49,31 @@
+     record(name)
+ 
+ 
++def test_a_replayed_turn_is_shown_as_it_was(monkeypatch, isolated):
++    pytest.importorskip("matplotlib").use("agg")
++    events, hooked = [], []
++    front = types.SimpleNamespace(can_ask=False, emit=events.append)
++    draw = py("import matplotlib.pyplot as plt\nprint('n is', n)\nplt.plot([n]);")
++    record("a.ipynb")
++    ask(["I draw.", draw], "Drawn.", ns={"n": 1})
++    again("a.ipynb")
++    monkeypatch.setattr(_ui, "FRONTENDS", [lambda session: front])
++    monkeypatch.setattr(pyptr.Session, "emit", lambda self, type, **data: hooked.append(type) or [])
++    peter("Go", ns={"n": 2}, replay="replay")
++    kinds = [event.type for event in events]
++    assert kinds == ["session_start", "text", "message", "tool_start", "tool_end", "text", "message", "run_end"]
++    assert [event.delta for event in events if event.type == "text"] == ["I draw.", "Drawn."]
++    result = events[4].result
++    assert "n is 2" in result.text and len(result.value.images) == 1  # of the new data
++    assert not {"tool_start", "tool_end"} & set(hooked)  # no model asks for anything
++
++    again("a.ipynb")
++    events.clear()
++    with pytest.raises(ReplayError):
++        peter("Go", ns={}, replay="replay")
++    assert [event.type for event in events][-2:] == ["tool_start", "run_end"]  # it is not left as running
++
++
+ # ---------------------------------------------------------------- the mode table
+ 
+ 

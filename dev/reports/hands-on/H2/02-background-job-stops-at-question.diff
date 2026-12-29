@@ -1,0 +1,44 @@
+--- a/src/pyptr/_config.py
++++ b/src/pyptr/_config.py
+@@ -853,6 +855,11 @@
+     if kernel is not None:
+         return bool(getattr(kernel, "_allow_stdin", False))
+     try:
+-        return sys.stdin is not None and sys.stdin.isatty()
++        if sys.stdin is None or not sys.stdin.isatty():
++            return False
+     except (AttributeError, ValueError):  # not a real stream, or closed
+         return False
++    try:  # a job in the background (`python job.py &`) is stopped for good when it reads from its terminal
++        return os.tcgetpgrp(sys.stdin.fileno()) == os.getpgrp()
++    except (AttributeError, ValueError, OSError):  # Windows, or a terminal without job control
++        return True
+--- a/tests/test_config.py
++++ b/tests/test_config.py
+@@ -2,6 +2,7 @@
+ 
+ import json
+ import os
++import shlex
+ import shutil
+ import subprocess
+ import sys
+@@ -685,6 +695,18 @@
+         assert can_ask() is False
+     config(interactive=True)
+     assert can_ask() is True
++
++
++@pytest.mark.skipif(sys.platform == "win32", reason="it has no job control")
++def test_nobody_is_asked_by_a_job_in_the_background(tmp_path):
++    """The terminal is its standard input, and stops it for good when it reads there."""
++    from ptyterm import Term
++
++    code = "from pyptr._config import can_ask; print(can_ask())"
++    python = f"{shlex.quote(sys.executable)} -c {shlex.quote(code)} >"
++    with Term(["/bin/sh", "-c", f"set -m; cd {shlex.quote(str(tmp_path))}; {python} front; {python} back & wait"]) as t:
++        assert t.exit_status() == 0
++    assert [(tmp_path / name).read_text() for name in ("front", "back")] == ["True\n", "False\n"]
+ 
+ 
+ @pytest.mark.parametrize("allowed", [True, False])

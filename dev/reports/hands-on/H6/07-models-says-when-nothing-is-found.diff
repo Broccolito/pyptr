@@ -1,0 +1,31 @@
+--- a/src/pyptr/cli.py
++++ b/src/pyptr/cli.py
+@@ -134,9 +134,12 @@
+ def _models(given: Namespace) -> int:
+     from ._providers import models
+ 
+-    for model in models(given.provider, refresh=given.refresh):
++    found = models(given.provider, refresh=given.refresh)
++    for model in found:
+         print(model.ref)
+-    return 0
++    if not found:
++        print(f"No model found for {given.provider}. The providers: pyptr providers", file=sys.stderr)
++    return 0 if found else 1
+ 
+ 
+ def _providers(given: Namespace) -> int:
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -116,6 +116,11 @@
+     assert any(row.startswith("anthropic ") for row in rows) and all(len(row.split()) >= 2 for row in rows)
+ 
+ 
++def test_no_model_is_said(capsys):
++    assert cli.main(["models", "nosuch"]) == 1
++    assert capsys.readouterr().err == "No model found for nosuch. The providers: pyptr providers\n"
++
++
+ def test_a_reader_that_ends_early():
+     command = f"{sys.executable} -m pyptr models | head -1"
+     done = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=LONG, env=os.environ)

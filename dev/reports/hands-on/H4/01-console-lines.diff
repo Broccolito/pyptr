@@ -1,0 +1,202 @@
+--- a/docs/guide/jupyter.md
++++ b/docs/guide/jupyter.md
+@@ -259,5 +259,7 @@
+ - **A reloaded browser page** shows what had arrived until then. The run goes on in the kernel; `pyptr.last()` has the answer.
+ - **A run started in the subshell console** cannot be paused with the stop button.
+ - **Two notebooks are two processes.** They share the project's settings and recordings, but no objects.
+-- The magics were tried by hand with ipykernel 7 in JupyterLab 4 on macOS. Jupyter Notebook, VS Code, Positron, Colab
+-  and JupyterHub have not been tried yet. In VS Code, the first press of the stop button is expected to end the run instead of pausing it.
++- **`jupyter console` shows lines of text.** It cannot redraw an output, so the answer comes as plain text, and a call as one
++  line when it has ended.
++- The magics were tried by hand with ipykernel 7 in JupyterLab 4, Jupyter Notebook 7 and `jupyter console` on macOS. VS Code,
++  Positron, Colab and JupyterHub have not been tried yet. In VS Code, the first press of the stop button is expected to end the run instead of pausing it.
+--- a/src/pyptr/_jupyter.py
++++ b/src/pyptr/_jupyter.py
+@@ -34,6 +34,7 @@
+ _INERT = {"<": "&lt;", "!": "&#33;"}
+ _RASTER = ("image/png", "image/jpeg", "image/gif")  # SVG can hold scripts
+ _LANGUAGES = {"python": "python", "edit": "diff"}
++_CONSOLE = re.compile(r"_\d+_\d+")  # the end of the message ids of jupyter_client; a browser's are UUIDs
+ _boxes = threading.Lock()  # the kernel has one channel for answers
+ _displays: dict[str, dict[str, dict[str, Any]]] = {}  # of the cell that ran last, by its execution: what they show
+ _current: Session | None = None  # the last session that ran in a cell: `%peter` goes on with it
+@@ -50,7 +51,11 @@
+ def ui(session: Session) -> NotebookUI | None:
+     """The front end for a call that runs in a cell of an ipykernel notebook, else None."""
+     here = _here()
+-    return None if here is None else NotebookUI(session, *here)
++    if here is None:
++        return None
++    # A person at a front end written in Python: `jupyter console` drops the updates of a display.
++    console = here[1]["content"].get("allow_stdin") and _CONSOLE.search(here[1]["header"]["msg_id"])
++    return (LinesUI if console else NotebookUI)(session, *here)
+ 
+ 
+ def shown(session: Session) -> bool:
+@@ -168,11 +173,11 @@
+         # These two come from other threads and draw nothing: they do not wait for the answer to a question.
+         if event.type != "tool_output" and event.data.get("op") != "add":
+             with self._drawing:
++                while self._typed:  # not where it was typed: a signal handler may take no lock
++                    self._context.copy().run(self.session.steer, self._typed.pop(0))
+                 self._emit(event.type, event.data)
+ 
+     def _emit(self, kind: str, data: dict[str, Any]) -> None:
+-        while self._typed:  # not where it was typed: a signal handler may take no lock
+-            self._context.copy().run(self.session.steer, self._typed.pop(0))
+         if name := data.get("member"):
+             self._member(name)._emit(kind, {key: value for key, value in data.items() if key != "member"})
+         elif kind == "run_start" and not self._title:
+@@ -252,14 +257,16 @@
+         output = safe(_text.middle(clean(result.text), OUTPUT_TOKENS)[0])
+         self._show(self._call.fold(state, output, shared=self._shared), done=True)
+         self._call = None
++        self._figures(result)
++        self._say()
++
++    def _figures(self, result: ToolResult) -> None:
+         value = result.value
+-        blocks = value.images if isinstance(value, EvalResult) else result.content
+-        for image in blocks:
++        for image in value.images if isinstance(value, EvalResult) else result.content:
+             if isinstance(image, Image) and image.media_type in _RASTER:
+                 data = base64.b64encode(image.data).decode()
+                 self._publish(secrets.token_hex(8), {image.media_type: data, "text/plain": "<Figure>"})
+                 self._next()
+-        self._say()
+ 
+     # ---- displays
+ 
+@@ -418,6 +425,42 @@
+             self._typed.append(text)
+ 
+ 
++class LinesUI(NotebookUI):
++    """For a front end that shows each display once and as plain text: the lines of a terminal, printed by the cell.
++
++    Figures stay displays, and questions stay in the kernel's input box.
++    """
++
++    def _emit(self, kind: str, data: dict[str, Any]) -> None:
++        if "member" in data and kind in ("run_start", "run_end", "text", "message"):  # members write at once
++            return
++        if kind == "run_start":
++            self._begin()
++        elif kind == "run_end":
++            self._dead = False  # printed lines are not drawn again
++            self._end(data["status"])
++        elif kind == "queue" and data["op"] == "take":
++            self._say(f"↳ {data['text']}")
++        else:
++            PlainUI.emit(self, Event(kind, data=data))
++            if kind == "tool_end" and "/" not in data["id"]:
++                self._figures(data["result"])
++
++    def _write(self, text: str) -> None:
++        self._context.copy().run(super()._write, text)
++
++    def _say(self, *texts: str) -> None:
++        for text in texts:
++            PlainUI._line(self, f"  {' '.join(safe(text).split())}")
++
++    _line, _approve, _ask = PlainUI._line, PlainUI._approve, PlainUI._ask
++
++    def _read(self, question: str) -> str:
++        answer = self._box(question.strip()) or ""
++        self._column = 0
++        return answer
++
++
+ # ---------------------------------------------------------------- the chat in a cell, and the magics
+ 
+ 
+--- a/src/pyptr/_session.py
++++ b/src/pyptr/_session.py
+@@ -314,13 +314,13 @@
+             return
+         if attempt("_jupyter", "shown", self):
+             return
+-        from IPython.display import Markdown, display
++        from IPython.display import display
+ 
+         answer = redact(self.text)
++        data = {"text/plain": answer or repr(self)}
+         if safe := answer and attempt("_notebook", "defang", answer):
+-            display(Markdown(safe))
+-        else:
+-            display({"text/plain": answer or repr(self)}, raw=True)
++            data["text/markdown"] = safe
++        display(data, raw=True)
+ 
+     def __await__(self) -> Generator[Any, None, Session]:
+         import asyncio
+--- a/tests/test_jupyter.py
++++ b/tests/test_jupyter.py
+@@ -12,6 +12,7 @@
+ import sys
+ import threading
+ import time
++import uuid
+ from types import SimpleNamespace
+ 
+ import pytest
+@@ -906,13 +907,17 @@
+ 
+         self.manager, self.client = start_new_kernel(startup_timeout=300)
+ 
+-    def run(self, code, *answers, stdin=True, press_at=None, error=None):
++    def run(self, code, *answers, stdin=True, press_at=None, error=None, browser=True):
+         """The outputs of a cell and the questions; it has to end well, or with the named error.
+ 
+-        The stop button is pressed when the file `press_at` appears, and where an answer is KeyboardInterrupt.
++        The request looks like one of JupyterLab, or else of `jupyter console`. The stop button is pressed when the file `press_at` appears, and where an answer is KeyboardInterrupt.
+         """
+         answers, asked = list(answers), []
+-        request = self.client.execute(code, allow_stdin=stdin)
++        message = self.client.session.msg("execute_request", {"code": code, "silent": False, "allow_stdin": stdin})
++        if browser:
++            message["msg_id"] = message["header"]["msg_id"] = str(uuid.uuid4())
++        self.client.shell_channel.send(message)
++        request = message["header"]["msg_id"]
+         outputs, places, end = [], {}, time.monotonic() + 300
+         while time.monotonic() < end:
+             if self.client.stdin_channel.msg_ready():
+@@ -986,6 +991,15 @@
+         assert "done · fake/scripted · 3 requests" in status
+         assert all("text/plain" in data for data in outputs)
+ 
++        # the same in `jupyter console`, which shows no update of a display
++        kernel.run(script)
++        outputs, asked = kernel.run("s = peter('What is {x}?', model=m)\ns", "y", browser=False)
++        assert len(asked) == 1 and {output["name"] for output in outputs} == {"stdout"}
++        text = "".join(output["text"] for output in outputs)
++        assert text.index("open(name)") < text.index("It needs your approval") < text.index("It is **22**, {x}.")
++        assert text.endswith("done · fake/scripted · 3 requests · " + text.rpartition(" · ")[2])
++        assert kernel.run("s", browser=False)[0][0]["text/plain"] == "It is **22**, {x}."
++
+         # nobody to ask, and the session in the cell that streamed it and in another one
+         outputs, asked = kernel.run("s = peter('Look', model=fake([look, 'Not done.']))\ns", stdin=False)
+         assert not asked
+--- a/tests/test_session.py
++++ b/tests/test_session.py
+@@ -830,9 +830,7 @@
+ @pytest.mark.parametrize("notebook", [True, False])
+ def test_display_in_a_notebook(monkeypatch, notebook):
+     shown = []
+-    display = SimpleNamespace(
+-        Markdown=lambda text: f"markdown {text}", display=lambda x, raw=False: shown.append((x, raw))
+-    )
++    display = SimpleNamespace(display=lambda x, raw=False: shown.append((x, raw)))
+     kernel = SimpleNamespace(get_ipython=lambda: SimpleNamespace(kernel=object()))
+     monkeypatch.setitem(sys.modules, "IPython", kernel)
+     monkeypatch.setitem(sys.modules, "IPython.display", display)
+@@ -844,7 +842,8 @@
+     new.put(Input("prompt", "go"))
+     new.wait()._ipython_display_()
+     assert shown[0][0]["text/plain"].startswith("<Session ") and shown[0][1]
+-    assert shown[1] == (("markdown OK", False) if notebook else ({"text/plain": "ok"}, True))
++    # the plain text is for a front end that draws no Markdown, such as `jupyter console`
++    assert shown[1] == ({"text/plain": "ok"} | ({"text/markdown": "OK"} if notebook else {}), True)
+ 
+ 
+ def test_steering_from_many_threads(gate):

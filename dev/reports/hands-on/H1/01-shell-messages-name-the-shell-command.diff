@@ -1,0 +1,61 @@
+diff -ruN a/src/pyptr/cli.py b/src/pyptr/cli.py
+--- a/src/pyptr/cli.py	2026-12-29 09:29:40
++++ b/src/pyptr/cli.py	2026-12-29 09:29:41
+@@ -4,6 +4,7 @@
+ 
+ import io
+ import os
++import re
+ import sys
+ from collections.abc import Sequence
+ from typing import TYPE_CHECKING, Any
+@@ -46,7 +47,7 @@
+         sys.stdout.flush()
+         return code
+     except PyptrError as error:
+-        print(error, file=sys.stderr)
++        print(_in_shell(str(error)), file=sys.stderr)
+         return 1
+     except KeyboardInterrupt:
+         return 130
+@@ -55,6 +56,15 @@
+         return 0
+ 
+ 
++def _in_shell(text: str) -> str:
++    """A message for Python with the command of the shell: `pyptr.setup("groq")` is `pyptr setup groq`."""
++    return re.sub(
++        r'pyptr\.(setup|models|providers)\((?:"([^"]*)")?\)',
++        lambda m: " ".join(["pyptr", *filter(None, m.groups())]),
++        text,
++    )
++
++
+ def _parser() -> Any:
+     import argparse
+ 
+@@ -143,5 +153,5 @@
+     from ._providers import providers
+ 
+     for row in providers(check=given.check):
+-        print(f"{row['name']:<14} {'ready' if row['ready'] else '-':<6} {row['why']}")
++        print(f"{row['name']:<14} {'ready' if row['ready'] else '-':<6} {_in_shell(row['why'])}")
+     return 0
+diff -ruN a/tests/test_cli.py b/tests/test_cli.py
+--- a/tests/test_cli.py	2026-12-29 09:29:40
++++ b/tests/test_cli.py	2026-12-29 09:29:40
+@@ -55,6 +55,14 @@
+     assert (isolated / "a.txt").exists() and list(isolated.glob(".pyptr/sessions/*.jsonl"))
+ 
+ 
++def test_messages_name_the_command_of_the_shell():
++    no_model = "def no(*args, **how): raise pyptr.SetupError('No model is set up. Run pyptr.setup().')"
++    done = run(stdin="Go", first=f"{no_model}\nfrom pyptr import _providers\n_providers.resolve = no")
++    assert (done.returncode, done.stderr) == (1, "No model is set up. Run pyptr setup.\n")
++    listed = run("providers").stdout
++    assert "Run pyptr setup groq." in listed and "pyptr.setup(" not in listed
++
++
+ def test_events_as_json():
+     done = run("--json", stdin="Go", first=with_model({"name": "python", "args": {"code": "1 + 1"}}, "Two."))
+     events = [json.loads(line) for line in done.stdout.splitlines()]

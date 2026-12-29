@@ -1,0 +1,62 @@
+diff -ruN a/src/pyptr/_describe.py b/src/pyptr/_describe.py
+--- a/src/pyptr/_describe.py	2026-12-29 08:26:53
++++ b/src/pyptr/_describe.py	2026-12-29 10:04:15
+@@ -12,6 +12,7 @@
+ import math
+ import reprlib
+ import sys
++import threading
+ from collections import Counter, deque
+ from collections.abc import Callable, Collection, Iterable, Iterator, Sequence, Set, ValuesView
+ from datetime import date, timedelta
+@@ -629,7 +630,10 @@
+ def _(x: Any, budget: int) -> str:
+     """Data that is not in memory: its rows are neither read nor counted."""
+     if hasattr(x, "collect_schema"):
+-        columns = list(x.collect_schema().items())
++        found: list[tuple[str, Any]] | None = _within(5, lambda: list(x.collect_schema().items()))
++        if found is None:
++            return f"{type(x).__name__}: its columns cannot be read now, rows not counted"
++        columns = found
+     elif hasattr(x, "types"):
+         columns = list(zip(x.columns, x.types, strict=True))
+     else:
+@@ -637,6 +641,20 @@
+     head = f"{type(x).__name__}: {len(columns):,} columns, rows not counted"
+     shown = _list((f"{name} {dtype}" for name, dtype in columns), len(columns), budget - tokens(head) - 5)
+     return f"{head}\ncolumns: {shown}"
++
++
++def _within(seconds: float, read: Callable[[], Any]) -> Any:
++    """What a function returns, or None when it fails or takes longer: a scan of remote files waits for their server."""
++    found = []
++
++    def run() -> None:
++        with contextlib.suppress(Exception):
++            found.append(read())
++
++    thread = threading.Thread(target=run, daemon=True)
++    thread.start()
++    thread.join(seconds)
++    return found[0] if found else None
+ 
+ 
+ _TABLES = {
+diff -ruN a/tests/test_describe.py b/tests/test_describe.py
+--- a/tests/test_describe.py	2026-12-29 08:26:53
++++ b/tests/test_describe.py	2026-12-29 10:04:15
+@@ -337,6 +337,14 @@
+     assert con.fetchall() == [(5,)]  # the person's query is still there
+ 
+ 
++def test_a_lazy_frame_whose_server_does_not_answer(monkeypatch):
++    never = threading.Event()
++    monkeypatch.setattr(_describe, "_within", lambda seconds, read, within=_describe._within: within(0.05, read))
++    lazy = fake("polars.LazyFrame", collect_schema=lambda self: never.wait(20))
++    assert describe(lazy) == "LazyFrame: its columns cannot be read now, rows not counted"
++    never.set()
++
++
+ def test_connections_say_how_to_list_the_tables():
+     import sqlite3
+ 

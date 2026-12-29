@@ -1,0 +1,47 @@
+--- a/src/pyptr/_evaluate.py
++++ b/src/pyptr/_evaluate.py
+@@ -738,6 +738,7 @@
+             _redirect(logging.StreamHandler, "emit", _emit)
+             if shell := _workspace.shell():
+                 _redirect(shell.display_pub, "publish", _publish)
++                _redirect(shell.display_pub, "clear_output", _clear)
+                 _redirect(shell, "ask_exit", functools.partial(_refuse, "end the session"))  # quit() in IPython
+                 _redirect(shell, "system", _shell_system)
+             if _Finder not in sys.meta_path:
+@@ -914,6 +915,10 @@
+     run.add("display_data", _bounded(data), metadata)
+ 
+ 
++def _clear(run: _Evaluation, original: Any, wait: bool = False) -> None:
++    """clear_output(), as in a progress loop. It would empty the person's cell, with what the agent showed there."""
++
++
+ # ---------------------------------------------------------------- await
+ 
+ _loops = threading.local()
+--- a/tests/test_evaluate.py
++++ b/tests/test_evaluate.py
+@@ -1121,6 +1121,8 @@
+             out.append((content["name"], content["text"]))
+         elif kind in ("display_data", "execute_result"):
+             out.append((kind, content["data"]["text/plain"]))
++        elif kind == "clear_output":
++            out.append((kind, ""))
+         elif kind == "error":
+             out.append(("error", content["ename"] + ": " + content["evalue"]))
+         elif kind == "status" and content["execution_state"] == "idle":
+@@ -1179,6 +1181,14 @@
+     _, client = kernel
+     code = "from IPython.display import HTML, Markdown\ndisplay(HTML('<b>x</b>'))\nMarkdown('**m**')"
+     assert agent(client, code).startswith("ok|[['text/html', 'text/plain'], ['text/markdown', 'text/plain']]|<IPython")
++
++
++def test_kernel_clear_output(kernel):
++    """The agent's progress loop does not empty the cell of the person, who can still do that."""
++    _, client = kernel
++    loop = "from IPython.display import clear_output\nfor i in range(2):\n    clear_output(wait=True)\n    print(i)"
++    assert agent(client, loop) == "ok|[]|0\n1\n"
++    assert cell(client, "from IPython.display import clear_output; clear_output()") == [("clear_output", "")]
+ 
+ 
+ def test_kernel_figures(kernel):

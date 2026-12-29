@@ -1,0 +1,121 @@
+--- a/docs/guide/mcp.md	2026-12-29 08:26:53
++++ b/docs/guide/mcp.md	2026-12-29 09:26:03
+@@ -178,7 +178,8 @@
+ 
+ - Names become Python names: `find-genes` is `find_genes`, and an argument `max-results` is `max_results`. `help(peter.mcp.panel.find_genes)` shows
+   the description.
+-- A result is the structured value if the server sends one, and otherwise its text. A failure raises `pyptr.McpError`.
++- A result is the structured value if the server sends one, and otherwise its text. Pictures that come with it are in `.images`, and pictures alone
++  are a list. A failure raises `pyptr.McpError`.
+ - A table, an array, a date or a path as an argument is sent as JSON.
+ - What a server says about its tools, and what it returns, is data from outside. Peter is told so, but a model can still be
+   misled by it. Connect servers that you would also install software from.
+--- a/src/pyptr/_evaluate.py	2026-12-29 08:26:53
++++ b/src/pyptr/_evaluate.py	2026-12-29 09:26:03
+@@ -379,6 +379,11 @@
+     def show(self, value: Any, kind: str = "display_data") -> None:
+         self.add(kind, _mimebundle(value))
+         self.shown.add(id(value))
++        # the pictures in what an MCP tool gave: a list of them, or beside its text or its values
++        beside = value if type(value) is list else getattr(value, "images", ()) if isinstance(value, str | dict) else ()
++        if beside and all(isinstance(each, Image) for each in beside[:FIGURE_LIMIT]):
++            for image in beside[:FIGURE_LIMIT]:
++                self.add("display_data", _mimebundle(image))
+ 
+     def collect_figures(self) -> None:
+         """Show the open figures and close them, as Jupyter does."""
+@@ -605,8 +610,8 @@
+ 
+ def _mimebundle(value: Any) -> dict[str, Any]:
+     """{"text/plain": ..., "text/html": ...}, from the methods Jupyter uses."""
+-    if isinstance(value, Image):  # of a tool: its repr would be all of its bytes
+-        return _bounded({"text/plain": f"<Image {value.media_type}>", value.media_type: value.data})
++    if isinstance(value, Image):  # of a tool
++        return _bounded({"text/plain": repr(value), value.media_type: value.data})
+     data: dict[str, Any] = {"text/plain": _repr(value)}
+     cls = type(value)  # looked up on the class: some objects answer to any attribute
+     if hasattr(cls, "_repr_mimebundle_"):
+--- a/src/pyptr/_mcp/client.py	2026-12-29 08:26:53
++++ b/src/pyptr/_mcp/client.py	2026-12-29 09:26:03
+@@ -326,6 +326,12 @@
+     images: list[Image]
+ 
+ 
++class DictResult(dict[str, Any]):
++    """The structured content of a tool result that also holds images."""
++
++    images: list[Image]
++
++
+ @dataclass(slots=True)
+ class Result:
+     """What a tool call gave."""
+@@ -337,16 +343,15 @@
+ 
+     @property
+     def value(self) -> Any:
+-        """The structured content, else the text, else the images. A text with images has them in `.images`."""
+-        if self.structured is not None:
+-            return self.structured
+-        if not self.images:
+-            return self.text
+-        if not self.text:
++        """The structured content, else the text, else the images. A dict or text with images has them in `.images`."""
++        value = self.text if self.structured is None else self.structured
++        if not self.images or not isinstance(value, str | dict):
++            return value
++        if value == "":
+             return self.images
+-        text = TextResult(self.text)
+-        text.images = self.images
+-        return text
++        held = TextResult(value) if isinstance(value, str) else DictResult(value)
++        held.images = self.images
++        return held
+ 
+ 
+ def _result(reply: Message) -> Result:
+--- a/src/pyptr/_types.py	2026-12-29 08:26:53
++++ b/src/pyptr/_types.py	2026-12-29 09:26:03
+@@ -22,6 +22,9 @@
+     data: bytes
+     media_type: str = "image/png"
+ 
++    def __repr__(self) -> str:  # not all of its bytes
++        return f"<Image {self.media_type}>"
++
+ 
+ @dataclass(slots=True)
+ class Thinking:
+--- a/tests/test_evaluate.py	2026-12-29 08:26:53
++++ b/tests/test_evaluate.py	2026-12-29 09:26:03
+@@ -868,6 +868,18 @@
+     assert run.output == "<Image image/png>\n" and run.images == [Image(b"\x89PNG" * 1000)]
+ 
+ 
++def test_the_pictures_of_an_mcp_tool_are_shown():
++    from pyptr._mcp.client import Result
++    from pyptr._types import Image
++
++    dots = [Image(b"\x89PNG" + bytes([n])) for n in range(2)]
++    for structured, text in (None, ""), (None, "two dots"), ({"n": 2}, ""):
++        run = ev("x", {"x": Result(text, structured, dots).value})
++        assert run.images == dots and "x89" not in run.output
++    run = ev("print(x)", {"x": dots})
++    assert run.output == "[<Image image/png>, <Image image/png>]\n" and not run.images
++
++
+ def test_figures_of_the_user(plt):
+     mine = plt.figure()
+     plt.plot([1, 2])
+--- a/tests/test_mcp_client.py	2026-12-29 08:26:53
++++ b/tests/test_mcp_client.py	2026-12-29 09:26:03
+@@ -326,6 +326,8 @@
+     ]
+     assert client._result({"content": blocks}).value == "inside\n[resource b]\n[resource_link c]\n[audio audio/wav]"
+     assert client._result({}).value == ""
++    both = client._result({"content": [{"type": "image", "data": PNG}], "structuredContent": {"n": 3}}).value
++    assert both == {"n": 3} and [image.media_type for image in both.images] == ["image/png"]
+ 
+ 
+ @pytest.mark.parametrize("era", ["modern", "legacy"])

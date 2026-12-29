@@ -1,0 +1,38 @@
+--- a/src/pyptr/_console/plain.py
++++ b/src/pyptr/_console/plain.py
+@@ -6,6 +6,7 @@
+ import re
+ import select
+ import sys
++import threading
+ from collections import deque
+ from collections.abc import Callable, Iterator
+ from contextlib import contextmanager
+@@ -160,6 +161,8 @@
+         up = f"\x1b[{self._drawn - 1}A" * (self._drawn > 1)
+         erase = f"\r{up}\x1b[J" if self._drawn else ""
+         text = erase + rows + "\n" * bool(rows and not rows.endswith("\n")) + "\n".join(kept)
++        if threading.current_thread() is not threading.main_thread():
++            text = text.replace("\n", "\r\n")  # the Python prompt that waits there has the terminal in raw mode
+         encoding = getattr(out, "encoding", None) or "utf-8"
+         out.write(text.encode(encoding, "replace").decode(encoding))
+         out.flush()
+--- a/tests/test_console_render.py
++++ b/tests/test_console_render.py
+@@ -750,6 +752,16 @@
+     monkeypatch.setenv("TERM", "xterm")
+     out = io.StringIO()
+     assert _console.ui(session) is None
++
++
++def test_a_notice_from_the_background_starts_its_rows_at_the_left(monkeypatch):
++    """While the Python prompt waits, the terminal is raw: a line feed alone does not return to the first column."""
++    monkeypatch.setattr(_evaluate, "real_stdout", lambda: out)
++    out = Tty()
++    thread = threading.Thread(target=Inline().write, args=("one\ntwo\n",))
++    thread.start()
++    thread.join()
++    assert out.getvalue() == "one\r\ntwo\r\n"
+ 
+ 
+ def test_a_single_call_redraws_only_its_last_rows(monkeypatch):

@@ -1,0 +1,31 @@
+--- a/src/pyptr/_jupyter.py
++++ b/src/pyptr/_jupyter.py
+@@ -450,11 +450,12 @@
+     global _current, _owned
+     from ._gateway import typed
+     from ._session import Session
++    from ._store import last
+ 
+     shell = _shell()
+     options: dict[str, Any] = {} if cell is None else eval(f"dict({line}\n)", shell.user_ns)
+     if options.get("agents") is None and options.get("parallel") is None:
+-        options.setdefault("session", _current)
++        options.setdefault("session", _current if _here() else last())
+     text, session = (line if cell is None else cell).strip() or None, options.get("session")
+     if text and session is not None and session.status in ("running", "waiting"):
+         typed(text, **options)
+--- a/tests/test_jupyter.py
++++ b/tests/test_jupyter.py
+@@ -814,6 +814,12 @@
+     other = peter("Something else", model=notebook.shell.user_ns["m"], ns={})
+     assert _magic("Go on") is other
+     assert _magic("session=None, model=m", "Start again") is not other
++
++
++def test_the_magic_in_a_terminal_goes_on_with_the_last_session(notebook, monkeypatch):
++    notebook.shell.kernel = None
++    session = peter("One", model=fake(["1", "2"]), quiet=True)
++    assert _magic("Two") is session and session.turns == 2
+ 
+ 
+ def test_a_team_starts_anew_in_a_notebook_with_a_session(notebook, monkeypatch):

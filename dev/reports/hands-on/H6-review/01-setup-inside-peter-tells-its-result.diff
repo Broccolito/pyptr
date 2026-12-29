@@ -1,0 +1,130 @@
+--- a/src/pyptr/_loop.py
++++ b/src/pyptr/_loop.py
+@@ -233,15 +233,10 @@
+         if not isinstance(route, tuple):
+             try:
+                 route = _providers.resolve(route)
+-            except SetupError:
++            except SetupError as error:
+                 if route is not None or not ui.can_ask or self.session.parent is not None or _lane.in_agent():
+                     raise
+-                from ._setup import setup
+-                from ._tools.members import AskThrough
+-
+-                if not setup(ask=AskThrough(ui)):
+-                    raise
+-                route = _providers.resolve()
++                route = self._set_up(str(error))
+             provider, model, _ = route
+             keeps = getattr(provider, "runs_tools", False)  # to the limits, itself
+             if not (keeps or model.local or model.context_window or _catalog.facts(model)):
+@@ -262,6 +257,19 @@
+         if thinking and api == "bedrock" and _catalog.facts(model).get("owner") != "anthropic":
+             self._notices.append(UNTHOUGHT_TEXT)
+         return provider, model, thinking
++
++    def _set_up(self, why: str) -> tuple[Provider, ModelInfo, str | None]:
++        """Let the person set up a model now, and tell them what came of it."""
++        from ._setup import setup
++        from ._tools.members import AskThrough
++
++        result = setup(ask=AskThrough(self.ui))
++        if result:
++            with suppress(SetupError):  # it may be a System 1 model, or no model was named
++                route = _providers.resolve()
++                self._notices.append(result.message)
++                return route
++        raise SetupError(result.message, hint=why)
+ 
+     def _check_input(self) -> None:
+         limit = (self.budget or {}).get("cost")
+--- a/src/pyptr/_tools/members.py
++++ b/src/pyptr/_tools/members.py
+@@ -496,8 +496,16 @@
+         return answers[0] if answers else None
+ 
+     def choose(self, title: str, options: Sequence[str]) -> int | None:
++        from .._auth import typed
++        from .._console.grammar import choices
++
+         answer = self.text(title, options)
+-        return options.index(answer) if answer in options else None
++        while (answer := choices(typed(answer or ""), list(options))) and answer not in options:
++            # a long list would push this line off the screen
++            answer = self.text(
++                f"{answer!r} is none of these. A name, or a number from 1 to {len(options)}; blank cancels:"
++            )
++        return options.index(answer) if answer else None
+ 
+ 
+ # ---------------------------------------------------------------- finding things
+--- a/tests/test_loop.py
++++ b/tests/test_loop.py
+@@ -667,11 +667,13 @@
+     assert not remote.requests and not _config.consent("faraway")
+ 
+ 
+-def test_setup_when_no_model_is_ready(monkeypatch, person):
++@pytest.mark.parametrize("done", [True, False])
++def test_setup_when_no_model_is_ready(monkeypatch, person, done):
+     from pyptr import _setup
+ 
+     ready = []
+     real = _providers.resolve
++    result = _setup.SetupResult(True, "Lab is ready.\nThe key could not be checked.")
+ 
+     def resolve(ref=None, *, kind="chat", **how):
+         if ref is None and not ready:
+@@ -679,12 +681,26 @@
+         return real(fake("hi") if ref is None else ref, kind=kind)
+ 
+     monkeypatch.setattr(_providers, "resolve", resolve)
+-    monkeypatch.setattr(_setup, "setup", lambda *args, **kwargs: ready.append(1) or True)
++    monkeypatch.setattr(_setup, "setup", lambda *args, **kwargs: (done and ready.append(1)) or result)
+     session = new_session(ns={})
+-    play(session)
+-    assert ready == [1] and session.text == "hi"
++    if done:
++        play(session)
++        assert ready == [1] and session.text == "hi"
++        assert result.message in [event.data["text"] for event in person.events if event.type == "notice"]
++    else:  # a provider without a default model, or a System 1 model
++        with pytest.raises(SetupError, match=r"could not be checked\.\nNo model is set up"):
++            play(session)
+ 
+ 
++def test_a_setup_that_is_not_finished_says_so(monkeypatch, person):
++    monkeypatch.setattr("pyptr._providers._cli._search_path", lambda: "")  # no Claude Code and no Codex
++    person.answers = ["antropic", ""]
++    with pytest.raises(SetupError, match=r"^Cancelled: the setup is not finished\.\nNo model is set up"):
++        play(new_session(ns={}))
++    again = person.asked[1]  # without the list, which would push it off the screen
++    assert "'antropic' is none of these" in again.question and not again.options
++
++
+ def test_approval_goes_to_the_person(person):
+     person.answers = [Answer(True), Answer(False, text="keep it")]
+     model = fake([code("x = 1\nopen('a.txt', 'w').close()"), code("open('b.txt', 'w').close()"), "ok"])
+--- a/tests/test_members.py
++++ b/tests/test_members.py
+@@ -19,6 +19,7 @@
+ 
+ import pyptr
+ from pyptr import _gate, _lane, _registry, _store
++from pyptr._auth import Dismissed
+ from pyptr._errors import PermissionDenied, PyptrError
+ from pyptr._tools.members import Members, _mismatch
+ from pyptr._types import Answer, Image, Text, Tool, ToolResult
+@@ -567,6 +568,12 @@
+     assert ask.confirm("Sure?")
+     ui.answers = ["b"]
+     assert ask.choose("Which?", ["a", "b"]) == 1
++    answers = iter(["c", "B", "c", "/cancel"])
++    with pytest.MonkeyPatch.context() as patch:
++        patch.setattr(ui, "ask", lambda questions: [next(answers)])
++        assert ask.choose("Which?", ["a", "b"]) == 1
++        with pytest.raises(Dismissed):
++            ask.choose("Which?", ["a", "b"])
+     ui.answers = []
+     assert ask.choose("Which?", ["a", "b"]) is None
+     assert ask.text("What?") is None

@@ -1,0 +1,44 @@
+diff -ruN a/src/pyptr/_jupyter.py b/src/pyptr/_jupyter.py
+--- a/src/pyptr/_jupyter.py
++++ b/src/pyptr/_jupyter.py
+@@ -154,6 +154,8 @@
+         self._context = contextvars.copy_context()
+         self._cell: str = parent["header"]["msg_id"]
+         self._pauses = not str(parent.get("metadata", {}).get("cellId")).startswith("vscode-notebook-cell:")
++        # Else what is typed in the box does not stay in the cell: VS Code, and a notebook in Positron.
++        self._echoes = self._pauses and getattr(shell, "session_mode", None) != "notebook"
+         if self._cell not in _displays:
+             _displays.clear()
+         self._blocks = _displays.setdefault(self._cell, {})  # also those of the runs before in this cell
+@@ -471,6 +473,8 @@
+ 
+     here = ui(session)
+     while here and (text := here._box("you>")):
++        if not here._echoes:
++            here._say(f"you> {text}")
+         try:
+             typed(text, session=session)
+         except PyptrError as error:
+diff -ruN a/tests/test_jupyter.py b/tests/test_jupyter.py
+--- a/tests/test_jupyter.py
++++ b/tests/test_jupyter.py
+@@ -855,6 +855,19 @@
+     assert chat(session.fork(0)) is None
+ 
+ 
++@pytest.mark.parametrize("where", ["vscode", "positron"])
++def test_the_chat_keeps_the_question_where_the_box_does_not(notebook, where):
++    if where == "vscode":
++        notebook.cell_id = "vscode-notebook-cell:/a.ipynb#x"
++    else:
++        notebook.shell.session_mode, notebook.cell_id = "notebook", None
++    notebook.answers = ["Is a < b?", ""]
++    session = peter("x", model=fake(["Yes."]), run=False, ns={})
++    session._queue.clear()
++    chat(session)
++    assert notebook.pub.shown[:2] == ["<div><small>you&gt; Is a &lt; b?</small></div>", "Yes."]
++
++
+ def test_an_error_does_not_end_the_chat(notebook, monkeypatch):
+     def refuse(text, session):
+         raise BudgetExceeded("The budget is used up.", kind="turns", limit=1, used=1)

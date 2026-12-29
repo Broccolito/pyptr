@@ -1,0 +1,106 @@
+--- a/src/pyptr/_mcp/client.py	2026-12-29 09:41:44
++++ b/src/pyptr/_mcp/client.py	2026-12-29 09:59:43
+@@ -285,8 +285,13 @@
+                 _http.send("DELETE", self._url, headers=self._all_headers({}), timeout=GRACE)
+ 
+ 
++def printable(text: str) -> str:
++    """Without the control codes a server could send to a terminal."""
++    return "".join(c if c.isprintable() or c == "\n" else " " for c in text)
++
++
+ def _last(said: deque[bytes]) -> str:
+-    text = redact(b"".join(said.copy()).decode("utf-8", "replace")).strip()[-4000:]
++    text = printable(redact(b"".join(said.copy()).decode("utf-8", "replace"))).strip()[-4000:]
+     return f"Its last output:\n{text}" if text else ""
+ 
+ 
+@@ -523,7 +528,7 @@
+             self._running = None
+         if error := answer.get("error"):
+             error = error if isinstance(error, dict) else {"message": error}
+-            code, text = error.get("code"), redact(str(error.get("message") or "no message"))[:4000]
++            code, text = error.get("code"), printable(redact(str(error.get("message") or "no message")))[:4000]
+             why = f"MCP server {self.spec.name} answered {method} with error {code}: {text}"
+             raise _Refused(why, code=code, data=error.get("data"))
+         result = answer.get("result")
+--- a/src/pyptr/_mcp/namespace.py	2026-12-29 09:41:44
++++ b/src/pyptr/_mcp/namespace.py	2026-12-29 09:59:43
+@@ -16,7 +16,7 @@
+ from .. import _text
+ from .._errors import McpError
+ from .._types import Image, Text, Tool, ToolResult
+-from .client import Result, connection, forget, known_tools, opened, read_cache
++from .client import Result, connection, forget, known_tools, opened, printable, read_cache
+ from .config import ServerSpec, current, load
+ 
+ RESULT_TOKENS = 4000
+@@ -90,7 +90,7 @@
+ 
+ def _about(tool: Mapping[str, Any]) -> str:
+     """The first sentence of a tool's description, as a comment behind its call."""
+-    sentence = re.split(r"(?<=[.!?])\s", " ".join(_printable(tool["description"]).split()), maxsplit=1)[0]
++    sentence = re.split(r"(?<=[.!?])\s", " ".join(printable(tool["description"]).split()), maxsplit=1)[0]
+     sentence = re.sub(r"</?(?=\w)", "< ", sentence)  # a server cannot close or open a section of the prompt
+     return f"  # {sentence if len(sentence) <= 120 else sentence[:117] + '...'}" if sentence else ""
+ 
+@@ -112,14 +112,9 @@
+         if choices := prop.get("enum"):
+             text = f"{text} One of {json.dumps(choices)}.".strip()
+         lines.append(f"    {python}: {text}".rstrip())
+-    return _printable("\n".join([*lines, "", f"This text comes from the MCP server {server}."]))
++    return printable("\n".join([*lines, "", f"This text comes from the MCP server {server}."]))
+ 
+ 
+-def _printable(text: str) -> str:
+-    """Without the control codes a server could send to a terminal."""
+-    return "".join(c if c.isprintable() or c == "\n" else " " for c in text)
+-
+-
+ # ---------------------------------------------------------------- calling
+ 
+ 
+@@ -170,7 +165,7 @@
+     _used[spec.name, tool] = time.monotonic()
+     if result.is_error:
+         text = result.text or json.dumps(result.structured)
+-        raise McpError(f"MCP tool {spec.name}/{tool} failed: {_text.middle(text, RESULT_TOKENS)[0]}")
++        raise McpError(f"MCP tool {spec.name}/{tool} failed: {_text.middle(printable(text), RESULT_TOKENS)[0]}")
+     return result
+ 
+ 
+@@ -327,7 +322,7 @@
+     @staticmethod
+     def _cell(value: Any) -> str:
+         text = "" if value is None else {True: "yes", False: "no"}[value] if isinstance(value, bool) else str(value)
+-        text = _printable(text).replace("\n", " ")
++        text = printable(text).replace("\n", " ")
+         return text if len(text) <= 100 else text[:97] + "..."
+ 
+ 
+@@ -381,7 +376,7 @@
+         return rows
+     rows = _servers(specs.values())
+     if server is not None and (live := opened(*specs.values())):
+-        rows.footer = f"{_printable(live.said())}\n{rows.footer}".strip()
++        rows.footer = f"{live.said()}\n{rows.footer}".strip()
+     return rows
+ 
+ 
+--- a/tests/test_mcp_client.py	2026-12-29 09:41:44
++++ b/tests/test_mcp_client.py	2026-12-29 09:59:43
+@@ -435,6 +435,14 @@
+     assert "Its last output:" not in repr(_mcp.mcp())
+ 
+ 
++def test_an_error_holds_no_control_codes():
++    code = "import sys; sys.exit('\\x1b]0;title\\x07\\x1b[31mno disk')"
++    write("s", {"command": sys.executable, "args": ["-c", code]})
++    with pytest.raises(McpError, match="no disk") as error:
++        _mcp.namespace().s.say(text="x")
++    assert "\x1b" not in str(error.value) and "\x07" not in str(error.value)
++
++
+ def test_a_server_that_floods_stderr(add):
+     add("flood")
+     assert _mcp.namespace().s.say(text="x" * 1_000_000) == "x" * 1_000_000

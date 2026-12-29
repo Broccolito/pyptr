@@ -1,0 +1,124 @@
+diff -ruN a/src/pyptr/_undo.py b/src/pyptr/_undo.py
+--- a/src/pyptr/_undo.py	2026-12-29 08:26:53
++++ b/src/pyptr/_undo.py	2026-12-29 10:04:08
+@@ -120,6 +120,11 @@
+     return {name: value for name, value in vars(x).items() if not name.startswith("__")}
+ 
+ 
++def _cells(x: Any) -> list[Any]:
++    """Of an array of objects, those that can change in place."""
++    return [y for y in x.flat if type(y) not in _FIXED] if x.dtype == "object" else []
++
++
+ def _array(x: Any) -> How | None:
+     numpy: Any = sys.modules["numpy"]
+ 
+@@ -134,13 +139,11 @@
+     def put(a: Any, old: Any) -> None:
+         if a.shape != old.shape:
+             a.resize(old.shape, refcheck=False)
+-        a[...] = old
++        numpy.asarray(a)[...] = old  # not the mask, which has its own copy
+ 
+     if not x.flags.writeable:
+         return None
+-    return How(
+-        lambda a: a.copy(order="K"), put, lambda a, old: mark(a) == mark(old), size=lambda a: a.nbytes, mark=mark
+-    )
++    return How(lambda a: a.copy(order="K"), put, lambda a, old: mark(a) == mark(old), _cells, lambda a: a.nbytes, mark)
+ 
+ 
+ def _pandas(x: Any) -> How:
+@@ -161,7 +164,7 @@
+         lambda x: dict(vars(x.copy(deep=not lazy))) | {"_attrs": dict(x.attrs)},
+         _put_fields,
+         same,
+-        lambda content: content["_attrs"].values(),
++        lambda content: [*content["_attrs"].values(), *(y for b in content["_mgr"].blocks for y in _cells(b.values))],
+         _bytes,
+     )
+ 
+@@ -229,9 +232,9 @@
+ 
+ _FUNCTIONS = (types.FunctionType, types.BuiltinFunctionType, types.MethodType, types.MethodWrapperType)
+ _how.register(*_FIXED, *_FIXED_NAMES.split(), *_FUNCTIONS)(_always(None))
+-_how.register(types.ModuleType, types.SimpleNamespace)(
+-    _always(How(_fields, _put_fields, lambda x, old: _same_dict(_fields(x), old), size=lambda x: 0))
+-)
++_ATTRIBUTES = How(_fields, _put_fields, lambda x, old: _same_dict(_fields(x), old), dict.values, lambda x: 4000)
++_how.register(types.SimpleNamespace)(_always(_ATTRIBUTES))
++_how.register(types.ModuleType)(_always(_ATTRIBUTES._replace(parts=lambda content: (), size=lambda x: 0)))
+ _how.register(type)(
+     _always(
+         How(
+@@ -934,8 +937,8 @@
+                     continue
+                 if way is None:
+                     continue
+-                # a new column copies nothing
+-                size = 0 if column and way.put is _put_fields and not images else way.size(x)
++                new_column = column and way.put is _put_fields and not images  # copies nothing
++                size = 0 if new_column else way.size(x)
+                 left -= size
+                 if left < 0:
+                     over = _megabytes(size) if 2 * size > limit[0] else f"it holds more than {len(images):,} objects"
+@@ -944,11 +947,16 @@
+                 image = _Image(x, way, name, size)
+                 if image.content is None:  # so says the registered function
+                     continue
++                images.append(image)
++                todo += () if new_column and way.size is _bytes else way.parts(image.content)
++                # what a subclass adds, such as the mask of an array; the file of a memory map is no content
++                fields = {} if way.put in (_put_fields, _put_class, _CUSTOM.put) else getattr(x, "__dict__", {})
++                if fields and "_mmap" not in fields:
++                    images.append(_Image(x, _ATTRIBUTES, name))
++                    todo += fields.values()
+             except Exception as error:  # the object's own code failed; the call must run all the same
+                 point.missed.setdefault(name, f"{type(x).__name__}: copying it failed with {type(error).__name__}")
+                 continue
+-            images.append(image)
+-            todo += way.parts(image.content)
+         point.images += images
+         point.held += sum(image.size for image in images)
+ 
+diff -ruN a/tests/test_undo.py b/tests/test_undo.py
+--- a/tests/test_undo.py	2026-12-29 08:26:53
++++ b/tests/test_undo.py	2026-12-29 10:04:08
+@@ -100,6 +100,12 @@
+         self.done = True
+ 
+ 
++class Tagged(list):
++    def __init__(self, items):
++        super().__init__(items)
++        self.tags = [1]
++
++
+ def frame():
+     return pd.DataFrame({"a": [1, 2], "b": ["u", "v"]})
+ 
+@@ -129,6 +135,13 @@
+     "np out": (lambda: np.arange(3.0), "np.exp(x, out=x)"),
+     "np shuffle": (lambda: np.arange(60), "np.random.default_rng(0).shuffle(x)"),
+     "np object": (lambda: np.array([1, "a"], dtype=object), "x[0] = 2"),
++    "np object nested": (lambda: np.array([[1], {"a": 1}], dtype=object), "x[0].append(2); x[1]['b'] = 2"),
++    "np mask": (lambda: np.ma.masked_greater(np.arange(5.0), 3), "x[0] = np.ma.masked"),
++    "np mask and value": (lambda: np.ma.masked_greater(np.arange(5.0), 3), "x[0] = np.ma.masked; x[4] = 9"),
++    "in a simple namespace": (lambda: types.SimpleNamespace(a=[1]), "x.a.append(2)"),
++    "np first mask": (lambda: np.ma.array(np.arange(5.0)), "x[0] = np.ma.masked"),
++    "list subclass": (lambda: Tagged([1]), "x.tags.append(2); x.more = 1"),
++    "pd cell": (lambda: pd.DataFrame({"a": [[1], [2]], "b": 1}), "x.loc[0, 'a'].append(5)"),
+     "np sort": (lambda: np.array([3, 1.0]), "x.sort()"),
+     "np scalar": (lambda: np.array(5.0), "x[...] = 1"),
+     "np struct": (lambda: np.zeros(2, dtype=[("a", int)]), "x['a'] = 1"),
+@@ -170,7 +183,9 @@
+     if isinstance(x, pl.DataFrame | pl.Series):
+         return repr(x)
+     if isinstance(x, np.ndarray):
+-        return x.tolist(), x.dtype, x.shape
++        return [content(v) for v in x.tolist()] if x.dtype == object else x.tolist(), x.dtype, x.shape
++    if isinstance(x, Tagged):
++        return list(x), content(vars(x))
+     if isinstance(x, dict):
+         return type(x), [(k, content(v)) for k, v in x.items()]
+     if isinstance(x, list | tuple | collections.deque):

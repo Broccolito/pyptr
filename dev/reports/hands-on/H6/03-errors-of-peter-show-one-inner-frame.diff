@@ -1,0 +1,37 @@
+--- a/src/pyptr/_gateway.py
++++ b/src/pyptr/_gateway.py
+@@ -17,7 +17,7 @@
+ from types import CodeType, FrameType, SimpleNamespace
+ from typing import TYPE_CHECKING, Any
+ 
+-from ._errors import ConfigError, NobodyToAsk
++from ._errors import ConfigError, NobodyToAsk, PyptrError
+ 
+ if TYPE_CHECKING:
+     from ._session import Session
+@@ -124,7 +124,10 @@
+             >>> if peter("Is this abstract about a trial?", abstract, model="jev"): ...
+         """
+         given = {key: value for key, value in locals().items() if key in OPTIONS and value is not None}
+-        return Call(prompt, data, named_data, given).run()
++        try:
++            return Call(prompt, data, named_data, given).run()
++        except PyptrError as error:  # its message says all: where pyptr found out does not help
++            raise error.with_traceback(None) from error.__cause__
+ 
+     def stream(self, /, prompt: Any, *data: Any, **options: Any) -> Iterator[Event]:
+         """Like `peter()`, but gives the events while the run goes on. The last one is "run_end".
+--- a/tests/test_loop.py
++++ b/tests/test_loop.py
+@@ -366,7 +380,10 @@
+ def test_a_failed_call_shows_no_inner_frames():
+     with pytest.raises(ProviderError) as caught:
+         peter("Go", ns={}, model=fake([failure("HTTP 401: bad key")]))
+-    assert "_loop.py" not in {entry.path.name for entry in caught.traceback}
++    assert [entry.path.name for entry in caught.traceback] == ["test_loop.py", "_gateway.py"]
++    with pytest.raises(SetupError) as caught:
++        peter("Go", ns={}, model="nosuch")
++    assert [entry.path.name for entry in caught.traceback] == ["test_loop.py", "_gateway.py"]
+ 
+ 
+ def test_cancel_ends_the_wait_between_two_tries():

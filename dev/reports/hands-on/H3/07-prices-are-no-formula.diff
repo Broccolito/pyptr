@@ -1,0 +1,72 @@
+--- a/src/pyptr/_jupyter.py
++++ b/src/pyptr/_jupyter.py
+@@ -31,6 +31,11 @@
+ _PLAN = re.compile(r"^\s*</?proposed_plan>\s*$\n?", re.MULTILINE)  # rows of their own around a plan
+ _TAG = re.compile(r"<(?=[a-zA-Z/!?])|!(?=\[)")  # HTML, and images, which the browser would load
+ _QUESTION = re.compile(r"(\s*)%peter\s+(.*\?)\s*")
++# What may hold dollars and stays as it is: code, an escape, a formula by the rule of Pandoc. Then any other dollar.
++_DOLLAR = re.compile(
++    r"(?P<ticks>`+|~{3,}).*?(?:(?P=ticks)|\Z)|^(?: {4}|\t).*?$|\\.|\$\$.*?\$\$|\$(?![\s$])[^$]*?(?<!\s)\$(?!\d)|\$",
++    re.DOTALL | re.MULTILINE,
++)
+ _INERT = {"<": "&lt;", "!": "&#33;"}
+ _RASTER = ("image/png", "image/jpeg", "image/gif")  # SVG can hold scripts
+ _LANGUAGES = {"python": "python", "edit": "diff"}
+@@ -80,6 +85,11 @@
+ def _html(text: str) -> str:
+     """Text for HTML inside Markdown. JupyterLab takes what stands between two dollars for a formula, also there."""
+     return html.escape(text).replace("$", "<span>&#36;</span>")
++
++
++def priced(text: str) -> str:
++    """The model's Markdown, in which a dollar that is no formula stays one: `$5 and $6` holds none."""
++    return _DOLLAR.sub(lambda found: _html("$") if found[0] == "$" else found[0], text)
+ 
+ 
+ def _quoted(text: str, language: str, shared: bool) -> str:
+@@ -297,7 +307,7 @@
+             begun, text = time.monotonic(), defang(safe(_PLAN.sub("", self._text)))
+             if self._shared:  # next to other blocks a text can turn code of another one into HTML: no tag is left
+                 text = _TAG.sub(lambda mark: _INERT[mark[0]], text)
+-            self._show(text, done=done)
++            self._show(priced(text), done=done)
+             self._every = max(EVERY, 10 * (self._drawn - begun))  # a long text takes a while to parse
+         if done:
+             self._text = ""
+--- a/src/pyptr/_session.py
++++ b/src/pyptr/_session.py
+@@ -318,7 +318,7 @@
+ 
+         answer = redact(self.text)
+         if safe := answer and attempt("_notebook", "defang", answer):
+-            display(Markdown(safe))
++            display(Markdown(attempt("_jupyter", "priced", safe) or safe))
+         else:
+             display({"text/plain": answer or repr(self)}, raw=True)
+ 
+--- a/tests/test_jupyter.py
++++ b/tests/test_jupyter.py
+@@ -383,6 +383,23 @@
+     assert "$" not in _quoted("$a < $b", "", True)
+ 
+ 
++@pytest.mark.parametrize(
++    "said, stays",
++    [
++        ("$5 and $6", None),
++        ("Set $HOME, then $PATH.", None),
++        ("It is $x_1$, for $5.", "It is $x_1$, for D5."),
++        ("$$a = 5$$ and `$5 $6`", "$$a = 5$$ and `$5 $6`"),
++        ("```sh\necho $A $B\n```\n$1, $2", "```sh\necho $A $B\n```\nD1, D2"),
++        ("$5-$6", None),
++    ],
++)
++def test_prices_are_no_formula(notebook, said, stays):
++    text(notebook.ui(), said)
++    want = said.replace("$", "D") if stays is None else stays
++    assert notebook.pub.shown == [want.replace("D", "<span>&#36;</span>")]
++
++
+ def test_many_runs_in_one_cell_share_the_displays(notebook):
+     model = fake(lambda request: "Text.")
+     for _ in range(BLOCKS):

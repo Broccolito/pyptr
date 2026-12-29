@@ -1,0 +1,37 @@
+diff -ruN a/src/pyptr/_evaluate.py b/src/pyptr/_evaluate.py
+--- a/src/pyptr/_evaluate.py	2026-12-29 09:29:41
++++ b/src/pyptr/_evaluate.py	2026-12-29 09:29:41
+@@ -43,7 +43,7 @@
+ from types import CodeType, ModuleType
+ from typing import IO, Any, TextIO, cast
+ 
+-from . import _workspace
++from . import _lane, _workspace
+ from ._errors import Cancelled, Denied
+ from ._types import EvalResult, Image
+ 
+@@ -706,7 +706,9 @@
+ 
+ class _NoInput(io.TextIOBase):
+     def readline(self, size: int = -1) -> str:  # type: ignore[override]
+-        raise EOFError("Agent code cannot read the keyboard. Ask the person instead.")
++        if _lane.in_agent():
++            raise EOFError("Agent code cannot read the keyboard. Ask the person instead.")
++        raise EOFError("Code that runs here cannot read the keyboard. Write the value into the code.")
+ 
+     read = __next__ = readline  # type: ignore[assignment]
+ 
+diff -ruN a/tests/test_evaluate.py b/tests/test_evaluate.py
+--- a/tests/test_evaluate.py	2026-12-29 09:29:41
++++ b/tests/test_evaluate.py	2026-12-29 09:29:41
+@@ -177,7 +177,9 @@
+     for code in ("raise SystemExit(3)", "import sys; sys.exit(1)", "quit()", "exit()", "breakpoint()"):
+         assert ev(code).status == "error", code
+     for code in ("input('? ')", "import sys\nsys.stdin.read()", "import sys\nlist(sys.stdin)"):
+-        assert "Agent code cannot read the keyboard" in ev(code).output, code
++        assert "Write the value into the code" in ev(code).output, code  # the person's own, after `!` in the chat
++        with _lane.agent_code():
++            assert "Agent code cannot read the keyboard" in ev(code).output, code
+     assert not sys.__stdin__ or not sys.__stdin__.closed
+ 
+ 

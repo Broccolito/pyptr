@@ -1,0 +1,27 @@
+diff -ruN a/src/pyptr/_providers/__init__.py b/src/pyptr/_providers/__init__.py
+--- a/src/pyptr/_providers/__init__.py	2026-12-29 09:29:42
++++ b/src/pyptr/_providers/__init__.py	2026-12-29 09:29:42
+@@ -107,7 +107,10 @@
+     if row is None:
+         if not settings.get("base_url"):
+             near = difflib.get_close_matches(name, names(), 3)
+-            raise SetupError(f"Unknown provider {name!r}." + (f" Did you mean {', '.join(near)}?" if near else ""))
++            raise SetupError(
++                f"Unknown provider {name!r}." + (f" Did you mean {', '.join(near)}?" if near else ""),
++                hint="pyptr.providers() lists them.",
++            )
+         row = {**COMPATIBLE, "local": True}
+     base = _base_url(row, settings.get("base_url"))
+     headers = {**row.get("headers", {}), **settings.get("headers", {})}
+diff -ruN a/tests/test_setup.py b/tests/test_setup.py
+--- a/tests/test_setup.py	2026-12-29 09:29:42
++++ b/tests/test_setup.py	2026-12-29 09:29:42
+@@ -312,7 +312,7 @@
+     with pytest.raises(SetupError, match="not a provider") as error:
+         _setup.setup(key, ask=NOBODY)
+     assert key not in str(error.value)
+-    with pytest.raises(SetupError, match="Unknown provider 'opnai'"):
++    with pytest.raises(SetupError, match=r"Unknown provider 'opnai'(.|\n)*pyptr\.providers\(\) lists them"):
+         _setup.setup("opnai", ask=NOBODY)
+ 
+ 

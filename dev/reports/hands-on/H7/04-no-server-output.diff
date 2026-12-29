@@ -1,0 +1,29 @@
+--- a/src/pyptr/_mcp/client.py	2026-12-29 08:26:53
++++ b/src/pyptr/_mcp/client.py	2026-12-29 09:32:11
+@@ -515,7 +515,9 @@
+             answer = self._link.exchange(message, clock, sent)
+         except NoReply:
+             self._cancel(message, "timeout")
+-            raise NoReply(f"MCP server {self.spec.name} did not answer {method} within {timeout:g} s.") from None
++            said = self.said() if self.version is None else ""  # it does not start: say why
++            why = f"MCP server {self.spec.name} did not answer {method} within {timeout:g} s. {said}".strip()
++            raise NoReply(why) from None
+         except (KeyboardInterrupt, Cancelled):
+             self._cancel(message, "user interrupt")
+             raise
+--- a/tests/test_mcp_client.py	2026-12-29 08:26:53
++++ b/tests/test_mcp_client.py	2026-12-29 09:32:11
+@@ -447,6 +447,13 @@
+     assert not client._pool
+ 
+ 
++def test_a_program_that_is_no_server():
++    code = "print('usage: give me a file', flush=True); input(); input(); input()"
++    write("s", {"command": sys.executable, "args": ["-c", code], "protocol": "legacy", "timeout": 5})
++    with pytest.raises(McpError, match=r"initialize within 5 s\. Its last output:\nusage: give me a file"):
++        _mcp.namespace().s.say(text="x")
++
++
+ def test_a_program_that_is_missing():
+     write("s", {"command": "no-such-program"})
+     with pytest.raises(McpError, match="MCP server s cannot be started: Program not found: no-such-program"):

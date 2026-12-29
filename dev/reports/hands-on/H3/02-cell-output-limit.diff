@@ -1,0 +1,162 @@
+--- a/src/pyptr/_jupyter.py
++++ b/src/pyptr/_jupyter.py
+@@ -24,8 +24,10 @@
+ 
+ EVERY = 0.1  # seconds between two draws of a block
+ BLOCKS = 40  # displays of their own; JupyterLab hides the outputs of a cell after 50
++LAST = 45  # outputs, from which on the last display takes all that follows
+ SHARED = 100_000  # characters of a shared display, which is sent whole each time
+ OUTPUT_TOKENS = 1000  # of a result that are shown
++CUT_TEXT = "Earlier output is left out here. The notebook of the session has it."
+ PAUSED_TEXT = "Paused. Enter continues, text steers, stop ends the run:"
+ 
+ _PLAN = re.compile(r"^\s*</?proposed_plan>\s*$\n?", re.MULTILINE)  # rows of their own around a plan
+@@ -36,6 +38,7 @@
+ _LANGUAGES = {"python": "python", "edit": "diff"}
+ _boxes = threading.Lock()  # the kernel has one channel for answers
+ _displays: dict[str, dict[str, dict[str, Any]]] = {}  # of the cell that ran last, by its execution: what they show
++_tail: tuple[str, str] | None = None  # its last display when that is shared, and the finished blocks in it
+ _current: Session | None = None  # the last session that ran in a cell: `%peter` goes on with it
+ _owned = ""  # the execution of a `%%peter` cell, whose output is all pyptr's
+ 
+@@ -136,6 +139,7 @@
+     """
+ 
+     def __init__(self, session: Session, shell: Any, parent: dict[str, Any], title: str = "") -> None:
++        global _tail
+         super().__init__(
+             can_ask=_config.get("interactive") is not False and parent["content"].get("allow_stdin", False)
+         )
+@@ -146,7 +150,9 @@
+         self._vscode = str(parent.get("metadata", {}).get("cellId")).startswith("vscode-notebook-cell:")
+         if self._cell not in _displays:
+             _displays.clear()
+-        self._blocks = _displays.setdefault(self._cell, {})  # also those of the runs before in this cell
++            _tail = None
++        # Also those of the runs before in this cell. An answered input box is one too, with nothing to show again.
++        self._blocks = _displays.setdefault(self._cell, {})
+         self._drawing = threading.RLock()
+         self._title = f"<div><b>{_html(' '.join(safe(title).split()))}</b></div>\n\n" if title else ""
+         self._members: dict[str, NotebookUI] = {}
+@@ -241,7 +247,8 @@
+             blocks = dict(self._blocks)
+             self._blocks.clear()
+             for id, data in blocks.items():
+-                self._publish(id, data)
++                if data:
++                    self._publish(id, data)
+ 
+     def _finish(self, result: ToolResult, elapsed: float, refused: bool) -> None:
+         from ._tools.output import clean
+@@ -268,16 +275,23 @@
+         self._live: str | None = None  # the display that still changes
+         self._past = self._title  # the finished blocks in it
+         self._shared = bool(self._title) or len(self._blocks) >= BLOCKS - 1
++        if _tail and not self._title and len(self._blocks) >= LAST:
++            self._live, self._past = _tail
+ 
+     def _show(self, markdown: str, *, done: bool = False) -> None:
+         """Draw the live block. After it is done, what follows gets the next one."""
++        global _tail
+         markdown = self._past + markdown
+         self._live = self._live or secrets.token_hex(8)
+         self._publish(self._live, {"text/markdown": markdown} | ({"text/plain": markdown} if done else {}))
+         self._drawn = time.monotonic()
+-        if done and self._shared and len(markdown) < SHARED:
+-            self._past = markdown + "\n\n"
+-        elif done:
++        if not done:
++            return
++        if self._shared:
++            self._past = markdown + "\n\n" if len(markdown) < SHARED else self._title + _plain([CUT_TEXT]) + "\n\n"
++            if not self._title:
++                _tail = self._live, self._past
++        if not self._shared or (len(markdown) >= SHARED and len(self._blocks) < LAST):
+             self._next()
+ 
+     def _publish(self, id: str, data: dict[str, Any]) -> None:
+@@ -390,6 +404,7 @@
+                 socket.poll(100)  # short, so that the stop button works on every system
+                 reply = session.recv(socket)[1]
+                 if reply and reply["parent_header"].get("msg_id") in (None, request["header"]["msg_id"]):
++                    self._blocks[request["header"]["msg_id"]] = {}
+                     return str(reply["content"]["value"]).replace("\x04", "").strip()
+             self._dead = True
+             return None
+@@ -428,8 +443,12 @@
+     here = ui(session)
+     while here and (text := here._box("you>")):
+         try:
++            here._next()
++            if here._shared:  # the answer comes above the line that the box leaves
++                here._say(f"you> {text}")
+             typed(text, session=session)
+         except PyptrError as error:
++            here._next()
+             here._say(str(error))
+     return session if session.turns else None
+ 
+--- a/docs/guide/jupyter.md
++++ b/docs/guide/jupyter.md
+@@ -255,7 +255,8 @@
+   next cell, `pyptr.last()`, to read what they wrote.
+ - **There is no plan menu.** With `mode="plan"` the plan appears in the cell, and `pyptr.last().plan` holds it. To carry it out, go on with
+   `%%peter mode="auto"` and a prompt such as `Go ahead.`
+-- **Long runs share their last output.** After about 40 blocks, the rest of a cell's output is drawn in one block.
++- **Long runs share their last output.** After about 40 blocks, the rest of a cell's output is drawn in one block, whose start is
++  left out when it grows too long.
+ - **A reloaded browser page** shows what had arrived until then. The run goes on in the kernel; `pyptr.last()` has the answer.
+ - **A run started in the subshell console** cannot be paused with the stop button.
+ - **Two notebooks are two processes.** They share the project's settings and recordings, but no objects.
+--- a/tests/test_jupyter.py
++++ b/tests/test_jupyter.py
+@@ -333,8 +333,19 @@
+     for i in range(BLOCKS + 200):
+         start(front, "x" * 3000, id=f"c{i}")
+         end(front, id=f"c{i}")
+-    assert len(notebook.pub.outputs) > BLOCKS
++    text(front, "The answer.")
++    front._end("done")
++    assert BLOCKS < len(notebook.pub.outputs) <= _jupyter.LAST and "The answer." in notebook.pub.shown[-1]
+     assert max(len(shown) for shown in notebook.pub.shown) < _jupyter.SHARED + 4000
++
++
++def test_an_answered_box_is_an_output_too(notebook):
++    """JupyterLab hides what follows 50 outputs, and a hidden question cannot be answered."""
++    notebook.answers = ["y"] * 60
++    front = notebook.ui()
++    for i in range(60):
++        front.approve(Approval("python", f"changes x{i}", "manual mode asks", f"x{i} = 1"))
++    assert len(notebook.pub.outputs) < 25 and "x59 = 1" in notebook.pub.shown[-1]
+ 
+ 
+ def test_nothing_of_others_is_live_in_any_block(notebook):
+@@ -387,7 +398,9 @@
+     model = fake(lambda request: "Text.")
+     for _ in range(BLOCKS):
+         peter("Go", model=model, ns={})
+-    assert len(notebook.pub.outputs) == BLOCKS + BLOCKS // 2  # 20 runs with two each, and 20 with one
++    assert len(notebook.pub.outputs) == _jupyter.LAST  # JupyterLab shows 50
++    last = notebook.pub.shown[-1]
++    assert last.count("done · ") == last.count("Text.") > 10 and last.endswith("</small></div>")
+     notebook.n, before = 2, len(notebook.pub.outputs)
+     peter("Go", model=model, ns={})
+     assert len(notebook.pub.outputs) == before + 2
+@@ -792,6 +805,17 @@
+     assert chat(session.fork(0)) is None
+ 
+ 
++def test_a_long_chat_stays_in_sight(notebook):
++    model = fake(lambda request: f"Answer {sum(m.role == 'user' for m in request.messages)}.")
++    notebook.answers = [f"Question {n}" for n in range(1, 61)] + [""]
++    session = peter("x", model=model, run=False, ns={})
++    session._queue.clear()
++    assert chat(session) is session and session.turns == 60
++    last = notebook.pub.shown[-1]
++    assert len(notebook.pub.outputs) + 15 < 50  # 15 questions that the box left before the last display
++    assert last.index("Question 59") < last.index("Answer 59.") < last.index("Question 60") < last.index("Answer 60.")
++
++
+ def test_an_error_does_not_end_the_chat(notebook, monkeypatch):
+     def refuse(text, session):
+         raise BudgetExceeded("The budget is used up.", kind="turns", limit=1, used=1)

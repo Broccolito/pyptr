@@ -1,0 +1,280 @@
+diff -ruN a/docs/guide/jupyter.md b/docs/guide/jupyter.md
+--- a/docs/guide/jupyter.md
++++ b/docs/guide/jupyter.md
+@@ -223,6 +223,12 @@
+ | `/model`, `/mode` | options of `%%peter` |
+ | `!code` | a cell |
+ 
++## Positron's console
++
++In the Python console of Positron, `peter("...")` shows the rows of the [terminal](console.md#follow-the-tool-calls), and its
++questions and `peter()`, the chat, use the console's own input line. What the agent makes is in the Variables pane, and its
++figures are also in the Plots pane. The stop button ends the run; it does not pause it.
++
+ ## Record a notebook
+ 
+ pyptr records every session as a notebook of its own in `.pyptr/sessions/`, with the prompts, the code that ran, its output and
+@@ -259,5 +265,6 @@
+ - **A reloaded browser page** shows what had arrived until then. The run goes on in the kernel; `pyptr.last()` has the answer.
+ - **A run started in the subshell console** cannot be paused with the stop button.
+ - **Two notebooks are two processes.** They share the project's settings and recordings, but no objects.
+-- The magics were tried by hand with ipykernel 7 in JupyterLab 4 on macOS. Jupyter Notebook, VS Code, Positron, Colab
+-  and JupyterHub have not been tried yet. In VS Code, the first press of the stop button is expected to end the run instead of pausing it.
++- **In VS Code, the first press of the stop button ends the run** instead of pausing it.
++- This page was tried by hand on macOS with ipykernel 7 in JupyterLab 4 and in VS Code 1.151, and in Positron 2025.11, whose
++  kernel is ipykernel 6. Jupyter Notebook, Colab and JupyterHub have not been tried yet.
+diff -ruN a/src/pyptr/_console/plain.py b/src/pyptr/_console/plain.py
+--- a/src/pyptr/_console/plain.py
++++ b/src/pyptr/_console/plain.py
+@@ -5,10 +5,12 @@
+ import os
+ import re
+ import select
++import shutil
+ import sys
+ from collections import deque
+ from collections.abc import Callable, Iterator
+ from contextlib import contextmanager
++from contextvars import Context
+ from typing import Any
+ 
+ from .grammar import more
+@@ -180,3 +182,24 @@
+         if answer is None:
+             raise KeyboardInterrupt
+         return answer.strip()
++
++
++class Boxed(Inline):
++    """The console of Positron: output that can be drawn over, and an input box that `box` reads."""
++
++    def __init__(self, box: Callable[..., str | None], context: Context) -> None:
++        super().__init__()
++        self._box, self._context = box, context  # that of the person's cell, also in a thread of the agent's code
++
++    def write(self, rows: str = "", live: str = "") -> None:
++        self._context.copy().run(super().write, rows, live)
++
++    def width(self) -> int:
++        return shutil.get_terminal_size().columns  # Positron keeps COLUMNS up to date
++
++    def ask(self, question: str, secret: bool = False) -> str:
++        state, self.state = self.state, ""
++        self.write(question)
++        answer = self._box("  \u203a", password=secret)
++        self.state = state
++        return "n" if answer is None else answer
+diff -ruN a/src/pyptr/_jupyter.py b/src/pyptr/_jupyter.py
+--- a/src/pyptr/_jupyter.py
++++ b/src/pyptr/_jupyter.py
+@@ -50,7 +50,10 @@
+ def ui(session: Session) -> NotebookUI | None:
+     """The front end for a call that runs in a cell of an ipykernel notebook, else None."""
+     here = _here()
+-    return None if here is None else NotebookUI(session, *here)
++    if here is None:
++        return None
++    positron = getattr(here[0], "session_mode", None) == "console"
++    return (ConsoleUI if positron else NotebookUI)(session, *here)
+ 
+ 
+ def shown(session: Session) -> bool:
+@@ -121,6 +124,13 @@
+     return _Call(id, safe(f"{name} · {line}"), safe(code), _LANGUAGES.get(name, ""))
+ 
+ 
++def _figures(result: ToolResult) -> list[dict[str, Any]]:
++    value = result.value
++    blocks = value.images if isinstance(value, EvalResult) else result.content
++    images = [x for x in blocks if isinstance(x, Image) and x.media_type in _RASTER]
++    return [{image.media_type: base64.b64encode(image.data).decode()} for image in images]
++
++
+ # ---------------------------------------------------------------- one run
+ 
+ 
+@@ -143,7 +153,7 @@
+         self._ident = shell.kernel._parent_ident["shell"]
+         self._context = contextvars.copy_context()
+         self._cell: str = parent["header"]["msg_id"]
+-        self._vscode = str(parent.get("metadata", {}).get("cellId")).startswith("vscode-notebook-cell:")
++        self._pauses = not str(parent.get("metadata", {}).get("cellId")).startswith("vscode-notebook-cell:")
+         if self._cell not in _displays:
+             _displays.clear()
+         self._blocks = _displays.setdefault(self._cell, {})  # also those of the runs before in this cell
+@@ -220,13 +230,16 @@
+         if threading.current_thread() is threading.main_thread():
+             self._before = signal.signal(signal.SIGINT, self._pause)
+ 
+-    def _end(self, status: str) -> None:
+-        from ._console.grammar import counted, spent
+-
++    def _over(self) -> None:
+         if self._before is not None and signal.getsignal(signal.SIGINT) == self._pause:
+             signal.signal(signal.SIGINT, self._before)
+         self._ended = True
+         self.session.state["jupyter"] = self._cell, self.session.turns
++
++    def _end(self, status: str) -> None:
++        from ._console.grammar import counted, spent
++
++        self._over()
+         if self._call:
+             self._show(self._call.fold("stopped", shared=self._shared), done=True)
+             self._call = None
+@@ -252,13 +265,9 @@
+         output = safe(_text.middle(clean(result.text), OUTPUT_TOKENS)[0])
+         self._show(self._call.fold(state, output, shared=self._shared), done=True)
+         self._call = None
+-        value = result.value
+-        blocks = value.images if isinstance(value, EvalResult) else result.content
+-        for image in blocks:
+-            if isinstance(image, Image) and image.media_type in _RASTER:
+-                data = base64.b64encode(image.data).decode()
+-                self._publish(secrets.token_hex(8), {image.media_type: data, "text/plain": "<Figure>"})
+-                self._next()
++        for figure in _figures(result):
++            self._publish(secrets.token_hex(8), figure | {"text/plain": "<Figure>"})
++            self._next()
+         self._say()
+ 
+     # ---- displays
+@@ -410,12 +419,47 @@
+         VS Code offers to restart the kernel when a cell outlives the button by 10 s, so there it ends the run. So does
+         a press while a thread of the agent's code asks something.
+         """
+-        text = None if self._vscode else self._box(PAUSED_TEXT, wait=False)
++        text = self._box(PAUSED_TEXT, wait=False) if self._pauses else None
+         if text is None or text.lower() == "stop":
+             self._ended = True
+             raise Stopped("The run was stopped.")
+         if text:
+             self._typed.append(text)
++
++
++class ConsoleUI(NotebookUI):
++    """Shows one run in Positron's console, in the rows of the terminal. Positron would send Markdown to its Viewer,
++    where each display replaces the one before.
++
++    The stop button ends the run: Positron takes the button away after the first press.
++    """
++
++    def __init__(self, session: Session, shell: Any, parent: dict[str, Any]) -> None:
++        from ._console.plain import Boxed
++        from ._console.render import Renderer
++
++        super().__init__(session, shell, parent)
++        self._pauses = False
++        self._term = Boxed(self._box, self._context)
++        self._renderer = Renderer(self._term, can_ask=self.can_ask)
++        self.approve, self.ask = self._renderer.approve, self._renderer.ask  # type: ignore[method-assign]
++
++    def emit(self, event: Event) -> None:
++        own = not event.data.get("member")
++        if event.type == "run_start" and own:
++            self._begin()
++        elif event.type == "run_end" and own:
++            self._over()
++        self._renderer.emit(event)
++        if event.type == "tool_end" and "/" not in event.data["id"] and (figures := _figures(event.data["result"])):
++            self._term.state = ""
++            self._term.write()  # nothing is drawn over once a figure stands below it
++            for figure in figures:
++                self._context.copy().run(self._shell.display_pub.publish, figure)
++
++    def _say(self, *texts: str) -> None:
++        for text in texts:
++            self._renderer.say(text)
+ 
+ 
+ # ---------------------------------------------------------------- the chat in a cell, and the magics
+diff -ruN a/src/pyptr/_session.py b/src/pyptr/_session.py
+--- a/src/pyptr/_session.py
++++ b/src/pyptr/_session.py
+@@ -309,10 +309,10 @@
+ 
+     def _ipython_display_(self) -> None:
+         shell = getattr(sys.modules.get("IPython"), "get_ipython", lambda: None)()
+-        if getattr(shell, "kernel", None) is None:
+-            print(repr(self))
+-            return
+         if attempt("_jupyter", "shown", self):
++            return
++        if getattr(shell, "kernel", None) is None or getattr(shell, "session_mode", None) == "console":  # Positron's
++            print(repr(self))
+             return
+         from IPython.display import Markdown, display
+ 
+diff -ruN a/tests/test_jupyter.py b/tests/test_jupyter.py
+--- a/tests/test_jupyter.py
++++ b/tests/test_jupyter.py
+@@ -695,6 +695,69 @@
+     assert notebook.pub.shown[0] == "The first answer." and len(notebook.pub.shown) == 4
+ 
+ 
++# ---------------------------------------------------------------- the console of Positron
++
++
++@pytest.fixture
++def console(notebook, monkeypatch):
++    """Its kernel says `console`, and its requests name no cell."""
++    notebook.shell.session_mode, notebook.cell_id = "console", None
++    monkeypatch.setenv("COLUMNS", "77")
++    return notebook
++
++
++def test_the_console_shows_rows_and_no_markdown(console, capsys):
++    """Positron sends Markdown to its Viewer, where each display replaces the one before."""
++    session = run_of(console, [{"name": "python", "args": {"code": "n = 2\nn"}}, "It is **two**."])
++    out = capsys.readouterr().out
++    assert "python" in out and "It is " in out and "done · fake/scripted · 2 requests" in out
++    assert not console.pub.messages and shown(session)
++
++
++def test_a_figure_stands_alone_in_the_console(console, capsys):
++    """For the Plots pane. The row that is drawn over is gone before it: nothing after it can reach that row."""
++    front = ui(SimpleNamespace(state={}, turns=1, model="fake/scripted", _run=None))
++    start(front, "plot()")
++    published = []
++    console.pub.publish = lambda data, **_: published.append((data, capsys.readouterr().out))
++    end(front, images=[Image(PNG)])
++    [(data, before)] = published
++    assert list(data) == ["image/png"] and before.endswith("\r\x1b[J")
++
++
++def test_a_question_in_the_console(console, capsys):
++    console.answers = ["n use log10"]
++    change = {"name": "python", "args": {"code": "xs.append(1)"}}
++    session = run_of(console, [change, "I did not."], mode="manual", ns={"xs": []})
++    assert session.ns["xs"] == [] and "use log10" in session.messages[2].text
++    assert console.wire.asked == ["  \u203a "] and "Allow python?" in capsys.readouterr().out
++
++
++def test_the_stop_button_of_the_console_ends_the_run(console, capsys):
++    """Positron takes the button away after one press, so a run that goes on could not be stopped."""
++    with pytest.raises(Stopped):
++        run_of(console, [CODE, "never"])
++    assert console.wire.asked == [] and "stopped · the session is kept" in capsys.readouterr().out
++
++
++def test_the_chat_in_the_console(console, capsys):
++    console.answers = ["One", ""]
++    session = peter("x", model=fake(["The answer."]), run=False, ns={})
++    session._queue.clear()
++    assert chat(session) is session and not console.pub.messages
++    out = capsys.readouterr().out
++    assert "The answer." in out and "One" not in out  # Positron shows what was typed
++
++
++def test_a_session_at_the_prompt_of_the_console_is_a_line(console, capsys, monkeypatch):
++    session = run_of(console, ["Hi."])
++    console.n = 2
++    monkeypatch.setitem(sys.modules, "IPython", SimpleNamespace(get_ipython=lambda: console.shell))
++    capsys.readouterr()
++    session._ipython_display_()
++    assert capsys.readouterr().out.startswith("<Session ") and not console.pub.messages
++
++
+ # ---------------------------------------------------------------- runs
+ 
+ 

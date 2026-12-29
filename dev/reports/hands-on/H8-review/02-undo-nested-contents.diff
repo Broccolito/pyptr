@@ -1,0 +1,192 @@
+--- a/src/pyptr/_undo.py	2026-12-29 10:08:26
++++ b/src/pyptr/_undo.py	2026-12-29 10:25:00
+@@ -55,6 +55,7 @@
+     parts: Callable[[Any], Iterable[Any]] = lambda content: ()  # the objects in a content
+     size: Callable[[Any], int] = lambda x: 4000 + 64 * len(x)  # bytes to copy, or what takes as long
+     mark: Callable[[Any], Any] | None = None  # a small stand-in for the content; None: a copy
++    cells: Callable[[Any], list[Any]] = lambda content: []  # objects in cells, left out when they pass the limit
+ 
+ 
+ def _same_items(x: Any, old: Any) -> bool:
+@@ -120,6 +121,15 @@
+     return {name: value for name, value in vars(x).items() if not name.startswith("__")}
+ 
+ 
++def _cells(x: Any) -> list[Any]:
++    """Of an array of objects, those that can change in place."""
++    if x.dtype != "object":
++        return []
++    x = sys.modules["numpy"].asarray(x)  # of a masked array, also what is masked
++    kinds = {kind for kind in set(map(type, x.flat)) if _how.find(kind) is not _never}
++    return [y for y in x.flat if type(y) in kinds] if kinds else []
++
++
+ def _array(x: Any) -> How | None:
+     numpy: Any = sys.modules["numpy"]
+ 
+@@ -134,12 +144,17 @@
+     def put(a: Any, old: Any) -> None:
+         if a.shape != old.shape:
+             a.resize(old.shape, refcheck=False)
+-        a[...] = old
++        numpy.asarray(a)[...] = old  # not the mask, which has its own copy
+ 
+     if not x.flags.writeable:
+         return None
+     return How(
+-        lambda a: a.copy(order="K"), put, lambda a, old: mark(a) == mark(old), size=lambda a: a.nbytes, mark=mark
++        lambda a: a.copy(order="K"),
++        put,
++        lambda a, old: mark(a) == mark(old),
++        size=lambda a: a.nbytes,
++        mark=mark,
++        cells=_cells,
+     )
+ 
+ 
+@@ -163,6 +178,7 @@
+         same,
+         lambda content: content["_attrs"].values(),
+         _bytes,
++        cells=lambda content: [y for block in content["_mgr"].blocks for y in _cells(block.values)],
+     )
+ 
+ 
+@@ -227,11 +243,12 @@
+     return lambda x: way
+ 
+ 
++_never = _always(None)
+ _FUNCTIONS = (types.FunctionType, types.BuiltinFunctionType, types.MethodType, types.MethodWrapperType)
+-_how.register(*_FIXED, *_FIXED_NAMES.split(), *_FUNCTIONS)(_always(None))
+-_how.register(types.ModuleType, types.SimpleNamespace)(
+-    _always(How(_fields, _put_fields, lambda x, old: _same_dict(_fields(x), old), size=lambda x: 0))
+-)
++_how.register(*_FIXED, *_FIXED_NAMES.split(), *_FUNCTIONS)(_never)
++_ATTRIBUTES = How(_fields, _put_fields, lambda x, old: _same_dict(_fields(x), old), dict.values, lambda x: 4000)
++_how.register(types.SimpleNamespace)(_always(_ATTRIBUTES))
++_how.register(types.ModuleType)(_always(_ATTRIBUTES._replace(parts=lambda content: (), size=lambda x: 0)))
+ _how.register(type)(
+     _always(
+         How(
+@@ -916,13 +933,17 @@
+             self._save_object(point, name, reading.find(name), column)
+ 
+     def _save_object(self, point: _Checkpoint, name: str, x: Any, column: bool) -> None:
+-        """Copy the content of an object and of the objects in it, all or nothing."""
++        """Copy the content of an object and of the objects in it, all or nothing; those in cells last, if they fit."""
+         images: list[_Image] = []
++        cells: list[Any] = []
++        whole = 0  # how many images there are without those of cells
+         seen = {id(image.x) for image in point.images}
+         limit = min((self._limits["capture_max"], "capture_max"), (self._limits["memory"] - point.held, "memory"))
+         left = limit[0]
+         todo = [x]
+-        while todo:
++        while todo or cells:
++            if not todo:
++                todo, cells, whole = cells, [], whole or len(images)
+             x = todo.pop()
+             if type(x) in _FIXED or x is MISSING or id(x) in seen:
+                 continue
+@@ -934,21 +955,32 @@
+                     continue
+                 if way is None:
+                     continue
+-                # a new column copies nothing
+-                size = 0 if column and way.put is _put_fields and not images else way.size(x)
++                new_column = column and way.put is _put_fields and not images  # copies nothing
++                size = 0 if new_column else way.size(x)
+                 left -= size
+                 if left < 0:
+                     over = _megabytes(size) if 2 * size > limit[0] else f"it holds more than {len(images):,} objects"
+                     point.missed[name] = f"{over}, larger than undo.{limit[1]}"
+-                    return
++                    if not whole:
++                        return
++                    point.missed[name] = f"the objects in its cells: {point.missed[name]}"
++                    point.surely.discard(name)  # it has a copy, but for these
++                    del images[whole:]
++                    break
+                 image = _Image(x, way, name, size)
+                 if image.content is None:  # so says the registered function
+                     continue
++                images.append(image)
++                todo += way.parts(image.content)
++                cells += [] if new_column else way.cells(image.content)
++                # what a subclass adds, such as the mask of an array; the file of a memory map is no content
++                fields = {} if way.put in (_put_fields, _put_class, _CUSTOM.put) else getattr(x, "__dict__", {})
++                if fields and fields is not x and "_mmap" not in fields:
++                    images.append(_Image(x, _ATTRIBUTES, name))
++                    todo += fields.values()
+             except Exception as error:  # the object's own code failed; the call must run all the same
+                 point.missed.setdefault(name, f"{type(x).__name__}: copying it failed with {type(error).__name__}")
+                 continue
+-            images.append(image)
+-            todo += way.parts(image.content)
+         point.images += images
+         point.held += sum(image.size for image in images)
+ 
+--- a/tests/test_undo.py	2026-12-29 10:08:26
++++ b/tests/test_undo.py	2026-12-29 10:25:00
+@@ -100,6 +100,18 @@
+         self.done = True
+ 
+ 
++class Tagged(list):
++    def __init__(self, items):
++        super().__init__(items)
++        self.tags = [1]
++
++
++class Open(dict):
++    def __init__(self, **items):
++        super().__init__(**items)
++        self.__dict__ = self
++
++
+ def frame():
+     return pd.DataFrame({"a": [1, 2], "b": ["u", "v"]})
+ 
+@@ -129,6 +141,14 @@
+     "np out": (lambda: np.arange(3.0), "np.exp(x, out=x)"),
+     "np shuffle": (lambda: np.arange(60), "np.random.default_rng(0).shuffle(x)"),
+     "np object": (lambda: np.array([1, "a"], dtype=object), "x[0] = 2"),
++    "np object nested": (lambda: np.array([[1], {"a": 1}], dtype=object), "x[0].append(2); x[1]['b'] = 2"),
++    "np mask": (lambda: np.ma.masked_greater(np.arange(5.0), 3), "x[0] = np.ma.masked"),
++    "np mask and value": (lambda: np.ma.masked_greater(np.arange(5.0), 3), "x[0] = np.ma.masked; x[4] = 9"),
++    "in a simple namespace": (lambda: types.SimpleNamespace(a=[1]), "x.a.append(2)"),
++    "np first mask": (lambda: np.ma.array(np.arange(5.0)), "x[0] = np.ma.masked"),
++    "dict as attributes": (lambda: Open(a=[1]), "x.a.append(2); x.b = 1"),
++    "list subclass": (lambda: Tagged([1]), "x.tags.append(2); x.more = 1"),
++    "pd cell": (lambda: pd.DataFrame({"a": [[1], [2]], "b": 1}), "x.loc[0, 'a'].append(5)"),
+     "np sort": (lambda: np.array([3, 1.0]), "x.sort()"),
+     "np scalar": (lambda: np.array(5.0), "x[...] = 1"),
+     "np struct": (lambda: np.zeros(2, dtype=[("a", int)]), "x['a'] = 1"),
+@@ -170,7 +190,9 @@
+     if isinstance(x, pl.DataFrame | pl.Series):
+         return repr(x)
+     if isinstance(x, np.ndarray):
+-        return x.tolist(), x.dtype, x.shape
++        return [content(v) for v in x.tolist()] if x.dtype == object else x.tolist(), x.dtype, x.shape
++    if isinstance(x, Tagged):
++        return list(x), content(vars(x))
+     if isinstance(x, dict):
+         return type(x), [(k, content(v)) for k, v in x.items()]
+     if isinstance(x, list | tuple | collections.deque):
+@@ -225,6 +247,15 @@
+     calls = Calls(x=make(), mystery=lambda x: None)
+     calls("mystery(x)")
+     assert calls.undo.list() == [] and str(calls.rewind()) == "Nothing to undo."
++
++
++def test_many_objects_in_cells_do_not_keep_a_frame_from_undo():
++    setting("undo.capture_max", 1_000_000)
++    x = pd.DataFrame({"a": [[i] for i in range(1000)], "n": 0})
++    calls = Calls(x=x)
++    calls("x.loc[0, 'n'] = 5")
++    assert not calls.notes
++    assert "the objects in its cells: " in calls.rewind().not_restored["object x"] and x["n"].sum() == 0
+ 
+ 
+ def test_names_are_restored_and_new_ones_removed():
