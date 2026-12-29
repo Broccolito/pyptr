@@ -1,0 +1,64 @@
+{
+ "files": [
+  "src/pyptr/_providers/__init__.py",
+  "src/pyptr/_providers/_http.py",
+  "src/pyptr/_providers/_catalog.py",
+  "src/pyptr/_providers/fake.py",
+  "src/pyptr/_usage.py",
+  "src/pyptr/data/models.json.gz",
+  "src/pyptr/data/providers.json",
+  "src/pyptr/data/COPYRIGHTS",
+  "dev/catalog.py",
+  "tests/test_providers.py",
+  "tests/test_http.py",
+  "tests/test_fake.py",
+  "tests/test_usage.py"
+ ],
+ "code_lines": 935,
+ "tests_passed": 142,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Built: 22 providers as data, 701 catalogue models (16 KB), references, keys, listings, HTTP/SSE, retries, fake provider, ledger, price. Known references resolve in about 0.1 to 1 ms once loaded.\n\nChoices where the contract was silent:\n- `resolve()` returns a named model whatever its kind; `kind` only picks the default. Callers check `model.kind`. `emulate:` is dropped.\n- An id listed by several providers goes to the first with a key, makers before resellers, instead of an \"ambiguous\" error.\n- Unlisted local models are looked up through the adapter's `models()`; a server that is down gives SetupError.\n- Any `providers.<name>.base_url` in settings adds an OpenAI-compatible endpoint.\n- A key is bound to its first origin per process. Bedrock regions share one.\n- `models(\"ollama\")` asks the server; other text searches names. `providers()` only tries loopback ports.\n- The blocking read runs on its own thread, so cancel takes effect in about 0.1 s, before the first byte too. Also checked once by hand over TLS.\n- `with_retries` fetches a stream's first item, then never retries. Nothing listening on loopback is final.\n- The wire log is `~/.pyptr/cache/wire.jsonl`.\n- A `Ledger` with an unknown cost never trips a cost budget by itself.",
+ "needs_from_others": [
+  "C1-C3: adapter classes named as in ADAPTERS: `_providers.anthropic:Anthropic`, `bedrock:Bedrock`, `openai:OpenAIResponses`, `openai:OpenAIChat`, `google:Google`, `claude_code:ClaudeCode`, `codex:Codex`, each built as `Adapter(record)` with `.name = record.name`. Wire switches keep gptr's names in `record.extra` (`supports_store`, `max_tokens_field`, `thinking_format`, `headers`, ...); absent means the default in brief 05 section 2.6.",
+  "C1-C3: call `with_retries(lambda: self._events(request), cancel=request.cancel, on_retry=request.options.get(\"on_retry\"))`; raise `ProviderError(..., retryable=_http.retryable(text))` for errors inside a stream; close a broken stream with `_http.failed(...)`; use `_catalog.level(model, request.thinking)` and `_catalog.facts(model)` (levels, effort, budget, structured, temperature, cache_min, caps, owner).",
+  "C1: `record.base_url` for Bedrock is the regional host without a path; parse the SigV4 region from it. The key pair comes from the variables in `record.extra[\"env_pair\"]`. `stream_bytes(json=<bytes>)` sends signed bodies unchanged. Pass `price(..., hour_write=n)` for one-hour cache writes.",
+  "C2: `OpenAIChat.models()` for Ollama and the other local servers must list installed models with context, tools, images and `local=False` for remote ones, and cache briefly: `resolve()` calls it for every unlisted local model.",
+  "C4: class `_system1:SystemOne(record)` with `name`, `models()`, `stream()` and `decide(state, question) -> dict`, returning the reply body of brief 07 section 2.4 with the question id `answer`. `fake(kind=\"decision\")` already has this method.",
+  "C5: `_auth.stored_key(provider) -> str | None`. For Azure, `providers.azure.base_url` may be stored with or without `/openai/v1`.",
+  "B1: create child ledgers with `Ledger(parent)`, set `usage.cost = price(usage, model)` when it is None, set `request.options[\"on_retry\"]` to emit `retry` events, and check consent, which `resolve()` does not do."
+ ],
+ "contract_changes": [
+  "def price(usage: Usage, model: ModelInfo, *, hour_write: int = 0) -> float | None  # tokens of cache_write stored for one hour, at 2x the input price",
+  "class Ledger: def __init__(self, parent: Ledger | None = None) -> None",
+  "added: _providers.record(name: str) -> ProviderRecord",
+  "added: _providers._catalog.facts(model: ModelInfo) -> dict[str, Any]; level(model: ModelInfo, wanted: str | None) -> str | None; rates(model: ModelInfo, prompt: int = 0) -> tuple[float | None, ...]; find(provider: str, id: str) -> ModelInfo | None",
+  "added: _http.send(method: str, url: str, *, headers: Mapping[str, str] | None = None, json: Any = None, timeout: float = 30) -> httpx2.Response",
+  "added: _http.stream_bytes(method: str, url: str, *, headers: Mapping[str, str], json: Any, cancel: threading.Event, timeout: float = 120) -> Iterator[bytes]",
+  "added: _http.failed(request: Request, error: Exception, content: Sequence[Block] = (), *, usage: Usage | None = None) -> Message; _http.retryable(text: str) -> bool; _http.HttpError(ProviderError) with retry_after: float | None",
+  "ADAPTERS has one more api, \"system-one\", for decision models (typesafe, openrouter-jev, vercel-jev, and Ollama's Clef)",
+  "Decision providers have decide(state: dict[str, Any], question: dict[str, Any]) -> dict[str, Any], which the Provider protocol does not list"
+ ],
+ "concerns": [
+  "Key order: the contract says environment first, then the stored key; brief 09 argues for the opposite, because a key just saved with setup() is ignored while an old environment variable is set. I followed the contract, so setup() must say when a variable wins.",
+  "ANTHROPIC_AUTH_TOKEN (brief 05) is not read. It usually holds another vendor's token, and brief 09's table leaves it out.",
+  "The settings `first_byte_timeout` and `idle_timeout` in _config are not used: the contract gives stream_sse one `timeout` of 120 s. Drop them from A1 or change the signature.",
+  "The reader thread may inherit an armed gate when a sub-agent runs inside agent code. `_gate.trusted()` must also cover threads started under it, or model requests of nested peter() calls will be gated.",
+  "A request cancelled before the reply headers arrive returns at once to the caller, but its background thread and connection stay until the server answers or the timeout passes.",
+  "resolve() sends no notice when a model is not in the catalogue or a thinking level is adjusted, because it has no session to emit to. B1 can detect the first with `_catalog.facts(model) == {}`.",
+  "`_auth` is imported behind `except ImportError`, which would also hide an import error inside _auth. Remove the guard once C5 exists.",
+  "models.json.gz can only be rebuilt from gptr's catalogue file; there is no direct models.dev import and no refresh at run time.",
+  "data/COPYRIGHTS covers only models.dev. If A1's key patterns derive from gitleaks, or C4 uses the emulation prompt of system-one-adapter-python, their notices must be added.",
+  "The alias `gemini` gives gemini-4-neon (newest release, gptr's rule) while the Google default is gemini-4-hydrogen."
+ ],
+ "parity_lines": [
+  "gptr_models(refresh=TRUE): no counterpart; the catalogue ships with the package and local servers are asked directly.",
+  "gptr_models() columns status, availability and checked_at: dropped; pyptr.models() returns ModelInfo records.",
+  "gptr_providers(check=, check_login=): dropped; pyptr.providers() tries local servers itself and makes no remote request.",
+  "gptr_provider(...) with declared api and compat: replaced by settings `providers.<name>` for OpenAI-compatible endpoints and @pyptr.provider for anything else.",
+  "Ambiguous model ids: gptr stops with an error; pyptr takes the first provider with a key, makers before resellers.",
+  "Proactive per-provider rate limiter and max_active: dropped; pyptr waits when the server answers 429 with a delay.",
+  "gptr_fake_provider options delay, gap, chunk, hang, overflow and error+after: dropped; a function or a Message in the script does the same."
+ ],
+ "defects_fixed": []
+}

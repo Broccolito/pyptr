@@ -1,0 +1,205 @@
+{
+  "anthropic": {
+    "label": "Anthropic",
+    "api": "anthropic",
+    "base_url": "https://api.anthropic.com",
+    "env": ["ANTHROPIC_API_KEY"],
+    "default_model": "claude-sonnet-5-5",
+    "small": "claude-haiku-5-5"
+  },
+  "openai": {
+    "label": "OpenAI",
+    "api": "openai-responses",
+    "base_url": "https://api.openai.com/v1",
+    "env": ["OPENAI_API_KEY"],
+    "default_model": "gpt-6.2-sol",
+    "small": "gpt-6-luna",
+    "explicit_cache_mode": true
+  },
+  "google": {
+    "label": "Google",
+    "api": "google",
+    "base_url": "https://generativelanguage.googleapis.com/v1beta",
+    "env": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+    "default_model": "gemini-4-hydrogen",
+    "small": "gemini-3.5-flash-lite"
+  },
+  "deepseek": {
+    "label": "DeepSeek",
+    "api": "openai-chat",
+    "base_url": "https://api.deepseek.com",
+    "env": ["DEEPSEEK_API_KEY"],
+    "thinking_format": "deepseek",
+    "max_tokens_field": "max_tokens",
+    "requires_reasoning_content": true,
+    "supports_store": false,
+    "supports_developer_role": false
+  },
+  "mistral": {
+    "label": "Mistral",
+    "api": "openai-chat",
+    "base_url": "https://api.mistral.ai/v1",
+    "env": ["MISTRAL_API_KEY"],
+    "tool_id": "alnum9",
+    "thinking_in_content": true,
+    "max_tokens_field": "max_tokens",
+    "supports_store": false,
+    "supports_developer_role": false
+  },
+  "xai": {
+    "label": "xAI",
+    "api": "openai-chat",
+    "base_url": "https://api.x.ai/v1",
+    "env": ["XAI_API_KEY"],
+    "supports_store": false,
+    "supports_developer_role": false,
+    "supports_reasoning_effort": false
+  },
+  "groq": {
+    "label": "Groq",
+    "api": "openai-chat",
+    "base_url": "https://api.groq.com/openai/v1",
+    "env": ["GROQ_API_KEY"]
+  },
+  "cerebras": {
+    "label": "Cerebras",
+    "api": "openai-chat",
+    "base_url": "https://api.cerebras.ai/v1",
+    "env": ["CEREBRAS_API_KEY"],
+    "supports_store": false,
+    "supports_developer_role": false
+  },
+  "together": {
+    "label": "Together",
+    "api": "openai-chat",
+    "base_url": "https://api.together.ai/v1",
+    "env": ["TOGETHER_API_KEY"],
+    "thinking_format": "together",
+    "think_tags": true,
+    "max_tokens_field": "max_tokens",
+    "supports_store": false,
+    "supports_developer_role": false,
+    "supports_reasoning_effort": false
+  },
+  "fireworks": {
+    "label": "Fireworks",
+    "api": "openai-chat",
+    "base_url": "https://api.fireworks.ai/inference/v1",
+    "env": ["FIREWORKS_API_KEY"],
+    "supports_store": false,
+    "supports_developer_role": false
+  },
+  "openrouter": {
+    "label": "OpenRouter",
+    "api": "openai-chat",
+    "base_url": "https://openrouter.ai/api/v1",
+    "env": ["OPENROUTER_API_KEY"],
+    "headers": {"HTTP-Referer": "https://github.com/Broccolito/pyptr", "X-OpenRouter-Title": "pyptr"},
+    "thinking_format": "openrouter",
+    "cache_control_format": "anthropic",
+    "session_affinity": "openrouter",
+    "max_tokens_field": "max_tokens",
+    "supports_store": false,
+    "supports_developer_role": false
+  },
+  "azure": {
+    "label": "Azure OpenAI",
+    "api": "openai-chat",
+    "base_url": "{}/openai/v1",
+    "url_env": ["AZURE_OPENAI_ENDPOINT"],
+    "env": ["AZURE_OPENAI_API_KEY"],
+    "auth_header": "api-key",
+    "deployment_model": true
+  },
+  "bedrock": {
+    "label": "Amazon Bedrock",
+    "api": "bedrock",
+    "base_url": "https://bedrock-runtime.{}.amazonaws.com",
+    "url_env": ["AWS_REGION", "AWS_DEFAULT_REGION"],
+    "url_default": "us-east-1",
+    "key_domain": ".amazonaws.com",
+    "env": ["AWS_BEARER_TOKEN_BEDROCK"],
+    "env_pair": ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]
+  },
+  "ollama": {
+    "label": "Ollama",
+    "api": "openai-chat",
+    "base_url": "http://127.0.0.1:11434/v1",
+    "local": true,
+    "local_only": true,
+    "max_tokens_field": "max_tokens",
+    "supports_store": false,
+    "supports_developer_role": false,
+    "supports_tool_choice": false
+  },
+  "lmstudio": {
+    "label": "LM Studio",
+    "api": "openai-chat",
+    "base_url": "http://localhost:1234/v1",
+    "local": true,
+    "max_tokens_field": "max_tokens",
+    "supports_store": false,
+    "supports_developer_role": false
+  },
+  "llamacpp": {
+    "label": "llama.cpp",
+    "api": "openai-chat",
+    "base_url": "http://127.0.0.1:8080/v1",
+    "local": true,
+    "max_tokens_field": "max_tokens",
+    "supports_store": false,
+    "supports_developer_role": false
+  },
+  "vllm": {
+    "label": "vLLM",
+    "api": "openai-chat",
+    "base_url": "http://localhost:8000/v1",
+    "local": true,
+    "env": ["VLLM_API_KEY"],
+    "key_optional": true,
+    "max_tokens_field": "max_tokens",
+    "supports_store": false,
+    "supports_developer_role": false
+  },
+  "typesafe": {
+    "label": "Jev",
+    "api": "system-one",
+    "base_url": "https://api.typesafe.ai/v1",
+    "env": ["TYPESAFE_API_KEY"],
+    "default_model": "jev-latest",
+    "setup": "jev",
+    "model": {"kind": "decision", "tools": false}
+  },
+  "openrouter-jev": {
+    "label": "Jev on OpenRouter",
+    "api": "system-one",
+    "base_url": "https://openrouter.ai/api/v1",
+    "env": ["OPENROUTER_API_KEY"],
+    "default_model": "typesafe/jev-1.13",
+    "model": {"kind": "decision", "tools": false},
+    "models": [{"id": "typesafe/jev-1.13", "name": "Jev 1.13", "context_window": 32000, "price_in": 0.042, "price_out": 0}]
+  },
+  "vercel-jev": {
+    "label": "Jev on Vercel",
+    "api": "system-one",
+    "base_url": "https://ai-gateway.vercel.sh/typesafe/v1",
+    "env": ["AI_GATEWAY_API_KEY"],
+    "default_model": "typesafe-ai/jev",
+    "model": {"kind": "decision", "tools": false},
+    "models": [{"id": "typesafe-ai/jev", "name": "Jev", "context_window": 32000, "price_in": 0.042, "price_out": 0}]
+  },
+  "claude-code": {
+    "label": "Claude Code",
+    "api": "claude-code",
+    "default_model": "default",
+    "command": "claude",
+    "model": {"images": true, "thinking": true}
+  },
+  "codex": {
+    "label": "Codex",
+    "api": "codex",
+    "default_model": "default",
+    "command": "codex",
+    "model": {"images": true, "thinking": true}
+  }
+}

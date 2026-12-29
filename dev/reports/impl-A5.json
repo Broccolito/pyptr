@@ -1,0 +1,67 @@
+{
+ "files": [
+  "src/pyptr/_tools/files.py",
+  "src/pyptr/_tools/search.py",
+  "src/pyptr/_tools/proc.py",
+  "src/pyptr/_tools/output.py",
+  "tests/test_tools_files.py",
+  "tests/test_tools_search.py",
+  "tests/test_tools_proc.py",
+  "tests/test_tools_output.py"
+ ],
+ "code_lines": 1163,
+ "tests_passed": 141,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "All four modules are built and import nothing heavy. Ignore rules were checked against `git ls-files` on random trees, diffs by applying them with `patch`. A smoke run passed on Python 3.11 and 3.14; nothing was run on Windows or Linux.\n\nChoices where the contract was silent:\n- read, edit and write return failures as ToolResult(is_error=True). grep, find, ls, sh and bg raise built-in exceptions.\n- edit indexes in messages start at 0.\n- resolve() prefers the path as given, then `@`, Unicode-space and macOS variants that exist.\n- Paths from grep and find open from the working directory. find returns files only.\n- A folder that is itself ignored is searched when named.\n- Output ids are hashes of the text. Spill files go to `sessions_dir()/output`.\n- sh and bg put this Python's bin folder first on PATH when it is missing.\n- Printed sh results use a constant 1,500 tokens, since there is no such setting.\n- write converts new text to the replaced file's line endings.\n\nTimings on a heavily loaded machine (load 150 to 300): read 0.3 ms, edit 0.7 ms, write 0.6 ms, sh about the same as a bare subprocess, walk of 38,666 files 1.0 s, edit in a 27 MB file 1.9 s.",
+ "needs_from_others": [
+  "A3: `pyptr._gate.trusted()`. The module did not exist when I finished. `cap()` imports it when text is shortened, so until it lands every shortened output raises ModuleNotFoundError. The output and proc tests use a stand-in; rerun them against the real gate.",
+  "B3 and A3: resolve paths for the gate and undo with `files.resolve(path)`, so the file checked is the file touched. Handle `skill:<name>/<path>` before calling `read`.",
+  "B3: call these functions under `_gate.trusted()` after your own check. write and edit use a `.pyptr-*.tmp` draft plus os.replace; sh, bg and jobs use temp files and Popen.",
+  "B3: let `edits` through validation when it is a JSON string or a single object; `edit()` accepts both.",
+  "A2 or B3: `output.clean(text)` removes terminal codes and progress-bar frames. `cap()` does not call it.",
+  "B3: `files.visible(text)` replaces lone surrogates, for text that must be encoded."
+ ],
+ "contract_changes": [
+  "No contract signature changed. Additions other units may use are listed below.",
+  "files.resolve(path: str | os.PathLike[str]) -> Path",
+  "files.decode(data: bytes) -> tuple[str, str, bytes] | None",
+  "files.encode(text: str, codec: str, bom: bytes) -> bytes",
+  "files.visible(text: str) -> str",
+  "files.READ_TEXT, READ_SCHEMA, EDIT_TEXT, EDIT_SCHEMA, WRITE_TEXT, WRITE_SCHEMA",
+  "output.clean(text: str) -> str",
+  "class Match(NamedTuple): file: str; line: int; column: int; text: str; before: tuple[str, ...]; after: tuple[str, ...]",
+  "ShResult also has .ok, .elapsed and .note; .code is None when the program was killed",
+  "Job also has .name, .cmd, .code, .seconds and .wait(timeout: float | None = None) -> Job; .output(lines: int | None = None) -> str"
+ ],
+ "concerns": [
+  "Size is 1,163 code lines against about 1,100; about 65 of them are the fixed tool texts and schemas.",
+  "Codex patch envelopes (`*** Begin Patch`), which brief 04 section 2.3 describes, are not built: neither the contract signature nor the unit scope has them. I estimate about 150 lines if wanted.",
+  "A catastrophic grep pattern can be stopped inside one line only on the main thread of POSIX systems. On Windows and in background sessions the time is checked between lines, so one very bad line can block the process.",
+  "grep stops after 30 s and says results may be incomplete. Over the 936 MB, 38,666-file site-packages it took 17 to 47 s on the loaded machine, nearly all in opening, reading and closing files.",
+  "Without Pillow, WebP and BMP images and any image over 2,000 px or 3.4 MB are left out with a note.",
+  "The Windows branches (taskkill, cmd.exe shell, batch-file argument check, OEM decoding) are untested.",
+  "The first full runs had two proc tests fail because fixed waits were too short under heavy load. I made them wait for events or longer; the final full run passed."
+ ],
+ "defects_fixed": [
+  "Relative walk roots did not apply ignore rules from parent folders.",
+  "A folder whose own .gitignore is a lone `*` (.venv, .pyptr) returned nothing when named.",
+  "A file with a broken UTF-16 mark crashed `read`; it is now reported as binary.",
+  "grep and find under `~` returned paths that `open` could not use.",
+  "Photos were resized without applying their EXIF rotation.",
+  "Popen.wait polling made short `sh` calls take about twice as long as a bare subprocess."
+ ],
+ "parity_lines": [
+  "`peter$edit()` with a Codex patch envelope: not in pyptr; `edit` takes a list of replacements.",
+  "`replace_all` in `peter$edit()`: dropped; every oldText must be unique, and python code can replace all.",
+  "`peter$grep(fixed=, output=, sort=)`: dropped; use `re.escape`, and count or sort the returned list.",
+  "`peter$find(sort=, type=)`, relevance search and `peter$ls(sort=, long=)`: dropped; results are plain lists, so use `sorted` and `os.stat`.",
+  "`peter$sh(merge=, check=, max_tokens=)`: dropped; the result has `stdout`, `stderr`, `code` and `ok`.",
+  "`peter$sh()` timeout default of 120 s: no default limit; pass `timeout=`.",
+  "`peter$sh()` running a simple command string without a shell: dropped; a list runs directly, a string always uses the shell.",
+  "Job `read()` since the last read, `write()` and `wait(until=)`: replaced by `output(lines)` and `wait(timeout)`.",
+  "`peter$out(id, stream=, lines=)`: `peter.out(id)` returns the text; slice it in Python.",
+  "POSIX classes such as `[[:digit:]]` in globs and ignore files: not supported.",
+  "New in pyptr: `read` shows a Jupyter notebook as readable text."
+ ]
+}

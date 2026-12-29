@@ -1,0 +1,74 @@
+{
+ "files": [
+  "src/pyptr/_config.py",
+  "src/pyptr/_registry.py",
+  "src/pyptr/_redact.py",
+  "src/pyptr/_text.py",
+  "src/pyptr/_lane.py",
+  "tests/test_config.py",
+  "tests/test_registry.py",
+  "tests/test_redact.py",
+  "tests/test_text.py",
+  "tests/test_lane.py"
+ ],
+ "code_lines": 1261,
+ "tests_passed": 180,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "All five modules are built. The final tests ran on 3.13. An earlier, nearly final version also passed on 3.11, 3.14 free-threaded and 3.15. No heavy imports.\n\nChoices where the contract was silent:\n- DEFAULTS uses flat dotted keys (\"undo.turns\"); config() also takes undo={\"turns\": 5}. Dict settings merge across layers, permission lists add up, and None removes a setting.\n- A folder without project markers is its own project.\n- An untrusted project may only tighten mode, context and record, add deny/ask rules, or set local_only=True. A trusted one can never set yolo or local_only=False.\n- Trust ends when a gated file changes; pyptr's own settings write keeps it.\n- redact() scans the environment on every call, so a key set by agent code is hidden at once.\n- Public registry additions from agent code raise PermissionDenied (brief 14).\n- A failing \"tool_start\" hook blocks the call. Fields a hook returns replace the event's fields for the next hook.\n- closest() allows fewer edits for short words, so \"df\" is not taken for \"ns\".\n\nTimings (noisy machine): get() 25 us, or 0.6 to 1.5 ms for a key set in a trusted project's settings; redact() 30 us for 100 characters, 4 ms for 50 KB; agent_code() 1 us; emit() 0.5 us.",
+ "needs_from_others": [
+  "A3: wrap the storing of a person's answer (an 'always' rule, consent) in _lane.person(); otherwise config(), trust() and set_consent() refuse while agent code is on the thread. Read rules per layer with _config.layers('permissions.allow').",
+  "B1: set the running lane with _lane.use(lane). Start session threads with contextvars.copy_context().run, or override() settings are lost there.",
+  "B1: session.wait() called from agent code on a background session deadlocks unless it pumps a lane, because the waiting thread holds EXEC_LOCK.",
+  "B1/C5: ask the trust question from trust_state(root), which returns (True | False | None, changed files). False means the person already said no.",
+  "B1/B2: read safety settings once at run start, not on every tool call.",
+  "B3: redact before truncating. A tool_start hook answers {'decision': 'block', 'reason': ...} or {'args': {...}}; read the final args from event.args after emit().",
+  "B3 and front ends: use _redact.Redactor (feed, flush) for streamed text.",
+  "C5: use _config.update_object, write_file(private=True) and locked for auth.json.",
+  "C11: load each plugin inside _registry.loading('plugin:<name>'), which records the source and rolls back registry entries on failure. It does not undo _providers.register.",
+  "Integrator: export _registry.listing as pyptr.registry."
+ ],
+ "contract_changes": [
+  "No signature in contract section 3 was changed. The names below are additions.",
+  "_lane.person() -> ContextManager[None]",
+  "_lane.use(lane: Lane) -> ContextManager[None]",
+  "_lane.in_agent() -> bool  (defined here, also importable from _config)",
+  "_config.layers(key: str) -> list[tuple[str, Any]]",
+  "_config.trust_state(root: Path | None = None) -> tuple[bool | None, list[str]]",
+  "_config.write_file(path: Path, text: str, *, private: bool = False) -> None",
+  "_config.locked(path: Path, *, timeout: float = 10) -> ContextManager[None]",
+  "_config.read_object(path: Path) -> dict[str, Any]",
+  "_config.update_object(path: Path, change: Callable[[dict[str, Any]], None], *, private: bool = True) -> str",
+  "_redact.Redactor: feed(chunk: str) -> str; flush() -> str",
+  "_registry.loading(source: str) -> ContextManager[None]",
+  "_registry.Command(name, fn, help='') dataclass"
+ ],
+ "concerns": [
+  "The unit is 1261 code lines against a budget of about 900. _config is the largest at 524: value checks, file locking, trust and layers.",
+  "Running pyptr once in an unmarked folder such as ~/Desktop creates .pyptr there, and unmarked folders below it then resolve to that folder as their project. This follows from R10 plus the 'nearest parent' rule.",
+  "sessions_dir() creates the folder. Code that only lists sessions should use project_dir() / 'sessions'.",
+  "Trust covers a project's providers.<id>.base_url with no separate confirmation (brief 09 wanted one), so key_for() must keep keys bound to their origin.",
+  "Settings changed from a thread that agent code starts are not refused, because the mark is per thread as the contract says. The gate has to cover that.",
+  "In fuzzing, the streaming redactor never showed a registered value. In rare cases it showed a pattern-only key glued directly to the end of a registered value; redact() on the finished text catches it.",
+  "The token estimate uses character classes fitted to gptr's measured ratios. It was not checked against a real tokenizer.",
+  "can_ask() does not special-case pytest: under `pytest -s` in a terminal it returns True.",
+  "Windows code paths (msvcrt locking) are written but untested.",
+  "In the full test run at the time, 9 failures came from A5 tests that import _gate, which A3 has not written yet."
+ ],
+ "defects_fixed": [
+  "Project lookup took about 0.2 ms per get() because os.getcwd() is slow on macOS; it is now revalidated with stat.",
+  "Private-key and stream redaction patterns took quadratic time on hostile text; rewritten and covered by a time test.",
+  "A failed Lane call kept the caller's data alive in a traceback reference cycle.",
+  "Private keys cut before their END line, and keys directly after CJK text, were not redacted."
+ ],
+ "parity_lines": [
+  "options(gptr.*): dropped as a separate layer. Each kept option is a pyptr.config() key; the rest are constants.",
+  "gptr_config(.scope = ) is pyptr.config(scope=). Default scope is session, not project when .pyptr/ exists. It returns the settings in force, not the previous values.",
+  "Personal per-project settings (<config>/projects/<hash>.json): dropped. Project rules live in .pyptr/settings.json, which Git ignores.",
+  "Settings preset, tools.presets, transcript, compactor, cache, checkpoint, store, evaluator, ui, frontend, type_ahead, filters: dropped.",
+  "One-time confirmation of a project's base_url: dropped. pyptr.trust() covers it and ends when the file changes.",
+  "gptr_trust() as a reader: pyptr.trust() only records. revoke=True ends the trust and stops the question.",
+  "User-defined registry kinds, ranks and removers: dropped. The last registration wins, and a built-in never replaces a user's.",
+  "gptr_redact(profile = ): one profile. gptr_scrub(dry_run = TRUE) is pyptr.scrub(write=False)."
+ ]
+}

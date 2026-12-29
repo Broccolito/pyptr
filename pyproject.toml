@@ -86,6 +86,7 @@ markers = ["live: needs PYPTR_LIVE_TESTS=1 and a configured model"]
 line-length = 120
 target-version = "py311"
 src = ["src", "tests"]
+extend-exclude = ["dev/prototypes"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PIE", "RUF"]

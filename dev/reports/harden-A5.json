@@ -1,0 +1,75 @@
+{
+ "files": [
+  "src/pyptr/_tools/files.py",
+  "src/pyptr/_tools/search.py",
+  "src/pyptr/_tools/proc.py",
+  "src/pyptr/_tools/output.py",
+  "tests/test_tools_files.py",
+  "tests/test_tools_search.py",
+  "tests/test_tools_proc.py",
+  "tests/test_tools_output.py"
+ ],
+ "code_lines": 1194,
+ "tests_passed": 165,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "I checked the unit against contract sections 3 and 5 and brief 04. The signatures match, and the read, edit and write texts and schemas equal the brief's JSON (compared by script). I probed with hostile input, fixed what broke and added 24 tests.\n\nThe final run passes on Python 3.13.18. On 3.11 and free-threaded 3.14, everything passed except the 10 tests that import Pillow; the environment's Pillow is built for 3.13 only. Nothing was run on Windows or Linux. `_gate.py` still does not exist, so the output and proc tests use a stand-in for it.\n\nChoices where contract and brief are silent:\n- grep skips links met during the walk and says how many. A link that is named is searched, and find still lists links to files.\n- Unreadable folders are counted in the notes of grep and find. `walk()` skips them silently.\n- write takes the old encoding and line endings from the first 1 MiB of the file, as the brief says.\n- find and grep globs accept a leading `./`.\n\nTimings on a machine at load about 150: read 0.4 to 1.9 ms, edit of 800 lines 3 to 7 ms, `sh([\"true\"])` 15 to 17 ms against 13 to 22 ms for bare subprocess, walk of 2,553 files 23 to 57 ms.",
+ "defects_fixed": [
+  "read decoded a window whose first line starts with bytes FF FE as UTF-16: offset=2 of a cp1252 file returned Chinese characters, and an odd length would have hit an assertion. Byte order marks now count only at the start of the file.",
+  "Deeply nested JSON raised RecursionError out of read (.ipynb) and edit (edits as a string). edit(p, 3) and edit(p, \"3\") raised TypeError. All now return a result.",
+  "read, edit and write raised FileNotFoundError when the working directory had been deleted. They now return an ENOENT result.",
+  "The edit diff was wrong for files with doubled carriage returns (\\r\\r\\n): it showed unchanged lines as changed. The file itself was written correctly.",
+  "A loose edit in an 8 MB Chinese/Japanese file took 5.8 s; it now takes 1.7 s. Positions in lines whose characters join (Korean jamo) are checked, and the edit is refused when unsure.",
+  "Small WebP images were left out when Pillow is not installed. Their size is now read from the header and they are sent unchanged.",
+  "write read and decoded the whole old file only to learn its encoding, so replacing a very large file could exhaust memory. It now reads 1 MiB.",
+  "Reading a folder reported \"access '.'\"; the brief's text is \"read '.'\".",
+  "grep followed links to files outside the searched folder, so a link in a hostile project could bring a credentials file into the results.",
+  "grep and find said nothing about folders they could not read: a match in a locked folder gave a plain \"No matches found\". The notes now count them.",
+  "ls raised OSError (ELOOP) for the whole folder when it held a link to itself.",
+  "The walk was recursive and could hit the recursion limit in deep folders. It is now a loop.",
+  "A .gitignore with a byte order mark lost its first rule. \"!#name\" was read as a comment; git reads it as a rule.",
+  "str() of a file list with undecodable names held lone surrogates, which cannot be sent as JSON.",
+  "clean() deleted all text after an unterminated ESC ] sequence and left codes such as ESC ( B in place.",
+  "out() from the saved file changed CRLF to LF although the file keeps it.",
+  "bg([1]) raised TypeError instead of the documented ValueError. The exit handler iterated the live job table, which another thread could change."
+ ],
+ "needs_from_others": [
+  "A3: `pyptr._gate.trusted()`. Until it exists, `cap()` raises ModuleNotFoundError whenever text is shortened. Rerun the output and proc tests against the real gate.",
+  "A3: Job methods and `str(ShResult)` run directly in agent code, outside B3's wrapper. `job.kill()` causes os.killpg audit events (taskkill on Windows) and `job.output()` opens a temp file; the gate should let both pass.",
+  "B3: call these functions under `_gate.trusted()` after your own check, `out()` included, because it may touch `.pyptr/sessions`. Resolve paths for the gate and undo with `files.resolve(path)`.",
+  "B3: grep also searches hidden files, so a `.env` that git does not ignore is read. The Matches object holds raw text; only the redaction of the tool result protects it.",
+  "B3: turn `number` arguments for grep, find and ls into int. `ls(limit=500.0)` fails on slicing. read converts by itself.",
+  "B3: read of a file that holds only one newline returns an empty text; use a placeholder if a provider rejects empty blocks.",
+  "B3: handle `skill:<name>/<path>` before calling read, and let `edits` through validation when it is a JSON string or a single object."
+ ],
+ "contract_changes": [
+  "No section 3 signature changed.",
+  "Changed addition: files.decode(data: bytes, *, start: bool = True, cut: bool = False) -> tuple[str, str, bytes] | None",
+  "The other additions in the implementer's report are unchanged."
+ ],
+ "concerns": [
+  "Size is 1,194 code lines against about 1,100. My fixes added about 30.",
+  "A catastrophic grep pattern on Windows or in a background session can freeze the whole Python process, because `re` holds the GIL and cannot be interrupted there. The time limit works inside a line only on the main thread of POSIX systems. The same holds for `re` in any agent code.",
+  "An ignore rule or glob with many stars against a very long name backtracks: five stars and 120 characters took 0.9 s. A hostile repository could stall a walk this way.",
+  "A process that a job leaves behind after the job itself has ended (`bg(\"server &\")`) is not killed at exit; I confirmed this. Killing the old process group later could hit a reused process id, so I left it.",
+  "An edit that only adds or removes the final newline gives a diff with headers and no hunk.",
+  "The diff in `details` is not shortened. Editing a file that is one huge line gives a diff about twice its size, which B3 should limit before recording it.",
+  "The notice for a line that is too long does not give the line's full size, which the brief's text does.",
+  "Codex patch envelopes are not supported, as the implementer reported.",
+  "The Windows branches are untested."
+ ],
+ "parity_lines": [
+  "`peter$edit()` with a Codex patch envelope: not in pyptr; `edit` takes a list of replacements.",
+  "`replace_all` in `peter$edit()`: dropped; every oldText must be unique, and python code can replace all.",
+  "`peter$grep(fixed=, output=, sort=)`: dropped; use `re.escape`, and count or sort the returned list.",
+  "`peter$find(sort=, type=)`, relevance search and `peter$ls(sort=, long=)`: dropped; results are plain lists, so use `sorted` and `os.stat`.",
+  "`peter$sh(merge=, check=, max_tokens=)`: dropped; the result has `stdout`, `stderr`, `code` and `ok`.",
+  "`peter$sh()` timeout default of 120 s: no default limit; pass `timeout=`.",
+  "`peter$sh()` running a simple command string without a shell: dropped; a list runs directly, a string always uses the shell.",
+  "Job `read()` since the last read, `write()` and `wait(until=)`: replaced by `output(lines)` and `wait(timeout)`.",
+  "`peter$out(id, stream=, lines=)`: `peter.out(id)` returns the text; slice it in Python.",
+  "POSIX classes such as `[[:digit:]]` in globs and ignore files: not supported.",
+  "New in pyptr: `read` shows a Jupyter notebook as readable text.",
+  "New in pyptr: `grep` does not open links it meets in a folder and says how many it skipped; name the link to search it."
+ ]
+}

@@ -187,30 +187,60 @@ class Checkpoints:                              # one per session
 def preimage(obj: Any) -> Callable[[], None] | None            # returns a function restoring obj in place, or None
 ```
 
-### A4 `_providers`, `_usage`
+### A4 `_providers`, `_usage` (built; signatures as implemented)
 
 ```python
 def register(name: str, factory: Callable[[], Provider], *, env: Sequence[str] = (), base_url: str | None = None, local: bool = False) -> None
 def resolve(ref: str | Provider | None = None, *, kind: str = "chat") -> tuple[Provider, ModelInfo, str | None]
 # "sonnet", "anthropic/claude-sonnet-5-5", "openai/gpt-x:high" (":level" is thinking); None is the configured default.
-# Raises SetupError that names the fix: 'No key for OpenAI. Run pyptr.setup("openai").'
+# A named model is returned whatever its kind (`kind` only picks the default): callers check `model.kind`.
+# Raises SetupError that names the fix: 'No key for OpenAI. Run pyptr.setup("openai").' Does not check consent (B1 does).
 def providers() -> list[dict[str, Any]]         # public: name, ready, why, models
 def models(provider: str | None = None, *, kind: str | None = None) -> list[ModelInfo]   # public
-def key_for(provider: str) -> str | None        # env, then auth.json; origin-bound
-def fake(script=None, *, name: str = "fake", kind: str = "chat") -> Provider   # public pyptr.fake (brief 05, 15: script grammar)
+def key_for(provider: str) -> str | None        # environment first, then _auth.stored_key(provider) (C5); origin-bound
+def record(name: str) -> ProviderRecord
+@dataclass
+class ProviderRecord: name: str; api: str; label: str; base_url: str | None; env: tuple[str, ...]; local: bool; default_model: str | None; extra: dict
+# An adapter (C1-C4) is a class built as Adapter(record), with `.name = record.name`, found through
+# ADAPTERS = {api: "module:Class"}: anthropic:Anthropic, bedrock:Bedrock, openai:OpenAIResponses, openai:OpenAIChat,
+# google:Google, claude_code:ClaudeCode, codex:Codex, and api "system-one" -> _system1:SystemOne. Construction makes
+# no request. Wire switches are in record.extra under gptr's names; an absent one means the default of brief 05.
+# A decision provider also has decide(state: dict, question: dict) -> dict (reply body of brief 07 section 2.4).
+# _providers/fake.py
+def fake(script=None, *, name: str = "fake", kind: str = "chat") -> Provider   # public pyptr.fake; import from pyptr._providers.fake
+# _providers/_catalog.py
+def find(provider: str, id: str) -> ModelInfo | None
+def facts(model: ModelInfo) -> dict[str, Any]   # levels, effort, budget, structured, temperature, cache_min, caps; {} when unlisted
+def level(model: ModelInfo, wanted: str | None) -> str | None
+def rates(model: ModelInfo, prompt: int = 0) -> tuple[float | None, ...]
 # _http: the only module that imports httpx2 (MCP, OAuth and setup use it through here)
 def client() -> httpx2.Client
+def send(method: str, url: str, *, headers: Mapping[str, str] | None = None, json: Any = None, timeout: float = 30) -> httpx2.Response
 def stream_sse(method: str, url: str, *, headers: Mapping[str, str], json: Any, cancel: threading.Event,
                timeout: float = 120) -> Iterator[tuple[str, str]]   # (event, data); splits on bytes; raises ProviderError
+def stream_bytes(method: str, url: str, *, headers: Mapping[str, str], json: Any, cancel: threading.Event,
+                 timeout: float = 120) -> Iterator[bytes]           # json may be bytes (signed bodies go unchanged)
 def with_retries(fn: Callable[[], T], *, cancel: threading.Event, on_retry=None) -> T      # only before the first delta
+def failed(request: Request, error: Exception, content: Sequence[Block] = (), *, usage: Usage | None = None) -> Message
+def retryable(text: str) -> bool
+class HttpError(ProviderError): retry_after: float | None
+# Adapters call with_retries(lambda: self._events(request), cancel=request.cancel, on_retry=request.options.get("on_retry")),
+# catch RecursionError as well as ValueError when parsing streamed JSON, and turn NaN or Infinity in tool arguments
+# into an error.
 # _usage
-class Ledger:                                   # one per session; children add to parents
+class Ledger:                                   # one per session; Ledger(parent) adds to the parent too
     rows: list[Usage]
+    def __init__(self, parent: Ledger | None = None) -> None
     def add(self, usage: Usage) -> None
     def totals(self) -> Usage
-    def check(self, budget: Mapping[str, float] | None) -> None    # raises BudgetExceeded
-def price(usage: Usage, model: ModelInfo) -> float | None
+    def check(self, budget: Mapping[str, float] | None) -> None    # raises BudgetExceeded; an unknown cost never trips a cost budget
+def price(usage: Usage, model: ModelInfo, *, hour_write: int = 0) -> float | None
 ```
+
+B1 owes A4: child ledgers through `Ledger(parent)`; `usage.cost = price(usage, model)` when it is None;
+`request.options["on_retry"]` emitting `retry` events; the consent check; a notice when a model is not in the
+catalogue (`_catalog.facts(model) == {}`) and, once, when a cost budget is set for a model with no known price.
+Full reports of built units: `dev/reports/`.
 
 ### A5 `_tools.files`, `search`, `proc`, `output`
 

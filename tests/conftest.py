@@ -23,7 +23,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.chdir(project)
     for name in list(os.environ):
-        if name.startswith("PYPTR_") and name != "PYPTR_HOME" or any(mark in name.upper() for mark in SECRET_MARKS):
+        if (name.startswith("PYPTR_") and name != "PYPTR_HOME") or any(mark in name.upper() for mark in SECRET_MARKS):
             monkeypatch.delenv(name, raising=False)
 
     real_connect = socket.socket.connect
