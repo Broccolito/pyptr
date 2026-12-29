@@ -1,0 +1,42 @@
+# What manual and plan mode run without asking, besides expressions, imports and assignments to new names.
+# `len` is a built-in, `.head` a method of any object, `math.*` everything in a module.
+# Reading a file is checked when it happens: outside the project it asks.
+
+abs all any ascii bin bool bytearray bytes callable chr classmethod complex dict dir divmod enumerate filter float
+format frozenset getattr hasattr hash help hex id int isinstance issubclass iter len list map max memoryview min next
+object oct ord pow print property range repr reversed round set slice sorted staticmethod str sum super tuple type zip
+display get_ipython IPython.core.display_functions.display IPython.display.display
+ArithmeticError AssertionError AttributeError Exception IndexError KeyError LookupError NotImplementedError
+RuntimeError TypeError ValueError
+
+collections.* copy.copy copy.deepcopy dataclasses.* datetime.* decimal.* enum.* fnmatch.* fractions.* functools.*
+glob.* inspect.getdoc inspect.getsource inspect.signature itertools.* json.dumps json.load json.loads math.* operator.attrgetter
+operator.itemgetter
+os.getcwd os.getenv os.listdir os.path.* os.stat os.walk pathlib.Path pathlib.PurePath platform.* pprint.pprint re.*
+statistics.* string.* sys.getsizeof textwrap.* time.perf_counter time.sleep time.time typing.*
+
+numpy.abs numpy.allclose numpy.arange numpy.argmax numpy.argmin numpy.argsort numpy.array numpy.asarray
+numpy.array_equal numpy.concatenate numpy.corrcoef numpy.cumsum numpy.diff numpy.dot numpy.empty numpy.exp numpy.eye
+numpy.full numpy.histogram numpy.isfinite numpy.isinf numpy.isnan numpy.linspace numpy.log numpy.log10 numpy.log2
+numpy.max numpy.maximum numpy.mean numpy.median numpy.min numpy.minimum numpy.nanmax numpy.nanmean numpy.nanmedian
+numpy.nanmin numpy.nanstd numpy.nansum numpy.ones numpy.percentile numpy.quantile numpy.round numpy.sqrt numpy.stack
+numpy.std numpy.sum numpy.unique numpy.var numpy.where numpy.zeros
+
+pandas.DataFrame pandas.Index pandas.Series pandas.Timedelta pandas.Timestamp pandas.concat pandas.crosstab pandas.cut
+pandas.date_range pandas.isna pandas.merge pandas.notna pandas.pivot_table pandas.qcut pandas.read_* pandas.to_datetime
+pandas.to_numeric pandas.unique polars.DataFrame polars.Series polars.col polars.concat polars.len polars.lit
+polars.read_* polars.scan_* polars.when
+
+peter.describe peter.find peter.grep peter.help peter.jobs peter.ls peter.out peter.read peter.search
+
+.read .readline .readlines .agg .aggregate .alias .all .any .argmax .argmin .astype .between .capitalize .cast .collect .columns .copy .corr
+.count .cov .cumsum .date .decode .describe .diff .drop .drop_duplicates .drop_nulls .dropna .duplicated .encode
+.endswith .exists .explode .fillna .filter .find .findall .finditer .first .flatten .format .from_dict .fullmatch .get
+.get_group .glob .group .group_by .groupby .groups .head .idxmax .idxmin .index .info .is_dir .is_file .isdigit .isin
+.isna .isnull .items .iterdir .iterrows .itertuples .join .keys .last .len .lower .lstrip .match .max .mean .median
+.melt .memory_usage .merge .min .mode .n_unique .nlargest .notna .notnull .nsmallest .null_count .nunique
+.pct_change .pivot .pivot_table .quantile .query .rank .read_bytes .read_text .relative_to .rename .replace .reset_index
+.reshape .resolve .rglob .rolling .round .rsplit .rstrip .sample .search .select .select_dtypes .sem .set_index .shift
+.skew .sort_index .sort_values .split .splitlines .stack .startswith .stat .std .strftime .strip .sum .tail .title
+.to_dict .to_frame .to_list .to_numpy .to_pandas .to_series .to_string .tolist .total_seconds .transpose .unique
+.unstack .upper .value_counts .values .var .where .with_columns .with_name .with_suffix .zfill
