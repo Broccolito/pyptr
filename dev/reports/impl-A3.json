@@ -1,0 +1,69 @@
+{
+ "files": [
+  "src/pyptr/_gate.py",
+  "src/pyptr/_undo.py",
+  "src/pyptr/data/risk.json",
+  "src/pyptr/data/readonly.txt",
+  "tests/test_gate.py",
+  "tests/test_undo.py"
+ ],
+ "code_lines": 1964,
+ "tests_passed": 466,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Gate and undo work, also in a smoke run with the real _evaluate. 1964 code lines against a budget of 1400 (gate 1342, undo 622). Importing loads no heavy module.\n\nMeasured on 3.13, loaded Mac, CPU time:\n- Audit event: +74 ns idle, +76 armed.\n- Open for reading: 15 to 20 us (auto), 74 (manual); for writing: 19 to 79.\n- check_code, 51 lines: 6 ms.\n- before+after, 5,000 names and a 1 GB frame: 1.1 ms. The frame was never copied; an in-place write to it is named as not undoable.\n\nA5 tests: both files replace pyptr._gate with a stand-in, so as written they do not test the real gate. As written: 46/46, but test_interrupt_kills_the_tree failed 4 of 12 repeats, gate not loaded. With the real gate armed by a scratch plugin: 44/46, three runs. The 2 failures are test bodies creating .pyptr themselves; bg, kill and output pass.\n\nFull suite, once, before my last fixes: 2 failures. One was my test, fixed since. The other, test_bedrock error_event, passed 3 of 3 alone.\n\nChoices where the contract was silent:\n- An \"always\" answer in an untrusted project lasts for the process.\n- Refused environment and configuration access is never asked about, not even in yolo.\n- Copies of files edited in place share one undo.capture_max per call.",
+ "needs_from_others": [
+  "B1/B3: create Guard with on_write=checkpoints.save_file and on_spawn=checkpoints.save_command. Without on_spawn, files changed by commands cannot be undone.",
+  "B3: call order for python is check_code, decide(tool='python', detail=code), Checkpoints.before, armed, evaluate, Checkpoints.after(spawned=guard.spawned). armed() clears guard.notes and guard.spawned at entry; report guard.notes even when the code seems to finish.",
+  "B3: in plan mode run the code in dict(ns).",
+  "B1: end the run as blocked when guard.blocked is true (noninteractive_ask='stop').",
+  "B3: call check_command(cmd, guard, cwd=cwd) for peter.sh and peter.bg before entering trusted(), and run the command under trusted().",
+  "All units: pyptr's own file work reached from agent code must run under _gate.trusted(). Even the first sessions_dir() call, which creates .pyptr, asks otherwise.",
+  "A1: make _lane._marked public, or keep it. The gate uses it so in_agent() is true on threads that agent code starts. CONTRACT now calls in_agent() a context variable, while _lane.py still uses threading.local.",
+  "Integration: the evaluator's Thread.start patch and the gate's wrapping of Thread.run both carry the gate into threads. They work together; the ledger wants only one.",
+  "B2: the general mode paragraph for the system prompt is _gate.MODES_TEXT. C-docs: the printable policy is _gate.POLICY_TEXT.",
+  "A5: test_interrupt_kills_the_tree is unstable under load, and the stand-ins for _gate can now be removed from test_tools_output.py and test_tools_proc.py.",
+  "Front ends: guard.ask is called while the evaluator captures output, so it must write to real_stdout()."
+ ],
+ "contract_changes": [
+  "Guard.on_write: Callable[..., None] | None, called as on_write(path: Path, *, going: bool = False, to: Path | None = None)",
+  "Guard.on_spawn: Callable[[str, str], None] | None = None  # (command, folder), before a process starts",
+  "Guard.blocked: bool = False  # nobody could answer and noninteractive_ask is 'stop'",
+  "Op.kind also takes \"tool\"",
+  "def check_tool(name: str, args: Mapping[str, Any], guard: Guard, *, level: int | None = None) -> Verdict",
+  "def check_command(cmd: str | Sequence[str], guard: Guard, *, cwd: str | os.PathLike[str] | None = None) -> Verdict",
+  "Checkpoints.__init__(self, store: Path | None = None)",
+  "Checkpoints.save_file(self, path: Path, *, going: bool = False, to: Path | None = None) -> None",
+  "Checkpoints.save_command(self, command: str, folder: str) -> None",
+  "RewindReport(restored: dict[str, str], not_restored: dict[str, str], checkpoints: list[int]); keys are 'object <name>' and 'file <path>'",
+  "Added helpers used by _undo: _gate.parse(code), _gate.read_code(code, guard, ns), _gate.secret_file(path), _gate.MISSING"
+ ],
+ "concerns": [
+  "Size: 1964 code lines, 40% over the budget of 1400, after one trimming pass. The largest part is reading code before it runs (names, secrets, what may change in place), which both the gate and undo use.",
+  "Only macOS with Python 3.13 was tested. The Linux (FICLONE, /proc) and Windows branches have never run. Python 3.12 was not run either.",
+  "The gate is advisory. Compiled writers with computed paths, child and worker processes, sub-interpreters and thread pools the user started earlier are not judged when they write.",
+  "A large object (over undo.capture_max, 100 MB) written in place cannot be undone; the call's notes and the rewind report say so. Adding a column to a large frame can be undone.",
+  "Undo of pandas and polars objects swaps private attributes (_mgr, _df, _s). It was tested only with pandas 3.1.2 and the installed polars; pandas 2 has a branch that never ran.",
+  "In manual and plan mode, plotting, class definitions with self.x = ... and pd.set_option are not on the read-only list, so manual asks and plan refuses them.",
+  "Auto mode asks for `ssh -i ~/.ssh/key host`, because any command other than a read-only one that names a file under .ssh counts as a possible change to it.",
+  "In auto mode, reading pyptr's credentials through a symbolic link with another name is not caught, because ordinary reads are skipped for speed.",
+  "Finalizers of the user's objects can run during agent code and are then gated: a refused one is ignored by Python but appears in guard.notes.",
+  "If the user edits a file by hand during a call whose code names that file, undo puts the old content back; redo returns the edit.",
+  "A new file saved by another program in the project while a command runs is removed by undo, because it cannot be told apart from the command's own files."
+ ],
+ "defects_fixed": [
+  "Found while testing my own drafts: a rule sh(git push*) would have allowed the whole line `git push; rm x` when given to os.system; each program is now matched separately.",
+  "Undo's own clean-up was refused when Python freed an old session during agent code; it now runs under trusted(), with a regression test.",
+  "A file deleted and written again within one call made the journal fail or could have replaced the kept original.",
+  "Naming many large files in a command could have copied all of them on file systems without shared copies; copies are now limited per call.",
+  "`set -e` in a shell line was refused as an environment dump."
+ ],
+ "parity_lines": [
+  "Modes plan, manual, edits, auto and yolo: same as gptr. In plan mode nothing is asked.",
+  "Permission rules: same grammar idea; Python rules are python(fn:...) and python(category:...), commands are sh(...).",
+  "Showing the whole environment and changing pyptr's configuration from agent code: refused in every mode (gptr asked or allowed in yolo).",
+  "Unknown shell commands are level 2, so auto mode runs them.",
+  "Undo: names, objects changed in place and files, with redo; files changed since the call are kept and named, as in gptr.",
+  "Undo of objects over 100 MB changed in place: not available by default (raise undo.capture_max); gptr holds them by reference because R copies on modify."
+ ]
+}

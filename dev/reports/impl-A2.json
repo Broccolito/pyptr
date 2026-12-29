@@ -1,0 +1,57 @@
+{
+ "files": [
+  "src/pyptr/_evaluate.py",
+  "src/pyptr/_workspace.py",
+  "src/pyptr/_describe.py",
+  "tests/test_evaluate.py",
+  "tests/test_workspace.py",
+  "tests/test_describe.py"
+ ],
+ "code_lines": 1383,
+ "tests_passed": 147,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Built: a statement-by-statement evaluator (top-level await, context-routed output, figures, timeout, stop, Ctrl-C), workspace snapshot, diff and blocks, and describe. Tests include a real terminal and a real Jupyter kernel. The evaluator tests also pass with the real `_gate`, and an evaluation inside `armed()` refuses and notes correctly, also in a thread.\n\nMeasured on 3.13, best of many, ms: compile+exec 0.004; evaluate one line 0.05 (same with timeout and cancel); with 1,000 names 0.48; snapshot of 5,000 names 1.7; diff 0.33; evaluate with 5,000 names 4.1; workspace_block of 5,000 names 9.7; environment_block 3.6; result_text 0.014; describe of a 1e6x10 DataFrame 2.3.\n\nChoices where the contract was silent: Ctrl-C and stops wait while pyptr prepares or cleans up, and stops wait while the import system holds its locks; output is kept up to 1,000,000 characters; at most 50 figures per call; a swallowed stop is sent again each second.\n\nOther versions: on 3.12 and 3.14 the evaluate and workspace tests that need no compiled package passed, except the IPython terminal test (End Of File at start, not investigated). The compiled-package tests and test_describe were not verified there.",
+ "needs_from_others": [
+  "A1: publish `_lane._marked` (the evaluator uses this private name to carry the mark into threads). Code run on the caller's loop through `loop=` is not marked as agent code.",
+  "B3: call on_output and UI work under `_gate.trusted()`. on_output arrives once per write, on the writing thread.",
+  "B3: always pass `cancel=`. On KeyboardInterrupt read `getattr(exc, 'result', None)`: a Ctrl-C just before or after the call has no result. Check `guard.notes` even when the status is ok, because agent code can catch Denied in a thread or a bare except.",
+  "B1: handle a plain KeyboardInterrupt raised just outside evaluate().",
+  "B2: use `_workspace.mark()` with `user_ran(since)`, and pass the history line to `environment_block(*lines)`.",
+  "Integrator: set `pyptr.describer = describe.register`; load `_evaluate` at the first call (its import takes about 45-60 ms); showing figures in a plain terminal needs a viewer."
+ ],
+ "contract_changes": [
+  "environment_block(*lines: str) -> str (additive: extra lines)",
+  "_workspace.mark() -> int (additive: the mark for user_ran)",
+  "_workspace.add_assigned(changes, before, body) (additive)",
+  "_describe.shape_of(x) and _describe.size_text(n) (additive)",
+  "result_text(result, *, budget) already redacts and caps through _tools.output.cap; callers must not cap again",
+  "workspace_block and environment_block return their tags too",
+  "describe.register wraps each describer: it may take only x, or x and budget, and falls back when it fails"
+ ],
+ "defects_fixed": [
+  "Ctrl-C while pyptr prepared or cleaned up could leave the patches of sys.stdout and Thread.start installed; it now waits, and code that has not started does not run",
+  "A stop inside the import system could leave a module lock taken, after which every import hung (reproduced on 3.13; seven stress runs passed after the fix)",
+  "A stop while the end event was being set could leave its lock taken (seen on free-threaded 3.15)",
+  "The event loop of an ended thread was not closed",
+  "nbytes no longer computes a user's property"
+ ],
+ "concerns": [
+  "Budget overrun: 1,383 code lines against 1,100 (evaluate 715, workspace 275, describe 393). I did not make a trimming pass.",
+  "One of my probes wrote an empty file, ~/pyptr-never-written.txt, in the home folder: I wrongly expected auto mode to refuse a new file outside the project. I checked that it was empty and seconds old, and deleted it.",
+  "Free-threaded Python (3.15t tried) is not reliable: a stop can still land inside an import and hang later imports. test_a_stop_leaves_no_import_locked failed there in several runs and is skipped without the GIL; test_ctrl_c_is_raised_with_the_result failed there once.",
+  "A stop waits while a thread is blocked on another thread's import.",
+  "Not captured: writes from C code, sys.__stdout__, multiprocessing, raw _thread threads.",
+  "Compiled code and blocking calls off the main thread cannot be stopped; neither can synchronous code on the caller's loop.",
+  "The torch, xarray and anndata describers were tested only with stand-ins. Windows and Linux are untested.",
+  "changes.modified lists assigned names even in branches that did not run. user_ran also lists statements that failed.",
+  "The three test files take about 11 s of CPU but 45-60 s of wall time on this loaded machine, above the 20 s guideline.",
+  "mypy is clean on the three modules, not on the test files (the project config covers only src/pyptr)."
+ ],
+ "parity_lines": [
+  "Agent code shares the user's random state; pyptr does not isolate the seed.",
+  "Changes of the working directory or environment variables are not listed in the result.",
+  "Figures made by agent code are drawn with Agg and closed; at most 50 per call.",
+  "Tracebacks have no limit per frame; the token cap shortens them."
+ ]
+}

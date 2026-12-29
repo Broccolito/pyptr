@@ -186,18 +186,31 @@ class Layer:                                    # a sub-agent's namespace: .ns (
 def snapshot(ns: Mapping[str, Any]) -> Snapshot                # cheap, never raises, keeps no reference to data
 def diff(before: Snapshot, after: Snapshot) -> Changes
 def workspace_block(ns: Mapping[str, Any], *, budget: int = 600, focus: Iterable[str] = ()) -> str
-def environment_block() -> str                 # Python, platform, working directory, installed packages that matter
+def environment_block(*lines: str) -> str      # Python, platform, working directory, installed packages that matter, then the caller's extra lines; like workspace_block it returns its tags too
+def mark() -> int                              # the place in the person's history now, for user_ran
 def user_ran(since: Any) -> list[str]          # code the person ran since the mark (IPython history), else []
+def add_assigned(changes: Changes, before: Snapshot, body: Any) -> None   # names the code assigns count as modified
 # _describe
 @typed
 def describe(obj: Any, *, budget: int = 150) -> str            # public; pyptr.describer = describe.register (a class or "package.Class")
 def nbytes(obj: Any) -> int | None             # honest size without walking data
+def shape_of(x: Any) -> str | None; def size_text(n: int | None) -> str
+# describe.register wraps each describer: it may take only x, or x and budget, and the default is used when it fails.
+# result_text already redacts and caps (through _tools.output.cap): callers do not cap again.
 ```
 
 `EvalResult.outputs` holds nbformat output dicts in order (stream, execute_result with rich reprs, display_data,
 error); `output` is their plain text; B3 stores both in the `code` entry and C6 writes `outputs` into the notebook
 unchanged. `preimage` (A3) is a `typed` function too: `pyptr.preimage.register("package.Class")`. `_evaluate` and
 `_undo` are imported at the first call, never at `import pyptr`.
+
+The order of one python call (B3): `check_code`, `decide(verdict, guard, tool="python", detail=code)`,
+`Checkpoints.before`, `with armed(guard)` (it clears `guard.notes` and `guard.spawned`), `evaluate(..., cancel=)`,
+`Checkpoints.after(ns, spawned=guard.spawned)`; in plan mode the code runs in `dict(ns)`. Report `guard.notes` even
+when the status is ok (agent code can catch `Denied`). On KeyboardInterrupt read `getattr(exc, "result", None)`.
+`on_output`, UI work and every file pyptr itself touches from inside a call run under `_gate.trusted()`;
+`guard.ask` is called while output is captured, so front ends write to `real_stdout()`. `RewindReport(restored,
+not_restored, checkpoints)`: the two dicts map `object <name>` and `file <path>` to a reason or state.
 
 ### A3 `_gate`, `_undo`
 
@@ -211,12 +224,15 @@ class Op: kind: Literal["read", "write", "delete", "spawn", "net", "chdir", "env
 class Guard:                                    # one per run
     mode: str; root: Path | None; rules: Rules
     ask: Callable[[Approval], Answer] | None    # None: nobody to ask
-    on_write: Callable[[Path], None] | None = None   # called before the first change to a file (undo)
+    on_write: Callable[..., None] | None = None      # on_write(path, *, going=False, to=None) before the first change to a file (undo): Checkpoints.save_file
+    on_spawn: Callable[[str, str], None] | None = None   # (command, folder) before a process starts: Checkpoints.save_command
+    blocked: bool = False                       # nobody could answer and noninteractive_ask is "stop": B1 ends the run as blocked
     notes: list[str]                            # refusals and limits to report to the model
     spawned: bool = False                       # a process was started during the call
 def check_code(code: str, guard: Guard, ns: Mapping[str, Any]) -> Verdict     # static pass
-def check_tool(name: str, args: Mapping[str, Any], guard: Guard) -> Verdict   # read, edit, write, ask, registered tools, mcp
-def check_command(cmd: str | Sequence[str], guard: Guard) -> Verdict          # peter.sh, peter.bg
+def check_tool(name: str, args: Mapping[str, Any], guard: Guard, *, level: int | None = None) -> Verdict   # read, edit, write, ask, registered tools, mcp
+def check_command(cmd: str | Sequence[str], guard: Guard, *, cwd: str | os.PathLike[str] | None = None) -> Verdict   # peter.sh, peter.bg: called before trusted(), the command then runs under trusted()
+MODES_TEXT: str; POLICY_TEXT: str              # the general mode paragraph for the prompt; the printable policy for the docs
 def decide(verdict: Verdict, guard: Guard, *, tool: str, detail: str = "") -> str | None   # asks when needed; returns None to go on, or the refusal text
 def armed(guard: Guard) -> ContextManager[None]                # audit hook active for this thread and its children
 def trusted() -> ContextManager[None]                          # pyptr's own file and network work is not gated
@@ -225,9 +241,10 @@ def permissions(*, allow=None, ask=None, deny=None, remove=None, scope="project"
 def risk(code: str, *, kind: str = "python") -> Risk           # public: level, label, reasons
 def mode_text(mode: str, *, can_ask: bool) -> str              # the <mode> block
 
-class Checkpoints:                              # one per session
+class Checkpoints:                              # one per session; Checkpoints(store: Path | None = None)
     def before(self, ns: dict, code: str | None, *, label: str, turn: int) -> int      # checkpoint id
-    def save_file(self, path: Path) -> None     # keep the old content once per checkpoint
+    def save_file(self, path: Path, *, going: bool = False, to: Path | None = None) -> None   # keep the old content once per checkpoint
+    def save_command(self, command: str, folder: str) -> None
     def after(self, ns: dict, *, spawned: bool = False) -> list[str]                   # notes: what cannot be undone
     def rewind(self, ns: dict, to: int | None = None) -> RewindReport                  # None: one step
     def redo(self, ns: dict) -> RewindReport
