@@ -70,50 +70,39 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | Docs site, guides, examples, user and agent cheat sheets, README, llms.txt | scaffold D1, cheat sheet D2, figures D3 built, hardened, pushed; guides and reference pages after M1 |
 | CI (GitHub Actions: test matrix, lint, docs deploy), release notes | `ci.yml` green on Ubuntu 3.12 to 3.15 and macOS 3.13 (commit b911631); docs deploy and release notes last |
 
-## Now running and next steps (written 01:45 PST, 29 Dec; replace this section at each milestone)
+## Now running and next steps (written 03:05 PST, 29 Dec; replace this section at each milestone)
 
 Pushed and green in CI (78f083e, all six jobs, 4,566 tests): every unit A1 to A5, B1 to B3, C1 to C13, the docs
 scaffold D1 to D3, the secret-file read rule, milestone M1 and the six late units. `dev/PARITY.md` holds the audit
 against gptr (606 rows, 173 verified gaps; regenerate with `python3 dev/parity.py`, which reads `parity_lines` from
 the reports).
 
-Not committed yet, in the working tree:
+Not committed yet, in the working tree (about 180 files; nothing of it can be committed in parts, because the parity
+lanes use names that the kernel lanes added):
 
-- M1's tester changes to kernel files are STAGED in the git index as they were before the kernel lanes started
-  (`_config.py`, `_lane.py`, `_session.py`, `_tools/proc.py`, `tests/conftest.py`, `tests/test_northstar.py`,
-  `tests/test_session.py`, `dev/INTEGRATION.md`), together with `dev/cheatsheet.py` (Chrome hang fixed) and
-  `dev/units/docs-guides.json`. Do not unstage them. To commit only one other file use `git commit --only <path>`.
-- Everything else modified belongs to lanes that are running.
+- Parity lanes P1 to P8 (done and hardened: 100 items closed, 29 needed the kernel, 6 left with a reason).
+- Kernel lanes K1 to K3 (done and hardened: 91 public names, `pyptr` command, plugin hook, rewind by turn and redo).
+- The git index holds an OLDER staged state of some kernel files plus reports and specs. Before the big commit run
+  `git add -A` after checking `git status` for scratch files, then verify the index tree in a clean copy.
+- Live first contact (done): 41 defects, 36 with patches as unified diffs against 78f083e inside
+  `dev/reports/live-<route>.json` (gateway address replaced by `gateway.example.edu`). Battery: `dev/live/battery.py`
+  (16 tasks; `--model fake` passes offline). Final runs: GPT-5.6 luna/terra/sol 16/16, Bedrock Opus 4.8 16/16 and
+  Haiku 4.5 15/16, Claude Code Haiku 5.5 and Opus 5.5 16/16, Codex gpt-6.2-sol 16/16 and gpt-6-luna 15/16.
+  For the security page: pyptr sends names and descriptions of skills found under the home folder; the codex program
+  sends the person's global AGENTS.md; the claude program adds the account's e-mail.
 
 Workflows of the orchestrating session (transcripts under the session's `subagents/workflows/<run id>/`; save reports
 with `python3 dev/reports.py <that folder>`; build script
 `workflows/scripts/pyptr-build-units-wf_97303381-4a6.js`, args `{units: [{id, title, spec}]}`):
 
-1. `wf_5869cecd-290` parity lanes P1 to P8 (spec `dev/units/parity.json`). Most are hardened; P2 (gate) was still
-   implementing at 01:45.
-2. `wf_1f1d1120-248` kernel lanes K1, K2, K3 (spec `dev/units/kernel-parity.json`; launched 01:25).
-3. Live first contact is DONE (workflow `wf_ae38e16e-445`): all five routes work after fixes; 41 defects found, 36
-   with patches (unified diffs against 78f083e inside `dev/reports/live-<route>.json`, staged in the index; the
-   gateway address is replaced by `gateway.example.edu` there). The battery is `dev/live/battery.py` (16 tasks;
-   `--model fake` passes offline). Battery, final runs: GPT-5.6 luna/terra/sol 16/16, Bedrock Opus 4.8 16/16 and
-   Haiku 4.5 15/16, Claude Code Haiku 5.5 and Opus 5.5 16/16, Codex gpt-6.2-sol 16/16 and gpt-6-luna 15/16.
-   M3 applies the patches. For the security page: pyptr sends names and descriptions of skills found under the home
-   folder; the codex program sends the person's global AGENTS.md; the claude program adds the account's e-mail.
+1. `wf_8272202c-98a` M3, the final integration (spec `dev/units/m3.json`; launched 03:03): joins the lanes, applies
+   the live patches, whole suite, contract brought in line, wheel in a fresh environment. Then its tester.
+2. `wf_71e7b04c-62a` documentation lanes G1 to G9 (spec `dev/units/docs-guides.json`; launched 02:20), each with a
+   checker. They own docs/, README.md, SECURITY.md, tests/test_docs.py.
 
-When 1 and 2 have ended: save reports; `python3 dev/parity.py`; write the M3 spec (one integrator, one tester):
-apply what the lanes list under needs_from_others (`python3 dev/needs.py <ids or words>`), apply the live patches,
-whole suite, ruff, mypy, wheel installed in a fresh environment, `dev/CONTRACT.md` brought in line with the code
-(contract_changes of every report since B1). Commit and push only a tree whose whole suite passed (check a tree
-without touching the working tree: `git write-tree`, `git archive <tree> | tar -x -C <scratch>`, then
-`PYTHONPATH=src <repo>/.venv/bin/python -m pytest` there).
-
-Documentation lanes G1 to G9 are running since 02:20 PST in workflow `wf_71e7b04c-62a` (spec
-`dev/units/docs-guides.json`): every guide and reference page, worked use cases under `docs/examples/`, the
-changelog, `llms.txt`, `SECURITY.md`. K1's implementation is in the working tree (91 public names, the `pyptr`
-command; whole suite 5,021 tests with 8 failing at joins that M3 settles). The M3 spec is `dev/units/m3.json`:
-launch it with the build workflow when `wf_1f1d1120-248` (K lanes) and `wf_ae38e16e-445` (live) have ended and the
-live result is saved as `dev/reports/live-*.json`. The parity lanes P1 to P8 are done (100 items closed, 29 need the
-kernel, 6 left with a reason); their files cannot be committed without the kernel lanes' (they use the new names).
+When both have ended: save the reports, scrub them, `python3 dev/parity.py`, `git add -A` (check for scratch files),
+verify the index tree in a clean copy with the whole suite, ruff, ruff format --check and mypy, commit, push, watch
+CI until green.
 
 After that, in order: battery rerun on every route with the final code; hands-on tests in a real terminal (tmux), in
 JupyterLab and Notebook in a browser, and in an IDE, with screenshots; simplification and optimization pass (units
