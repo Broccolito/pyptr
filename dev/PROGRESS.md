@@ -70,6 +70,34 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | Docs site, guides, examples, user and agent cheat sheets, README, llms.txt | scaffold D1, cheat sheet D2, figures D3 built, hardened, pushed; guides and reference pages after M1 |
 | CI (GitHub Actions: test matrix, lint, docs deploy), release notes | `ci.yml` green on Ubuntu 3.12 to 3.15 and macOS 3.13 (commit b911631); docs deploy and release notes last |
 
+## Now running and next steps (written 23:15 PST, 28 Dec; replace this section at each milestone)
+
+Workflows of the orchestrating session (transcripts under the session's `subagents/workflows/<run id>/`; save reports
+with `python3 dev/reports.py <that folder>`):
+
+1. `wf_07828468-a14` wave B. B2 and B3 are hardened; B1 is being hardened. When it ends: save reports, run the kernel
+   tests with the late units' test files ignored, commit the kernel (`_loop.py`, `_session.py`, `_store.py`,
+   `_gateway.py`, `_ui.py`, `_prompt.py`, `_compact.py`, `data/prompts/`, `_tools/__init__.py`, `_tools/python.py`,
+   `_tools/members.py`, `tests/conftest.py` and the tests `test_loop`, `test_session`, `test_store`, `test_gateway`,
+   `test_ui`, `test_prompt`, `test_compact`, `test_tools`, `test_tools_python`, `test_members`), then launch M1 with the
+   build workflow and `{id: "M1", spec: "dev/units/m1.json"}`. A full local run at 23:05 gave 3,400 passed and 5 failed,
+   all in `tests/test_gateway.py`, while B1 and the late units were in flight.
+2. `wf_ffe26098-2ff` the secret-file read rule (script `pyptr-gate-secret-reads`): fix done, route tester running,
+   then the tester for false questions and cost. When it ends: read its table and limits, run the gate and tools tests,
+   commit `_gate.py`, `_tools/search.py`, `_tools/files.py`, `data/risk.json` and their tests, copy the limits into
+   `dev/INTEGRATION.md` for the security page.
+3. `wf_ba1fbbd7-bed` late units C6, C8, C9, C10, C11, C12 (spec `dev/units/wave-C-late.json`). When it ends: save
+   reports, fold contract changes into `dev/CONTRACT.md`, run their tests, commit.
+
+Then, in order: M2 final integration (exports of the late units, `cli.py`, `dev/PARITY.md`, catalogue refresh from
+models.dev, the rest of `dev/INTEGRATION.md`, full suite, wheel); simplification and optimization pass (units over
+budget are listed in the ledger); live tests across models; hands-on tests in a terminal, Jupyter and an IDE; one
+comprehensive review and one fix round; guides and reference pages; Pages deploy; release notes.
+
+Machine notes: free disk about 31 GB, swap near its 49 GB cap from other work on the machine; weekly plan usage 48% at
+23:15 PST, reset 06:00 PST on 29 Dec. Never stash or reset the working tree while agents run: their files are
+uncommitted. Commit only finished units; a push cancels the CI run before it.
+
 ## How each build unit is run
 
 The generic workflow script is `dev/build-workflow.js` (the live copy is the session's `workflows/scripts/pyptr-build-units-wf_97303381-4a6.js`; re-invoke it with `scriptPath` and `args.units`, each `{id, title, spec}` where `spec` is a file in `dev/units/` holding the unit's `files, tests, budget, read, what`). Per unit a pipeline: implement (`model: 'opus'`), then an independent tester
