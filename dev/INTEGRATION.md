@@ -148,3 +148,20 @@ environment-variable case was implemented and tested. Fix and two independent te
 - [ ] Sizes over budget: B1 1,887/1,700, B3 806/700. B2 is within budget (613/800).
 - [ ] Speed targets not shown under load: dispatch overhead median 0.65 ms (target 0.3), turn overhead 1.1 to 1.5 ms wall.
   Measure on a quiet machine in the optimization pass.
+
+## From B1's hardening (28 Dec, late)
+
+- [ ] `pyptr.jobs()` has no owner and no signature (contract section 4 names A5 and B1): define it (background sessions,
+  background programs of `peter.bg`, served apps; list and stop) or drop the name.
+- [ ] A waiting background session holds the execution lane, so a foreground run blocks until its question is answered;
+  a background child of agent code asks through its parent's front end also after the parent's run ended; `peter.aio()`
+  shows nothing while it runs; `stream` and `aio` ignore `background=` and `run=`; `quiet=True` does not silence System 1
+  questions. Decide each or state it in the docs.
+- [ ] `session.error` keeps its traceback, and so the caller's frames, alive: drop the traceback's frames when the run
+  settles (`traceback.clear_frames`) unless post-mortem debugging needs them.
+- [ ] A session file counts as this project's by the cwd its header states: a forged file with the right path brings its
+  mode and system prompt. Resume should never adopt a looser mode than the current one without asking.
+- [ ] 700-deep tool arguments end the run with a ProviderError (RecursionError) on the fake provider: trace it.
+- [ ] B2's tests (`test_prompt`, `test_compact`: 6 tests) fail once `_skills` and `_team` exist, because their catalog
+  blocks enter the prompt: the tests must stub or expect them.
+- [ ] Size: B1 1,977/1,700 after hardening.

@@ -59,8 +59,8 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | Design, contract, `_types.py`, `_errors.py`, `tests/conftest.py`, pyproject, repository | done, pushed |
 | Wave A (A1 base, A2 evaluate, A3 gate and undo, A4 providers core, A5 file and process tools) | all built, hardened, pushed; CI green at 947c628 (2,232 tests). Secret-file read rule being fixed in workflow `wf_ffe26098-2ff` (ledger: security finding) |
 | Early C units that need only A1, A4, A5: C1, C2, C4, C5, C7 | built, hardened, pushed (1,222 tests with wave A); loose ends in `dev/INTEGRATION.md` |
-| Wave B (B1 loop, session, gateway; B2 prompt, compaction; B3 tools surface) | B2 and B3 built and hardened; B1 implemented, hardening in workflow `wf_07828468-a14`; not committed yet |
-| Milestone M1: north-star examples of brief 15 pass offline on the fake provider | spec `dev/units/m1.json` ready; launch with the build workflow as soon as B1's hardening ends (first item: the `_lane.py` deadlock) |
+| Wave B (B1 loop, session, gateway; B2 prompt, compaction; B3 tools surface) | built, hardened, committed (45160f5) |
+| Milestone M1: north-star examples of brief 15 pass offline on the fake provider | integrating in workflow `wf_7ad9dddd-6ab` |
 | Rest of wave C | C3 and C13 built, hardened, pushed. C6, C8, C9, C10, C11, C12 building in workflow `wf_ba1fbbd7-bed` (launched 23:00 PST; spec `dev/units/wave-C-late.json`) |
 | Integration: `__init__.py` exports, `cli.py`, `dev/PARITY.md`, full suite, ruff, mypy, import time | after C |
 | Optimization pass (import time, per-call overhead, evaluator and undo cost) | after integration |
@@ -75,13 +75,11 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 Workflows of the orchestrating session (transcripts under the session's `subagents/workflows/<run id>/`; save reports
 with `python3 dev/reports.py <that folder>`):
 
-1. `wf_07828468-a14` wave B. B2 and B3 are hardened; B1 is being hardened. When it ends: save reports, run the kernel
-   tests with the late units' test files ignored, commit the kernel (`_loop.py`, `_session.py`, `_store.py`,
-   `_gateway.py`, `_ui.py`, `_prompt.py`, `_compact.py`, `data/prompts/`, `_tools/__init__.py`, `_tools/python.py`,
-   `_tools/members.py`, `tests/conftest.py` and the tests `test_loop`, `test_session`, `test_store`, `test_gateway`,
-   `test_ui`, `test_prompt`, `test_compact`, `test_tools`, `test_tools_python`, `test_members`), then launch M1 with the
-   build workflow and `{id: "M1", spec: "dev/units/m1.json"}`. A full local run at 23:05 gave 3,400 passed and 5 failed,
-   all in `tests/test_gateway.py`, while B1 and the late units were in flight.
+1. `wf_7ad9dddd-6ab` M1 integration (spec `dev/units/m1.json`; launched 23:22 PST, 28 Dec; integrate, then an
+   independent tester). The kernel B1 to B3 is built, hardened and committed (45160f5): 529 of 535 kernel tests pass
+   locally; the 6 failures in `test_prompt` and `test_compact` appear only while the late units' `_skills` and `_team`
+   modules exist (their catalog blocks enter the prompt). When M1 ends: save reports, read contract_changes and
+   needs_from_others, run the whole suite, ruff and mypy, commit everything it touched, fold changes into the contract.
 2. `wf_ffe26098-2ff` the secret-file read rule (script `pyptr-gate-secret-reads`): fix done, route tester running,
    then the tester for false questions and cost. When it ends: read its table and limits, run the gate and tools tests,
    commit `_gate.py`, `_tools/search.py`, `_tools/files.py`, `data/risk.json` and their tests, copy the limits into
