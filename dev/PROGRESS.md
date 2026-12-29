@@ -70,39 +70,37 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | Docs site, guides, examples, user and agent cheat sheets, README, llms.txt | scaffold D1, cheat sheet D2, figures D3 built, hardened, pushed; guides and reference pages after M1 |
 | CI (GitHub Actions: test matrix, lint, docs deploy), release notes | `ci.yml` green on Ubuntu 3.12 to 3.15 and macOS 3.13 (commit b911631); docs deploy and release notes last |
 
-## Now running and next steps (written 09:25 PST, 29 Dec; replace this section at each milestone)
+## Now running and next steps (written 10:20 PST, 29 Dec; replace this section at each milestone)
 
-origin/main is `f1d02f5`, the simplification and speed pass (eleven lanes O1 to O11, each with a tester; the source is
-about 750 lines shorter, 60 defects fixed on the way; the goal of a fifth fewer lines was NOT reached: every tester
-says what is left to cut is features, which is the maintainer's choice). Before it: `9ee1cb4` (first commit with all
-six CI jobs green), `3ccd46f` (Python 3.12 fix), `0e1f9d6` (documentation rulings), `158a90a` (integration).
+origin/main is `10ec353`, all six CI jobs and the docs build green: the simplification pass (`f1d02f5`) plus one test
+made independent of the Python version (`10ec353`). Before it: `9ee1cb4`, `3ccd46f` (Python 3.12 fix), `0e1f9d6`
+(documentation rulings), `158a90a` (integration). Nothing in src/, tests/ or docs/ is being edited now.
 
-Checks of `f1d02f5` before the push, on clean copies, one process each: Python 3.13 and 3.12 both 5,263 passed; four
-interrupt tests failed in both only because the runs were started as shell background jobs (`&`), where Ctrl-C signals
-are ignored; all four pass in the foreground on both versions. One teardown error under load in
-`tests/test_app.py::test_a_shiny_app_is_looked_at_in_a_browser` (passes when run again). ruff, format and mypy clean.
-CI on `f1d02f5` was started at 09:15; a background watcher reports it. If red: fix, verify in a clean copy on 3.12
-and 3.13 (IN THE FOREGROUND), push, watch again.
+Running (all read-only for the repository; all from commit `f1d02f5`):
 
-Running, both from commit `f1d02f5`, both read-only for the repository:
+1. `wf_d6f742b9-6b7` hands-on round, lanes H1 to H8 of `dev/units/hands-on.json`, each followed by a reviewer.
+   Patches are files under `<scratchpad>/hands/<lane>/patches/` (corrected ones under `<lane>-review/patches/`).
+2. `wf_dcd93c40-4d3` comprehensive review: 22 reviewers, each finding checked independently; then a critic and a
+   second round over the gaps. At 10:00: 323 findings confirmed (15 blockers, 163 should, 145 nice), 2 refuted;
+   the platform lens and the test lens were still being checked.
+3. `wf_d820967b-eca` rulings: four rulers (public API and contract; scope: simplicity and parity; what the gate
+   promises; secrets, trust and privacy) decide do, do_differently, leave or ask_maintainer for the 133 findings that
+   need a decision before code changes; an editor reconciles them. Its `rulings` list goes to
+   `dev/reports/rulings.json` (a list of rulings, each with the finding's id).
+4. `wf_27f04e03-b17` ledger triage: four engineers check the open items of all earlier reports against the current
+   code and against the review; what is still open goes to `dev/reports/ledger.json` (one list of entries).
 
-1. `wf_d6f742b9-6b7` the hands-on round: lanes H1 to H8 of `dev/units/hands-on.json` (terminal chat in tmux, Python
-   prompts, JupyterLab, Notebook 7, Positron and VS Code, first run, MCP clients, real data-science objects), each
-   engineer in a clean copy under `<scratchpad>/hands/<lane>`, then a reviewer who tries to refute the claims from the
-   pictures and checks every patch. Patches are files under `<scratchpad>/hands/<lane>/patches/` (the reviewer's
-   corrected ones under `<lane>-review/patches/`); copy what the fix round needs before the scratch folder is cleared.
-2. `wf_dcd93c40-4d3` the comprehensive review: 22 reviewers (8 areas for correctness; provider wire formats in two
-   lanes; gate escapes; secrets, trust and MCP; user state and undo; API design; simplicity; platforms and Python
-   versions; packaging and CI; docs against code in two lanes; test quality, with a shuffled and a reversed run of the
-   suite; parity; privacy; performance), each finding checked by an independent engineer, then a critic who names
-   gaps and a second round. Its result is per finding: verdict (confirmed, refuted, unclear), severity, fix.
-
-When both have ended: save the results under `dev/reports/` (`review.json`, `hands-on.json`; scrub paths), then ONE
-fix round by file ownership (the O-lane groups of `dev/units/optimize.json`), each lane given: the confirmed review
-findings for its files, the verified hands-on patches, and the open items of the ledger (`python3 dev/needs.py`;
-`dev/reports/fix312.json`, `docs-rulings.json`, `docs-apply.json`, `suite-isolation.json`; concerns in
-`harden-O*.json`), then one integrator. Rules for every brief from now on: stop processes by PID only, never by name
-pattern; run test suites in the foreground.
+Then: `python3 dev/fixes.py collect <review transcript dir> <hands-on transcript dir>` (writes
+`dev/reports/review.json` and `hands-on.json`; a first, partial `review.json` is already there and untracked), then
+`python3 dev/fixes.py lanes` (writes `dev/reports/fix-items/F0.json` to `F13.json`, `left.json`, `ask.json`). Findings
+of the review's second round that need a ruling: rule them the same way (rerun the rulings script with their ids) or
+decide them by the principles in that script. Then ONE fix round, a new workflow script: lanes F1 to F11 own the
+files of O1 to O11 (`LANES` in `dev/fixes.py`), F13 owns packaging, CI and the test infrastructure, all at once,
+each a fixer then a tester (Opus), each given its item file; then F12 (documents) with the document requests of the
+code lanes; then one integrator (F0 items, whole suite on Python 3.13 and 3.12 in clean copies, IN THE FOREGROUND,
+ruff, format, mypy, strict docs build) and an independent verifier. Lanes run only their own test files; nobody but
+the integrator runs the whole suite. Rules for every brief: stop processes by PID only; no shell background jobs for
+tests; never the real system credential store (`scope="keyring"`) in a probe; items in `ask.json` are not changed.
 
 After that, in order (each step starts from the commit of the step before):
 
