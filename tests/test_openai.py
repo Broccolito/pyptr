@@ -903,10 +903,9 @@ def test_a_dropped_stream_ends_its_request_at_once(monkeypatch, name):
 def test_a_request_that_is_not_json_ends_as_an_error(monkeypatch, name):
     monkeypatch.setattr(_http, "client", lambda: pytest.fail("the request was sent"))
     adapter = routed(monkeypatch, name)
-    deep = []
-    for _ in range(100_000):
-        deep = [deep]
-    calls = Message("assistant", [ToolCall("c", "python", {"x": deep})], name, "x")
+    circle: list[object] = []
+    circle.append(circle)  # JSON on no Python version; very deep nesting is JSON from Python 3.14 on, on Linux
+    calls = Message("assistant", [ToolCall("c", "python", {"x": circle})], name, "x")
     for sent in (
         {"schema": {"enum": {1, 2}}},
         {"tools": [ToolSpec("t", "", {"default": object()})]},
