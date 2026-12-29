@@ -70,48 +70,39 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | Docs site, guides, examples, user and agent cheat sheets, README, llms.txt | scaffold D1, cheat sheet D2, figures D3 built, hardened, pushed; guides and reference pages after M1 |
 | CI (GitHub Actions: test matrix, lint, docs deploy), release notes | `ci.yml` green on Ubuntu 3.12 to 3.15 and macOS 3.13 (commit b911631); docs deploy and release notes last |
 
-## Now running and next steps (written 02:55 PST, 29 Dec; replace this section at each milestone)
+## Now running and next steps (written 04:35 PST, 29 Dec; replace this section at each milestone)
 
 Pushed and green in CI (78f083e, all six jobs, 4,566 tests): every unit A1 to A5, B1 to B3, C1 to C13, the docs
-scaffold D1 to D3, the secret-file read rule, milestone M1 and the six late units. `dev/PARITY.md` holds the audit
-against gptr (606 rows, 173 verified gaps; regenerate with `python3 dev/parity.py`, which reads `parity_lines` from
-the reports).
+scaffold D1 to D3, the secret-file read rule, milestone M1 and the six late units.
 
-Not committed yet, in the working tree (about 180 files; nothing of it can be committed in parts, because the parity
-lanes use names that the kernel lanes added):
+Done since, all in the working tree and staged, NOT committed (about 230 files; it must go in as one commit):
 
-- Parity lanes P1 to P8 (done and hardened: 100 items closed, 29 needed the kernel, 6 left with a reason).
-- Kernel lanes K1 to K3 (done and hardened: 91 public names, `pyptr` command, plugin hook, rewind by turn and redo).
-- The git index holds an OLDER staged state of some kernel files plus reports and specs. Before the big commit run
-  `git add -A` after checking `git status` for scratch files, then verify the index tree in a clean copy.
-- Live first contact (done): 41 defects, 36 with patches as unified diffs against 78f083e inside
-  `dev/reports/live-<route>.json` (gateway address replaced by `gateway.example.edu`). Battery: `dev/live/battery.py`
-  (16 tasks; `--model fake` passes offline). Final runs: GPT-5.6 luna/terra/sol 16/16, Bedrock Opus 4.8 16/16 and
-  Haiku 4.5 15/16, Claude Code Haiku 5.5 and Opus 5.5 16/16, Codex gpt-6.2-sol 16/16 and gpt-6-luna 15/16.
-  For the security page: pyptr sends names and descriptions of skills found under the home folder; the codex program
-  sends the person's global AGENTS.md; the claude program adds the account's e-mail.
+- Parity lanes P1 to P8 and kernel lanes K1 to K3, each hardened. `dev/PARITY.md`: 160 of 173 verified gaps closed.
+- M3, the final integration, and its tester: 5,176 tests pass with one process per test file; ruff, format, mypy
+  clean; wheel checked in a fresh environment; 36 live-test patches applied; 17 more defects fixed by the tester
+  (among them a gate escape through an empty context and through a permission hook).
+- Documentation lanes G1 to G9 (38 pages), then a visual check of the built site (reports
+  `dev/reports/visual-*.json`; `visual-reader.json` compares the whole with gptr's documentation).
+- Live first contact: reports `dev/reports/live-*.json`, battery `dev/live/battery.py`.
 
-Workflows of the orchestrating session (transcripts under the session's `subagents/workflows/<run id>/`; save reports
-with `python3 dev/reports.py <that folder>`; build script
-`workflows/scripts/pyptr-build-units-wf_97303381-4a6.js`, args `{units: [{id, title, spec}]}`):
+Blocking the commit: 17 tests fail when the whole suite runs in ONE process, as CI runs it (state left in the
+process by earlier tests, mostly tools and providers registered by documentation examples). Workflow
+`wf_e7e29e08-b02` fixes and verifies this (one fixer, one independent verifier with three file orders).
+When it has ended: `git add -A` (check `git status` for scratch files), verify the index tree in a clean copy with
+the whole suite in one process (`git archive $(git write-tree) | tar -x -C <scratch>/clean`, then
+`PYTHONPATH=src .venv/bin/python -m pytest -o addopts="" -q -p no:cacheprovider --timeout 900`), `ruff check src
+tests`, `ruff format --check src tests`, `mypy`; commit; push; watch CI until green.
 
-1. `wf_8272202c-98a` M3, the final integration (spec `dev/units/m3.json`; launched 02:52): joins the lanes, applies
-   the live patches, whole suite, contract brought in line, wheel in a fresh environment. Then its tester.
-2. Documentation lanes G1 to G9 are DONE (38 pages, about 60,000 words; strict build clean; `tests/test_docs.py`
-   99 passed after the `:::` lines were left out of the public-name check). Their checkers found defects in the
-   code while running the pages: these are the `needs_from_others` of `dev/reports/harden-G*.json` and go into the
-   one fix round after the review (print them with `python3 dev/needs.py`).
-3. `wf_a67f471e-695` visual check of the built site (launched 03:35): five lanes (site frame, logo and cheat sheet;
-   guides a; guides b; reference; examples and agent-facing files), each with an independent second look, plus one
-   reader who compares the whole with gptr's documentation. They edit docs/ only.
-
-When 1 has ended (3 may still run; it touches only docs/): save the reports, scrub them, `python3 dev/parity.py`, `git add -A` (check for scratch files),
-verify the index tree in a clean copy with the whole suite, ruff, ruff format --check and mypy, commit, push, watch
-CI until green.
+Also running: `wf_f3113be6-271`, two editors and a merger who rule on every contradiction, term, repeated subject
+and gap the documentation reviewers reported. They change no file; the rulings go to
+`<scratchpad>/docs-unify/rulings.json` and `lane-<lane>.json` (lanes site, guides-a, guides-b, reference,
+examples). Next for the docs: a workflow in which one page owner per lane applies its file, then one checker
+rereads everything; source requests (docstrings) and defects go to the fix round.
 
 After that, in order (specs are written and staged; each step starts from the commit of the step before):
 
-1. In parallel, from the M3 commit:
+1. From the M3 commit, first the simplification and speed pass, then (from ITS commit, so that patches fit the
+   final code) the hands-on round together with the review's finders:
    - Simplification and speed pass, lanes O1 to O11 in the working tree: build workflow with
      `spec: "dev/units/optimize.json"` (titles in the file). Each lane measures first (`dev/bench/<lane>.py`),
      removes what is not needed, keeps behaviour and the contract fixed; its tester defends the user against it.
