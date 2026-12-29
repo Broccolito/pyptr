@@ -20,7 +20,7 @@ Status: draft 1 (decisions D1-D26). `dev/briefs/` holds what each part of gptr d
   No redundant code, options, wrappers, comments or text. Target: at most 15,000 code lines for everything.
 - Every gptr feature a user can see has a counterpart, or a line in `dev/PARITY.md` saying why not.
 - Python 3.11 or later. Typed (`py.typed`), `ruff` clean, `mypy` clean on the public API.
-- Runtime dependencies: `httpx`, `prompt_toolkit`, `rich`, `pyyaml`. Nothing else without a recorded reason.
+- Runtime dependencies: `httpx2`, `prompt_toolkit`, `rich`, `pyyaml`. Nothing else without a recorded reason.
   Extras: `pyptr[jupyter]`, `pyptr[app]`, `pyptr[keyring]`. No LLM framework or vendor SDK, and no `mcp` SDK.
 - `import pyptr` is fast (under 50 ms) and has no side effect: no files, network, threads, hooks or patches.
 - Tests are offline, through a scripted fake provider. Live tests run only with `PYPTR_LIVE_TESTS=1`.
@@ -48,7 +48,7 @@ Status: draft 1 (decisions D1-D26). `dev/briefs/` holds what each part of gptr d
 | D15 | Limits | No default token or dollar limit. `budget=` sets one. |
 | D16 | Sub-agents | Threads in the same process, sharing objects by reference: a child sees the parent's names and writes to its own layer; results come back as objects, not text. `pyptr.parallel([...])`, `peter(..., background=True)`, `session.wait()`, `await session`. Free-threaded Python runs their code in parallel. |
 | D17 | Self-improvement | `pyptr.tailor(peter, mode=, rules=, note=, skills=, review=)` returns a `Harness` called like `peter`. `pyptr.coach(task, data, harness=, check=)` runs the task in separate processes, revises the coaching, keeps a revision only when it passes. Harnesses save to one readable file and can be coached again. |
-| D18 | Providers | Own adapters over `httpx` with streaming, tools, images, thinking, caching, usage and cost: Anthropic, OpenAI Responses, OpenAI-compatible chat, Google, Bedrock, Azure, Ollama, and every gateway gptr lists. Claude Code and Codex subscription routes. |
+| D18 | Providers | Own adapters over `httpx2` with streaming, tools, images, thinking, caching, usage and cost: Anthropic, OpenAI Responses, OpenAI-compatible chat, Google, Bedrock, Azure, Ollama, and every gateway gptr lists. Claude Code and Codex subscription routes. |
 | D19 | MCP client | stdio and streamable HTTP, OAuth, configuration found in the usual files of other agents. Tools are Python functions: `peter.mcp.github.search_issues(query=...)`. |
 | D20 | MCP server | `pyptr.serve()` serves the live session over HTTP on localhost with a token. `pyptr mcp` is the stdio server for Claude Code, Codex, Biorouter and others: it joins a served session, or keeps its own namespace when there is none. Tools cover use (run Python, describe, read the history, ask Peter) and setup (status, guide, provider setup without ever seeing a key). |
 | D21 | Setup | `pyptr.setup()`, `/setup`, `pyptr setup`: one function for every provider and for both kinds of default model, as in gptr's `setup-plan.md`. |
