@@ -70,29 +70,30 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | Docs site, guides, examples, user and agent cheat sheets, README, llms.txt | scaffold D1, cheat sheet D2, figures D3 built, hardened, pushed; guides and reference pages after M1 |
 | CI (GitHub Actions: test matrix, lint, docs deploy), release notes | `ci.yml` green on Ubuntu 3.12 to 3.15 and macOS 3.13 (commit b911631); docs deploy and release notes last |
 
-## Now running and next steps (written 06:35 PST, 29 Dec; replace this section at each milestone)
+## Now running and next steps (written 07:10 PST, 29 Dec; replace this section at each milestone)
 
-Committed and pushed: `158a90a` "feat: parity with gptr, the kernel joins, live-test fixes and the documentation"
-(parity lanes P1 to P8, kernel lanes K1 to K3, the final integration M3 with 36 live-test patches and 17 more fixes,
-documentation lanes G1 to G9 and the visual check, suite isolation). Verified before the commit in a clean copy of
-the tree: 5,178 passed in one process, ruff, format and mypy clean. CI on that commit was started at 06:30; a
-background watcher reports it. Hold pushes until that run has ended (a push cancels it). If CI is red: fix, verify in
-a clean copy, push, watch again.
+On origin/main: `158a90a` (parity lanes, kernel lanes, final integration, live-test patches, documentation, suite
+isolation; 5,178 tests in one process) and `0e1f9d6` (the documentation rulings applied: 233 edits, glossary, the
+agent's cheat sheet page). CI on `158a90a`: lint, Linux 3.13, 3.14, 3.15 and macOS 3.13 green; Linux 3.12 RED with
+one failure, `tests/test_plugins.py::test_what_cannot_be_read_stops_nothing` (PermissionError from pathlib on 3.12: a
+plugin folder that cannot be read stops a call). Once before, on 3.12, `tests/test_console_commands.py::
+test_threads_that_print` gave 1601 for 1600 (intermittent).
 
-Running in the working tree (nothing of it is staged):
+Running:
 
-1. `wf_bb362d93-a19` the simplification and speed pass, lanes O1 to O11 (spec `dev/units/optimize.json`), each with
-   a tester who defends behaviour. They own src/pyptr/ by file groups, `dev/bench/<lane>.py` and their tests.
-2. `wf_35a97379-48c` applies the documentation rulings (62 rulings, 233 edits; `<scratchpad>/docs-unify/`, summary
-   `dev/reports/docs-rulings.json`), then an independent checker. Its files: docs/, README.md, SECURITY.md,
-   zensical.toml, dev/docs.py, dev/figures.py, dev/cheatsheet.py, src/pyptr/data/agent.md, tests/test_docs.py,
-   test_figures.py, test_cheatsheet.py. It can be committed alone when it ends (`git add` exactly those paths,
-   clean-copy check of the docs tests and a strict build).
+1. `wf_2a2b2bab-5a6` fixes both in a separate git worktree, `<scratchpad>/fix312` on branch `fix312` (from
+   `0e1f9d6`), with its own Python 3.12 environment, then an independent check on Linux 3.12 in Docker. The agents
+   commit nothing. When it has ended: read the diff, commit in the worktree, `git push origin fix312:main`, watch CI
+   until all six jobs are green. The main checkout stays behind by that commit until the simplification pass is
+   committed there; then `git rebase fix312` (or merge) in the main checkout and resolve `_plugins.py` by hand if
+   needed, `git worktree remove` the worktree and delete the branch.
+2. `wf_bb362d93-a19` the simplification and speed pass in the main checkout, lanes O1 to O11 (spec
+   `dev/units/optimize.json`), each with a tester who defends behaviour. Nothing of it is staged.
 
 Owed from the suite-isolation work (`dev/reports/suite-isolation.json`): a shuffled-order whole-suite run; a read of
-the `tests/conftest.py` restore mechanism by the review's test-quality lens; two library items for the fix round (a
-request cancelled before headers leaves its thread until first_byte_timeout; `_gate._path_glob` cached by (glob, root)
-reads the working directory when root is None).
+the `tests/conftest.py` restore mechanism by the review's test-quality lens; two library items for the fix round.
+The review's platform lens must look for more Python 3.12 differences of the pathlib kind (the fix312 report lists
+candidates). Before each push of code from now on, run the suite on Python 3.12 as well as 3.13.
 
 After that, in order (specs are written and staged; each step starts from the commit of the step before):
 
