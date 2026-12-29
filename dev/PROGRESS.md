@@ -70,7 +70,7 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | Docs site, guides, examples, user and agent cheat sheets, README, llms.txt | scaffold D1, cheat sheet D2, figures D3 built, hardened, pushed; guides and reference pages after M1 |
 | CI (GitHub Actions: test matrix, lint, docs deploy), release notes | `ci.yml` green on Ubuntu 3.12 to 3.15 and macOS 3.13 (commit b911631); docs deploy and release notes last |
 
-## Now running and next steps (written 03:05 PST, 29 Dec; replace this section at each milestone)
+## Now running and next steps (written 02:55 PST, 29 Dec; replace this section at each milestone)
 
 Pushed and green in CI (78f083e, all six jobs, 4,566 tests): every unit A1 to A5, B1 to B3, C1 to C13, the docs
 scaffold D1 to D3, the secret-file read rule, milestone M1 and the six late units. `dev/PARITY.md` holds the audit
@@ -95,7 +95,7 @@ Workflows of the orchestrating session (transcripts under the session's `subagen
 with `python3 dev/reports.py <that folder>`; build script
 `workflows/scripts/pyptr-build-units-wf_97303381-4a6.js`, args `{units: [{id, title, spec}]}`):
 
-1. `wf_8272202c-98a` M3, the final integration (spec `dev/units/m3.json`; launched 03:03): joins the lanes, applies
+1. `wf_8272202c-98a` M3, the final integration (spec `dev/units/m3.json`; launched 02:52): joins the lanes, applies
    the live patches, whole suite, contract brought in line, wheel in a fresh environment. Then its tester.
 2. `wf_71e7b04c-62a` documentation lanes G1 to G9 (spec `dev/units/docs-guides.json`; launched 02:20), each with a
    checker. They own docs/, README.md, SECURITY.md, tests/test_docs.py.
@@ -104,11 +104,32 @@ When both have ended: save the reports, scrub them, `python3 dev/parity.py`, `gi
 verify the index tree in a clean copy with the whole suite, ruff, ruff format --check and mypy, commit, push, watch
 CI until green.
 
-After that, in order: battery rerun on every route with the final code; hands-on tests in a real terminal (tmux), in
-JupyterLab and Notebook in a browser, and in an IDE, with screenshots; simplification and optimization pass (units
-over budget; Python-native speed-ups measured, not assumed); one comprehensive review with adversarial verification
-and one fix round (re-check the secret rule on Linux); visual check of site, cheat sheet and logo; Pages deploy
-(the maintainer must set the Pages source to GitHub Actions); release notes; README status note removed at release.
+After that, in order (specs are written and staged; each step starts from the commit of the step before):
+
+1. In parallel, from the M3 commit:
+   - Simplification and speed pass, lanes O1 to O11 in the working tree: build workflow with
+     `spec: "dev/units/optimize.json"` (titles in the file). Each lane measures first (`dev/bench/<lane>.py`),
+     removes what is not needed, keeps behaviour and the contract fixed; its tester defends the user against it.
+   - Hands-on round, lanes H1 to H8 on clean copies of that commit (`dev/units/hands-on.json`: common rules plus
+     lanes: terminal chat in tmux, Python prompt and IPython, JupyterLab in Chrome with Playwright, Notebook 7 and the
+     kernel protocol, Positron and VS Code driven over CDP with a scratch profile, first run and setup, MCP both ways
+     with the real `claude` and `codex` programs, real data-science objects). It needs its own workflow script: one
+     Opus engineer per lane who returns scenarios, friction, screenshots and defects with patches, then one Opus
+     reviewer per lane who looks at the screenshots and tries to refute the `passed` claims. Scratch folder
+     `<session scratchpad>/hands`. Before starting it, delete the live route copies under `<scratchpad>/live/*/`
+     (about 6 GB; their patches are in `dev/reports/live-*.json`).
+2. Commit the pass (clean-copy check, CI green). Then one comprehensive review of the result: finders by lens
+   (correctness and concurrency; security of gate, redaction, trust, MCP server and replay; safety of the user's
+   state and objects; provider wire formats against current API documentation; API design and Python-nativeness;
+   simplicity; other platforms and Python 3.12 to 3.15; packaging, CI and release; docs against code; test quality;
+   parity gaps left; privacy of what is sent) times area for the code lenses, each finding verified by an adversary
+   who must reproduce it by script. Then ONE fix round by file-ownership lane (the O lanes' ownership), which also
+   applies the hands-on patches, and one integrator who runs everything.
+3. Final checks: battery rerun on every live route with the final code (`dev/live/battery.py`, routes and key
+   aliases as in `dev/reports/live-*.json`), a short hands-on smoke of terminal and JupyterLab, visual check of the
+   site, cheat sheet and logo, re-check of the secret rule on Linux (CI or Docker).
+4. Release preparation: Pages deploy (the maintainer must set the Pages source to GitHub Actions), release notes,
+   README status note removed, repository topics. Publishing to PyPI stays the maintainer's step.
 Open questions for the maintainer are at the end of `dev/INTEGRATION.md`.
 
 Machine notes: free disk about 31 GB, swap near its 49 GB cap from other work on the machine; weekly plan usage 48% at
