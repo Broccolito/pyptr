@@ -97,10 +97,15 @@ with `python3 dev/reports.py <that folder>`; build script
 
 1. `wf_8272202c-98a` M3, the final integration (spec `dev/units/m3.json`; launched 02:52): joins the lanes, applies
    the live patches, whole suite, contract brought in line, wheel in a fresh environment. Then its tester.
-2. `wf_71e7b04c-62a` documentation lanes G1 to G9 (spec `dev/units/docs-guides.json`; launched 02:20), each with a
-   checker. They own docs/, README.md, SECURITY.md, tests/test_docs.py.
+2. Documentation lanes G1 to G9 are DONE (38 pages, about 60,000 words; strict build clean; `tests/test_docs.py`
+   99 passed after the `:::` lines were left out of the public-name check). Their checkers found defects in the
+   code while running the pages: these are the `needs_from_others` of `dev/reports/harden-G*.json` and go into the
+   one fix round after the review (print them with `python3 dev/needs.py`).
+3. `wf_a67f471e-695` visual check of the built site (launched 03:35): five lanes (site frame, logo and cheat sheet;
+   guides a; guides b; reference; examples and agent-facing files), each with an independent second look, plus one
+   reader who compares the whole with gptr's documentation. They edit docs/ only.
 
-When both have ended: save the reports, scrub them, `python3 dev/parity.py`, `git add -A` (check for scratch files),
+When 1 has ended (3 may still run; it touches only docs/): save the reports, scrub them, `python3 dev/parity.py`, `git add -A` (check for scratch files),
 verify the index tree in a clean copy with the whole suite, ruff, ruff format --check and mypy, commit, push, watch
 CI until green.
 
