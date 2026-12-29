@@ -2,7 +2,6 @@
  {
   "id": "F1a",
   "files": [
-   "dev/prototypes/18-proto-eval/test_evaluate.py",
    "src/pyptr/_evaluate.py",
    "src/pyptr/_workspace.py"
   ],
@@ -83,7 +82,6 @@
  {
   "id": "F2a",
   "files": [
-   "dev/prototypes/17-proto-gate/test_gate.py",
    "src/pyptr/_gate.py",
    "src/pyptr/data/readonly.txt",
    "src/pyptr/data/risk.json"
@@ -145,7 +143,6 @@
  {
   "id": "F2b",
   "files": [
-   "dev/prototypes/18-proto-eval/test_undo.py",
    "src/pyptr/_undo.py"
   ],
   "tests": [
@@ -599,7 +596,6 @@
  {
   "id": "F6a",
   "files": [
-   "dev/prototypes/20-proto-jupyter/proto/fake.py",
    "src/pyptr/_providers/anthropic.py",
    "src/pyptr/_providers/bedrock.py",
    "src/pyptr/_providers/fake.py",
@@ -646,7 +642,6 @@
  {
   "id": "F6b",
   "files": [
-   "dev/parity/providers.json",
    "src/pyptr/_providers/__init__.py",
    "src/pyptr/_providers/_catalog.py",
    "src/pyptr/_providers/_http.py",
@@ -730,7 +725,6 @@
  {
   "id": "F8a",
   "files": [
-   "dev/prototypes/20-proto-jupyter/drive/check_notebook.py",
    "src/pyptr/_notebook.py",
    "src/pyptr/_replaying.py"
   ],
@@ -897,7 +891,6 @@
  {
   "id": "F9b",
   "files": [
-   "dev/prototypes/18-proto-eval/test_jupyter.py",
    "src/pyptr/_jupyter.py"
   ],
   "tests": [
@@ -1113,7 +1106,7 @@
    "docs/",
    "README.md",
    "SECURITY.md",
-   "data/agent.md",
+   "src/pyptr/data/agent.md",
    "zensical.toml",
    "dev/docs.py",
    "dev/figures.py",
@@ -1251,15 +1244,17 @@
    "pyproject.toml",
    "uv.lock",
    ".github/",
-   "tests/",
+   "tests/conftest.py",
+   "tests/fixtures/ (but not fake_codex.py)",
+   "the test files named below",
    "LICENSE",
    "NOTICE",
-   "dev/",
+   "dev/ (scripts only)",
    "plugins/",
    ".claude-plugin/",
    ".agents/",
-   "data/COPYRIGHTS",
-   "py.typed",
+   "src/pyptr/data/COPYRIGHTS",
+   "src/pyptr/py.typed",
    ".gitignore",
    "CITATION.cff"
   ],

@@ -120,7 +120,13 @@ def _lane_of(path: str) -> str | None:
                 if any(n in wanted for n in names):
                     return key
         return "F13"
-    files = [(len(n), key) for key, names in LANES.items() for n in names if not n.endswith("/") and path.endswith(n)]
+    inner = path.startswith("dev/")  # a prototype or a report named like a module is not that module
+    files = [
+        (len(n), key)
+        for key, names in LANES.items()
+        for n in names
+        if not n.endswith("/") and path.endswith(n) and n.startswith("dev/") >= inner
+    ]
     folders = [(len(n), key) for key, names in LANES.items() for n in names if n.endswith("/") and n in path]
     return max(files)[1] if files else max(folders)[1] if folders else None
 
