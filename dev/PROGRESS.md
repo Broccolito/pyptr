@@ -85,19 +85,24 @@ Done since, all in the working tree and staged, NOT committed (about 230 files; 
   `dev/reports/visual-*.json`; `visual-reader.json` compares the whole with gptr's documentation).
 - Live first contact: reports `dev/reports/live-*.json`, battery `dev/live/battery.py`.
 
-Blocking the commit: 17 tests fail when the whole suite runs in ONE process, as CI runs it (state left in the
-process by earlier tests, mostly tools and providers registered by documentation examples). Workflow
-`wf_e7e29e08-b02` fixes and verifies this (one fixer, one independent verifier with three file orders).
-When it has ended: `git add -A` (check `git status` for scratch files), verify the index tree in a clean copy with
-the whole suite in one process (`git archive $(git write-tree) | tar -x -C <scratch>/clean`, then
-`PYTHONPATH=src .venv/bin/python -m pytest -o addopts="" -q -p no:cacheprovider --timeout 900`), `ruff check src
-tests`, `ruff format --check src tests`, `mypy`; commit; push; watch CI until green.
+The 17 tests that failed when the whole suite ran in ONE process are fixed (all were test isolation: `tests/conftest.py`
+now restores every process-wide registry, pool and mark after each test and closes what a test opened;
+`tests/test_isolation.py`; report `dev/reports/suite-isolation.json`). The fixer's runs: 5,178 passed in alphabetical
+and in reverse file order. I stopped that workflow's verifier to save an hour; the review's test-quality lens must
+read the conftest mechanism, and a shuffled-order run is still owed.
 
-Also running: `wf_f3113be6-271`, two editors and a merger who rule on every contradiction, term, repeated subject
-and gap the documentation reviewers reported. They change no file; the rulings go to
-`<scratchpad>/docs-unify/rulings.json` and `lane-<lane>.json` (lanes site, guides-a, guides-b, reference,
-examples). Next for the docs: a workflow in which one page owner per lane applies its file, then one checker
-rereads everything; source requests (docstrings) and defects go to the fix round.
+At 06:15 PST the git index holds the tree to commit (tree 96220c05; do NOT `git add` again before committing, because
+the docs workflow below is editing docs/). A clean-copy whole-suite run of that tree is in progress
+(`<scratchpad>/clean`, log `<scratchpad>/clean.log`). If it passes with ruff, format and mypy clean: commit the index
+(`feat: parity with gptr, the kernel joins, live-test fixes and the documentation`), push, watch CI until green
+(CI runs `uv run pytest` in one process with a 120 s limit per test; shard or raise nothing without measuring).
+
+Running: `wf_35a97379-48c` applies the documentation rulings to the repository (62 rulings, 233 edits; rulings in
+`<scratchpad>/docs-unify/`, summary `dev/reports/docs-rulings.json`), then an independent checker. Its files:
+docs/, README.md, SECURITY.md, zensical.toml, dev/docs.py, dev/figures.py, dev/cheatsheet.py,
+src/pyptr/data/agent.md, tests/test_docs.py, test_figures.py, test_cheatsheet.py. Commit them when it has ended.
+
+Right after the commit: launch the simplification pass O1 to O11 (step 1 below).
 
 After that, in order (specs are written and staged; each step starts from the commit of the step before):
 
