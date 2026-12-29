@@ -107,3 +107,20 @@ reading `.env` and key files through every route (read tool, grep, `open`, `cat`
 under `~/.ssh` as level 0 reads, although `POLICY_TEXT` says every mode but yolo asks before reading a secret. Only the
 environment-variable case was implemented and tested. Fix and two independent test passes: workflow
 `wf_ffe26098-2ff` (script `pyptr-gate-secret-reads`). The comprehensive review must re-check this rule on Linux.
+
+## From A2 (evaluator, workspace, describe), hardened 28 Dec
+
+- [x] CI on Ubuntu with Python 3.14 failed `test_nothing_is_held_afterwards` at `b.resize(20)`: from 3.14 on numpy 2.6
+  refuses `resize()` in plain Python too (checked without pyptr on 3.14 and 3.15). The test's version guard was wrong.
+- [ ] Behaviour to confirm with the maintainer or state in the docs: agent code has its own pyplot figure table.
+  `plt.gcf()` does not find the person's open figures; `plt.close("all")` and `matplotlib.use()` in agent code leave the
+  person's figures and backend alone; a figure object is still reachable by its name. B2: one prompt line for this.
+- [ ] B3: `EvalResult.output` and `outputs` are not redacted: redact before storing; streamed text goes through
+  `_redact.Redactor`.
+- [ ] Limits for the docs (execution page): compiled code and blocking calls off the main thread cannot be stopped; a
+  SIGURG handler installed by agent code disables the timeout for that call; `os.fork()` in agent code continues as a
+  second copy of the session; `raise KeyboardInterrupt` in agent code counts as the person's Ctrl-C; no timeout applies
+  while figures are drawn at the end of a call; free-threaded Python: a stop can land inside an import.
+- [ ] Sizes over budget: A2 1,434/1,100.
+- [ ] `profile_default/` appeared once in the repository root at 22:00 PST (an IPython profile). The A2 tests do not
+  recreate it; watch for it after the full suite and after the Jupyter unit's tests.

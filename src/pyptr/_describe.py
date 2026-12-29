@@ -443,13 +443,16 @@ def _(x: Any) -> str:
     if x.dtype.names:
         lines.append(f"  fields: {_list((f'{n} {x.dtype[n]}' for n in x.dtype.names), len(x.dtype.names), 60)}")
     elif x.size:
-        if x.dtype.kind in "mM":
-            x = x.astype(f"{x.dtype.kind}8[us]")  # Python has no nanoseconds
-        lines.append("  " + _stats(x.flat[:: _step(x.size)].tolist(), x.size))
+        lines.append("  " + _stats(_values(x.flat[:: _step(x.size)]), x.size))
         corner = x[(slice(3),) * (x.ndim - 1) + (slice(5),)] if x.ndim else x
         if x.ndim < 3:
-            lines.append(("  " if corner.shape == x.shape else "  corner: ") + _short_array(corner.tolist()))
+            lines.append(("  " if corner.shape == x.shape else "  corner: ") + _short_array(_values(corner)))
     return "\n".join(lines)
+
+
+def _values(x: Any) -> Any:
+    """The elements of a small array as Python values. Python has no nanoseconds."""
+    return (x.astype(f"{x.dtype.kind}8[us]") if x.dtype.kind in "mM" else x).tolist()
 
 
 def _short_array(x: Any) -> str:

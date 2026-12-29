@@ -270,7 +270,7 @@ def test_nothing_is_held_afterwards():
         del ns["a"]
         assert ns["refs"][0]() is None
     ev("b = np.zeros(10)\nb", ns)
-    if sys.version_info < (3, 15):  # there numpy refuses it in any code that is not a function
+    if sys.version_info < (3, 14):  # from 3.14 on numpy refuses resize() in plain Python too, with or without pyptr
         assert ev("b.resize(20)", ns).status == "ok"  # else it refuses when anything else refers to the array
 
 

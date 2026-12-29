@@ -1,0 +1,73 @@
+{
+ "files": [
+  "src/pyptr/_evaluate.py",
+  "src/pyptr/_workspace.py",
+  "src/pyptr/_describe.py",
+  "tests/test_evaluate.py",
+  "tests/test_workspace.py",
+  "tests/test_describe.py"
+ ],
+ "code_lines": 1434,
+ "tests_passed": 163,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "I read contract, briefs and code, attacked the unit with hostile objects, nested and awaiting calls, child processes, matplotlib and secrets, then fixed what broke. 16 tests added (147 to 163).\n\n3.13: three full runs passed. The gate, undo, app, system1 and lane tests (749) also pass. The stub of `_gate` is gone from the evaluator tests, and a separate probe inside `armed()` refused correctly on the main thread, in threads, in a pool kept from an earlier call and in await code.\n3.12, 3.14, 3.15t: 150 tests selected (no kernel or terminal), no failures, 19 to 20 skipped because compiled packages are missing there.\n\nBehaviour change to confirm: agent code always has its own pyplot figure table. The prototype let main-thread agent code use the person's open figures, so `plt.hist(x)` drew into them and `plt.close()` closed them. The brief says they stay untouched. Agent code can still change a figure through its name and shows it with `fig` as the last line; `plt.gcf()` no longer finds the person's figure.\n\nSpeed is unchanged (best of many, ms): one line 0.055, 5,000 names 3.6, snapshot 1.5, diff 0.41, workspace_block 9.0, environment_block 3.5.",
+ "defects_fixed": [
+  "Output of child processes was lost or garbled when a child still ran between statements: the file position is shared with the child, and the read position then jumped to the end. Old code 15 of 15 runs wrong, new code 0 of 15. It now reads with os.pread.",
+  "A dead weakref.proxy (or any object whose __class__ raises) in the namespace made evaluate(), snapshot() and workspace_block() raise on every call, so pyptr was unusable in that session. nbytes() raised too.",
+  "With `cancel` already set, short code still ran (300 of 300 calls). It is now checked before each statement, as the contract says.",
+  "A sub-agent that awaits, started from agent code that awaits, failed with 'This event loop is already running'.",
+  "An outer timeout or stop that landed in a nested awaiting call was swallowed: the outer call came back as 'ok' (seen in a probe and in a test).",
+  "The error that ends a thread of agent code went to the person's terminal, and the model never saw it.",
+  "Output of threads and tasks kept from an earlier call in the same namespace went to the person's terminal. It now belongs to the call that is running.",
+  "An exception whose __context__ chain is a circle hung the process for ever (the old code never ended this test).",
+  "After a timeout or stop inside the caller's `except` block, the local variables in the caller's own traceback were cleared, which breaks post-mortem debugging.",
+  "matplotlib.use('Agg') or plt.switch_backend() in agent code changed the person's backend for good (test: macosx became pdf; svg became Agg).",
+  "plt.close() after plt.show(), or plt.close('all'), closed the person's open figures, and plt.hist() drew into them.",
+  "describe() cut strings before redaction, so part of a key was shown (test: 'sk-ant-api03-Ab1Ab1A'). user_ran() also cut before redaction. Both now redact first.",
+  "user_ran() listed %%peter cells as the person's own code.",
+  "Names that are not identifiers, such as '</workspace>...', could put any text into the workspace block. They are left out.",
+  "text/plain was missing when _repr_mimebundle_ returned None for it.",
+  "Denied raised inside an asyncio.TaskGroup gave status 'error', not 'blocked'.",
+  "The temporary file for child output stayed open (ResourceWarning).",
+  "describe() showed no value for numpy and pandas scalars, enum members and classes with __slots__, and showed datetime64[ns] arrays as numbers such as 1.704e+18.",
+  "nbytes() counted tuples that a MultiIndex does not store (579 B, now 75 B). Describing a frame of 20,000 columns took about 770 ms, now about 150 ms, both on a loaded machine.",
+  "Simplified: threads carry the context alone (no use of _lane._marked any more), and the figure table lost its special cases for the person's figures."
+ ],
+ "contract_changes": [
+  "No signature of contract section 3 was changed.",
+  "environment_block(*lines: str) -> str (additive, from the implementer)",
+  "_workspace.mark() -> int (additive, from the implementer)",
+  "_workspace.add_assigned(changes: Changes, before: Snapshot, body: Iterable[ast.stmt]) -> None (additive, from the implementer)",
+  "_describe.shape_of(x) -> str and _describe.size_text(n: int | None) -> str (additive, from the implementer)",
+  "result_text(result, *, budget) redacts and caps itself: callers must not cap again",
+  "describe() and user_ran() now return text with secrets removed"
+ ],
+ "needs_from_others": [
+  "B3: always pass `cancel=`. On KeyboardInterrupt read `getattr(exc, 'result', None)`. Check `guard.notes` even when the status is ok, because agent code can catch Denied in a thread.",
+  "B3: run on_output and UI work under `_gate.trusted()`, and pass streamed text through `_redact.Redactor`. on_output runs on the thread that wrote. `EvalResult.output` and `outputs` are not redacted: do that before storing them.",
+  "B1: handle a plain KeyboardInterrupt raised just outside evaluate().",
+  "B2: use `_workspace.mark()` with `user_ran(since)`, and pass the history line to `environment_block(*lines)`.",
+  "B2: a prompt line could say that `plt.gcf()` does not find the person's open figures, and that `fig` as the last line shows a figure.",
+  "Integrator: set `pyptr.describer = describe.register`, load `_evaluate` at the first call, and give a plain terminal a way to show figures.",
+  "The implementer's request about `_lane._marked` is settled: the evaluator no longer uses it, and code run through `loop=` is marked as agent code (tested)."
+ ],
+ "concerns": [
+  "Over budget: 1,434 code lines against 1,100 (evaluate 736, workspace 268, describe 430), 51 more than before my fixes. I found no feature of the brief to drop.",
+  "An untracked folder profile_default/ (an IPython profile) is in the repository root. It was there before I started and I do not know who made it, so I left it. It should not be committed.",
+  "If agent code installs its own SIGURG handler, a timeout on the main thread does not work during that call (seen: 5 s with a limit of 0.3 s), and the handler is removed afterwards.",
+  "If agent code calls os.fork() without exiting, the child process goes on as a second copy of the session, as in plain Python.",
+  "`raise KeyboardInterrupt` written in agent code counts as a Ctrl-C of the person and leaves evaluate().",
+  "From the implementer's report, not checked by me: on free-threaded Python a stop can still land inside an import and hang later imports (that test is skipped there), and compiled code or blocking calls off the main thread cannot be stopped.",
+  "No timeout applies while the open figures are drawn at the end of a call; Ctrl-C does work there.",
+  "changes.modified also lists names assigned in branches that did not run. This errs on the safe side.",
+  "torch, xarray and anndata describers were tested only with stand-ins. Windows and Linux were not run, and the branch for systems without os.pread is untested.",
+  "The three test files take about 40 s of wall time on this loaded machine, above the 20 s guideline; the kernel, the terminals and the first matplotlib import take most of it."
+ ],
+ "parity_lines": [
+  "Agent code shares the user's random state; pyptr does not isolate the seed.",
+  "Changes of the working directory or environment variables are not listed in the result.",
+  "Figures made by agent code are drawn with Agg in a table of their own and closed; at most 50 per call. The person's open figures and backend are not touched.",
+  "Tracebacks have no limit per frame; the token cap shortens them."
+ ]
+}
