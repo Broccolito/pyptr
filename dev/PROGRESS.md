@@ -70,44 +70,34 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | Docs site, guides, examples, user and agent cheat sheets, README, llms.txt | scaffold D1, cheat sheet D2, figures D3 built, hardened, pushed; guides and reference pages after M1 |
 | CI (GitHub Actions: test matrix, lint, docs deploy), release notes | `ci.yml` green on Ubuntu 3.12 to 3.15 and macOS 3.13 (commit b911631); docs deploy and release notes last |
 
-## Now running and next steps (written 04:35 PST, 29 Dec; replace this section at each milestone)
+## Now running and next steps (written 06:35 PST, 29 Dec; replace this section at each milestone)
 
-Pushed and green in CI (78f083e, all six jobs, 4,566 tests): every unit A1 to A5, B1 to B3, C1 to C13, the docs
-scaffold D1 to D3, the secret-file read rule, milestone M1 and the six late units.
+Committed and pushed: `158a90a` "feat: parity with gptr, the kernel joins, live-test fixes and the documentation"
+(parity lanes P1 to P8, kernel lanes K1 to K3, the final integration M3 with 36 live-test patches and 17 more fixes,
+documentation lanes G1 to G9 and the visual check, suite isolation). Verified before the commit in a clean copy of
+the tree: 5,178 passed in one process, ruff, format and mypy clean. CI on that commit was started at 06:30; a
+background watcher reports it. Hold pushes until that run has ended (a push cancels it). If CI is red: fix, verify in
+a clean copy, push, watch again.
 
-Done since, all in the working tree and staged, NOT committed (about 230 files; it must go in as one commit):
+Running in the working tree (nothing of it is staged):
 
-- Parity lanes P1 to P8 and kernel lanes K1 to K3, each hardened. `dev/PARITY.md`: 160 of 173 verified gaps closed.
-- M3, the final integration, and its tester: 5,176 tests pass with one process per test file; ruff, format, mypy
-  clean; wheel checked in a fresh environment; 36 live-test patches applied; 17 more defects fixed by the tester
-  (among them a gate escape through an empty context and through a permission hook).
-- Documentation lanes G1 to G9 (38 pages), then a visual check of the built site (reports
-  `dev/reports/visual-*.json`; `visual-reader.json` compares the whole with gptr's documentation).
-- Live first contact: reports `dev/reports/live-*.json`, battery `dev/live/battery.py`.
+1. `wf_bb362d93-a19` the simplification and speed pass, lanes O1 to O11 (spec `dev/units/optimize.json`), each with
+   a tester who defends behaviour. They own src/pyptr/ by file groups, `dev/bench/<lane>.py` and their tests.
+2. `wf_35a97379-48c` applies the documentation rulings (62 rulings, 233 edits; `<scratchpad>/docs-unify/`, summary
+   `dev/reports/docs-rulings.json`), then an independent checker. Its files: docs/, README.md, SECURITY.md,
+   zensical.toml, dev/docs.py, dev/figures.py, dev/cheatsheet.py, src/pyptr/data/agent.md, tests/test_docs.py,
+   test_figures.py, test_cheatsheet.py. It can be committed alone when it ends (`git add` exactly those paths,
+   clean-copy check of the docs tests and a strict build).
 
-The 17 tests that failed when the whole suite ran in ONE process are fixed (all were test isolation: `tests/conftest.py`
-now restores every process-wide registry, pool and mark after each test and closes what a test opened;
-`tests/test_isolation.py`; report `dev/reports/suite-isolation.json`). The fixer's runs: 5,178 passed in alphabetical
-and in reverse file order. I stopped that workflow's verifier to save an hour; the review's test-quality lens must
-read the conftest mechanism, and a shuffled-order run is still owed.
-
-At 06:15 PST the git index holds the tree to commit (tree 96220c05; do NOT `git add` again before committing, because
-the docs workflow below is editing docs/). A clean-copy whole-suite run of that tree is in progress
-(`<scratchpad>/clean`, log `<scratchpad>/clean.log`). If it passes with ruff, format and mypy clean: commit the index
-(`feat: parity with gptr, the kernel joins, live-test fixes and the documentation`), push, watch CI until green
-(CI runs `uv run pytest` in one process with a 120 s limit per test; shard or raise nothing without measuring).
-
-Running: `wf_35a97379-48c` applies the documentation rulings to the repository (62 rulings, 233 edits; rulings in
-`<scratchpad>/docs-unify/`, summary `dev/reports/docs-rulings.json`), then an independent checker. Its files:
-docs/, README.md, SECURITY.md, zensical.toml, dev/docs.py, dev/figures.py, dev/cheatsheet.py,
-src/pyptr/data/agent.md, tests/test_docs.py, test_figures.py, test_cheatsheet.py. Commit them when it has ended.
-
-Right after the commit: launch the simplification pass O1 to O11 (step 1 below).
+Owed from the suite-isolation work (`dev/reports/suite-isolation.json`): a shuffled-order whole-suite run; a read of
+the `tests/conftest.py` restore mechanism by the review's test-quality lens; two library items for the fix round (a
+request cancelled before headers leaves its thread until first_byte_timeout; `_gate._path_glob` cached by (glob, root)
+reads the working directory when root is None).
 
 After that, in order (specs are written and staged; each step starts from the commit of the step before):
 
-1. From the M3 commit, first the simplification and speed pass, then (from ITS commit, so that patches fit the
-   final code) the hands-on round together with the review's finders:
+1. When the simplification pass has ended: save reports, scrub, clean-copy check, commit, CI. Then, from that commit
+   (so that patches fit the final code), the hands-on round together with the review's finders:
    - Simplification and speed pass, lanes O1 to O11 in the working tree: build workflow with
      `spec: "dev/units/optimize.json"` (titles in the file). Each lane measures first (`dev/bench/<lane>.py`),
      removes what is not needed, keeps behaviour and the contract fixed; its tester defends the user against it.
