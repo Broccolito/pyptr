@@ -57,18 +57,18 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | Study gptr: 16 briefs, research brief 21 | done (`dev/briefs/`) |
 | Prototypes 17 gate, 18 evaluator, 19 console, 20 Jupyter | done: briefs 17 to 20 written, code in `dev/prototypes/`, decisions folded into the contract (R2, R6, R8, R10, R15, R20, R21) |
 | Design, contract, `_types.py`, `_errors.py`, `tests/conftest.py`, pyproject, repository | done, pushed |
-| Wave A (A1 base, A2 evaluate, A3 gate and undo, A4 providers core, A5 file and process tools) | A1, A4, A5 built, hardened, pushed (552 tests). A3 implemented, hardening in workflow `wf_7efcd974-7d8`; A2 implementing in `wf_1c231086-334`; specs in `dev/units/wave-A2.json` |
+| Wave A (A1 base, A2 evaluate, A3 gate and undo, A4 providers core, A5 file and process tools) | A1, A4, A5 built, hardened, pushed. A2 and A3 implemented (impl reports in `dev/reports/`, files not yet committed), hardening in workflows `wf_1c231086-334` (A2) and `wf_7efcd974-7d8` (A3) |
 | Early C units that need only A1, A4, A5: C1, C2, C4, C5, C7 | built, hardened, pushed (1,222 tests with wave A); loose ends in `dev/INTEGRATION.md` |
-| Wave B (B1 loop, session, gateway; B2 prompt, compaction; B3 tools surface) | specs ready in `dev/units/wave-B.json`; launch when A2 and A3 are built |
+| Wave B (B1 loop, session, gateway; B2 prompt, compaction; B3 tools surface) | building in workflow `wf_07828468-a14` (launched 22:07 PST, 28 Dec; spec `dev/units/wave-B.json`) |
 | Milestone M1: north-star examples of brief 15 pass offline on the fake provider | after B, one integration agent |
-| Rest of wave C | C3 and C13 building in workflow `wf_cf1d35cf-81d` (spec `dev/units/wave-C-early2.json`); C6, C8, C9, C10, C11, C12 specs ready in `dev/units/wave-C-late.json`, launch after M1 (they read the kernel as built) |
+| Rest of wave C | C3 and C13 built, hardened, pushed. C6, C8, C9, C10, C11, C12 specs ready in `dev/units/wave-C-late.json`, launch after M1 (they read the kernel as built) |
 | Integration: `__init__.py` exports, `cli.py`, `dev/PARITY.md`, full suite, ruff, mypy, import time | after C |
 | Optimization pass (import time, per-call overhead, evaluator and undo cost) | after integration |
 | Live matrix: Bedrock models, Claude Code, Codex, Jev, an Ollama model if one is pulled | then |
 | By hand: terminal (tmux), Jupyter (JupyterLab in Chrome), GUI (Positron or VS Code notebook), screenshots reviewed | then |
 | Comprehensive review (several lenses, adversarial verify) and one fix round | then |
-| Docs site, guides, examples, user and agent cheat sheets, README, llms.txt | can start after M1 |
-| CI (GitHub Actions: test matrix, lint, docs deploy), release notes | last |
+| Docs site, guides, examples, user and agent cheat sheets, README, llms.txt | site scaffold D1, cheat sheet D2 and figures D3 building in workflow `wf_9154c09b-bc1` (spec `dev/units/docs-early.json`); guides and reference after M1 |
+| CI (GitHub Actions: test matrix, lint, docs deploy), release notes | `ci.yml` green on Ubuntu 3.12 to 3.15 and macOS 3.13 (commit b911631); docs deploy and release notes last |
 
 ## How each build unit is run
 
