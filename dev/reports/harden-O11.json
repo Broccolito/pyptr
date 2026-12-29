@@ -1,0 +1,35 @@
+{
+ "files": [
+  "src/pyptr/_team.py",
+  "src/pyptr/_skills.py",
+  "src/pyptr/_plugins.py",
+  "src/pyptr/_registry.py",
+  "dev/bench/O11.py",
+  "tests/test_skills.py",
+  "tests/test_team.py",
+  "tests/test_registry.py"
+ ],
+ "code_lines": 2108,
+ "tests_passed": 5227,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "I found no behaviour lost against HEAD, and fixed one older defect in teams. The size target is still missed: 2137 to 2108 code lines (-1.4%), not a fifth.\n\nChecks against HEAD:\n- Signatures and docstrings of the four modules and all public names: only private helpers and the requested command() docstring changed in this lane.\n- Old and new code agreed on 180,000 random front matters, 90,000 template expansions and about 3,000 random folder trees (links, circles, unreadable folders, Unicode).\n- Nested teams gave the same text and random numbers. Six teams started from threads, the refusal to change shared objects, and Ctrl-C also behaved the same.\n- _Apart.pump really has no caller.\n\nBench, CPU ms, HEAD to now (two runs each, reproduced):\n- 500 skills cold: 150 to 82\n- 500 skills warm: 29 to 12\n- catalog: 23 to 8\n- one skill resolved: 23 to 7\n- team of 8: 280 to 115-125\n- agents, plugins and hooks: unchanged\n\nThe whole suite passed as the single command asked for (5227 tests, 11 minutes), so the earlier crashes without a summary did not recur. pytest-cov is not installed, so I have no coverage figure of my own.",
+ "defects_fixed": [
+  "_team._start: a team call refused while its members were made left its data names in the user's namespace. Example: peter('x', foo=[1], ns=ns, agents=[pyptr.agent(max_turns=-1)]) raised ConfigError and `foo` stayed in ns; a wrong mode or returns=5 did the same. HEAD has it too. Members are now made inside the block that takes the call back. Three new cases in test_what_is_refused fail on HEAD's source and pass now.",
+  "_team._start: a bad number of sub-agents (parallel=0, max_active=0) was found only after waiting sessions had become members of the refused team. It is now checked first, so nothing is touched. New test: test_a_refused_team_lets_go_of_its_sessions.",
+  "The implementer's fix of _registry.loading(), which now also takes back providers when the block raises, had no direct test. I added one to test_a_plugin_that_fails_leaves_nothing; it fails on HEAD's source.",
+  "The new shortcut in _skills.parse(), which scans for aliases only when * or ! occur often, had no test for plain text with many such marks. I added one, together with a nested alias bomb that must still be refused."
+ ],
+ "needs_from_others": [
+  "Owner of _mcp/namespace.py: moving Listing to a shared module such as _text.py would remove the TYPE_CHECKING and local imports in _team, _skills and _plugins (the implementer's request; I agree)."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Size: I also found no large part that could go without dropping a feature. The implementer's list of candidates is the maintainer's choice.",
+  "If parallel([waiting, 'b'], ...) is refused after a waiting session was taken in (for example a wrong skill or returns=), that session stays a sub-agent of the refused team. Calling parallel() with it again works (tested). Running it alone afterwards would probably keep its assignments out of the user's namespace; I read this in the code and did not run it. HEAD has it too.",
+  "Turning off a plugin with -name still does nothing once it is loaded, until Python restarts. Left for the fix round, as the specification asks.",
+  "The Windows branch of the skill walk (is_junction) was only read, not run: this machine is a Mac.",
+  "A SKILL.md or agent file with two YAML errors may now name the other one. Which files are accepted did not change."
+ ],
+ "parity_lines": []
+}

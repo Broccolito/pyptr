@@ -837,3 +837,14 @@ def test_a_chat_that_goes_on_in_a_file_replaces_nothing(name):
     script["main"](["Load it all", "Go on"], ["a = 2", "b = 2"])
     path = _config.project_root() / name
     assert [cell["source"] for cell in cells(path, "code")] == ["a = 1", "b = 1", "a = 2", "b = 2"]
+
+
+def test_a_carriage_return_ends_a_line_of_code(tmp_path):
+    code = "a = 1\rb = 2\r"
+    stopped = ask(py(code + "import time\rtime.sleep(60)", timeout=2), "Done.")
+    assert [cell["source"] for cell in cells(stopped.notebook, "code")] == ["a = 1\nb = 2\nimport time"]
+    assert "time.sleep(60)" in cells(stopped.notebook, "not_run")[0]["source"]
+    wrong = ask(py(code + "1 / 0"), "Done.")
+    ns = {}
+    exec(export(wrong, tmp_path / "wrong.py").read_text(encoding="utf-8"), ns)  # the error is let pass
+    assert (ns["a"], ns["b"]) == (1, 2)

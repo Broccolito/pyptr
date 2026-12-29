@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from bisect import bisect_right
 from collections.abc import Iterable
 
 _WORD_BYTES = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ \n"
@@ -27,19 +28,14 @@ def tokens(text: str) -> int:
 
 def _fit(text: str, budget: float, *, end: bool) -> str:
     """The longest start (or end) of `text` within a token budget, cut at a line break when one is near."""
-    low, high = 0, min(len(text), int(budget / _PER_WORD_CHAR) + 1)
-    while low < high:
-        size = (low + high + 1) // 2
-        if tokens(text[-size:] if end else text[:size]) <= budget:
-            low = size
-        else:
-            high = size - 1
+    sizes = range(1, min(len(text), int(budget / _PER_WORD_CHAR) + 1) + 1)
+    size = bisect_right(sizes, budget, key=lambda n: tokens(text[-n:] if end else text[:n]))
     if end:
-        kept = text[len(text) - low :]
+        kept = text[len(text) - size :]
         line = kept.find("\n") + 1
-        return kept[line:] if 0 < line <= low // 2 else kept
-    line = text.rfind("\n", 0, low) + 1
-    return text[: line if line > low // 2 else low]
+        return kept[line:] if 0 < line <= size // 2 else kept
+    line = text.rfind("\n", 0, size) + 1
+    return text[: line if line > size // 2 else size]
 
 
 def middle(text: str, budget: int, *, head: float = 0.4) -> tuple[str, bool]:
@@ -60,8 +56,9 @@ def middle(text: str, budget: int, *, head: float = 0.4) -> tuple[str, bool]:
     left_out = text[len(first) : len(text) - len(last)]
     lines = left_out.count("\n")
     size = f"{lines:,} lines" if lines > 1 else f"{len(left_out):,} characters"
-    gap = f"[... {size} omitted ...]\n"
-    return f"{first}{'' if first.endswith(chr(10)) or not first else chr(10)}{gap}{last}", True
+    if first and not first.endswith("\n"):
+        first += "\n"
+    return f"{first}[... {size} omitted ...]\n{last}", True
 
 
 def count(n: int | None) -> str:

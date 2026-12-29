@@ -31,6 +31,7 @@ FLAGS = (
 RUN_FLAGS = f"{FLAGS} --include-partial-messages --permission-prompt-tool stdio --permission-mode default"
 # the person's memory and CLAUDE.md files; pyptr reads those of a trusted project itself
 QUIET = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"}
+COUNTS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 CLAUDE = Cli(
     command="claude",
     label="Claude Code",
@@ -289,10 +290,8 @@ class ClaudeTurn(Turn):
         """
         said = line.get("usage") or {}
         total: Any = line.get("total_cost_usd")
-        usage = Usage(provider=self.request.model.provider, model=self.model)
-        usage.input, usage.output = count(said.get("input_tokens")), count(said.get("output_tokens"))
-        usage.cache_read = count(said.get("cache_read_input_tokens"))
-        usage.cache_write = count(said.get("cache_creation_input_tokens"))
+        input, output, read, written = (count(said.get(name)) for name in COUNTS)
+        usage = Usage(input, output, read, written, provider=self.request.model.provider, model=self.model)
         for name in ("input", "output", "cache_read", "cache_write"):
             if (tokens := getattr(usage, name)) is not None:
                 setattr(usage, name, max(0, tokens - sum(getattr(step, name) or 0 for step in self.steps)))
@@ -321,7 +320,7 @@ class ClaudeCode(Route):
             return len(got) == 2
 
         nothing = ["--no-session-persistence", "--mcp-config", '{"mcpServers":{}}', "--tools", ""]
-        env = self.cli.environment(QUIET | {"CLAUDE_CODE_SKIP_PROMPT_HISTORY": "1"})
+        env = self.cli.environment() | QUIET | {"CLAUDE_CODE_SKIP_PROMPT_HISTORY": "1"}
         first = _control("models", {"subtype": "initialize"})
         ask([*command, *FLAGS.split(), *nothing], env, first, heard)
         rows: dict[str, ModelInfo] = {}

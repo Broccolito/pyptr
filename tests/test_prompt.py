@@ -108,7 +108,7 @@ def blocks():
 
 def test_the_system_prompt_is_the_shipped_text_within_its_budget():
     text = _prompt.system_prompt(Session())
-    core = _prompt._shipped().replace("{more}\n", "").replace("{modes}", _gate.MODES_TEXT)
+    core = _prompt.shipped("system").replace("{more}\n", "").replace("{modes}", _gate.MODES_TEXT)
     assert text.startswith("You are Peter, an agent inside the user's live Python session.")
     assert "{" not in text.replace("<id>", "")
     assert _text.tokens(core) <= 600

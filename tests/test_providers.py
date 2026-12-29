@@ -772,6 +772,16 @@ def test_a_provider_is_asked_what_the_key_can_use(monkeypatch, keys):
         models("mistral", refresh=True)
 
 
+def test_the_listing_of_a_gateway_carries_its_key_as_requests_do():
+    lab = {"api": "anthropic", "base_url": "https://llm.lab.example/v1", "auth_header": "authorization"}
+    with _config.override(providers={"lab": lab}):
+        url, headers = _providers.listing_request(record("lab"), KEY)
+        without = _providers.listing_request(record("lab"), None)[1]
+    assert url == "https://llm.lab.example/v1/models?limit=1000"
+    assert headers == {"authorization": f"Bearer {KEY}", "anthropic-version": "2023-06-01"}
+    assert without == {"anthropic-version": "2023-06-01"}
+
+
 # ---------------------------------------------------------------- what a person declares
 
 

@@ -27,8 +27,6 @@ from ._typed import typed
 SAMPLE = 1000  # values looked at for statistics
 _MARGIN = 4000  # characters beyond a cut that are searched for a secret
 
-_ARRAYS = ("numpy.ndarray", "torch.Tensor")
-_FRAMES = ("pandas.DataFrame", "polars.DataFrame", "pyarrow.Table")
 _COLUMNS = ("pandas.Series", "pandas.Index", "polars.Series", "pyarrow.ChunkedArray", "pyarrow.Array")
 _SPARSE = ("scipy.sparray", "scipy.spmatrix")  # the base classes of all formats
 PLAIN = (str, bytes, bytearray, bool, int, float, complex, type(None))
@@ -48,7 +46,8 @@ def _(x: Any) -> str:
     return f"{len(x):,}"
 
 
-@shape_of.register(*_ARRAYS, *_FRAMES, *_SPARSE, "anndata.AnnData", "xarray.DataArray")
+@shape_of.register("numpy.ndarray", "torch.Tensor", "pandas.DataFrame", "polars.DataFrame", "pyarrow.Table")
+@shape_of.register(*_SPARSE, "anndata.AnnData", "xarray.DataArray")
 def _(x: Any) -> str:
     return " x ".join(f"{n:,}" for n in x.shape) or "scalar"
 
@@ -148,6 +147,8 @@ class _Walk:
 
 def sample(x: Any, most: int = 100, start: float = 0) -> list[Any]:
     """Some items, evenly spaced. Of a large set or dict not the last ones: it has to be read from its beginning."""
+    if len(x) <= most:
+        return list(x)
     step = _step(len(x), most)
     if isinstance(x, Set | ValuesView | deque):
         step = min(step, 100)
@@ -420,10 +421,10 @@ def _number(v: Any) -> str:
     return f"{v:.4g}" if isinstance(v, float) or abs(v) >= 10**15 else str(v)
 
 
-def _stats(values: list[Any], n: int | None = None) -> str:
+def _stats(values: list[Any], n: int) -> str:
     """What the values look like: range and median, distinct strings, share of True. From a sample of n values: about."""
     there = [v for v in values if not _missing(v)]
-    about = "about " if n is not None and n > len(values) else ""
+    about = "about " if n > len(values) else ""
     missing = len(values) - len(there)
     gaps = f", {about}{max(1, round(100 * missing / len(values)))}% missing" if missing else ""
     if not there:
@@ -499,10 +500,8 @@ def _entries(x: dict[Any, Any], depth: int, most: int = 5) -> Iterator[str]:
             yield from ("  " + line for line in _entries(value, depth - 1))
 
 
-@describe.register(Enum, "numpy.generic")
-@describe.register(
-    *(f"pandas.{name}" for name in ("Timestamp", "Timedelta", "Period", "Interval", "NaTType", "NAType"))
-)
+@describe.register(Enum, "numpy.generic", "pandas.Timestamp", "pandas.Timedelta", "pandas.Period")
+@describe.register("pandas.Interval", "pandas.NaTType", "pandas.NAType")
 def _(x: Any) -> str:
     return f"{type(x).__name__}: {_short(x)}"
 
@@ -544,48 +543,43 @@ def _(x: Any) -> str:
 def _(x: Any, budget: int) -> str:
     part = x.iloc[:: _step(len(x))]
     columns = ((str(c), dtype, lambda i=i: part.iloc[:, i].tolist()) for i, (c, dtype) in enumerate(x.dtypes.items()))
-    index = (
-        "" if type(x.index).__name__ == "RangeIndex" else f"index: {_name(x.index)}{_stats(_items(x.index), len(x))}"
-    )
-    return _table(x, columns, x.shape, index, lambda: x.iloc[:3, :12].to_string(), budget)
+    index = ""
+    if type(x.index).__name__ != "RangeIndex":
+        index = f"index: {_name(x.index)}{_stats(_items(x.index), len(x))}"
+    return _table(x, columns, lambda: x.iloc[:3, :12].to_string(), budget, index)
 
 
 @describe.register("polars.DataFrame")
 def _(x: Any, budget: int) -> str:
     columns = ((c, dtype, lambda c=c: _items(x[c])) for c, dtype in x.schema.items())
-    return _table(x, columns, x.shape, "", lambda: _rows(x[:3, :12].rows()), budget)
+    return _table(x, columns, lambda: _rows(x[:3, :12].rows()), budget)
 
 
 @describe.register("pyarrow.Table")
 def _(x: Any, budget: int) -> str:
-    columns = (
-        (field.name, field.type, lambda i=i: _items(x.column(i))) for i, field in enumerate(x.schema)
-    )  # one column at a time: taking rows would read them all
-    return _table(
-        x, columns, x.shape, "", lambda: _rows(zip(*(_items(c[:3]) for c in x.columns[:12]), strict=True)), budget
-    )
+    # One column at a time: taking rows would read them all.
+    columns = ((field.name, field.type, lambda i=i: _items(x.column(i))) for i, field in enumerate(x.schema))
+    return _table(x, columns, lambda: _rows(zip(*(_items(c[:3]) for c in x.columns[:12]), strict=True)), budget)
 
 
 def _table(
     x: Any,
     columns: Iterable[tuple[str, Any, Callable[[], list[Any]]]],
-    shape: tuple[int, int],
-    index: str,
     head: Callable[[], str],
     budget: int,
+    index: str = "",
 ) -> str:
     """A table: a line with statistics for each column if they fit, else only names and types."""
-    rows, n = shape
+    rows, n = x.shape
     lines = [_header(x), *([index] if index else [])]
     left = budget - sum(map(tokens, lines)) - 5
     columns = list(columns)
     if 12 * n <= left and n and rows:
-        full = [f"  {name} {dtype}: {_stats(values(), rows)}" for name, dtype, values in columns]
-        if tokens("\n".join(full)) + n <= left:
-            lines += full
-            left -= tokens("\n".join(full)) + n
+        full = "\n".join(f"  {name} {dtype}: {_stats(values(), rows)}" for name, dtype, values in columns)
+        spare = left - tokens(full) - n
+        if spare >= 0:
             shown = head()
-            return "\n".join([*lines, shown]) if tokens(shown) + 5 <= left else "\n".join(lines)
+            return "\n".join([*lines, full, *([shown] if tokens(shown) + 5 <= spare else [])])
     if n:
         lines.append("columns: " + _list((f"{name} {dtype}" for name, dtype, _ in columns), n, left - 5))
     return "\n".join(lines)
@@ -702,7 +696,8 @@ def _(x: Any) -> str:
     if getattr(x, "is_view", False):
         lines[0] += ", a view"  # reading X would copy it
     else:
-        lines.append(f"  X: {_kind(x.X)}{f', {_stored(x.X)}' if hasattr(x.X, 'nnz') else ''}")
+        kind = f"{type(x.X).__name__} {getattr(x.X, 'dtype', '')}".rstrip()
+        lines.append(f"  X: {kind}{f', {_stored(x.X)}' if hasattr(x.X, 'nnz') else ''}")
     for part in ("obs", "var"):
         frame = getattr(x, part)
         lines.append(f"  {part}: {_list((f'{c} {t}' for c, t in frame.dtypes.items()), frame.shape[1], 60)}")
@@ -710,10 +705,6 @@ def _(x: Any) -> str:
         if keys := list(getattr(x, part).keys()):
             lines.append(f"  {part}: {_list(map(str, keys), len(keys), 40)}")
     return "\n".join(lines)
-
-
-def _kind(x: Any) -> str:
-    return f"{type(x).__name__} {getattr(x, 'dtype', '')}".rstrip()
 
 
 @describe.register("matplotlib.Figure")
@@ -750,11 +741,8 @@ def _(x: Any) -> str:
 @describe.register(FunctionType, BuiltinFunctionType, MethodType)
 def _(x: Any) -> str:
     lines = [f"function {x.__module__}.{x.__qualname__}{_call(x)}", *_doc(x)]
-    if hasattr(x, "__code__"):
-        try:
-            source = inspect.getsource(x).rstrip().split("\n")
-        except (OSError, TypeError):
-            return "\n".join(lines)
+    with contextlib.suppress(OSError, TypeError):  # its source is not known
+        source = inspect.getsource(x).rstrip().split("\n")
         lines += [f"  {len(source)} lines:", *source]
     return "\n".join(lines)
 

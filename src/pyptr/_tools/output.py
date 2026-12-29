@@ -8,7 +8,7 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
-from pyptr import _config, _redact, _text
+from pyptr import _config, _gate, _redact, _text
 
 KEEP = 20  # full texts held in memory
 SPILL_DAYS = 7
@@ -33,16 +33,8 @@ def cap(text: str, budget: int) -> str:
     The full text stays available through `out`: in memory for the last 20 texts, and with secrets
     removed in a file that is kept for a week.
 
-    Args:
-        text: Any text.
-        budget: Tokens to keep, about.
-
     Returns:
         The text itself when it fits, else its first 40% and last 60% and a line that names the id.
-
-    Examples:
-        >>> cap("short", 100)
-        'short'
     """
     kept, cut = _text.middle(text, budget)
     if not cut:
@@ -59,13 +51,7 @@ def cap(text: str, budget: int) -> str:
 
 
 def out(id: str) -> str:
-    """The full text behind a shortened output.
-
-    Args:
-        id: The id named in the notice of the shortened output.
-
-    Returns:
-        The text. From an earlier process, the copy with secrets removed.
+    """The full text behind a shortened output; from an earlier process, the copy with secrets removed.
 
     Raises:
         LookupError: Nothing is stored under this id.
@@ -85,9 +71,7 @@ def _folder() -> Path:
 
 def _spill(id: str, text: str) -> None:
     """Write the redacted text to a file, and drop files older than a week. Without a file, memory is enough."""
-    from pyptr._gate import trusted
-
-    with trusted(), suppress(OSError):
+    with _gate.trusted(), suppress(OSError):
         folder = _folder()
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{id}.txt").write_text(_redact.redact(text), "utf-8", errors="replace", newline="")

@@ -54,11 +54,14 @@ def ui(session: Session) -> UI | None:
     from .._evaluate import real_stdout
 
     person, verbose = _config.can_ask(), _config.get("verbose")
-    if not (person if verbose is None else verbose) or os.name == "nt" or os.environ.get("TERM", "dumb") == "dumb":
-        return None
-    if not real_stdout().isatty():
+    if not (person if verbose is None else verbose) or not draws() or not real_stdout().isatty():
         return None
     from .plain import Inline
     from .render import Renderer
 
     return Renderer(Inline(), can_ask=person)
+
+
+def draws() -> bool:
+    """Whether rows can be drawn again in the terminal. Windows and dumb terminals get plain lines."""
+    return os.name != "nt" and os.environ.get("TERM", "dumb") != "dumb"

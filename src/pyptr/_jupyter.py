@@ -18,7 +18,6 @@ from . import _config, _redact, _text
 from ._errors import Cancelled, PyptrError
 from ._types import Answer, Approval, EvalResult, Event, Image, Question, ToolResult
 from ._ui import PlainUI, safe
-from ._usage import Ledger
 
 if TYPE_CHECKING:
     from ._session import Session
@@ -222,6 +221,8 @@ class NotebookUI(PlainUI):
             self._before = signal.signal(signal.SIGINT, self._pause)
 
     def _end(self, status: str) -> None:
+        from ._console.grammar import counted, spent
+
         if self._before is not None and signal.getsignal(signal.SIGINT) == self._pause:
             signal.signal(signal.SIGINT, self._before)
         self._ended = True
@@ -231,13 +232,9 @@ class NotebookUI(PlainUI):
             self._call = None
         if self._title:  # the team says how its members ended
             return self._say()
-        parts, spent = [status, self.session.model], Ledger()
-        spent.rows = self.session.usage.rows[self._since :]
-        if n := len(spent.rows):
-            total = spent.totals()
-            parts += [f"{n} request{'s' * (n > 1)}", f"{_text.count(total.total)} tokens"]
-            if total.cost != 0:
-                parts.append("unknown cost" if total.cost is None else _text.money(total.cost))
+        parts, rows = [status, self.session.model], self.session.usage.rows[self._since :]
+        if rows:
+            parts += [counted(len(rows), "request"), spent(rows)]
         self._say(" · ".join(parts))
         if self._dead and _owned == self._cell:  # else this would also clear what the person's code printed
             self._context.copy().run(self._shell.display_pub.clear_output)

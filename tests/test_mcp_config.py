@@ -251,8 +251,9 @@ def test_add_and_remove():
 
 
 def test_adding_to_a_project_keeps_its_trust():
-    with pytest.warns(UserWarning, match="once you trust this project"):
+    with pytest.warns(UserWarning, match="once you trust this project") as seen:
         spec = _mcp.mcp_add("db", "db", scope="project")
+    assert seen[0].filename == __file__  # the warning points at the call
     assert not spec.startable and Path(".pyptr/.gitignore").read_text() == "*\n"
     _config.trust()
     with warnings.catch_warnings():

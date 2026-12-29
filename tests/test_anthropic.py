@@ -612,6 +612,14 @@ def test_a_budget_without_room_sends_no_thinking(claude):
     assert anthropic.plan_thinking(Request(model, "", [], thinking="high")) == plan
 
 
+def test_the_least_budget_of_a_model_counts_without_a_greatest():
+    model = _providers._catalog.declared(ModelInfo("lab", "m", max_output=9000), {"budget": {"min": 3000}})
+    assert anthropic.plan_thinking(Request(model, "", [], thinking="low"))[0] == {
+        "type": "enabled",
+        "budget_tokens": 3000,
+    }
+
+
 def test_output_is_at_most_half_the_window(claude):
     _, model, _ = claude()
     model.context_window = 100_000

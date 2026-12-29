@@ -26,20 +26,19 @@ import time
 import traceback
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from types import FunctionType, ModuleType
 from typing import Any, overload
 from urllib.parse import parse_qs, urlsplit
 
-from . import _config, _describe, _gate, _lane, _text, _ui, _workspace
+from . import _config, _describe, _gate, _lane, _store, _text, _ui, _workspace
 from ._errors import ConfigError, Denied, PermissionDenied, PyptrError, SetupError
 from ._redact import child_env, is_secret_name, redact
 
 START_LIMIT = 30  # seconds until the server is up, and until it answers
 PAGE_LIMIT = 20  # seconds for the page to load, and then to become idle
 STOP_LIMIT = 5  # seconds for the requests that are running
-PAGE_SIZE = (1000, 700)
+PAGE_SIZE = {"width": 1000, "height": 700}
 ERROR_LIMIT = 10
 ERROR_TOKENS = 500
 KEEP_LIMIT = 200_000_000  # bytes of the objects kept with one version
@@ -66,8 +65,8 @@ class Artifact:
     """An app that `peter.app()` serves. Prints as its address, its version and what its checks found.
 
     `url` is None when the app is not running. `version` is 0 for an app object, which has no file. `errors` holds
-    what the checks found and what requests raise later, the last ten of them. `screenshot` is the picture of the page, if one was
-    taken. `checks` maps parse, launch, http and session to True, False, or None for a check that did not run.
+    what the checks found and what requests raise later, the last ten of them. `screenshot` is the picture of the page,
+    if one was taken. `checks` maps parse, launch, http and session to True, False, or None for a check that did not run.
     """
 
     id: str
@@ -237,10 +236,9 @@ def _check_id(id: str) -> None:
 
 def _allowed[T](id: str, what: str, fn: Callable[[], T]) -> T:
     """Run it: at once for a person, through the gate from agent code."""
-    from . import _tools
+    from ._tools import gated
 
-    tools: Any = _tools
-    return tools.gated("app", {"id": id, "action": what}, fn, level=2, summary=f"{what} the app {id} on this computer")
+    return gated("app", {"id": id, "action": what}, fn, level=2, summary=f"{what} the app {id} on this computer")
 
 
 # ---------------------------------------------------------------- files
@@ -303,11 +301,11 @@ def _listing() -> list[dict[str, Any]]:
     return rows
 
 
-def _store(artifact: Artifact, keep: Callable[[Path], None] | None = None, **facts: Any) -> None:
+def _write(artifact: Artifact, keep: Callable[[Path], None] | None = None, **facts: Any) -> None:
     """Write the version, its checks and `facts` to artifact.json. `keep` lets undo save the file first."""
     assert artifact.path
     file = artifact.path.with_name("artifact.json")
-    now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    now = _store.now()
 
     def change(stored: dict[str, Any]) -> None:
         stored.setdefault("id", artifact.id)
@@ -327,11 +325,10 @@ def _claim(folder: Path) -> int:
     """A new version folder. Creating it is the lock."""
     number = max((int(p.name[1:]) for p in folder.glob("v*") if p.name[1:].isdigit()), default=0) + 1
     while True:
-        try:
+        with contextlib.suppress(FileExistsError):
             (folder / f"v{number:03d}").mkdir()
             return number
-        except FileExistsError:
-            number += 1
+        number += 1
 
 
 # ---------------------------------------------------------------- the objects of a version
@@ -385,11 +382,8 @@ def _from_session(source: str) -> set[str]:
 def _keep(
     source: str, ns: Mapping[str, Any], folder: Path, guard: _gate.Guard
 ) -> tuple[dict[str, str], dict[str, str]]:
-    """Save the objects that an app file takes from the session, each content once for all versions.
-
-    Returns:
-        Their files by name, and why the others are not kept.
-    """
+    """Save the objects that an app file takes from the session, each content once for all versions. Gives their
+    files by name, and why the others are not kept."""
     files, lost, left = {}, {}, KEEP_LIMIT
     for name in sorted(name for name in _from_session(source) & ns.keys() if name != "app" and name[:2] != "__"):
         buffer = _Bounded(left)
@@ -519,7 +513,7 @@ def _publish_file(
         data, lost = _keep(code, ns, folder / "data", guard)
     artifact.notes += [LOST_TEXT.format(name, why) for name, why in lost.items()]
     artifact.checks["parse"] = True
-    _store(artifact, guard.on_write, data=data, lost=lost)
+    _write(artifact, guard.on_write, data=data, lost=lost)
     if folder.parent.parent.name != ".pyptr":
         artifact.notes.append(
             f"Artifact {id} is in a temporary folder ({folder}) that is deleted when Python exits; work in a project "
@@ -564,19 +558,11 @@ def _source(id: str, path: Path) -> str:
     return source
 
 
-def _run() -> Any:
-    """The run whose code is calling, or None for a person."""
-    if not _lane.in_agent():
-        return None
-    from ._loop import current_run
-
-    return current_run()
-
-
 def _guard(source: str = "", ns: Mapping[str, Any] | None = None) -> _gate.Guard:
     """The gate for an app the agent wrote. Launching it was the approval its mode asks for."""
-    run = _run()
-    if run:
+    from ._tools import active_run
+
+    if run := active_run():
         base = run.guard
     else:
         ui = _ui.pick(None)  # a person, whom the terminal can ask
@@ -613,6 +599,8 @@ def _launch(
     artifact: Artifact, guard: _gate.Guard | None, load: Callable[[], Any], port: int | None, open: bool | None
 ) -> Artifact:
     """Load the app, stop the one it replaces, serve it and check it."""
+    from ._tools import active_run
+
     artifact.checks["launch"] = False
     try:
         with _gate.armed(guard) if guard else contextlib.nullcontext():
@@ -625,14 +613,14 @@ def _launch(
                 _serve(artifact, found, port)
     except (Exception, SystemExit, Denied) as error:
         if artifact.version:
-            _store(artifact)
+            _write(artifact)
         why = _clean(str(error) if isinstance(error, PyptrError) else explain(error))
         raise PyptrError(f"{artifact._name} did not start (stage launch): {why}") from None
     artifact.checks["launch"] = True
     _check(artifact)
     if artifact.version:
-        _store(artifact)
-    if run := _run():
+        _write(artifact)
+    if run := active_run():
         run.session.emit("notice", text=str(artifact).partition("\n")[0], level="info")
     if open or (open is None and _config.can_ask()):
         _open_page(artifact)
@@ -873,7 +861,7 @@ def _browse(artifact: Artifact, url: str, done: threading.Event) -> None:
         browser = _browser(playwright)
         if browser is None:
             raise PyptrError("Playwright found no browser (playwright install chromium)")
-        page = browser.new_page(viewport={"width": PAGE_SIZE[0], "height": PAGE_SIZE[1]})
+        page = browser.new_page(viewport=PAGE_SIZE)
         page.set_default_timeout(PAGE_LIMIT * 1000)
         page.on("pageerror", lambda error: report(f"JavaScript error: {error}"))
         page.on("console", logged)

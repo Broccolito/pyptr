@@ -26,7 +26,7 @@ from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.completion import Completer
 from prompt_toolkit.filters import Condition, has_completions, has_focus
 from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples
-from prompt_toolkit.history import FileHistory, History, InMemoryHistory
+from prompt_toolkit.history import FileHistory, History
 from prompt_toolkit.input import Input
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.key_binding.key_processor import KeyPressEvent
@@ -115,7 +115,7 @@ class Composer:
 
     person = True
 
-    def __init__(self, completer: Completer | None = None, history: History | None = None) -> None:
+    def __init__(self, completer: Completer, history: History) -> None:
         self.rows: deque[str] = deque()  # finished rows, waiting to go above the input line
         self.live = ""  # the row still being written
         self.state = ""  # what Peter is doing
@@ -132,11 +132,12 @@ class Composer:
         self._waiting = self._closed = self._leaving = self._secret = self._aside = False
         self.draft = Buffer(
             completer=completer,
-            history=history or InMemoryHistory(),
+            history=history,
             multiline=True,
             on_text_changed=lambda _: self._touch(),
         )
         self.reply = Buffer(multiline=False)
+        self._asking = Condition(lambda: self._answer is not None)
         self._files: list[Any] = []
         self.app = self._application(self._keyboard(), self._screen())
 
@@ -309,9 +310,7 @@ class Composer:
 
     def _application(self, input: Input, output: FrameOutput) -> Application[None]:
         self._out, self._size = output, output.get_size()
-        working = Condition(lambda: self._works())
-        asking = Condition(lambda: self._answer is not None)
-        secret = ConditionalProcessor(PasswordProcessor(), asking & Condition(lambda: self._secret))
+        secret = ConditionalProcessor(PasswordProcessor(), self._asking & Condition(lambda: self._secret))
 
         def line(buffer: Buffer, label: Callable[[], str]) -> Window:
             return Window(
@@ -327,9 +326,9 @@ class Composer:
         live = Window(FormattedTextControl(self._live), dont_extend_height=True)
         rows = [
             ConditionalContainer(live, Condition(lambda: bool(self.live))),
-            ConditionalContainer(Window(FormattedTextControl(self._status), height=1), working),
-            ConditionalContainer(line(self.reply, lambda: "  \u203a "), asking),
-            ConditionalContainer(line(self.draft, lambda: self.label), ~asking),
+            ConditionalContainer(Window(FormattedTextControl(self._status), height=1), Condition(self._works)),
+            ConditionalContainer(line(self.reply, lambda: "  \u203a "), self._asking),
+            ConditionalContainer(line(self.draft, lambda: self.label), ~self._asking),
             CompletionsMenu(max_height=8),
         ]
         return Application(
@@ -461,10 +460,9 @@ class Composer:
     def _keys(self) -> KeyBindings:
         keys = KeyBindings()
         drafting = has_focus(self.draft)
-        busy = Condition(lambda: self.busy)
-        asking = Condition(lambda: self._answer is not None)
+        empty = Condition(lambda: not self.draft.text)
         trigger = Condition(lambda: triggered(self.draft.document.text_before_cursor) is not None)
-        queued = Condition(lambda: self.busy and not self.draft.text and self.queued())
+        queued = Condition(lambda: self.busy and self.queued())
 
         @keys.add("enter", filter=drafting)
         def _(event: KeyPressEvent) -> None:
@@ -492,7 +490,7 @@ class Composer:
             else:
                 self.draft.start_completion(insert_common_part=True)
 
-        @keys.add("up", filter=drafting & queued)
+        @keys.add("up", filter=drafting & empty & queued)
         def _(event: KeyPressEvent) -> None:
             queues: Iterable[deque[tuple[float, str]]] = (self._steers, self._next)
             try:
@@ -514,7 +512,7 @@ class Composer:
                 self._answer.set_result(self.reply.text.strip())
                 self.app.layout.focus(self.draft)  # what comes with the same read is no part of the answer
 
-        @keys.add("c-d", filter=asking & Condition(lambda: not self.reply.text))
+        @keys.add("c-d", filter=self._asking & Condition(lambda: not self.reply.text))
         @keys.add("c-c")
         def _(event: KeyPressEvent) -> None:
             if self._answer and self._aside:  # a signal would not reach the thread that asked
@@ -545,7 +543,7 @@ class Composer:
 
             run_in_terminal(stop)
 
-        @keys.add("c-d", filter=drafting & ~busy & Condition(lambda: not self.draft.text))
+        @keys.add("c-d", filter=drafting & empty & Condition(lambda: not self.busy))
         def _(event: KeyPressEvent) -> None:
             self._leave()
 

@@ -18,8 +18,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from . import _config
-from ._errors import ConfigError, PermissionDenied, ProviderError, SetupError
-from ._lane import in_agent
+from ._errors import ConfigError, ProviderError, SetupError
 from ._providers import LOOPBACK, ProviderRecord, origin_of, record
 from ._redact import is_secret_name, register_secret
 
@@ -33,11 +32,7 @@ _FILE_MAX = 1_000_000  # bytes of a file with keys
 
 
 class Dismissed(Exception):
-    """The person skipped or cancelled a question. `status` is "skipped" or "cancelled"."""
-
-    def __init__(self, status: str) -> None:
-        super().__init__(status)
-        self.status = status
+    """The person did not answer a question. Its text is "skipped" or "cancelled"."""
 
 
 def typed(answer: str | None) -> str:
@@ -49,11 +44,8 @@ def typed(answer: str | None) -> str:
 
 
 def refuse_agent(what: str) -> None:
-    """Raise PermissionDenied while model code runs on this thread."""
-    if in_agent():
-        raise PermissionDenied(
-            f"Code that the model runs cannot use {what}: credentials are the person's.", hint="Ask the user to run it."
-        )
+    """Raise PermissionDenied while agent code runs."""
+    _config.refuse_agent(what, "credentials are the person's")
 
 
 # ---------------------------------------------------------------- the store
@@ -75,15 +67,10 @@ def lookup(key: str) -> dict[str, Any] | None:
 
     `key` is a provider id, `mcp:<server>` or `mcp:<server>:env:<SLOT>`.
     """
-    record: Any = _memory.get(key)
-    if record is None:
-        try:
-            record = _config.read_object(_file()).get(key)
-        except ConfigError:
-            return None
-    if not isinstance(record, dict):
+    try:
+        record = dict(_memory.get(key) or _config.object_in(_config.read_object(_file()), key))
+    except ConfigError:
         return None
-    record = dict(record)
     field = _secret_field(record)
     if isinstance(item := record.pop("keyring", None), dict):
         with contextlib.suppress(Exception):  # no backend, or the store is locked: as if there were no credential
@@ -107,11 +94,6 @@ def store(key: str, record: Mapping[str, Any], *, scope: str = "user") -> None:
     """Save a credential: in `auth.json`, for this process only, or in the system's credential store.
 
     A record that already lives in the system's store stays there with scope "user".
-
-    Raises:
-        ConfigError: `auth.json` cannot be read. It is left as it is.
-        SetupError: There is no system store for scope "keyring".
-        PermissionDenied: Code run by the model called it.
     """
     refuse_agent("the credential store")
     check_scope(scope)
@@ -119,13 +101,12 @@ def store(key: str, record: Mapping[str, Any], *, scope: str = "user") -> None:
         _save(key, record, scope)
 
 
-def check_scope(scope: str) -> str:
-    """The scope, or the error that says it cannot be used."""
+def check_scope(scope: str) -> None:
+    """Raise the error that says why a scope cannot be used."""
     if scope not in SCOPES:
         raise ConfigError(f'The scope is one of {", ".join(SCOPES)}, not "{scope}".')
     if scope == "keyring":
         _keyring()
-    return scope
 
 
 def _save(key: str, record: Mapping[str, Any], scope: str) -> None:
@@ -151,40 +132,17 @@ def _save(key: str, record: Mapping[str, Any], scope: str) -> None:
     _memory.pop(key, None)
 
 
-def _item(raw: Mapping[str, Any], key: str) -> dict[str, str] | None:
-    """The keyring reference of a stored record."""
-    record = raw.get(key)
-    item = record.get("keyring") if isinstance(record, dict) else None
-    return item if isinstance(item, dict) else None
+def _item(raw: Mapping[str, Any], key: str) -> dict[str, str]:
+    """The keyring reference of a stored record, {} for one that `auth.json` holds itself."""
+    return _config.object_in(_config.object_in(raw, key), "keyring")
 
 
 def remove(key: str) -> bool:
-    """Forget a credential, its access token and, for `mcp:<server>`, those of its environment slots.
-
-    Raises:
-        ConfigError: `auth.json` cannot be read.
-        PermissionDenied: Code run by the model called it.
-    """
+    """Forget a credential, its access token and, for `mcp:<server>`, those of its environment slots."""
     refuse_agent("the credential store")
-    with _alone(key):
-        return _remove(key)
 
-
-def _alone(key: str) -> AbstractContextManager[Any]:
-    """No refresh of this credential is under way: at its end it would bring the old one back."""
-    return _refreshing(key) if key.startswith("mcp:") else contextlib.nullcontext()
-
-
-def _remove(key: str) -> bool:
     def mine(names: Iterable[str]) -> list[str]:
         return [name for name in names if name == key or name.startswith(f"{key}:env:")]
-
-    _access.pop(key, None)
-    in_memory = mine(_memory)
-    for name in in_memory:
-        del _memory[name]
-    if not mine(_config.read_object(_file())):
-        return bool(in_memory)
 
     def change(raw: dict[str, Any]) -> None:
         for name in mine(raw):
@@ -193,8 +151,20 @@ def _remove(key: str) -> bool:
                     _keyring().delete_password(item["service"], item["username"])
             del raw[name]
 
-    _config.update_object(_file(), change)
-    return True
+    with _alone(key):
+        _access.pop(key, None)
+        in_memory = mine(_memory)
+        for name in in_memory:
+            del _memory[name]
+        in_file = mine(_config.read_object(_file()))
+        if in_file:
+            _config.update_object(_file(), change)
+    return bool(in_memory or in_file)
+
+
+def _alone(key: str) -> AbstractContextManager[Any]:
+    """No refresh of this credential is under way: at its end it would bring the old one back."""
+    return _refreshing(key) if key.startswith("mcp:") else contextlib.nullcontext()
 
 
 def storage(key: str, scope: str | None = None) -> str:
@@ -264,10 +234,10 @@ def key_pair(rec: ProviderRecord) -> dict[str, str]:
     All come from the environment, else from `load_env(set_env=False)`. Empty when neither holds a whole pair.
     """
     pair = rec.extra.get("env_pair", KEY_PAIR)
-    for source in (os.environ, _env):
-        found = {name: source.get(name, "").strip() for name in (*pair, "AWS_SESSION_TOKEN")}
-        if rec.api == "bedrock" and all(map(found.get, pair)):
-            found = {name: value for name, value in found.items() if value}
+    for source in (os.environ, _env) if rec.api == "bedrock" else ():
+        given = {name: source.get(name, "").strip() for name in (*pair, "AWS_SESSION_TOKEN")}
+        if all(map(given.get, pair)):
+            found = {name: value for name, value in given.items() if value}
             for name, value in found.items():
                 register_secret(name, value)
             return found
@@ -479,12 +449,7 @@ def _refusal(resource: str) -> str | None:
 
 
 def discover(resource: str, *, challenge: str | None = None, scopes: Sequence[str] = ()) -> SignIn | None:
-    """How to sign in for a resource (RFC 9728, RFC 8414); None when it does not offer OAuth.
-
-    Raises:
-        SetupError: What the servers say cannot be trusted or used.
-        ProviderError: A server cannot be reached.
-    """
+    """How to sign in for a resource (RFC 9728, RFC 8414); None when it does not offer OAuth."""
     asked = _challenge(challenge) or _challenge(_refusal(resource))
     parts = urlsplit(resource)
     base, path = f"{parts.scheme}://{parts.netloc}", parts.path.rstrip("/")
@@ -803,7 +768,7 @@ def oauth_token(
     callback_port: int | None = None,
     interactive: bool = False,
 ) -> str | None:
-    """The bearer token for an MCP HTTP server.
+    """The bearer token for an MCP HTTP server; None when the person has to sign in or did not finish it.
 
     It comes from memory, else from a refresh. It is never sent to another address than the one signed in to.
 
@@ -815,13 +780,6 @@ def oauth_token(
         client_id: The client id registered with the sign-in server, when it has no dynamic registration.
         callback_port: The port of the address the browser comes back to. The default is a free one.
         interactive: Sign in through the browser, on the terminal.
-
-    Returns:
-        The token, or None when the person has to sign in or did not finish it.
-
-    Raises:
-        SetupError: The sign-in was refused.
-        ProviderError: The sign-in server cannot be reached.
     """
     if interactive:
         from ._setup import Terminal

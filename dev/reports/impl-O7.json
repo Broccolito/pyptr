@@ -1,0 +1,39 @@
+{
+ "files": [
+  "src/pyptr/_system1.py",
+  "src/pyptr/_providers/_cli.py",
+  "src/pyptr/_providers/claude_code.py",
+  "src/pyptr/_providers/codex.py",
+  "dev/bench/O7.py",
+  "tests/test_system1.py"
+ ],
+ "code_lines": 1901,
+ "tests_passed": 5227,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Code lines without docstrings, before to after: _system1 920 to 912, _cli 395 to 395, claude_code 299 to 298, codex 301 to 296. That is 0.7% fewer, not a fifth.\n\nBench, CPU seconds, best of 3, before to after (loaded machine):\n- 1,000 different of 100,000 texts: 1.64 to 0.44\n- 100,000 texts, fake provider: 3.71 to 2.30\n- slow server, 15 s of waiting: 4.25 to 1.19\n- cold memory cache: 3.56 to 2.15\n- warm memory cache: 1.87 to 0.64\n- warm Series: 1.86 to 0.69\n- cold table of 100,000 rows: 3.86 to 3.62\n- 5,000 cold files 2.13 to 2.30, warm files 0.40 to 0.42: no gain\n- Claude turn (31,802 lines) 0.10, Codex turn (20,002 lines) 0.05 to 0.06: no gain\n\nCodex tool server, median request in Linux Docker (emulated amd64): 41 ms to 0.6 ms.\n\nRemoved: _State, _pictured, _is_enum, the _dumps function, a second trusted() in the workers, wait() over all futures, a server subclass, environment(extra), field-by-field Usage filling, unused SystemOne.decide defaults.\n\nMeasured and left: the synced file cache write (about 375 us each; it keeps paid answers safe) and CLI stream parsing (about 3 us a line).\n\nTwo tests added, none removed. Importing my modules loads no heavy module. The full suite ran on the final code, without -x.",
+ "needs_from_others": [
+  "O4: make _redact._scan_environment() cheap when the environment has not changed. It took about 16 of the 18 us of each redact() call when I measured it, and it is the main remaining cost for tables and mixed columns in System 1.",
+  "O11: src/pyptr/data/skills/pyptr-orchestration/SKILL.md line 57 says 'randomised'; the prob() docstring now says 'randomized', as G3 asked."
+ ],
+ "contract_changes": [
+  "No public name, signature, default, message or file format changed.",
+  "Internal: SystemOne.decide(self, state, question, *, model: str, images: Iterable[Image], cancel: threading.Event); the three keywords are now required. _route.ask is the only caller I found.",
+  "Internal: Cli.environment(self) -> dict[str, str]; the `extra` parameter is gone. Its only user, claude_code.py, now merges the variables itself.",
+  "Internal: _Route.ready() returns (provider, model, level) instead of (provider, model)."
+ ],
+ "concerns": [
+  "The one-fifth line target was missed by a wide margin. What remains is mostly validation of replies, billing and sign-in protection, Windows branches, the custom Codex provider and notices. I found no more to cut without losing behaviour, but a second reader may.",
+  "dev/bench/O7.py is over the 90-line limit: 105 lines, 84 without blank lines.",
+  "Only columns made entirely of plain str are redacted in one call; tables and mixed columns are still redacted value by value, so tables gain little. I tried redacting whole columns of any type, which was faster, but it also changed dict keys and column names, and docs/guide/system-one.md says those are sent as they are. I took it back.",
+  "The first whole-suite run (with -x) stopped at tests/test_gateway.py::test_model_code_may_use_a_model_whose_key_is_stored: its stub of _providers._provider did not match the signature another lane was editing. It passed in the final run.",
+  "A partial run of mine hung in test_block_serves_a_script because I had started it with '&', which makes the child ignore Ctrl-C. This was my launch method, not a library fault; I stopped those processes.",
+  "Bench times come from a heavily loaded shared machine, so compare CPU rather than wall time. Differences of about 0.2 s CPU or less are noise.",
+  "The Codex tool server delay was measured with a plain Python HTTP client in Docker, not with the real Codex program."
+ ],
+ "defects_fixed": [
+  "codex.py ToolServer: on Linux each tool request waited about 40 ms because of Nagle's algorithm; disable_nagle_algorithm is now set, as _mcp/server.py already does.",
+  "_system1._at_once: while waiting for a slow server, every 0.5 s wake-up went over all pending futures. Ended work now arrives through a queue."
+ ],
+ "parity_lines": []
+}

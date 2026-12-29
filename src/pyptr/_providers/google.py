@@ -2,16 +2,27 @@
 
 from __future__ import annotations
 
-import base64
 import re
 from collections.abc import Iterator
 from typing import Any
-from urllib.parse import quote
 
 from .._errors import ProviderError
 from .._types import Block, Delta, Image, Message, Request, Thinking, ToolCall, Usage
-from . import _catalog, key_for
-from .openai import SCHEMA_TEXT, Adapter, Part, Reply, budget, compact, count, fresh, grouped, reported, split, wire_id
+from . import _catalog
+from .openai import (
+    Adapter,
+    Reply,
+    b64,
+    budget,
+    compact,
+    count,
+    fresh,
+    grouped,
+    reported,
+    schema_text,
+    split,
+    wire_id,
+)
 
 TOOL_IMAGES_TEXT = "Tool result image:"
 
@@ -25,12 +36,7 @@ FINISH = {
 class Google(Adapter):
     """Gemini models. Thought signatures go back on the part they came with, to the same model only."""
 
-    def url_path(self, request: Request) -> str:
-        return f"/models/{quote(request.model.id)}:streamGenerateContent?alt=sse"
-
-    def auth(self) -> dict[str, str]:
-        key = key_for(self.name)
-        return {"x-goog-api-key": key} if key else {}
+    path = "/models/{model}:streamGenerateContent?alt=sse"
 
     def body(self, request: Request) -> dict[str, Any]:
         model, facts = request.model, _catalog.facts(request.model)
@@ -66,7 +72,7 @@ class Google(Adapter):
             if facts.get("structured") and not tools:  # older models refuse it beside tools
                 settings |= {"responseMimeType": "application/json", "responseJsonSchema": _schema(request.schema)}
             else:
-                contents.append({"role": "user", "parts": [{"text": SCHEMA_TEXT + compact(request.schema)}]})
+                contents.append({"role": "user", "parts": [{"text": schema_text(request.schema)}]})
         if settings:
             body["generationConfig"] = settings
         body["contents"] = contents
@@ -81,7 +87,7 @@ class Google(Adapter):
                 cached = count(report, "cachedContentTokenCount")
                 written, thought = count(report, "candidatesTokenCount"), count(report, "thoughtsTokenCount")
                 output = None if written is None or thought is None else written + thought
-                reply.usage = Usage(fresh(count(report, "promptTokenCount"), cached), output, cached, 0)
+                reply.counts = Usage(fresh(count(report, "promptTokenCount"), cached), output, cached, 0)
             if not event.get("candidates"):
                 if reason := (event.get("promptFeedback") or {}).get("blockReason"):
                     reply.stop, reply.note = "refusal", f"The provider blocked the prompt: {reason}."
@@ -105,7 +111,7 @@ def _read(sent: dict[str, Any], reply: Reply) -> Iterator[Delta]:
         yield from reply.add(part, compact(call.get("args") or {}))
     elif isinstance(text := sent.get("text"), str):
         kind: Any = "thinking" if sent.get("thought") else "text"
-        last: Part | None = reply.parts[-1] if reply.parts else None
+        last = reply.parts.get(len(reply.parts) - 1)
         if last is None or last.kind != kind or (last.signature and text):
             if not text:  # nothing to carry the signature
                 return
@@ -125,7 +131,7 @@ def _schema(schema: Any) -> Any:
 
 def _part(block: Block) -> dict[str, Any]:
     if isinstance(block, Image):
-        return {"inlineData": {"mimeType": block.media_type, "data": base64.b64encode(block.data).decode("ascii")}}
+        return {"inlineData": {"mimeType": block.media_type, "data": b64(block.data)}}
     if isinstance(block, ToolCall):
         return {"functionCall": {"name": block.name, "args": block.args, "id": wire_id(block.id)}}
     return {"thought": True, "text": block.text} if isinstance(block, Thinking) else {"text": block.text}

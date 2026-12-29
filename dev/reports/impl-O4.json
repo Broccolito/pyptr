@@ -1,0 +1,61 @@
+{
+ "files": [
+  "src/pyptr/_config.py",
+  "src/pyptr/_setup.py",
+  "src/pyptr/_auth.py",
+  "src/pyptr/_prompt.py",
+  "src/pyptr/_compact.py",
+  "src/pyptr/_redact.py",
+  "dev/bench/O4.py",
+  "tests/test_auth.py",
+  "tests/test_prompt.py",
+  "tests/test_redact.py",
+  "tests/test_setup.py"
+ ],
+ "code_lines": 3109,
+ "tests_passed": 400,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Code lines (non-blank, non-comment) before -> after: _config 706 -> 700, _setup 687 -> 675, _auth 703 -> 669, _prompt 495 -> 483, _compact 265 -> 255, _redact 343 -> 327; total 3199 -> 3109 (-3%, not the fifth asked for; see concerns). The bench table is in parity_lines, removals are in defects_fixed.\n\nMain gains: redaction 2.3 to 3.8 times faster (CPU), a cold setting in a trusted project about 1.6 times faster.\n\nMeasured and left alone: warm get in a plain folder (20 µs), config() plain, request and due (under 1 ms), compaction (about 20 ms, mostly catalogue and workspace reads of other lanes), import time.\n\nThe 400 tests are my six files. Whole suite, run once without -x: 5188 passed, 3 failed, 1 error. Two failures were mine (test_cli_sign_in): the 15 s CLI limit ran out at load average about 200. A tiny limit reproduces the same message; the fixture now allows 600 s and my files pass, but the suite was not run again. The others are in needs_from_others.\n\nOwn tests touched: _known is now a set, _shipped() is shipped(name), Dismissed is read by its text, one url-password case added, the CLI limit raised.\n\nImporting my modules loads none of the listed heavy modules.",
+ "needs_from_others": [
+  "RERUN: I stopped other lanes' whole-suite runs by mistake at about 06:47 PST with a too broad `pkill -f` pattern: O1 (suite-tree.txt), O6 (suite.txt), O10 (suite.txt), O11 (suite.txt and suite2.txt). Those logs end without a summary because of my kill, not because of a test failure. They must be run again. I messaged main at the time. O3's run was not hit.",
+  "tests/test_gateway.py::test_model_code_may_use_a_model_whose_key_is_stored fails: its monkeypatched `_provider` takes (rec, model), but _providers/__init__.py now calls `_provider(rec, *, decides=False)`. The providers or gateway lane must fix the test's lambda.",
+  "tests/test_docs.py::test_examples_run_and_show_what_the_page_says[docs/examples/results-app.md] errored in teardown: 'the test left a thread that does not end' (thread pyptr-app-check, from the _app lane). Seen once under heavy load; not investigated.",
+  "_mcp/config.py has its own copy of _refuse_agent: use the now public _config.refuse_agent(what, why).",
+  "_providers._credential could call _auth.key_of(rec) and be public; then _setup._current_key can go.",
+  "Skills, plugins and MCP each call _config.trusted() separately: 17 fingerprint passes per prompt in a trusted project. Passing one answer on would save more than any change inside _config."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "The budget of a fifth fewer lines was not reached (-3%). Line coverage of the six files was almost complete before the change, so there is almost no dead code; the rest is features, tested or documented messages, public docstrings and the OAuth code. Going further would drop behaviour.",
+  "One small behaviour difference in redaction: the url-password rule now also hides passwords in URLs whose scheme the old rule missed (after an underscore as in my_db://u:pw@h, a scheme starting with a digit, or one over 31 characters). It only redacts more. With that rule held equal, differential fuzzing of old against new found 0 differences in redact and in the stream (33,000 random texts).",
+  "Wall times in the bench are noisy because the machine was heavily loaded; compare the CPU column. Changes of about 10% (compact, first and turn blocks, system prompt) are within noise and are not claimed as gains.",
+  "Digests of gated files are deliberately not cached by file time or size: network file systems and forged times could then make a changed file look trusted.",
+  "A CLI sign-in check that takes over 15 s is reported as 'could not be checked'. That is unchanged behaviour, but people on very busy machines can see it.",
+  "Windows branches in these files are not run by any test here.",
+  "Behaviour-change requests listed by dev/needs.py were left alone, as the task says."
+ ],
+ "defects_fixed": [
+  "_config: object_in() replaces six hand-written 'dict under a name or {}' checks; _stored() replaces _trust_record and _addresses; store_trust() absorbs _record_trust.",
+  "_config: gated_files reads files with less overhead (same names and digests); new_addresses checks trust only when the project settings name an address.",
+  "_auth: _remove merged into remove; the agent refusal delegates to _config.refuse_agent; unused return value of check_scope removed; Dismissed no longer has its own __init__; private Raises/Returns docstring sections dropped.",
+  "_setup: single-use context manager _for_person removed; the two contexts are used directly.",
+  "_prompt: _start, _sent and the alias _nbytes removed; _shipped is now shipped(name), used by _compact too; is_summary is shared.",
+  "_compact: duplicates _is_summary and _request_text removed.",
+  "_redact: the separate probes column of the rules removed, because each pattern now starts with its literal; precomputed spellings for the streaming redactor; the scrub docstring example now says pyptr.scrub(...)."
+ ],
+ "parity_lines": [
+  "Bench, CPU time unless noted, before -> after (dev/bench/O4.py, min of repeats, old and new run one after the other):",
+  "import _setup with its lane (wall): 74.5 -> 78.6 ms (noise)",
+  "get cold, plain: 42.0 -> 46.0 µs; get warm, plain: 20.2 -> 19.9 µs; config() plain: 1,041 -> 930 µs (unchanged within noise)",
+  "get cold, trusted project with 30 gated files: 1,188 -> 756 µs",
+  "get warm, trusted: 1,371 -> 975 µs; not set by the project: 19.9 -> 20.8 µs; config() trusted: 2,357 -> 2,087 µs",
+  "system prompt: 2,635 -> 2,989 µs (noise; an earlier pair gave 3,483 -> 2,179)",
+  "first and turn blocks, 200 objects: 18.6 -> 16.8 ms",
+  "request, 2000 messages: 599 -> 597 µs; due: 282 -> 340 µs in this pair (code of due not made faster; 288 -> 340 in the other pair)",
+  "compact, 2000 messages: 19.6 -> 17.5 ms",
+  "redact 10 MB, no secrets: 16.5 -> 62.5 MB/s; 50 secrets: 12.9 -> 29.9 MB/s",
+  "redact 100 characters, no secrets: 18.2 -> 13.6 µs; 50 secrets: 24.6 -> 19.8 µs",
+  "Redactor (stream) 100 characters, no secrets: 32.1 -> 19.9 µs; 50 secrets: 83.4 -> 32.9 µs"
+ ]
+}

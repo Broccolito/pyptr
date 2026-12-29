@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextvars
+import functools
 import importlib
+import math
 import queue
 import re
 import secrets
@@ -14,7 +16,7 @@ import typing
 import warnings
 from collections import deque
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
-from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
+from contextlib import AbstractContextManager, closing, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import CodeType, FrameType
@@ -42,12 +44,11 @@ _BOOL_TEXT = "A session is neither true nor false: a chat model answered in word
 
 
 def optional(module: str, name: str) -> Any:
-    """A function of a module that may not be there, or None. One that cannot be loaded gives a warning."""
+    """A function of a module that may not be there, or None. A module that cannot be loaded gives a warning."""
     try:
         return getattr(importlib.import_module(f"pyptr.{module}"), name, None)
     except Exception as error:
-        if not (isinstance(error, ModuleNotFoundError) and (error.name or "").startswith("pyptr")):
-            _left_out(module, error)
+        _left_out(module, error)
         return None
 
 
@@ -113,13 +114,20 @@ class Session:
 
     Attributes:
         id: Its name in files and listings.
+        name: Its name, or None.
+        model: The model it uses.
         status: idle, running, waiting (for an answer to `wait()`), done, error, blocked, budget, max_turns, aborted or
             interrupted (resumed from a run that never ended).
         reason: Why it ended so, or None.
+        error: The exception of a run that failed, or None.
         text: The last answer.
+        messages: The conversation.
         value: What the model passed to `peter.ret()`: the object itself.
         objects: The objects the model made or changed, by name.
         usage: The model requests, one row each.
+        checkpoints: What `rewind()` can go back to.
+        parent: The session that started it, or None.
+        children: Its sub-agents.
 
     Examples:
         >>> s = peter("Fit a model of weight on diet", mice)
@@ -163,7 +171,7 @@ class Session:
         self._starts: list[int] = []
         self._names: set[str] = set()
         self._queue: deque[Input] = deque()
-        self._listeners: list[tuple[str, Callable[[Event], Any], Any]] = []
+        self._listeners: list[tuple[str, Callable[[Event], Any]]] = []
         self._run: Run | None = None
         self._thread: threading.Thread | None = None
         self._turns = _lane.Turns(_lane.EXEC_LOCK)  # of a background run
@@ -279,12 +287,13 @@ class Session:
 
     def __repr__(self) -> str:
         total = self.usage.totals()
+        cost = "unknown cost" if total.cost is None else _text.money(total.cost)
         parts = [
             self.id if self.name is None else f"{self.id} {self.name}",
             *([self.kind] if self.kind != "chat" else []),
             f"{self.status} ({_text.middle(self.reason, 50)[0]})" if self.reason else self.status,
             f"{self.turns} turn{'' if self.turns == 1 else 's'}",
-            *([f"{_text.count(total.total)} tokens", _cost(total.cost)] if self.usage.rows else []),
+            *([f"{_text.count(total.total)} tokens", cost] if self.usage.rows else []),
             *([self.model] if self.model else []),
         ]
         return f"<Session {' '.join(' | '.join(parts).split())}>"  # one line, whatever the reason is
@@ -360,9 +369,9 @@ class Session:
         """
         if self.rests() and self.has_work():
             return self.go()
-        end = None if timeout is None else time.monotonic() + timeout
+        end = time.monotonic() + (math.inf if timeout is None else timeout)
         with self._turns.inside() if _lane.in_agent() else nullcontext() as idle:
-            ended = self._ended(lambda: end is not None and time.monotonic() >= end)
+            ended = self._ended(lambda: time.monotonic() >= end)
         if not (ended or idle is None):  # code that still runs in this call ends first, and may ask
             ended = self._ended(idle)
         if ended:
@@ -382,8 +391,10 @@ class Session:
             above = above.parent
         thread = self._thread
         while thread is not None and thread.is_alive():
-            enough = over()
-            if asked := self._asked(0 if enough else 0.05):
+            enough, asked = over(), None
+            with suppress(queue.Empty):
+                asked = self._questions.get(timeout=0 if enough else 0.05)
+            if asked:
                 question, box = asked
                 try:
                     ui = ui or _ui.pick(self.root)  # the person's own, not that of the run
@@ -398,12 +409,6 @@ class Session:
     def rests(self) -> bool:
         """Whether it does not run, and nothing is left of a background run for `wait()` to report."""
         return self._thread is None and self._run is None
-
-    def _asked(self, timeout: float) -> Any:
-        try:
-            return self._questions.get(timeout=timeout) if timeout else self._questions.get_nowait()
-        except queue.Empty:
-            return None
 
     def check(self) -> None:
         """Raise the error the last run ended with, if any."""
@@ -517,7 +522,7 @@ class Session:
             PermissionDenied: Code of the model called this, and the person did not approve it.
 
         Examples:
-            >>> session.rewind(-1, preview=True)
+            >>> print(session.rewind(-1, preview=True))
             object fit: would be removed
             >>> session.rewind(-1)
         """
@@ -653,35 +658,39 @@ class Session:
             raise ConfigError(f'There is no event "{event}".', hint=f'Did you mean "{near}"?' if near else None)
         if event == "permission_request" and _lane.in_agent():
             raise PermissionDenied("Model code cannot answer permission requests.")
-        entry = (event, fn, matcher)
+
+        @functools.wraps(fn)  # a failure names the function
+        def heard(said: Event) -> Any:
+            return fn(said) if said.type == event and _registry.matches(matcher, said) else None
+
+        entry = event, heard
         self._listeners.append(entry)
 
         def off() -> None:
-            if entry in self._listeners:
+            with suppress(ValueError):
                 self._listeners.remove(entry)
 
         return off
 
     def emit(self, type: str, **data: Any) -> list[dict[str, Any]]:
         """Tell the listeners, the hooks and the front end. Returns what they answered; never fails."""
-        event = Event(type, self.id, self.turns, data)
-        heard = [
-            fn
-            if matcher is None
-            else (lambda event, fn=fn, matcher=matcher: fn(event) if _registry.matches(matcher, event) else None)
-            for name, fn, matcher in tuple(self._listeners)
-            if name == type
-        ]
         from ._evaluate import aside
 
+        event = Event(type, self.id, self.turns, data)
+
+        def told(said: Event) -> None:
+            if said is not event and (run := self._run):  # the notice of a hook that failed
+                run.show(said)
+
         with aside():
-            try:
-                answers = _registry.emit(event, heard)
-            except Exception:
-                answers = []
+            answers = _registry.emit(event, [*(heard for _, heard in tuple(self._listeners)), told])
             if run := self._run:
                 run.show(event)
         return answers
+
+    def _notice(self, text: str, level: str = "warn") -> None:
+        """Tell the person something."""
+        self.emit("notice", text=redact(text), level=level)
 
     # ---- the record
 
@@ -722,23 +731,20 @@ class Session:
         try:
             written = store.append(to_json(entry))
         except (TypeError, ValueError, RecursionError) as error:
-            text = f"An entry of the session was not recorded: {type(error).__name__}: {error}"
-            self.emit("notice", text=redact(text), level="warn")
-            return
+            self._notice(f"An entry of the session was not recorded: {type(error).__name__}: {error}")
         except OSError as error:
             self._unrecorded(error)
-            return
-        if self._recorder:
-            try:
-                self._recorder(written)
-            except Exception as error:
-                self._recorder = None
-                text = f"The notebook of the session is no longer written: {type(error).__name__}: {error}"
-                self.emit("notice", text=redact(text), level="warn")
+        else:
+            if self._recorder:
+                try:
+                    self._recorder(written)
+                except Exception as error:
+                    self._recorder = None
+                    self._notice(f"The notebook of the session is no longer written: {type(error).__name__}: {error}")
 
     def _unrecorded(self, error: OSError) -> None:
         self._store = self._recorder = None
-        self.emit("notice", text=f"The session is not recorded: {redact(str(error))}", level="warn")
+        self._notice(f"The session is not recorded: {error}")
 
     def open(self) -> None:
         """Start the session's file, once. It is written with the first entry."""
@@ -793,8 +799,7 @@ class Session:
             try:
                 self._recorder = make(self)
             except Exception as error:
-                text = f"The session has no notebook: {type(error).__name__}: {error}"
-                self.emit("notice", text=redact(text), level="warn")
+                self._notice(f"The session has no notebook: {type(error).__name__}: {error}")
 
     # ---- running it
 
@@ -815,14 +820,12 @@ class Session:
 
     def configure(self, options: Mapping[str, Any]) -> Callable[[], None]:
         """Apply the options of a call. Returns a function that takes them back, for a call that is refused."""
-        before = self.route, self.model, self._mode, self.name, deque(self._queue)
-        settings, state = dict(self.settings), dict(self.state)
+        before = self.route, self.model, self._mode, self.name
+        kept = deque(self._queue), dict(self.settings), dict(self.state)
 
         def back() -> None:
-            self.route, self.model, self._mode, self.name, self._queue = before
-            for now, old in ((self.settings, settings), (self.state, state)):
-                now.clear()
-                now.update(old)
+            self.route, self.model, self._mode, self.name = before
+            self._queue, self.settings, self.state = kept
 
         options = dict(options)
         if "system" in options and "system" in self.state.get("prompt", {}):
@@ -975,9 +978,7 @@ class _Background:
             return question(self.ui)
         box: queue.SimpleQueue[Any] = queue.SimpleQueue()
         session.status, session.reason = "waiting", f"waiting for {what}"
-        session.emit(
-            "notice", text=f"Background session {session.id} is {session.reason}. Call its wait()", level="info"
-        )
+        session._notice(f"Background session {session.id} is {session.reason}. Call its wait()", "info")
         session._questions.put((question, box))
         try:
             while True:
@@ -1033,10 +1034,6 @@ def _closed(messages: list[Message]) -> int:
     return len(messages)
 
 
-def _cost(cost: float | None) -> str:
-    return "unknown cost" if cost is None else _text.money(cost)
-
-
 def new_session(
     *,
     ns: dict[str, Any],
@@ -1062,7 +1059,7 @@ def new_session(
     if parent is not None:
         mode = stricter(mode or parent.mode, parent.mode)
         model = parent.route if model is None else model
-        inherited = ("tools", "timeout", "context", "thinking" if model is parent.route else "tools")
+        inherited = ["tools", "timeout", "context", *(["thinking"] if model is parent.route else [])]
         settings = {key: parent.settings[key] for key in inherited if key in parent.settings} | settings
     name = settings.pop("name", None)
     session = Session(
@@ -1098,10 +1095,10 @@ def wait(sessions: Iterable[Session], timeout: float | None = None) -> list[Sess
     for session in sessions:
         if session.rests() and session.has_work():
             Run(session)  # raises what is in its way before any of them starts
-    end = None if timeout is None else time.monotonic() + timeout
+    end = time.monotonic() + (math.inf if timeout is None else timeout)
     for session in sessions:
         try:
-            session.wait(None if end is None else max(0.0, end - time.monotonic()))
+            session.wait(end - time.monotonic())
         except Exception:
             if session.error is None:  # it could not start
                 raise

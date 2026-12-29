@@ -1,0 +1,44 @@
+{
+ "files": [
+  "src/pyptr/_redact.py",
+  "tests/test_redact.py",
+  "dev/bench/O4.py"
+ ],
+ "code_lines": 3105,
+ "tests_passed": 5258,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Independent test of O4 against HEAD (2e2dde1). I edited only the three files listed; the implementer's other changes stand after review.\n\nChecks:\n- Signatures, constants and string literals of all six modules compared by script: no public name, default, message or prompt text changed.\n- Trust and settings: old and new gave identical output on a project with link loops, unreadable, Unicode and backslash names, and six damaged trust.json files.\n- Redaction: old against new on several hundred thousand random texts, whole and streamed. Remaining differences: names over the old length limit are now redacted, and two Slack prefixes glued together leave the bare prefix visible, never the secret.\n- Bench run twice on both versions.\n\nThe implementer's redaction bench hid a slowdown on sequences and gene names. I fixed most of it and added a bench row.\n\nTests: 402 pass in the six unit files. The whole suite passes, 5,258, run as two halves in parallel (3,180 + 2,078). The gateway, CLI sign-in and docs-example failures the implementer reported did not recur.\n\nMy first whole-suite run hung: started with `&`, it ignored SIGINT, and test_mcp_server's interrupt test waited forever. I stopped only my own processes. That run also showed one failure at about 62% that I could not identify; it did not recur.\n\nLines: 3,199 at HEAD, 3,109 from the implementer, 3,105 now.",
+ "needs_from_others": [
+  "dev/PARITY.md lines 318 and 565 name _config._refuse_agent and a copy in _mcp/config.py. The function is now the public _config.refuse_agent, and _mcp/config.py already uses it.",
+  "Whoever runs the suite: do not start pytest with `&` from a non-interactive shell. SIGINT is then ignored in children, and tests/test_mcp_server.py::test_block_serves_a_script_and_leaves_nothing_behind waits forever; --timeout 900 did not end it. That test could restore SIGINT in its child script."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Redaction of text that is mostly capitals is still slower than at HEAD when it holds no KEY, TOKEN or similar word: about 80 -> 31 MB/s for gene lists and FASTA, 83 -> 26 MB/s for columns of capitals. HEAD skipped that rule with a word test. Getting it back needs a special case for one rule, which I judged not worth it.",
+  "_compact.due on 2,000 messages is about 20% slower than at HEAD (285 -> 345 µs), probably from the shared is_summary() call per message. Too small to notice; left for readability.",
+  "Already so at HEAD: when a secret directly touches a registered value with no separator, the streaming Redactor can show text that redact() on the whole text would hide. About 0.9% of deliberately hostile random texts, the same rate in old and new. The obvious one-line fix did not lower the rate, so I reverted it.",
+  "The budget of a fifth fewer lines is not met (-3%). I found no further dead code worth removing.",
+  "Windows branches in these files are run by no test here. I read the path handling in gated_files for Windows and found no fault."
+ ],
+ "defects_fixed": [
+  "_redact: the simplified named-secret rule was 8 to 10 times slower than HEAD on ordinary research text (MB/s, HEAD -> implementer -> now): gene list 84 -> 10 -> 31, FASTA 81 -> 8 -> 32, columns of capitals 84 -> 13 -> 26. The pattern now first checks that a separator follows the name. This also raised the bench's 10 MB text from the implementer's 62.5 to about 80 MB/s, and it needs four fewer code lines.",
+  "_redact: the order of the two Slack rules changed the result for `xapp-1-xoxb-...` (old: all hidden; implementer: `xapp-1-` left visible). The app-token rule now runs first, as the old alternation did in effect.",
+  "_redact: the streaming rule that holds back a name before its value now allows 150 characters instead of 130, so it covers the longest name the whole-text rule accepts (142).",
+  "tests/test_redact.py: added a test of every secret word with prefixes, suffixes, five separators and near misses, whole and streamed one character at a time; a test that sequences and gene names stay untouched; and one more hostile text in the linear-time test.",
+  "dev/bench/O4.py: added a row for sequences and gene names, the case the old bench text missed; the file stays at 90 lines."
+ ],
+ "parity_lines": [
+  "Bench HEAD -> now, CPU time, two runs each (dev/bench/O4.py):",
+  "get cold, trusted project: 1,228-1,231 -> 711-807 µs (gain confirmed)",
+  "get warm, trusted: 1,513-1,605 -> 878-989 µs (gain confirmed)",
+  "config() trusted: 2,439-2,847 -> 1,833-2,088 µs",
+  "get and config() in a plain folder: unchanged",
+  "redact 10 MB: no secrets 17.5 -> 79-84 MB/s; 50 secrets 13.5 -> 33-34 MB/s",
+  "redact sequences and gene names: no secrets 74 -> 30-31 MB/s; 50 secrets 35 -> 21-22 MB/s (slower)",
+  "redact 100 characters: 17.9 -> 12.8 µs; 50 secrets 23.9 -> 19.3 µs",
+  "Redactor 100 characters: 29.8 -> 18.5 µs; 50 secrets 82 -> 32 µs",
+  "first and turn blocks, 200 objects: 21.6-21.9 -> 16.5-17.0 ms; compact 2,000 messages: 21.3-23.4 -> 15.6-19.0 ms",
+  "due, 2,000 messages: 284-288 -> 341-350 µs (slower)"
+ ]
+}

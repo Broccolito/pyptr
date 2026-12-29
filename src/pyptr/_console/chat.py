@@ -10,7 +10,7 @@ import select
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -18,6 +18,8 @@ from .. import _config, _lane, _registry, _store, _text
 from .._describe import shape_of, size_text
 from .._errors import MaxTurns, SetupError
 from .._redact import redact
+from .._tools.output import clean as printed
+from . import draws
 from .grammar import choices, mentions, parse
 from .markdown import PLAN, Text, clean, render
 from .render import Renderer, save_images
@@ -35,6 +37,7 @@ YOLO_TEXT = (
     "before a secret goes over the network or the project is deleted. The gate reads code; it is not a sandbox."
 )
 _AT_WORK = "running", "waiting"
+_HIDDEN = (type(sys), type, type(lambda: 0), type(len))  # modules, classes and functions are not listed as objects
 _MODES = {"a": "auto", "e": "edits", "m": "manual"}
 
 
@@ -58,10 +61,8 @@ class Printed:
             self.add("\n")
 
     @staticmethod
-    def _row(row: str) -> str:  # a progress bar writes its row again after a carriage return
-        from .._tools.output import clean as printed
-
-        return ("    " + clean(printed(row.rstrip("\r").rpartition("\r")[2]))).rstrip()
+    def _row(row: str) -> str:
+        return ("    " + clean(printed(row))).rstrip()
 
 
 @contextmanager
@@ -191,8 +192,7 @@ def skills() -> list[str]:
     from .._session import optional
 
     listing = optional("_skills", "skills")
-    rows = listing() if listing else []
-    return [str(row["name"] if isinstance(row, Mapping) else getattr(row, "name", row)) for row in rows]
+    return [row["name"] for row in listing()] if listing else []
 
 
 # ---------------------------------------------------------------- the chat
@@ -209,9 +209,8 @@ class Chat:
     def __init__(self, session: Session, *, plain: bool = False) -> None:
         from .commands import names
 
-        self.session = session
         self.term: Any
-        if plain or os.name == "nt" or not _is_terminal() or os.environ.get("TERM", "dumb") == "dumb":
+        if plain or not draws() or not _is_terminal():
             from .plain import Plain
 
             self.term = Plain()
@@ -227,14 +226,13 @@ class Chat:
         _registry.prompt_block("user_skills", _wanted, when="turn")
         self.left = False  # /quit
         self._off: Callable[[], None] = lambda: None
-        self.begin()
+        self.begin(session)
 
-    def begin(self, session: Session | None = None) -> None:
+    def begin(self, session: Session) -> None:
         """Start with a session, or change to another one."""
         from .._session import ONE_CALL
 
         self._off()
-        session = self.session if session is None else session
         self.session = session
         self._off = session.on("run_start", lambda event: self._started())
         self.unrecorded: list[dict[str, Any]] = []  # code of the person, until the session has a file
@@ -321,15 +319,10 @@ class Chat:
     def _welcome(self) -> None:
         import pyptr
 
-        session, model = self.session, self.model()
-        root = _config.project_root()
-        parts = [
-            f"pyptr {pyptr.__version__}",
-            model,
-            *([session.mode] if session.mode != "auto" else []),
-            ".pyptr/ found" if root and (root / ".pyptr").is_dir() else "no .pyptr/",
-        ]
-        rows = [" · ".join(parts)]
+        session, folder = self.session, _config.project_dir()
+        mode = session.mode if session.mode != "auto" else ""
+        project = ".pyptr/ found" if folder and folder.is_dir() else "no .pyptr/"
+        rows = [" · ".join(filter(None, [f"pyptr {pyptr.__version__}", self.model(), mode, project]))]
         names = [name for name, x in session.ns.items() if name[:1] != "_" and not isinstance(x, _HIDDEN)]
         if names := [name for name in names if name not in ("peter", "In", "Out")]:  # of IPython
             rows.append(f"objects: {', '.join(names[:6])}" + (f" (+ {len(names) - 6} more)" if len(names) > 6 else ""))
@@ -449,19 +442,19 @@ class Chat:
     def execute(self, code: str, *, told: bool = True) -> None:
         """Run the person's code in the namespace of the session, as at the Python prompt."""
         from .._evaluate import evaluate
-        from .._types import EvalResult, to_json
+        from .._types import to_json
 
         session, renderer = self.session, self.renderer
-        printed = Printed(lambda rows, live: renderer._put("output", rows, live))
+        rows = Printed(lambda done, live: renderer._put("output", done, live))
         self.term.state = "python"
         interrupt = None
         try:
-            result = evaluate(code, session.ns, on_output=printed.add)
+            result = evaluate(code, session.ns, on_output=rows.add)
         except KeyboardInterrupt as error:
-            if not isinstance(getattr(error, "result", None), EvalResult):
+            if not hasattr(error, "result"):  # it did not come from the code
                 raise
-            interrupt, result = error, error.result  # type: ignore[attr-defined]
-        printed.end()
+            interrupt, result = error, error.result
+        rows.end()
         for path in save_images(session, result.images):
             renderer.say(f"  figure  {path}", kind="output")
         if told:
@@ -498,11 +491,5 @@ class Chat:
         self.unrecorded.clear()
 
 
-_HIDDEN = (type(sys), type, type(lambda: 0), type(len))  # modules, classes and functions are not listed as objects
-
-
 def _is_terminal() -> bool:
-    try:
-        return os.isatty(0) and os.isatty(1)
-    except OSError:
-        return False
+    return os.isatty(0) and os.isatty(1)

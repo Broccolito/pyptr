@@ -10,7 +10,7 @@ import os
 import re
 import secrets
 import warnings
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
@@ -119,7 +119,9 @@ _SCHEMA = {
 
 
 def run_loop(kind: str, prompt: str, *, until: Any = None, options: Mapping[str, Any]) -> Session:
-    """Send a prompt in rounds, each a turn of one session. `peter()` calls this.
+    """Send a prompt in rounds, each a turn of one session, and return that, also after a Ctrl-C.
+
+    A PyptrError says that a round did not end well, or that no judgement was possible.
 
     Args:
         kind: `until`; `goal`: until a judge says that the prompt is met; or `loop`: until a round calls no tool.
@@ -127,13 +129,7 @@ def run_loop(kind: str, prompt: str, *, until: Any = None, options: Mapping[str,
         until: A function of the session; a comparison of values in its namespace, such as "auc >= 0.85"; or a sentence
             that a model judges.
         options: The `session`, and the options that count for each round. A budget is for the whole loop; its `runs` is
-            the most rounds, 5 by default.
-
-    Returns:
-        The session. Ctrl-C ends the loop and returns it too.
-
-    Raises:
-        PyptrError: A round did not end well, or no judgement was possible.
+            the most rounds.
     """
     options = dict(options)
     session: Session = options.pop("session")
@@ -155,7 +151,11 @@ def run_loop(kind: str, prompt: str, *, until: Any = None, options: Mapping[str,
     first, again = _TEXTS[kind]
     text = first.format(text=prompt, most=most, condition=condition)
     began, rows = len(session.messages), len(session.usage.rows)
-    round, end = 0, f"it ran {most} round{'s' if most > 1 else ''}."
+    round, end = 0, f"it ran {_count(most)}."
+    ends = {
+        "met": f"the {'goal' if kind == 'goal' else 'condition'} is met",
+        "impossible": "the judge finds the goal impossible",
+    }
     try:
         for round in range(1, most + 1):
             here = len(session.messages)
@@ -188,13 +188,8 @@ def run_loop(kind: str, prompt: str, *, until: Any = None, options: Mapping[str,
                 session.append(
                     {"type": "verdict", "turn": session.turns, "verdict": verdict, "reason": reason, "text": line}
                 )
-            if verdict in ("met", "impossible"):
-                after = f"after {round} round{'s' if round > 1 else ''}"
-                end = (
-                    f"the {'goal' if kind == 'goal' else 'condition'} is met {after}."
-                    if verdict == "met"
-                    else f"the judge finds the goal impossible {after}."
-                )
+            if verdict in ends:
+                end = f"{ends[verdict]} after {_count(round)}."
                 break
             if idle and kind != "until":
                 end = f"round {round} called no tool."
@@ -205,6 +200,10 @@ def run_loop(kind: str, prompt: str, *, until: Any = None, options: Mapping[str,
         end = f"you stopped it in round {round}."
     _tell(session, f"peter({what}): {end}")
     return session
+
+
+def _count(rounds: int) -> str:
+    return f"{rounds} round{'s' if rounds > 1 else ''}"
 
 
 def _rounds(budget: Mapping[str, float] | None) -> tuple[dict[str, float], int]:
@@ -261,8 +260,18 @@ def _round(session: Session, text: str, options: Mapping[str, Any]) -> tuple[str
     return None if turn is None or turn.verdict is None else (turn.verdict["verdict"], turn.verdict["reason"])
 
 
+def left(budget: Mapping[str, float], rows: Sequence[Usage]) -> dict[str, float]:
+    """What is left of a budget after these model requests."""
+    used = {
+        "tokens": sum(row.total or 0 for row in rows),
+        "cost": sum(row.cost or 0 for row in rows),
+        "turns": len(rows),
+    }
+    return {kind: limit - used[kind] for kind, limit in budget.items() if kind in used}
+
+
 def _left(session: Session, rows: int, budget: Mapping[str, float]) -> dict[str, float]:
-    """What is left of the budget of the loop."""
+    """What is left of the budget of a loop that began after this many rows. BudgetExceeded when it is nothing."""
     from ._usage import Ledger
 
     ledger = Ledger()
@@ -272,12 +281,7 @@ def _left(session: Session, rows: int, budget: Mapping[str, float]) -> dict[str,
     except BudgetExceeded as error:
         error.session = session
         raise
-    used = {
-        "tokens": sum(row.total or 0 for row in ledger.rows),
-        "cost": sum(row.cost or 0 for row in ledger.rows),
-        "turns": len(ledger.rows),
-    }
-    return {kind: limit - used[kind] for kind, limit in budget.items()}
+    return left(budget, ledger.rows)
 
 
 def _tell(session: Session, text: str) -> None:
@@ -306,9 +310,9 @@ def improve(
     Its statements that use `peter` or `pyptr` are left out: they would ask a model again.
 
     The loop stops when `until` holds, after five rounds, after two rounds in a row that were undone, or after a round
-    that leaves the file unchanged. No model is asked when `until` holds at the start, or when this loop ended before and
-    the file is still as it left it, unless `until` is a function; `replay="live"` starts again. While a script is
-    replayed, the document only runs.
+    that leaves the file unchanged. No model is asked when `until` holds at the start. Nor is one when this loop ended
+    before and the file is still as it left it, unless `until` is a function; `replay="live"` starts again. While a
+    script is replayed, the document only runs.
 
     Args:
         path: The document: .py, .ipynb or .qmd. It cannot be the script or notebook that makes the call.
@@ -410,7 +414,7 @@ class _Improving:
         text = IMPROVE_TEXT.format(
             text=self.prompt, path=self.file, goal=goal, most=self.most, notebook=notebook, now=now
         )
-        undone, end = 0, f"it ran {self.most} round{'s' if self.most > 1 else ''}"
+        undone, end = 0, f"it ran {_count(self.most)}"
         for round in range(1, self.most + 1):
             _round(self.session, text, options | {"budget": _left(self.session, rows, budget) or None})
             options.pop("images", None)
@@ -421,7 +425,8 @@ class _Improving:
                 end = f"round {round} left the file unchanged"
                 break
             verdict, score, now = self.look(round)
-            kept = verdict == "met" or (self.ran and (not self.sign or self.better(score)))
+            better = score is not None and (self.score is None or self.sign * (score - self.score) > 0)
+            kept = verdict == "met" or (self.ran and (better or not self.sign))
             line = f"Round {round} of {self.most}: {now}; {'kept' if kept else 'undone'}."
             self.say(line)
             if kept:
@@ -440,11 +445,6 @@ class _Improving:
         self.say(end)
         with suppress(OSError, ConfigError):  # then the next run asks again
             _config.update_object(self.known, lambda all: all.update({self.key: f"{_hash(self.best)} {end}"}))
-
-    def better(self, score: float | None) -> bool:
-        if score is None:
-            return False
-        return self.score is None or self.sign * (score - self.score) > 0
 
     def look(self, round: int) -> tuple[str, float | None, str]:
         """Run the document. The verdict about the condition, the score, and what there is to say."""
@@ -488,7 +488,7 @@ class _Improving:
 def _own(code: str) -> str:
     """Code of a document without its statements that use `peter` or `pyptr`, line by line as it was."""
     with suppress(SyntaxError, ValueError, RecursionError):
-        lines = [line.encode() for line in code.split("\n")]  # an offset counts bytes
+        lines = [line.encode() for line in _notebook.text_lines(code)]  # an offset counts bytes
         for node in reversed(ast.parse(code).body):
             if any(isinstance(x, ast.Name) and x.id in ("peter", "pyptr") for x in ast.walk(node)):
                 first = min([node.lineno, *(x.lineno for x in getattr(node, "decorator_list", ()))])

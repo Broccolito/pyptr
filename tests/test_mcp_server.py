@@ -504,6 +504,26 @@ def test_history_of_a_stored_session(serve):
     assert tool(handle, "history", id="s0000")[1]
 
 
+def test_sessions_may_start_while_they_are_listed(serve):
+    """Other threads start sessions at any time: here one starts whenever a session is looked at."""
+
+    class Restless(_session.Session):
+        made = []
+
+        @property
+        def parent(self):
+            if len(self.made) < 20:
+                self.made.append(_session.Session({}, mode="auto"))
+
+        @parent.setter
+        def parent(self, value): ...
+
+    held = [Restless({}, mode="auto") for _ in range(5)]
+    assert {session.id for session in held} <= {session.id for session in server._all()}
+    assert server._running() == [] and Restless.made
+    assert tool(serve(ns={}), "status")[0].endswith("The user's agent has no session here.")
+
+
 def test_setup_guide_and_sessions(serve):
     handle = serve(ns={})
     text, failed = tool(handle, "setup_guide")

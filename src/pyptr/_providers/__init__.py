@@ -14,7 +14,7 @@ import re
 import socket
 import sys
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import cache
@@ -28,8 +28,6 @@ from .._redact import register_secret
 from .._types import ModelInfo, Provider
 from . import _catalog
 
-__all__ = ["ProviderRecord", "key_for", "models", "providers", "record", "register", "resolve"]
-
 ADAPTERS = {
     "anthropic": "pyptr._providers.anthropic:Anthropic",
     "bedrock": "pyptr._providers.bedrock:Bedrock",
@@ -42,6 +40,7 @@ ADAPTERS = {
 }
 # own addresses of these wire formats serve the models of this provider
 MAKERS = {"anthropic": "anthropic", "google": "google", "bedrock": "bedrock", "openai-responses": "openai"}
+KEY_HEADERS = {"anthropic": "x-api-key", "google": "x-goog-api-key"}  # of the others: `authorization`
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 COMPATIBLE = {  # an endpoint of one's own: only what every OpenAI-compatible server takes
     "api": "openai-chat",
@@ -85,14 +84,7 @@ def register(
     base_url: str | None = None,
     local: bool = False,
 ) -> None:
-    """Add a provider, or replace the one of that name.
-
-    Args:
-        name: Lower-case letters, digits and `-`; the part of a model reference before the `/`.
-        factory: Returns the provider. Called once, on first use.
-        env: Environment variables that may hold its key, in order. With none, it needs no key.
-        base_url: Where requests go.
-        local: True when it runs on this computer.
+    """Add a provider, or replace the one of that name. `pyptr.provider()` documents the arguments.
 
     Raises:
         ConfigError: The name is not usable.
@@ -110,7 +102,7 @@ def record(name: str) -> ProviderRecord:
     """
     if name in registered:
         return registered[name].record
-    settings = _settings().get(name, {})
+    settings = _config.get("providers").get(name, {})
     row = _table().get(name)
     if row is None:
         if not settings.get("base_url"):
@@ -241,7 +233,7 @@ def resolve(
     Args:
         ref: `provider/id`, an alias (`sonnet`), a model id, a provider alone (its default model), each with an
             optional thinking level after a colon (`opus:high`), or a Provider object (its first model). An id the
-            catalogue does not list is sent as written. None is the configured default.
+            catalog does not list is sent as written. None is the configured default.
         kind: Which default None means: `chat` or `decision`. A named model is returned whatever its kind, so
             check `model.kind`; a leading `emulate:` is dropped.
         ready: False also takes a provider that lacks a key or does not answer. That is enough to look for answers
@@ -356,7 +348,7 @@ def _new(rec: ProviderRecord, **known: Any) -> ModelInfo:
 
 
 def _unlisted(rec: ProviderRecord, provider: Provider, id: str) -> ModelInfo:
-    """A model the catalogue does not list: what a local server says about it, else the id as written."""
+    """A model the catalog does not list: what a local server says about it, else the id as written."""
     if rec.local:
         try:
             offered = provider.models()
@@ -386,8 +378,9 @@ def _default(kind: str, ready: bool = True) -> str:
         if status(record(name))[0]:
             return name
     if kind == "decision":
-        with suppress(PyptrError):  # Ollama does not run
-            offered = _provider(local, "").models() if _listening((local := record("ollama")).base_url or "") else []
+        ollama = record("ollama")
+        with suppress(PyptrError):
+            offered = _provider(ollama, "").models() if _listening(ollama.base_url or "") else []
             if found := [m for m in offered if m.kind == kind and m.local]:
                 return found[0].ref
         if not ready:
@@ -398,12 +391,12 @@ def _default(kind: str, ready: bool = True) -> str:
 
 def _provider(rec: ProviderRecord, model: ModelInfo | str) -> Provider:
     """The adapter that serves a model."""
+    decides = isinstance(model, ModelInfo) and model.kind == "decision"
     if entry := registered.get(rec.name):
         with _lock:
             if entry.provider is None:
                 entry.provider = entry.factory()
         return entry.provider
-    decides = isinstance(model, ModelInfo) and model.kind == "decision"
     module, _, name = ADAPTERS["system-one" if decides else rec.api].partition(":")
     return getattr(importlib.import_module(module), name)(rec)
 
@@ -417,7 +410,7 @@ def providers(*, check: bool = False) -> list[dict[str, Any]]:
 
     Returns:
         One dict per provider: `name`, `label`, `ready`, `why` (the key's source, or what to do) and `models` (how
-        many the catalogue lists).
+        many the catalog lists).
 
     Examples:
         >>> [p["name"] for p in pyptr.providers() if p["ready"]]
@@ -449,10 +442,10 @@ def models(provider: str | None = None, *, kind: str | None = None, refresh: boo
 
     Args:
         provider: A provider's name, or text to look for in model names. A program on this computer (`ollama`,
-            `claude-code`, `codex`) is asked what it has; the others are listed from the catalogue.
+            `claude-code`, `codex`) is asked what it has; the others are listed from the catalog.
         kind: `chat` or `decision`; both when omitted.
         refresh: Ask the provider which models your key can use. Without a provider's name: first fetch the
-            catalogue anew from https://models.dev, with its limits, prices and short names. It is kept for later.
+            catalog anew from https://models.dev, with its limits, prices and short names. It is kept for later.
 
     Raises:
         ProviderError: The provider, the local program or models.dev does not answer.
@@ -481,7 +474,7 @@ def models(provider: str | None = None, *, kind: str | None = None, refresh: boo
 
 
 def _offered(rec: ProviderRecord) -> list[ModelInfo]:
-    """The models a provider offers with the person's key, as it lists them, with what the catalogue knows of each."""
+    """The models a provider offers with the person's key, as it lists them, with what the catalog knows of each."""
     from . import _http, openai
 
     usable, why = status(rec)
@@ -511,21 +504,25 @@ def _offered(rec: ProviderRecord) -> list[ModelInfo]:
 
 def listing_request(rec: ProviderRecord, key: str | None) -> tuple[str, dict[str, str]]:
     """The address and headers that ask a provider for its models, which is free."""
-    base, path = rec.base_url or "", "/models"
-    field = rec.extra.get("auth_header", "authorization")
-    own = {field: f"Bearer {key}" if field == "authorization" else key} if key else {}
+    base, path, own = rec.base_url or "", "/models", key_header(rec, key)
     if rec.api == "anthropic":
-        path, own = "/v1/models?limit=1000", {"x-api-key": key or "", "anthropic-version": "2023-06-01"}
-        base = base.removesuffix("/v1")
+        base, path = base.removesuffix("/v1"), "/v1/models?limit=1000"
+        own["anthropic-version"] = "2023-06-01"
     elif rec.api == "google":
-        path, own = "/models?pageSize=1000", {"x-goog-api-key": key or ""}
+        path = "/models?pageSize=1000"
     elif rec.api == "bedrock":
         base, path = base.replace("//bedrock-runtime.", "//bedrock."), "/foundation-models"
     return base + path, {**rec.extra.get("headers", {}), **own}
 
 
+def key_header(rec: ProviderRecord, key: str | None) -> dict[str, str]:
+    """The header that carries a key."""
+    name = (rec.extra.get("auth_header") or KEY_HEADERS.get(rec.api, "authorization")).lower()
+    return {name: f"Bearer {key}" if name == "authorization" else key} if key else {}
+
+
 def offline(rec: ProviderRecord) -> list[ModelInfo]:
-    """The declared and catalogue models of a provider, each id once."""
+    """The declared and catalog models of a provider, each id once."""
     known = {m.id: m for m in _catalog.listing(rec.name)}
     known |= {m.id: m for m in _declared(rec)}
     return list(known.values())
@@ -536,12 +533,8 @@ def _table() -> dict[str, dict[str, Any]]:
     return json.loads((Path(__file__).parents[1] / "data/providers.json").read_text("utf-8"))
 
 
-def _settings() -> dict[str, dict[str, Any]]:
-    return _config.get("providers")
-
-
 def names() -> list[str]:
-    added = [name for name, entry in _settings().items() if entry.get("base_url")]
+    added = [name for name, entry in _config.get("providers").items() if entry.get("base_url")]
     return list(dict.fromkeys([*_table(), *added, *registered]))
 
 
@@ -550,13 +543,11 @@ def _name(text: str) -> str:
 
 
 def _suggest(ref: str) -> str:
-    def known() -> Iterator[str]:
-        yield from _catalog.aliases()
-        for name in ("anthropic", "openai", "google"):
-            for model in _catalog.listing(name):
-                yield from (model.ref, model.id)
-
-    near = difflib.get_close_matches(ref.lower(), known(), 3)
+    known = [*_catalog.aliases()]
+    for name in ("anthropic", "openai", "google"):
+        for model in _catalog.listing(name):
+            known += model.ref, model.id
+    near = difflib.get_close_matches(ref.lower(), known, 3)
     return f" Did you mean {', '.join(near)}?" if near else ""
 
 

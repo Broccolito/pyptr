@@ -1,4 +1,4 @@
-"""The model catalogue: `data/models.json.gz`, built by `dev/catalog.py`, or a newer one from `pyptr.models(refresh=True)`.
+"""The model catalog: `data/models.json.gz`, built by `dev/catalog.py`, or a newer one from `pyptr.models(refresh=True)`.
 
 It is read on first use. Shape: {source, generated, families, reviewed, aliases: {name: ref}, models: {provider:
 {id: row}}}. A row holds the ModelInfo fields that differ from their defaults (unknown limits are left out) and the
@@ -62,7 +62,7 @@ def _refreshed() -> Path:
 
 @cache
 def _data() -> dict[str, Any]:
-    """The catalogue in use, with `ids`: provider to normalised model id to model id."""
+    """The catalog in use, with `ids`: provider to normalized model id to model id."""
     data = _newest()
     return data | {"ids": {name: {norm(id): id for id in rows} for name, rows in data["models"].items()}}
 
@@ -97,7 +97,7 @@ def refresh() -> None:
 
 
 def packed(data: dict[str, Any]) -> bytes:
-    """The catalogue as the shipped file holds it."""
+    """The catalog as the shipped file holds it."""
     return gzip.compress(_dumps(data).encode(), 9, mtime=0)
 
 
@@ -106,7 +106,7 @@ def _dumps(data: dict[str, Any]) -> str:
 
 
 def convert(listed: dict[str, Any], families: dict[str, Any], reviewed: dict[str, Any]) -> dict[str, Any]:
-    """The catalogue made of the list of models.dev and the reviewed rows."""
+    """The catalog made of the list of models.dev and the reviewed rows."""
     models: dict[str, dict[str, Any]] = {}
     released: dict[tuple[str, str], list[tuple[bool, str, int, str]]] = {}
     for provider, name in LISTED.items():
@@ -183,14 +183,14 @@ def aliases() -> dict[str, str]:
 
 
 def find(provider: str, id: str) -> ModelInfo | None:
-    """The catalogue entry of a model, whatever its case and punctuation."""
+    """The catalog entry of a model, whatever its case and punctuation."""
     data = _data()
     known = data["ids"].get(provider, {}).get(norm(id))
     return None if known is None else _info(provider, known, data["models"][provider][known])
 
 
 def listing(provider: str) -> Iterator[ModelInfo]:
-    """Every catalogue model of one provider."""
+    """Every catalog model of one provider."""
     return (_info(provider, id, row) for id, row in _data()["models"].get(provider, {}).items())
 
 
@@ -261,7 +261,7 @@ def _is_price(row: Any) -> bool:
 def rates(model: ModelInfo, prompt: int = 0) -> tuple[float | None, ...]:
     """USD per million tokens for a prompt of that size: input, output, cache read, cache write.
 
-    The prices on `model` win over the catalogue's, so a declared price is never replaced.
+    The prices on `model` win over the catalog's, so a declared price is never replaced.
     """
     own = (model.price_in, model.price_out, model.price_cache_read, model.price_cache_write)
     prices = facts(model).get("prices", [])

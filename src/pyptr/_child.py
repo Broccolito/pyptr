@@ -184,13 +184,17 @@ def unpack(file: IO[bytes]) -> Iterator[Any]:
 
 def encode(x: Any) -> Any:
     """A value of plain data, NumPy or pandas as JSON, and anything else as its description."""
-    from ._describe import describe
-    from ._redact import redact
-
     try:
         return _encoded(x, iter(range(_ITEMS)), 0)
     except Exception:  # too large, nested too deeply, or its own code fails
-        return {"summary": redact(describe(x))}
+        return _summary(x)
+
+
+def _summary(x: Any) -> dict[str, str]:
+    from ._describe import describe
+    from ._redact import redact
+
+    return {"summary": redact(describe(x))}
 
 
 def _encoded(x: Any, left: Iterator[int], depth: int) -> Any:
@@ -232,10 +236,7 @@ def _encoded(x: Any, left: Iterator[int], depth: int) -> Any:
         if type(x) is pandas.Series:
             return {"series": column(x), "index": each([x.index, x.name])}
         return {"labels": column(x), "names": each(x.names)}
-    from ._describe import describe
-    from ._redact import redact
-
-    return {"summary": redact(describe(x))}
+    return _summary(x)
 
 
 def decode(x: Any) -> Any:

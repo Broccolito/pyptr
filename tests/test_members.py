@@ -637,6 +637,8 @@ def test_an_unknown_member():
 
 def test_search_ranks_by_the_words():
     assert peter.search("run a program in the background")[0].startswith("peter.bg(")
+    for words in ("search file contents", "find text in files"):
+        assert peter.search(words)[0].startswith("peter.grep(")
     assert peter.search("query data frames with sql")[0].startswith("peter.sql(")
     assert any(line.startswith("peter.mcp") for line in peter.search("mcp server"))
     assert len(peter.search("the file", limit=2)) == 2

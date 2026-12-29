@@ -148,9 +148,8 @@ def _checked(key: str, value: Any) -> Any:
     elif key in ("model", "small_model", "system1"):
         ok, wants = isinstance(value, str) and bool(value.strip()), 'a model name such as "sonnet"'
     elif key == "compact_at":
-        parts = list(value) if isinstance(value, list | tuple) else [value]
-        value = parts
-        ok, wants = bool(parts) and all(_is_number(part) and part > 0 for part in parts), "a share, tokens, or both"
+        value = list(value) if isinstance(value, list | tuple) else [value]
+        ok, wants = bool(value) and all(_is_number(part) and part > 0 for part in value), "a share, tokens, or both"
     elif key == "budget":
         ok = isinstance(value, dict) and all(
             name in ("tokens", "cost", "turns", "runs") and _is_number(limit) for name, limit in value.items()
@@ -282,6 +281,12 @@ def read_object(path: Path) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ConfigError(f"{path} does not hold a JSON object.")
     return value
+
+
+def object_in(raw: Mapping[str, Any], name: str) -> dict[str, Any]:
+    """The object that a JSON object holds under a name, {} when it holds none there."""
+    value = raw.get(name)
+    return value if isinstance(value, dict) else {}
 
 
 def update_object(path: Path, change: Callable[[dict[str, Any]], None], *, private: bool = True) -> str:
@@ -459,12 +464,12 @@ def _project_value(key: str, value: Any, below: Any, root: Path) -> Any:
         return value if order.index(value) < order.index(below) else _MISSING
     if key == "providers":
         if trust:  # leaving the local-only rule is the person's choice, and so is where their key goes
-            known = _addresses(root)
+            allowed = _stored("addresses", root)
             return {
                 name: {
                     k: v
                     for k, v in entry.items()
-                    if (k, v) != ("local_only", False) and (k != "base_url" or known.get(f"{name} {v}") is True)
+                    if (k, v) != ("local_only", False) and (k != "base_url" or allowed.get(f"{name} {v}") is True)
                 }
                 for name, entry in value.items()
             }
@@ -498,7 +503,7 @@ def get(key: str) -> Any:
     The strongest layer wins: call, session, project (when trusted), user, default. Objects such as `budget`
     merge over the layers, and permission rules of all layers add up.
     """
-    if not isinstance(DEFAULTS.get(key), list | dict):
+    if not isinstance(DEFAULTS.get(key), list | dict):  # without a look at files
         for layer in (_call.get(), _session):
             if key in layer:
                 return layer[key]
@@ -542,12 +547,10 @@ class Settings(dict[str, Any]):
         return "\n".join(f"{key:<{wide[0]}}  {text:<{wide[1]}}  [{source}]" for key, text, source in cut)
 
 
-def _refuse_agent(what: str) -> None:
+def refuse_agent(what: str, why: str = "it changes pyptr's configuration") -> None:
+    """Raise PermissionDenied while agent code runs."""
     if in_agent():
-        raise PermissionDenied(
-            f"Code that the model runs cannot use {what}: it changes pyptr's configuration.",
-            hint="Ask the user to run it.",
-        )
+        raise PermissionDenied(f"Code that the model runs cannot use {what}: {why}.", hint="Ask the user to run it.")
 
 
 def config(*, scope: str = "session", **changes: Any) -> Mapping[str, Any]:
@@ -574,7 +577,7 @@ def config(*, scope: str = "session", **changes: Any) -> Mapping[str, Any]:
     if scope not in SCOPES:
         raise ConfigError(f'The scope is one of {", ".join(SCOPES)}, not "{scope}".')
     if changes:
-        _refuse_agent("pyptr.config(...)")
+        refuse_agent("pyptr.config(...)")
         allowed = changes.pop("consent", {})
         if not isinstance(allowed, dict) or not all(
             isinstance(name, str) and _PROVIDER_ID.fullmatch(name) and isinstance(ok, bool)
@@ -608,8 +611,7 @@ def _save(path: Path, changes: Mapping[str, Any], *, private: bool) -> str:
             *groups, name = key.split(".")
             place = raw
             for group in groups:
-                if not isinstance(place.get(group), dict):
-                    place[group] = {}
+                place[group] = object_in(place, group)
                 place = place[group]
             if value is None:
                 place.pop(name, None)
@@ -636,7 +638,7 @@ def _save_project(changes: Mapping[str, Any]) -> None:
         if entry.get("base_url"):
             set_address(provider, entry["base_url"])
     if was_trusted:  # only for these bytes: any other change still ends the trust
-        _record_trust(root, _trust_record(root)["files"] | {".pyptr/settings.json": _digest(text.encode())})
+        store_trust(root, True, _stored("projects", root)["files"] | {".pyptr/settings.json": _digest(text.encode())})
     else:
         warnings.warn(
             "Saved in .pyptr/settings.json. Until you trust this project with pyptr.trust(), only settings that make "
@@ -678,20 +680,22 @@ def _digest(data: bytes) -> str:
 
 def gated_files(root: Path) -> dict[str, str]:
     """Fingerprints of the project files that can run code, choose servers or change settings."""
-    names = list(_GATED)
+    paths = [os.path.join(root, name) for name in _GATED]
     for top in _GATED_FOLDERS:
         seen = set()  # a link to a folder is followed once
-        for folder, folders, files in os.walk(root / top, followlinks=True):
+        for folder, folders, files in os.walk(os.path.join(root, top), followlinks=True):
             if (real := os.path.realpath(folder)) in seen:
                 folders.clear()
                 continue
             seen.add(real)
             folders[:] = [name for name in folders if name != "__pycache__"]
-            names += [Path(folder, name).relative_to(root).as_posix() for name in files]
+            paths += [os.path.join(folder, name) for name in files]
     out = {}
-    for name in names:
+    for path in paths:
+        name = path.removeprefix(f"{root}{os.sep}").replace(os.sep, "/")
         try:
-            out[name] = _digest((root / name).read_bytes())
+            with open(path, "rb", buffering=0) as file:
+                out[name] = _digest(file.read())
         except FileNotFoundError:
             continue
         except OSError:
@@ -705,12 +709,12 @@ def needs_trust(root: Path) -> list[str]:
     return files + [name for name in _FOLDERS if os.path.isdir(root / name)]
 
 
-def _trust_record(root: Path) -> dict[str, Any]:
+def _stored(kind: str, root: Path) -> dict[str, Any]:
+    """What `trust.json` has for a project under "projects" (its trust) or "addresses" (`<provider> <address>`: allowed)."""
     try:
-        record = read_object(home() / "trust.json").get("projects", {}).get(str(root), {})
-    except (ConfigError, AttributeError):
+        return object_in(object_in(read_object(home() / "trust.json"), kind), str(root))
+    except ConfigError:
         return {}
-    return record if isinstance(record, dict) else {}
 
 
 def trust_state(root: Path | None = None) -> tuple[bool | None, list[str]]:
@@ -721,7 +725,7 @@ def trust_state(root: Path | None = None) -> tuple[bool | None, list[str]]:
     root = project_root() if root is None else Path(os.path.realpath(root))
     if root is None:
         return False, []
-    record = _trust_record(root)
+    record = _stored("projects", root)
     if record.get("trusted") is not True:
         return (False if record.get("trusted") is False else None), []
     known, now = record.get("files"), gated_files(root)
@@ -736,33 +740,24 @@ def trusted(root: Path | None = None) -> bool:
     return trust_state(root)[0] is True
 
 
-def store_trust(root: Path, ok: bool) -> None:
-    """Store what the person says about a project as it is now."""
-    _record_trust(root, gated_files(root) if ok else {}, ok=ok)
+def store_trust(root: Path, ok: bool, files: Mapping[str, str] | None = None) -> None:
+    """Store what the person says about a project as it is now, or as these fingerprints say."""
+    known = files or (gated_files(root) if ok else {})
 
-
-def _record_trust(root: Path, files: dict[str, str], *, ok: bool = True) -> None:
     def change(raw: dict[str, Any]) -> None:
-        known = raw["projects"] if isinstance(raw.get("projects"), dict) else {}
-        raw["projects"] = known | {str(root): {"trusted": ok, "date": date.today().isoformat(), "files": files}}
+        record = {"trusted": ok, "date": date.today().isoformat(), "files": known}
+        raw["projects"] = object_in(raw, "projects") | {str(root): record}
 
     update_object(home() / "trust.json", change)
 
 
-def _addresses(root: Path) -> dict[str, bool]:
-    """What the person said about the provider addresses in a project's settings, by `<provider> <address>`."""
-    try:
-        said = read_object(home() / "trust.json").get("addresses", {}).get(str(root), {})
-    except (ConfigError, AttributeError):
-        return {}
-    return said if isinstance(said, dict) else {}
-
-
 def new_addresses(root: Path) -> list[tuple[str, str]]:
     """The provider and address of each one in a trusted project's settings that the person has not decided about."""
-    given = _file_settings(root / ".pyptr" / "settings.json").get("providers", {}) if trusted(root) else {}
-    said, used = _addresses(root), get("providers")
+    given = _file_settings(root / ".pyptr" / "settings.json").get("providers", {})
     urls = [(name, entry["base_url"]) for name, entry in given.items() if entry.get("base_url")]
+    if not urls or not trusted(root):
+        return []
+    said, used = _stored("addresses", root), get("providers")
     return [
         (name, url) for name, url in urls if f"{name} {url}" not in said and used.get(name, {}).get("base_url") != url
     ]
@@ -770,13 +765,12 @@ def new_addresses(root: Path) -> list[tuple[str, str]]:
 
 def set_address(provider: str, url: str, ok: bool = True) -> None:
     """Store whether this project may send requests for a provider, with the person's key, to an address."""
-    _refuse_agent("the address of a provider")
+    refuse_agent("the address of a provider")
     root = str(project_root())
 
     def change(raw: dict[str, Any]) -> None:
-        known = raw["addresses"] if isinstance(raw.get("addresses"), dict) else {}
-        said = known[root] if isinstance(known.get(root), dict) else {}
-        raw["addresses"] = known | {root: said | {f"{provider} {url}": ok}}
+        known = object_in(raw, "addresses")
+        raw["addresses"] = known | {root: object_in(known, root) | {f"{provider} {url}": ok}}
 
     update_object(home() / "trust.json", change)
 
@@ -807,10 +801,11 @@ def trust(path: str | Path | None = None, *, revoke: bool = False, check: bool =
         True
     """
     if not check:
-        _refuse_agent("pyptr.trust()")
-    if path is not None and not Path(path).expanduser().is_dir():
+        refuse_agent("pyptr.trust()")
+    folder = None if path is None else Path(path).expanduser()
+    if folder and not folder.is_dir():
         raise ConfigError(f"{path} is not a folder.")
-    root = project_root(None if path is None else Path(path).expanduser())
+    root = project_root(folder)
     if root is None:
         raise ConfigError("The home directory is not a project and cannot be trusted as one.")
     if not check:
@@ -823,23 +818,21 @@ def trust(path: str | Path | None = None, *, revoke: bool = False, check: bool =
 def consent(provider: str) -> bool:
     """Whether the person allowed sending prompts and session context to this provider."""
     try:
-        given = read_object(home() / "settings.json").get("consent")
+        return object_in(read_object(home() / "settings.json"), "consent").get(provider) is True
     except ConfigError:
         return False
-    return isinstance(given, dict) and given.get(provider) is True
 
 
 def set_consent(provider: str, ok: bool = True) -> None:
     """Store the person's consent for a provider in the user settings, or take it back."""
-    _refuse_agent("consent")
+    refuse_agent("consent")
     if not _PROVIDER_ID.fullmatch(provider):
         raise ConfigError(f'"{provider}" is not a provider name.')
 
     def change(raw: dict[str, Any]) -> None:
-        given = raw["consent"] if isinstance(raw.get("consent"), dict) else {}
-        raw["consent"] = {name: value for name, value in given.items() if name != provider} | (
-            {provider: True} if ok else {}
-        )
+        raw["consent"] = object_in(raw, "consent") | {provider: True}
+        if not ok:
+            del raw["consent"][provider]
 
     update_object(home() / "settings.json", change)
 

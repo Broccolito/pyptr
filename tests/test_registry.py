@@ -488,12 +488,14 @@ def test_sources():
 
 def test_a_plugin_that_fails_leaves_nothing():
     command("mine", print)
-    before = listing()
+    provider("lab", print)
+    before, providers = listing(), dict(_providers.registered)
     with pytest.raises(RuntimeError), loading("plugin:bad"):
         command("mine", len)
         hook("run_end", top_level)
+        provider("bad", print)
         raise RuntimeError
-    assert listing() == before and commands()["mine"].fn is print
+    assert listing() == before and commands()["mine"].fn is print and _providers.registered == providers
     command("after", print)
     assert listing()[-1]["source"] != "plugin:bad"
 

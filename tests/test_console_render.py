@@ -379,6 +379,14 @@ def test_a_narrow_terminal_keeps_the_outcome():
     assert row.count("\n") == 1 and len(row) <= 41 and row.endswith("… · 1.0 s\n")
 
 
+def test_output_with_tabs_is_one_row_for_each_line():
+    table = "\n".join("\t".join(f"value{n}" for n in range(13)) for _ in range(3))
+    call = Call("python", {"code": "print(table)"}, result=ToolResult(value=EvalResult("ok", table)))
+    rows = plain(call_rows(call, 80)).split("\n")[1:-1]
+    assert len(rows) == 3 and all(row.startswith("    value0  value1  ") and row.endswith("…") for row in rows)
+    assert max(map(cell_len, rows)) <= 80
+
+
 def test_diffs_sizes_and_server_names():
     diff = "--- a/x\n+++ b/x\n@@ -1,2 +1,3 @@\n a\n-b\n+c\n+d\n"
     rows = plain(call_rows(Call("edit", preview="x.py", result=ToolResult(details={"diff": diff})), 80))
@@ -521,6 +529,29 @@ def test_a_long_line_of_reasoning_is_not_drawn_for_every_word(monkeypatch):
         ui.emit(Event("thinking", data={"delta": f"w{n} "}))
     ui.emit(Event("text", data={"delta": "Done."}))
     assert len(term.lives) < 300 and re.findall(r"w(\d+)", term.text) == [str(n) for n in range(600)]
+
+
+@pytest.mark.parametrize("width", [24, 40, 80, 200])
+def test_no_row_in_progress_is_wider_than_the_terminal(width, monkeypatch):
+    """A single call draws over the rows it wrote: one that the terminal wraps would be left behind."""
+    monkeypatch.setitem(_config.DEFAULTS, "verbose", "all")
+    monkeypatch.setattr(Terminal, "width", lambda self: width)
+    pieces = ["a\tb\t", "https://x.org/" + "a" * 250, "\n", "| a |", "漢字" * 60, "```\n", "\u202e", "word " * 60, "\r"]
+    picks = random.Random(width)
+    for _ in range(60):
+        ui = Renderer(term := Terminal())
+        name = picks.choice(["python", "mcp__s__query"])
+        text = "".join(picks.choices(pieces, k=6))
+        for kind, data in (
+            ("thinking", {"delta": text}),
+            ("text", {"delta": text}),
+            ("tool_start", {"id": "c1", "name": name, "args": {"code": text}, "preview": text}),
+            ("tool_output", {"id": "c1", "text": text}),
+        ):
+            ui._due = float("-inf")  # draw it now
+            ui.emit(Event(kind, data=data))
+        assert len(term.lives) >= 4
+        assert max(cell_len(row) for live in term.lives for row in live.split("\n")) <= width
 
 
 # ---------------------------------------------------------------- a team

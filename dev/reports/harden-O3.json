@@ -1,0 +1,49 @@
+{
+ "files": [
+  "src/pyptr/__init__.py",
+  "src/pyptr/_errors.py",
+  "src/pyptr/_gateway.py",
+  "src/pyptr/_lane.py",
+  "src/pyptr/_loop.py",
+  "src/pyptr/_session.py",
+  "src/pyptr/_store.py",
+  "src/pyptr/_ui.py",
+  "src/pyptr/_usage.py",
+  "dev/bench/O3.py",
+  "tests/test_lane.py",
+  "tests/test_loop.py",
+  "tests/test_session.py",
+  "tests/test_store.py"
+ ],
+ "code_lines": 3458,
+ "tests_passed": 5258,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "I compared the lane with HEAD: the diff read hunk by hunk, plus scripts. In this pass I changed only src/pyptr/_session.py and three test files.\\nSignatures: only the private helpers and `_lane` names already reported differ; no public signature or default changed.\\nStore: 1,500 mangled session files read by both versions. `read()` and `is_behind()` agree. Listings differ in 117 files, only in `turns`; those I looked at fit a last message or settle entry without a usable turn, which pyptr never writes.\\nOption suggestions: identical for 10,751 one-edit misspellings.\\nBench, run twice on each version, CPU ms, HEAD then now: sessions() 12.7 and 13.9, then 3.0 and 3.4. This confirms the gain. All other rows are within noise. I did not rerun the separate is_behind timing.\\nThe budget is still missed (3524 to 3458 lines). After reading the session, loop, gateway, store, lane, UI, usage and command files I found no larger piece that can go without losing behaviour. _session.py is now 933 lines (929 before my fix).\\nSuite: a single-process run hung (see concerns). I then ran it in two halves on the final code: 2,948 and 2,310 passed, none failed. New tests cover failing hooks and listeners, waits of no time, refused calls, notices without secrets, broken-off listings and resuming a live session.",
+ "defects_fixed": [
+  "A listener or hook that failed was never reported to the person, although docs/guide/extending.md says such a failure 'is reported once' and the contract says it becomes a `notice`. HEAD has the same defect. Evidence: with a failing `tool_end` listener and a failing `turn_end` hook, neither notice listeners nor the event stream got anything, and the `tool_end` listener was itself called with a `notice` event. In Session.on() and Session.emit(), listeners now hear only their own event, and the notice reaches notice listeners, the event stream and the front end. Test: test_a_hook_that_fails_is_told_where_notices_go (listener and hook). Cost: 1.68 to 1.87 microseconds per event.",
+  "A failing listener with a matcher was named after pyptr's inner wrapper instead of the user's function. It now carries the function's own name. Test: test_a_listener_with_a_matcher_that_fails_is_named_and_can_be_taken_away.",
+  "Simplification: the helper `_cost()` in _session.py was used once and is now inline in `Session.__repr__`; the text is unchanged."
+ ],
+ "needs_from_others": [
+  "dev/CONTRACT.md section 3, `_lane`: drop `use(lane)`, and give `person()` as `-> AbstractContextManager[None]`. Nothing in src/ or tests/ uses `_lane.use` or `_lane.current` any more.",
+  "Still open from the implementer's report, not checked by me: every new session resolves the default decision model (`_prompt._core` / `_providers`), which could query a local Ollama.",
+  "Still open from the implementer's report: the BudgetExceeded sentence in docs/reference/results.md can go, since it is now in the docstring.",
+  "dev/reports.py: `--lines` and `--help` fail with FileNotFoundError on journal.jsonl, so I counted lines with a script (non-blank lines that are not comments)."
+ ],
+ "contract_changes": [
+  "Removed: `_lane.use(lane: Lane) -> Iterator[None]` and `_lane.current() -> Lane`",
+  "Changed: `_lane.person() -> AbstractContextManager[None]` (was a @contextmanager generator; used the same way in `with`)",
+  "Changed: `_lane.marked(agent: bool) -> AbstractContextManager[None]` (was a @contextmanager generator; used the same way in `with`)"
+ ],
+ "concerns": [
+  "No single-process run of the whole suite finished. Mine stopped in tests/test_joins.py::test_a_team_and_a_call_are_answered_from_the_recording_of_a_script. Its child process had ended and no process held the other end of the pipes, yet the main thread stayed in poll() past both the test's 180 s limit and the 900 s pytest limit. It did not react to SIGALRM or SIGABRT, so I ended it with SIGKILL.",
+  "Two suite runs of other lanes looked stuck in the same way: O9 in the test before that one, at the same minute, and O4 in tests/test_mcp_server.py::test_block_serves_a_script_and_leaves_nothing_behind. tests/test_joins.py alone passes in 9 s, and both halves of the suite pass. I suspect the overloaded machine, but the cause is not proven. Repeat one single-process run when the machine is quiet.",
+  "Behaviour change from my fix: people now see a notice, once per session and function, when their hook or listener fails. Before, they saw nothing.",
+  "The harnesses.md docs example that failed once for the implementer passed in my run. I did not look for the cause, so a flaky test is not ruled out.",
+  "The implementer's change to `_session.optional()` stays: a missing pyptr module now gives a warning instead of silence. This shows only in a damaged install.",
+  "`resume()` with a path or a partial id of a session that is still live now reads the whole file before returning the live one. By the resume timing that is about 45 ms for 10,000 events, and nothing noticeable for ordinary sessions.",
+  "Only Python 3.13 on macOS was run. I found no platform branch removed in the diff, but nothing was run on 3.12, Linux or Windows."
+ ],
+ "parity_lines": []
+}

@@ -1,0 +1,39 @@
+{
+ "files": [
+  "src/pyptr/_app.py",
+  "src/pyptr/_mcp/client.py",
+  "src/pyptr/_mcp/config.py",
+  "src/pyptr/_mcp/namespace.py",
+  "src/pyptr/_mcp/server.py",
+  "tests/test_mcp_client.py",
+  "tests/test_mcp_config.py",
+  "tests/test_mcp_server.py"
+ ],
+ "code_lines": 3157,
+ "tests_passed": 5227,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "I compared the lane with commit 2e2dde1. The pass had introduced two regressions; both are fixed and tested. A third defect was older.\n\nSame behaviour, old against new:\n- Signatures, constants and tool texts: only private helpers and docstrings differ.\n- Prompt list of tools: identical in 1,500 random configurations at 7 budgets each.\n- Tool arguments: identical gate arguments, summary and errors for 83 cases (NaN, lone surrogates, duplicate keys, circular and very deep values, pandas).\n- A served app: same results for wrong tokens, foreign Origin, 40 parallel requests and 12 parallel publishes.\n\nBench, CPU ms, old against new:\n- prompt list of 50 tools: 2.15 against 1.17\n- argument of 100,000 rows: 188 against 135\nBoth claimed gains are real. No other row moved beyond noise.\n\nLines (non-blank, not comments): 3,199 at the commit, 3,157 now.\n\nWhole suite: 5,227 passed, 0 failed, 11 minutes. I split one line and added one docstring in namespace.py while it was starting. After that, the unit's files plus test_prompt.py passed (330), and ruff and mypy were clean. mypy covers the source files, not the tests.\n\nTests added: two new, plus assertions in two existing ones. With the three fixes undone in a copy, the tests for them fail. The late-answer test guards behaviour that was already right.",
+ "defects_fixed": [
+  "_mcp/server.py, regression from this pass: _all() looped over live.values(), which raises 'dictionary changed size during iteration' when another thread starts a session. status, history and steer run on server threads, so they could fail. A stress script gave 102 errors in 3,000 calls, against 0 with the old code. valuerefs() is back, with a comment saying why; the script now gives 0. New test: test_sessions_may_start_while_they_are_listed.",
+  "_mcp/client.py, regression from this pass: the stdio reader queued every JSON object without a method, so a server that logs JSON lines to its output would fill memory between calls. The old code dropped them. Only messages with an id are queued now. test_json_that_is_no_message checks it (3 queued before the fix, 1 after).",
+  "_mcp/config.py, older defect: the 'once you trust this project' warning of mcp_add() and mcp_remove() used stacklevel=4 and pointed one frame above the user's call. It is 3 now; test_adding_to_a_project_keeps_its_trust checks the file it names."
+ ],
+ "needs_from_others": [
+  "O1 (_config.py): sessions_dir() creates its temporary folder without a lock. Outside a project, 12 threads calling peter.app() at once got at least five different folders, so files of one process are scattered. A lock around the creation fixes it.",
+  "Owner of _store.py: sessions() and wait() (lines 277 and 310) use list(live.values()), which can fail in the same way as the regression above when a session starts in another thread. I did not reproduce it there. live.valuerefs() is safe.",
+  "O1 (_config.py): keep refuse_agent(what, why=...) public and commit it together with _mcp/config.py, which now calls it.",
+  "Owner of _tools/__init__.py: keep active_run() and gated(); _app.py uses both, _mcp/namespace.py uses gated().",
+  "Owner of _store.py: keep now(); _app.py uses it."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Size: about 1.3% fewer lines, not a fifth. I read every line and found no larger cut that keeps behaviour. What remains is protocol versions, other agents' configuration formats, checks of the discovery record and the app token, the browser check and fixed tool texts. More would mean dropping a feature, which is the maintainer's decision.",
+  "The implementer saw one teardown error in test_a_shiny_server_function_that_raises (the page-check thread still alive after 30 s). It did not recur in my three runs of test_app.py under heavy load. The cause is still not proven.",
+  "direct_tools() treats a server with an empty tool list like one never asked, so it connects to it when the prompt is built. This was so before, costs little, and I left it.",
+  "The configuration cache goes by time stamp, size and inode, as before. An edit in place of the same size within one time stamp could be missed on a file system with coarse time stamps.",
+  "Behaviour requests left for the fix round, as told: serve(label=...) missing from tool results, 'script' reported when served from the chat, CSS in Shiny error texts, and exposure 'hidden' making tools uncallable.",
+  "Tested only on macOS with Python 3.13. The Windows and Linux branches in these files are unchanged by this pass, but they were not run."
+ ],
+ "parity_lines": []
+}

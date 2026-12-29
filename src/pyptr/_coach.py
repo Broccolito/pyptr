@@ -23,24 +23,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from . import (
-    _auth,
-    _child,
-    _config,
-    _lane,
-    _loop,
-    _plugins,
-    _prompt,
-    _providers,
-    _registry,
-    _skills,
-    _store,
-    _text,
-    _ui,
-)
+from . import _auth, _child, _config, _lane, _loop, _plugins, _providers, _registry, _skills, _store, _text, _ui
 from ._errors import BudgetExceeded, ConfigError, PermissionDenied, ProviderError, SetupError
 from ._gateway import Call, peter, split
 from ._harness import EMPTY, PARTS, Harness, as_yaml, checked_args, checked_coaching, label, made, merged, tell, warn
+from ._loops import left
+from ._prompt import instructions
 from ._redact import child_env, redact
 from ._session import Session
 from ._types import Message, Request, Text, Usage, to_json
@@ -140,7 +128,7 @@ def coach(
     coach: Any = None,
     k: int = 1,
     strategy: str = "parallel",
-    focus: str | Sequence[str] = _FOCUS,
+    focus: str | Sequence[str] = ("procedure", "domain"),
     rounds: int = 1,
     budget: Mapping[str, float] | None = None,
     keep: str | Sequence[str] | None = None,
@@ -348,7 +336,7 @@ class _Work:
             "shared": str(folder / "shared"),
             "settings": settings,
             "plugins": {x.name: None if x.entry else str(x.path) for x in _plugins.known() if x.loaded},
-            "system": _prompt.instructions(own=False),  # a run starts in an empty folder
+            "system": instructions(own=False),  # a run starts in an empty folder
             "rules": harness._rules,
         }
         self.path = os.pathsep.join(os.path.abspath(path) for path in sys.path)
@@ -391,14 +379,15 @@ class _Work:
         scratch, job, result, log = folder / "project", folder / "job", folder / "result", folder / "log"
         for path in (scratch / ".pyptr", folder / "tmp"):
             path.mkdir(parents=True)
-        limits = [limit for limit in (self._left(), self.args.get("budget")) if limit]
+        limits = [limit for limit in (left(self.budget or {}, self.ledger.rows), self.args.get("budget")) if limit]
         budget = {kind: min(limit[kind] for limit in limits if kind in limit) for kind in set().union(*limits)}
         job.write_text(json.dumps({**self.job, "coaching": coaching, "budget": budget}), encoding="utf-8")
-        extra = {"PYTHONPATH": self.path, "PYPTR_PROJECT_ROOT": str(scratch), "TMPDIR": str(folder / "tmp")}
+        env = child_env({"PYTHONPATH": self.path, "PYPTR_PROJECT_ROOT": str(scratch), "TMPDIR": str(folder / "tmp")})
+        if self.route:  # it gets only the key of its model, also one that only this process knows
+            env |= _auth.child_keys(self.route)
         command = [sys.executable, "-m", "pyptr._child", str(job), str(result)]
         trial = Trial(label)
         with open(log, "wb") as out:
-            env = self._environment(extra)
             process = proc.spawn(command, scratch, env, stdin=subprocess.DEVNULL, stdout=out, stderr=out)
             self.children[label] = process
             try:
@@ -427,17 +416,6 @@ class _Work:
         trial.files = _files(scratch)
         self._limited(trial.error)
         return trial
-
-    def _environment(self, extra: Mapping[str, str]) -> dict[str, str]:
-        """The variables of a run. Of the keys it gets only that of its model, also one that only this process knows."""
-        if not self.route:
-            return child_env(extra)
-        return child_env(extra) | _auth.child_keys(self.route)
-
-    def _left(self) -> dict[str, float]:
-        used = self.ledger.rows
-        spent = {"tokens": sum(u.total or 0 for u in used), "cost": sum(u.cost or 0 for u in used), "turns": len(used)}
-        return {kind: limit - spent[kind] for kind, limit in (self.budget or {}).items() if kind in spent}
 
     def _limited(self, problem: str) -> None:
         """Note when a plan is used up: it answers nothing more today, or only for credits that are paid extra."""
@@ -626,7 +604,9 @@ class _Work:
         better = before is None or trial.score > before or (trial.score == before and _size(one.coaching) < size)
         if self.check is None:
             return f"{trial.label} finished and delivered as before", better or best is None
-        return f"{trial.label} {_scored(trial, starts)}", better and (self.numeric or trial.score > 0)
+        old = _mean(starts)
+        reason = f"{trial.label} scored {trial.score:g}, before {'nothing passed' if old is None else f'{old:g}'}"
+        return reason, better and (self.numeric or trial.score > 0)
 
     def _note(self, decision: str, reason: str) -> None:
         """Write a round into the history of the best harness."""
@@ -698,11 +678,6 @@ def _mean(trials: list[Trial]) -> float | None:
     return sum(scores) / len(scores) if scores else None
 
 
-def _scored(trial: Trial, starts: list[Trial]) -> str:
-    before = _mean(starts)
-    return f"scored {trial.score:g}, before {'nothing passed' if before is None else f'{before:g}'}"
-
-
 def _quoted(text: str, most: int) -> str:
     """A part of the evidence, which cannot end the block it is in."""
     text = re.sub(r"<(/?)evidence", r"<\1quoted-evidence", redact(text), flags=re.IGNORECASE)
@@ -740,35 +715,31 @@ def _object(properties: dict[str, Any], *needed: str) -> dict[str, Any]:
     return {"type": "object", "properties": properties, "required": list(needed)}
 
 
+def _list(items: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "array", "items": items}
+
+
 _WORDS = {"type": "string"}
 _PATTERN = {"type": "string", "description": "python(fn:NAME), python(category:NAME), sh(git push*) or write(data/**)"}
+_REQUIREMENT = {
+    "id": _WORDS,
+    "any": _list(_PATTERN),
+    "made": {"type": "string", "description": "plot, or file:<glob>"},
+    "contains": _WORDS,
+    "text": _WORDS,
+}
+_RULES = {
+    "never": _list(_object({"rule": _PATTERN, "why": _WORDS}, "rule", "why")),
+    "require": _list(_object(_REQUIREMENT, "id", "text")),
+}
 SCHEMA = _object(
     {
         "note": _WORDS,
-        "skills": {
-            "type": "array",
-            "items": _object(dict.fromkeys(("name", "description", "text"), _WORDS), "name", "description", "text"),
-        },
-        "review": _object({"text": _WORDS, "rounds": {"type": "integer"}}, "text", "rounds"),
-        "rules": _object(
-            {
-                "never": {"type": "array", "items": _object({"rule": _PATTERN, "why": _WORDS}, "rule", "why")},
-                "require": {
-                    "type": "array",
-                    "items": _object(
-                        {
-                            "id": _WORDS,
-                            "any": {"type": "array", "items": _PATTERN},
-                            "made": {"type": "string", "description": "plot, or file:<glob>"},
-                            "contains": _WORDS,
-                            "text": _WORDS,
-                        },
-                        "id",
-                        "text",
-                    ),
-                },
-            }
+        "skills": _list(
+            _object({"name": _WORDS, "description": _WORDS, "text": _WORDS}, "name", "description", "text")
         ),
+        "review": _object({"text": _WORDS, "rounds": {"type": "integer"}}, "text", "rounds"),
+        "rules": _object(_RULES),
         "notes": _WORDS,
     },
     "notes",

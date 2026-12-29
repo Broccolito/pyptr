@@ -17,17 +17,18 @@ import warnings
 import weakref
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, KeysView, Mapping, ValuesView
-from concurrent.futures import FIRST_EXCEPTION, Future, ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from copy import copy
 from dataclasses import dataclass, field, fields, is_dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from datetime import time as clock
 from decimal import Decimal
 from enum import Enum
 from functools import partial
 from itertools import islice
 from pathlib import Path, PurePath
+from queue import Empty, SimpleQueue
 from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin
 
 from . import _config, _providers
@@ -205,7 +206,7 @@ def prob(x: Any, what: Literal["prob", "confidence", "probs"] = "prob") -> Any:
         ConfigError: `x` carries no probabilities.
 
     Examples:
-        >>> answers = peter("Is this a randomised trial?", papers["abstract"], model="jev")
+        >>> answers = peter("Is this a randomized trial?", papers["abstract"], model="jev")
         >>> papers["p"] = pyptr.prob(answers)
         >>> papers[pyptr.prob(answers, "confidence") < 0.5]
     """
@@ -287,7 +288,7 @@ def _question(
     if sum(x is not None for x in (choices, levels, returns)) > 1:
         raise ConfigError("Give one of choices=, levels= and returns=.")
     if returns is not None and returns is not bool:
-        if not _is_enum(returns) and get_origin(returns) is not Literal:
+        if not (isinstance(returns, type) and issubclass(returns, Enum)) and get_origin(returns) is not Literal:
             raise ConfigError("For a decision model, returns= is bool, an Enum or a Literal.")
         choices = returns
     if threshold is not None:
@@ -317,10 +318,6 @@ def _question(
         wire |= {"type": "score", "criteria": [redact(level) for level in texts]}
         return _Question(wire, options=texts)
     return _Question(wire, 0.5 if threshold is None else threshold)
-
-
-def _is_enum(x: Any) -> bool:
-    return isinstance(x, type) and issubclass(x, Enum)
 
 
 def _label(x: Any) -> str:
@@ -363,9 +360,8 @@ def _given(value: Any, q: _Question) -> Any:
 def _library(x: Any) -> tuple[str, str] | None:
     """The library and class name of a pandas or polars Series or DataFrame."""
     for library in ("pandas", "polars"):
-        module = sys.modules.get(library)
         for name in ("Series", "DataFrame"):
-            if module is not None and isinstance(x, getattr(module, name, ())):
+            if isinstance(x, getattr(sys.modules.get(library), name, ())):
                 return library, name
     return None
 
@@ -412,7 +408,7 @@ def _plain(x: Any, depth: int = 0) -> Any:
         return int(x)
     if isinstance(x, float):
         return float(x) if math.isfinite(x) else None if math.isnan(x) else str(float(x))
-    if isinstance(x, datetime | date | clock):
+    if isinstance(x, date | clock):
         return x.isoformat()
     if isinstance(x, Image):
         raise ConfigError("An image is an input of its own.", hint="Give it as one, or a list that holds only images.")
@@ -482,13 +478,18 @@ def _states(data: tuple[Any, ...], named: Mapping[str, Any]) -> tuple[list[dict[
     indexes = [x.index for x in tables if hasattr(x, "index")]
     if any(not index.equals(indexes[0]) for index in indexes[1:]):
         raise ConfigError("The inputs have different indexes, so their rows may not belong together. Align them first.")
-    ready = {label: [x if isinstance(x, Image) else _plain(x) for x in column] for label, column in columns.items()}
+    ready = {
+        # texts together, because each call of redact() looks through the environment for new secrets
+        label: redact(column)
+        if all(type(x) is str for x in column)
+        else [x if isinstance(x, Image) else _plain(x) for x in column]
+        for label, column in columns.items()
+    }
     states = [{label: column[i % len(column)] for label, column in ready.items()} for i in range(n)]
     return states, bool(split), tables[0] if tables else None, list(columns)
 
 
-def _dumps(x: Any) -> str:
-    return json.dumps(x, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+_dumps = json.JSONEncoder(sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode
 
 
 # ---------------------------------------------------------------- replies
@@ -628,18 +629,11 @@ class SystemOne:
         state: dict[str, Any],
         question: dict[str, Any],
         *,
-        model: str | None = None,
-        images: Iterable[Image] = (),
-        cancel: threading.Event | None = None,
+        model: str,
+        images: Iterable[Image],
+        cancel: threading.Event,
     ) -> dict[str, Any]:
-        """Ask one question about one state.
-
-        Args:
-            state: The inputs by label.
-            question: `type` (`noul`, `choice` or `score`), `instructions` and `criteria`.
-            images: PNG, JPEG or WebP images that belong to the state, for a local model that sees images.
-            model: The model's id; the provider's default when omitted.
-            cancel: Set it to stop.
+        """Ask one question about one state: the inputs by label, and the images that belong to them.
 
         Returns:
             The body of the reply: `model`, `answers` and `usage`.
@@ -647,30 +641,30 @@ class SystemOne:
         Raises:
             ProviderError: The request failed.
         """
-        rec, stop = self.record, cancel or threading.Event()
-        id = model or rec.default_model or self.models()[0].id
-        base = rec.base_url or ""
+        rec, base = self.record, self.record.base_url or ""
         url = f"{base.removesuffix('/v1')}/v1/systemone" if self.ollama else f"{base}/systemone"
         headers = {"accept": "application/json", **rec.extra.get("headers", {})}
         if not self.ollama and (key := _providers.key_for(self.name)):
             headers["authorization"] = f"Bearer {key}"
-        body = {"model": id, "state": state, "questions": {"answer": question}}
+        body = {"model": model, "state": state, "questions": {"answer": question}}
         if sent := [base64.b64encode(image.data).decode() for image in images]:
             body["images"] = sent
         # Ollama may have to load the model first
         timeout = min(120 if self.ollama else 30, _config.get("first_byte_timeout"))
 
         def send() -> bytes:
-            return b"".join(_http.stream_bytes("POST", url, headers=headers, json=body, cancel=stop, timeout=timeout))
+            return b"".join(_http.stream_bytes("POST", url, headers=headers, json=body, cancel=cancel, timeout=timeout))
 
         turn = _turns.setdefault(base, threading.Lock()) if self.ollama else None
         while turn is not None and not turn.acquire(timeout=0.1):
-            if stop.is_set():
+            if cancel.is_set():
                 raise ProviderError("The request was cancelled.")
         try:
-            reply = json.loads(_http.with_retries(send, cancel=stop))
+            reply = json.loads(_http.with_retries(send, cancel=cancel))
         except (ValueError, RecursionError):
-            raise ProviderError(f"{rec.label} sent a reply that is not JSON.", provider=self.name, model=id) from None
+            raise ProviderError(
+                f"{rec.label} sent a reply that is not JSON.", provider=self.name, model=model
+            ) from None
         except ProviderError as error:
             status, hint = error.status, None
             if self.ollama:
@@ -685,7 +679,7 @@ class SystemOne:
                 f"{rec.label}: {error.message}",
                 hint=hint,
                 provider=self.name,
-                model=id,
+                model=model,
                 status=status,
                 request_id=error.request_id,
             ) from None
@@ -693,9 +687,9 @@ class SystemOne:
             if turn is not None:
                 turn.release()
         if not isinstance(reply, dict):
-            raise ProviderError(f"{rec.label} sent a reply without answers.", provider=self.name, model=id)
-        if self.ollama and _tag(str(reply.get("model"))) != _tag(id):
-            raise ProviderError(f"Ollama answered with the model {reply.get('model')}, not {id}.", model=id)
+            raise ProviderError(f"{rec.label} sent a reply without answers.", provider=self.name, model=model)
+        if self.ollama and _tag(str(reply.get("model"))) != _tag(model):
+            raise ProviderError(f"Ollama answered with the model {reply.get('model')}, not {model}.", model=model)
         return reply
 
 
@@ -747,10 +741,8 @@ def _emulate(
         schema=_schema(question),
         cancel=cancel,
     )
-    final = Message("assistant", stop_reason="error", error="no reply")
-    for item in provider.stream(request):
-        if isinstance(item, Message):
-            final = item
+    said = [item for item in provider.stream(request) if isinstance(item, Message)]
+    final = said[-1] if said else Message("assistant", stop_reason="error", error="no reply")
     if final.usage:
         charge(final.usage)
     if final.stop_reason != "stop":
@@ -914,7 +906,7 @@ class _Route:
     model: ModelInfo
     ref: str  # with `emulate:` and the thinking level
     ask: Callable[..., dict[str, Any]]  # ask(state, question, cancel=, charge=) -> the body of a reply
-    ready: Callable[[], tuple[Provider, ModelInfo]]  # raises SetupError when it cannot be asked now
+    ready: Callable[[], tuple[Provider, ModelInfo, str | None]]  # raises SetupError when it cannot be asked now
     record: _providers.ProviderRecord | None  # None when nothing says it is the same model next time: not cached
     emulated: bool = False
     ollama: bool = False  # it answers in Ollama's wire format
@@ -933,11 +925,12 @@ def _route(model: Any, shaped: Iterable[str]) -> _Route:
     """
     ref = _config.get("system1") if model is None else model
     emulated = isinstance(ref, tuple) or (isinstance(ref, str) and ref.strip().startswith("emulate:"))
-    resolve: Callable[..., tuple[Provider, ModelInfo, str | None]] = (
-        (lambda **_: ref)
-        if isinstance(ref, tuple)
-        else partial(_providers.resolve, ref, kind="chat" if emulated else "decision")
-    )
+
+    def resolve(ready: bool = True) -> tuple[Provider, ModelInfo, str | None]:
+        if isinstance(ref, tuple):
+            return ref
+        return _providers.resolve(ref, kind="chat" if emulated else "decision", ready=ready)
+
     provider, info, level = resolve(ready=False)
     record = None
     if isinstance(ref, str | None):
@@ -952,9 +945,7 @@ def _route(model: Any, shaped: Iterable[str]) -> _Route:
                 hint=f'Use a decision model such as model="jev", or model="emulate:{info.ref}" (not calibrated).',
             )
         name = f"emulate:{info.ref}" + (f":{level}" if level else "")
-        return _Route(
-            info, name, partial(_emulate, provider, info, level), lambda: resolve()[:2], record, emulated=True
-        )
+        return _Route(info, name, partial(_emulate, provider, info, level), resolve, record, emulated=True)
 
     chosen: Any = provider  # the protocol does not list decide()
 
@@ -970,57 +961,50 @@ def _route(model: Any, shaped: Iterable[str]) -> _Route:
         return reply
 
     ollama = isinstance(provider, SystemOne) and provider.ollama
-    return _Route(info, info.ref, ask, lambda: resolve()[:2], record, ollama=ollama)
+    return _Route(info, info.ref, ask, resolve, record, ollama=ollama)
 
 
 _told: set[str] = set()  # what was announced: chat models used as decision models, and tables judged row by row
 
 
-@dataclass
-class _State:
-    """One input as the model gets it."""
-
-    values: dict[str, Any]
-    images: list[Image]
-    text: str  # what tells it from other inputs
+def _shown(state: dict[str, Any], shared: list[Image]) -> tuple[dict[str, Any], list[Image]]:
+    """One input as the model gets it, and its images: its own in their order, then those that go with every input."""
+    own = {label: x for label, x in state.items() if isinstance(x, Image)}
+    return state | {label: f"(attached image {n})" for n, label in enumerate(own, 1)}, [*own.values(), *shared]
 
 
-def _pictured(states: list[dict[str, Any]], shared: Iterable[Image], route: _Route) -> list[_State]:
-    """The inputs with their own images and those that go with every one.
+def _texts(states: list[dict[str, Any]], shared: list[Image], route: _Route) -> list[str]:
+    """What tells each input from others.
 
     Raises:
         ConfigError: The model takes no images, or one is in another format.
     """
-    made = []
-    marks: dict[int, str] = {}  # an image that goes with every input is read once
-    for state in states:
-        own = {label: value for label, value in state.items() if isinstance(value, Image)}
-        # in the order of the inputs, which is how the state counts them
-        named = {label: f"(attached image {n})" for n, label in enumerate(own, 1)}
-        values, seen = state | named, [*own.values(), *shared]
-        for image in seen:
-            if id(image) not in marks:
-                marks[id(image)] = f"{hashlib.sha256(image.data).hexdigest()} {image.media_type}"
-        text = _dumps([values, [marks[id(image)] for image in seen]] if seen else values)
-        made.append(_State(values, seen, text))
-    images = {id(image): image for state in made for image in state.images}.values()
+    images = {id(x): x for state in states for x in (*state.values(), *shared) if isinstance(x, Image)}
     if images and not (route.ollama and route.model.images):
         raise ConfigError(
             f"{route.ref} judges text and data, not images.",
             hint='Use a decision model on this computer that sees them, such as model="ollama/clef-flash".',
         )
-    if not all(PICTURE.match(image.data) for image in images):
+    if not all(PICTURE.match(image.data) for image in images.values()):
         raise ConfigError("System 1 takes images as PNG, JPEG or WebP.")
-    return made
+    marks = {key: f"{hashlib.sha256(image.data).hexdigest()} {image.media_type}" for key, image in images.items()}
+    shown = (_shown(state, shared) for state in states)
+    return [_dumps([values, [marks[id(image)] for image in seen]] if seen else values) for values, seen in shown]
 
 
 def _answers(
-    route: _Route, q: _Question, states: list[_State], session: Session | None, allow: Callable[..., None] | None
+    route: _Route,
+    q: _Question,
+    states: list[dict[str, Any]],
+    images: list[Image],
+    session: Session | None,
+    allow: Callable[..., None] | None,
 ) -> tuple[list[dict[str, Any] | ProviderError], dict[str, Any]]:
     """The checked answer or the failure of every state, and what is known about the call.
 
     Equal states are asked once. What an answer cost is stored as it arrives, so an interrupted call can go on.
     """
+    texts = _texts(states, images, route)  # first: an image that cannot be judged leaves no trace
     mode, record, name = _config.get("replay"), route.record, route.model.id
     digest, silent = None, None
     if record and route.on_ollama and mode != "replay":
@@ -1036,7 +1020,6 @@ def _answers(
     ref = route.ref.removesuffix(":latest") if route.ollama else route.ref  # Ollama adds it when it can be asked
     asked |= {"model": ref, "question": q.wire, "options": q.options}  # sorted keys lose the order of options
     start = _dumps(asked)
-    texts = [state.text for state in states]
     unique = dict(zip(texts, states, strict=True))
     keys = {text: hashlib.sha256(f"{start}\n{text}".encode("utf-8", "replace")).hexdigest() for text in unique}
     known: dict[str, dict[str, Any] | ProviderError] = {}
@@ -1055,8 +1038,6 @@ def _answers(
 
     def one(text: str, cancel: threading.Event) -> dict[str, Any] | ProviderError:
         """Ask about one state, on a worker thread. An error that would repeat for every state is raised."""
-        from ._gate import trusted
-
         if cancel.is_set():
             return ProviderError("The request was cancelled.")
         if session is not None:
@@ -1071,27 +1052,26 @@ def _answers(
                 usage.cost = price(usage, route.model)
             ledger.add(usage)
 
-        state = unique[text]
-        more = {"images": state.images} if state.images else {}
-        with trusted():
-            try:
-                reply = route.ask(state.values, q.wire, cancel=cancel, charge=charge, **more)
-                answer = _parse(reply, q, ollama=route.ollama)
-            except ProviderError as error:
-                if not charged and error.status is None and "Cannot reach" not in error.message:
-                    charge(Usage(provider=route.model.provider, model=name))  # it may be billed: unknown, not 0
-                if error.status not in ABOUT_INPUT:
-                    failures.append(error)
-                if error.status in HOPELESS or len(failures) >= GIVE_UP:
-                    cancel.set()  # before the calling thread wakes up
-                    raise
-                return error
-            failures.clear()
-            version = str(reply.get("model") or name)
-            versions.add(version)
-            if record:
-                kept = {"key": keys[text], "ref": route.ref, "model": version, "digest": digest, "date": today}
-                cache._put(folder, keys[text], {**kept, "answer": answer})
+        values, seen = _shown(unique[text], images)
+        more = {"images": seen} if seen else {}
+        try:
+            reply = route.ask(values, q.wire, cancel=cancel, charge=charge, **more)
+            answer = _parse(reply, q, ollama=route.ollama)
+        except ProviderError as error:
+            if not charged and error.status is None and "Cannot reach" not in error.message:
+                charge(Usage(provider=route.model.provider, model=name))  # it may be billed: unknown, not 0
+            if error.status not in ABOUT_INPUT:
+                failures.append(error)
+            if error.status in HOPELESS or len(failures) >= GIVE_UP:
+                cancel.set()  # before the calling thread wakes up
+                raise
+            return error
+        failures.clear()
+        version = str(reply.get("model") or name)
+        versions.add(version)
+        if record:
+            kept = {"key": keys[text], "ref": route.ref, "model": version, "digest": digest, "date": today}
+            cache._put(folder, keys[text], {**kept, "answer": answer})
         return answer
 
     if misses := [text for text in unique if text not in known]:
@@ -1101,16 +1081,16 @@ def _answers(
                 f"{waiting} of {len(states)} System 1 answers are not in the cache, and replay calls no model.",
                 hint='Ask the model with replay="live".',
             )
-        chosen = route.ready()
+        provider, model, _ = route.ready()
         if silent:
             raise silent
         if allow:
-            allow(*chosen)
-        provider = route.model.provider
-        if not route.model.local and not _config.consent(provider):
+            allow(provider, model)
+        to = route.model.provider
+        if not route.model.local and not _config.consent(to):
             raise SetupError(
-                f"Sending data to {provider} has not been allowed yet.",
-                hint=f"To allow it, run in a terminal: pyptr setup {provider} --ack",
+                f"Sending data to {to} has not been allowed yet.",
+                hint=f"To allow it, run in a terminal: pyptr setup {to} --ack",
             )
         if session is not None and len(misses) > 1:
             text = f"System 1 {route.ref}: {waiting:,} inputs to judge ({len(misses):,} requests)."
@@ -1134,15 +1114,20 @@ def _at_once(one: Callable[[str, threading.Event], Any], texts: list[str], most:
     """Call `one` for every text on at most `most` threads. An error or Ctrl-C stops the rest and leaves at once."""
     cancel = threading.Event()
     pool = ThreadPoolExecutor(min(most, len(texts)), "pyptr-s1")
+    ended = SimpleQueue[Future[Any]]()
+    answers: dict[str, Any] = {}
     try:
-        # each thread sees the settings of this call
-        jobs = {text: pool.submit(contextvars.copy_context().run, one, text, cancel) for text in texts}
-        left: set[Future[Any]] = set(jobs.values())
-        while left:  # a wait without a limit cannot be interrupted on Windows
-            done, left = wait(left, timeout=0.5, return_when=FIRST_EXCEPTION)
-            for job in done:
-                job.result()
-        return {text: job.result() for text, job in jobs.items()}
+        # each thread sees the settings of this call, and like it is trusted by the gate
+        jobs = {pool.submit(contextvars.copy_context().run, one, text, cancel): text for text in texts}
+        for job in jobs:
+            job.add_done_callback(ended.put)
+        while len(answers) < len(jobs):
+            try:
+                job = ended.get(timeout=0.5)
+            except Empty:  # a wait without a limit cannot be interrupted on Windows
+                continue
+            answers[jobs[job]] = job.result()
+        return answers
     finally:
         cancel.set()
         pool.shutdown(wait=False, cancel_futures=True)
@@ -1164,19 +1149,18 @@ def decide(
     images: Iterable[Image] | None = None,
     allow: Callable[[Provider, ModelInfo], None] | None = None,
 ) -> Any:
-    """Ask a System 1 model one question about each input. `peter()` calls this.
+    """Ask a System 1 model one question about each input. `peter()` calls this, and its help explains the options.
 
     A list, tuple, 1-D array or Series gives one answer per element and a table one per row; anything else is one
-    input: `{"table": df}` judges a whole table at once. Several inputs are combined element by element, and one of
-    length 1 goes with every element. Answers that are in the cache need no key, no consent and no network.
+    input. Several inputs are combined element by element, and one of length 1 goes with every element. Answers that
+    are in the cache need no key, no consent and no network, and those that came before an error are in it.
 
     Args:
         question: The question.
-        data: The inputs. An `Image` is one too, and a list of them gives one answer per image.
+        data: The inputs. An `Image` is one too.
         named: Inputs the model knows by a name.
-        model: A model reference or provider; None is the configured System 1 model. `emulate:` before a chat
-            model's name asks that model for the probabilities.
-        choices: Labels to choose from: a list, a dict of labels and descriptions, an Enum or a Literal.
+        model: A model reference or a route; None is the configured System 1 model.
+        choices: A list, a dict of labels and descriptions, an Enum or a Literal.
         levels: Descriptions of the levels of a scale, from low to high.
         threshold: The probability from which a yes or no answer is yes; 0.5 when None.
         min_confidence: Answers with less confidence are uncertain.
@@ -1185,20 +1169,18 @@ def decide(
         returns: bool, or an Enum or Literal in place of `choices`.
         session: The session that pays and is told about progress.
         images: Images that go with every input. Without other input they are the input.
-        allow: Called with the provider and the model before the first request, to ask the person for consent. It
-            raises when they refuse.
+        allow: Called with the provider and the model before the first request; it raises when the person refuses.
 
     Returns:
         A `Decision` for one input, `Decisions` for several, and a Series for a pandas or polars input.
 
     Raises:
-        ConfigError: An argument is wrong, or the model takes no images. Nothing was sent.
+        ConfigError: An argument is wrong. Nothing was sent.
         SetupError: The model is not set up, and an answer is not in the cache. Nothing was sent.
-        ProviderError: The request failed, or all of them did, or many in a row for a reason other than their input.
-            The answers so far are in the cache.
+        ProviderError: All requests failed, or many in a row for a reason other than their input.
         NoAnswerError: `uncertain="stop"` and an answer is uncertain.
         ReplayError: The setting `replay` is "replay" and an answer is not in the cache.
-        BudgetExceeded: The session reached its budget. The answers so far are in the cache.
+        BudgetExceeded: The session reached its budget.
     """
     names = ("choices", "levels", "threshold", "min_confidence", "uncertain", "returns")
     given = (choices, levels, threshold, min_confidence, uncertain, returns)
@@ -1223,7 +1205,7 @@ def decide(
     inputs = f"{', '.join(quoted[:-1])} and {quoted[-1]}" if len(quoted) > 1 else quoted[0]
     q.wire["instructions"] += f" The input{'s are' if len(quoted) > 1 else ' is'} in {inputs}."
     with trusted():
-        answers, meta = _answers(route, q, _pictured(states, images, route), session, allow)
+        answers, meta = _answers(route, q, states, images, session, allow)
     failed = [answer for answer in answers if isinstance(answer, ProviderError)]
     if failed and len(failed) == len(answers):
         raise failed[0]

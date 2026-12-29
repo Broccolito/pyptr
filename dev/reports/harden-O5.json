@@ -1,0 +1,39 @@
+{
+ "files": [
+  "src/pyptr/_tools/__init__.py",
+  "src/pyptr/_tools/files.py",
+  "src/pyptr/_tools/members.py",
+  "src/pyptr/_tools/output.py",
+  "src/pyptr/_tools/proc.py",
+  "src/pyptr/_tools/python.py",
+  "src/pyptr/_tools/search.py",
+  "dev/bench/O5.py",
+  "tests/test_tools.py",
+  "tests/test_tools_files.py",
+  "tests/test_tools_search.py",
+  "tests/test_members.py"
+ ],
+ "code_lines": 2449,
+ "tests_passed": 447,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "I compared the lane with commit 2e2dde1 and found no lost behaviour. The only code I changed is the docstring of `grep`.\n\n**Checks against the old version**\n- Every signature, constant, tool description and schema in `_tools` is the same, except private helpers and `search.walk`, which nothing used.\n- 60,000 random edits (Unicode, CRLF, byte order marks, invalid bytes, several edits) gave the same result, message, diff and file bytes.\n- 4,500 find, grep and ls calls on random trees with ignore files and links gave the same output.\n- 79 diffs applied with `patch`.\n- Eight threads editing at once, bad paths and a 60 MB single line behaved correctly.\n\n**Bench, CPU ms, old and new, one run each**\n- edit 50 MB: 319, 207 (peak memory 415, 183 MB)\n- edit, a million lines: 225, 97\n- loose edit: 377, 241 (50 MB) and 321, 121 (million lines)\n- 1,500 loose edits in one call, not in the bench: about 5.6 s, 0.45 to 1.05 s\n\nThe other rows changed little and I claim nothing for them.\n\n**Tests added**\n- diffs compared with difflib on whole files\n- 1,000 edits in one call\n- a full disk during edit\n- the exact time-limit note of find and grep\n- the two search phrases for grep\n\nThe whole suite passed: 5,227 passed, 0 failed. The gateway failure the implementer saw did not come back.",
+ "defects_fixed": [
+  "The implementer reported that peter.search(\"find text in files\") lists peter.grep first. It did not: peter.find scored 7.14 and peter.grep 6.41. The other phrase, \"search file contents\", led by only 0.08. I reworded three docstring lines of grep: the first sentence, `pattern` and `path`. Grep now comes first for both, 7.65 against 7.14 and 6.99 against 6.06, and tests/test_members.py checks it."
+ ],
+ "needs_from_others": [
+  "Owner of src/pyptr/_redact.py: the implementer's requests stand (one search for all secret forms in redact(), and the cost of child_env() and _scan_environment()). I did not profile them again. In the bench, shortening a 50 MB output still takes about 570 ms of CPU.",
+  "Owner of dev/CONTRACT.md: the comment on the grep line in section A5 still has the old first docstring line. The signature is unchanged."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "The goal of a fifth fewer lines is not met: 2509 to 2449, 2.4%. I read every file and found no larger duplicate or dead part. Going further means dropping behaviour, which is for the maintainer to decide.",
+  "The order of peter.search depends on the docstrings of all lanes and on installed skills, so a later change elsewhere can move grep down again. The new test would show it, for the built-in texts.",
+  "files.read, edit and write, and output.cap and out, no longer have the Args and Examples sections that contract section 5 rule 1 asks for on public names. The peter.* members that users read keep them in full, except cap, which has no member. I left this as it is.",
+  "edit() now also turns an unexpected OSError or ValueError inside its body into an 'Error code' result. This fits the contract, but a programming error of that kind would show as EINVAL.",
+  "The time limit of find and grep is checked only when a file is reached, so a tree of folders without files is not stopped by it. The old code did the same.",
+  "grep over 10,000 files takes about 0.4 to 0.5 s of CPU, mostly in opening, reading and closing files.",
+  "Windows branches are unchanged and were not run. I tested on macOS with Python 3.13 only."
+ ],
+ "parity_lines": []
+}

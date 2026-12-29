@@ -1,0 +1,40 @@
+{
+ "files": [
+  "src/pyptr/_system1.py",
+  "src/pyptr/_providers/_cli.py",
+  "src/pyptr/_providers/claude_code.py",
+  "src/pyptr/_providers/codex.py",
+  "dev/bench/O7.py",
+  "tests/test_system1.py",
+  "tests/test_claude_code.py"
+ ],
+ "code_lines": 1903,
+ "tests_passed": 5258,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Tested this pass against HEAD. It had introduced two defects in System 1; both are fixed.\n\nBehaviour kept:\n- 732 System 1 calls ran on both versions (odd values, Unicode, secrets, pandas, polars, images, every option). States sent, answers, errors, meta and cache keys were byte-identical, so paid answers stay valid.\n- Signatures compared by script: only the three internal changes listed.\n- Six threads with 20,000 inputs each gave no wrong answer. Ctrl-C in a batch of 100,000 left within 0.15 s, with no thread behind.\n\nBench, HEAD to now, CPU s, least of 2 (HEAD) and 3 (now). HEAD's _system1.py inside today's tree is as slow, so the gains are this file's:\n- 1,000 different of 100,000: 1.60 to 0.42\n- fake provider: 3.35 to 2.05\n- slow server: 3.85 to 0.99\n- cold memory: 3.31 to 1.90\n- warm memory: 1.86 to 0.61\n- Series: 1.90 to 0.64\n- table: 3.68 to 3.45\n- files and CLI streams: no gain\n\nCodex tool server, Linux Docker, median: 44 ms to 0.3 ms.\n\nCode lines without docstrings, HEAD to now: _system1 920 to 914, _cli 395 to 395, claude_code 299 to 298, codex 301 to 296.\n\nAdded four tests and extended four. The bench file is now 90 lines (was 105).",
+ "needs_from_others": [
+  "O4: make _redact._scan_environment() cheap while the environment has not changed. Every redact() call pays it, and tables and mixed columns in System 1 are redacted value by value (100,000 rows: about 3.5 s CPU). The implementer measured it as the main remaining cost; I did not profile it again.",
+  "O11: src/pyptr/data/skills/pyptr-orchestration/SKILL.md line 57 says 'randomised'; the prob() docstring now says 'randomized' (passed on from the implementer, not checked by me)."
+ ],
+ "contract_changes": [
+  "No public name, signature, default, message or file format changed.",
+  "Internal: SystemOne.decide(self, state: dict[str, Any], question: dict[str, Any], *, model: str, images: Iterable[Image], cancel: threading.Event) -> dict[str, Any]; the three keywords are now required. _system1._route is the only caller in src.",
+  "Internal: Cli.environment(self) -> dict[str, str]; the `extra` parameter is gone.",
+  "Internal: _Route.ready() returns tuple[Provider, ModelInfo, str | None] instead of tuple[Provider, ModelInfo]."
+ ],
+ "concerns": [
+  "The target of a fifth fewer lines is missed by far: 1,915 to 1,903 code lines, 0.6%. My three test files leave only 24 lines of the four modules unrun, all abstract methods, rare error paths, Windows or a race. I found nothing more to cut without losing behaviour.",
+  "Open requests that change behaviour were left for the fix round, as the brief says: Turn.tell() should pass its notice on in every turn, and LIMIT is still a private name used by _coach.",
+  "Column names and dict keys that contain a secret are sent as they are. This is old behaviour, documented in docs/guide/system-one.md and now fixed by a test; the maintainer may want to reconsider it.",
+  "The Codex delay was measured with a plain Python HTTP client in emulated amd64 Docker, on the ToolServer class alone, not with the real Codex program.",
+  "The machine was heavily loaded (load about 240). The 5,000-file rows vary by 0.5 s CPU between runs, so nothing can be claimed for them.",
+  "The Windows branches were only read, not run."
+ ],
+ "defects_fixed": [
+  "_system1._at_once (new in this pass): `suppress(Empty)` also covered job.result(). A custom decision model that raised queue.Empty lost its job, and the call waited for ever. test_any_error_of_a_model_ends_the_batch failed (no end within 60 s) before the fix and passes now.",
+  "_system1._answers (new in this pass): images were checked only after the cache salt was written and Ollama was asked. A refused image left .pyptr/cache behind in the project, and a stopped Ollama would be queried first. The check comes first again. The extended image test fails on the implementer's version for jev and emulate:sonnet, and passes now.",
+  "dev/bench/O7.py was 105 lines against a limit of 90. It is 90 now and measures the same rows."
+ ],
+ "parity_lines": []
+}

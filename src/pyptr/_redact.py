@@ -35,20 +35,29 @@ _PLAIN_SUFFIX = re.compile(
 _PROXY_PASSWORD = re.compile(r"://[^/\s:@]*:([^/\s@]+)@")
 
 
-def _after(chars: str) -> str:
-    """Not after one of these characters, unless it ends an escaped line break or tab, as in JSON text."""
-    return rf"(?:(?<![{chars}])|(?<=\\[nrt]))"
+def _after(chars: str, start: str) -> str:
+    """`start`, not after one of these characters, unless they end an escaped line break or tab, as in JSON text.
+
+    The condition stands behind the text it is about, because `re` finds a literal start many times faster.
+    """
+    return rf"{start}(?:(?<![{chars}]{start})|(?<=\\[nrt]{start}))"
 
 
-_WORD = _after("A-Za-z0-9_")
-_SLUG = _after("A-Za-z0-9_-")
+_WORD = "A-Za-z0-9_"
+_SLUG = "A-Za-z0-9_-"
 
 _PEM_HEAD = r"-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----"
 _PEM_TAIL = r"-----END[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----"
 _PEM_BODY = r"[^-]*(?:-(?!-)[^-]*)*"
+_AUTH = "(?:" + _after(_WORD, "[Bb]") + r"(?:earer|(?<=B)(?:EARER|asic|ASIC)))"
+_KEY_WORD = r"(?:API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|SECRET|TOKEN|PASS(?:WORD|WD|PHRASE)|CREDENTIAL)"
+_KEY_NAME = (
+    _after(_WORD, "[A-Z]")
+    + r"(?=[A-Z0-9_]*+(?:[ \t]*+[=:]|[ \t]{2}))"  # a separator follows; else sequences and gene names are slow
+    + rf"(?:(?<=(?={_KEY_WORD})[A-Z])|[A-Z0-9_]{{0,60}}?{_KEY_WORD})[A-Z0-9_]{{0,70}}"
+)
 _TOKEN = "".join(map(chr, range(33, 127)))  # the characters keys are made of
-
-Replacement = str | Callable[[re.Match[str]], str]
+_NOT_TOKEN = re.compile(r"[^!-~]")
 
 
 def _named(match: re.Match[str]) -> str:
@@ -56,59 +65,39 @@ def _named(match: re.Match[str]) -> str:
     return f"{name}{separator}{quoted}[secret:{name}]" if is_secret_name(name) else match.group()
 
 
-# name, texts of which one must be present (a cheap test that spares most regex work), pattern, replacement
-_RULES: tuple[tuple[str, tuple[str, ...], re.Pattern[str], Replacement], ...] = tuple(
-    (name, probes, re.compile(pattern), replacement or f"[secret:{name}]")
-    for name, probes, pattern, replacement in (
+_RULES: tuple[tuple[str, re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = tuple(
+    (name, re.compile(pattern), replacement or f"[secret:{name}]")
+    for name, pattern, replacement in (
         (
             "private-key",
-            ("PRIVATE KEY",),
             _PEM_HEAD  # to its end, or as far as it goes when the text was cut
             + rf"(?:{_PEM_BODY}{_PEM_TAIL}|(?:\s|\\[nr]|[A-Z][A-Za-z-]+: [^\n\\]*(?:\\r)?(?:\n|\\n))*[A-Za-z0-9+/=]{{40,}}(?:[A-Za-z0-9+/=\s]|\\[nr])*)",
             None,
         ),
-        ("anthropic-key", ("sk-ant-",), _SLUG + r"sk-ant-[a-z]{2,8}[0-9]{2}-[A-Za-z0-9_-]{16,}", None),
-        ("api-key", ("sk-",), _SLUG + r"sk-(?:proj-|svcacct-|admin-|or-v1-)?[A-Za-z0-9_-]{20,}", None),
-        ("google-api-key", ("AIza",), _SLUG + r"AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])", None),
-        (
-            "github-token",
-            ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"),
-            _WORD + r"(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})",
-            None,
-        ),
-        (
-            "slack-token",
-            ("xox", "xapp-"),
-            _after("A-Za-z0-9") + r"(?:xox[abpers]-[A-Za-z0-9-]{10,}|xapp-[0-9]-[A-Za-z0-9-]{10,})",
-            None,
-        ),
-        ("hf-token", ("hf_",), _WORD + r"hf_[A-Za-z0-9]{30,}", None),
-        ("aws-access-key", ("AKIA", "ASIA"), r"(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z2-7]{16}(?![A-Z0-9])", None),
-        (
-            "jwt",
-            ("eyJ",),
-            _SLUG + r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*",
-            None,
-        ),
+        ("anthropic-key", _after(_SLUG, "sk-ant-") + r"[a-z]{2,8}[0-9]{2}-[A-Za-z0-9_-]{16,}", None),
+        ("api-key", _after(_SLUG, "sk-") + r"(?:proj-|svcacct-|admin-|or-v1-)?[A-Za-z0-9_-]{20,}", None),
+        ("google-api-key", _after(_SLUG, "AIza") + r"[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])", None),
+        ("github-token", _after(_WORD, "gh") + r"[pousr]_[A-Za-z0-9]{36,}", None),
+        ("github-token", _after(_WORD, "github_pat_") + r"[A-Za-z0-9_]{22,}", None),
+        ("slack-token", _after("A-Za-z0-9", "xapp-") + r"[0-9]-[A-Za-z0-9-]{10,}", None),
+        ("slack-token", _after("A-Za-z0-9", "xox") + r"[abpers]-[A-Za-z0-9-]{10,}", None),
+        ("hf-token", _after(_WORD, "hf_") + r"[A-Za-z0-9]{30,}", None),
+        ("aws-access-key", r"A[KS]IA(?<![A-Z0-9]....)[A-Z2-7]{16}(?![A-Z0-9])", None),
+        ("jwt", _after(_SLUG, "eyJ") + r"[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*", None),
         (
             "auth-header",
-            ("earer", "EARER", "Basic", "BASIC"),
-            r"(" + _WORD + r"(?:[Bb]earer|BEARER|Basic|BASIC)[ \t]+)(?:(?=[A-Za-z._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{16,}"
+            rf"({_AUTH}[ \t]+)(?:(?=[A-Za-z._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{{16,}}"
             r"|[A-Za-z0-9._~+/=-]+\[secret:[^\]]+\][A-Za-z0-9._~+/=-]*|\[secret:[^\]]+\][A-Za-z0-9._~+/=-]+)",
             r"\1[secret:auth-header]",
         ),
         (
             "url-password",
-            ("://",),
-            r"(" + _WORD + r"[A-Za-z][A-Za-z0-9+.-]{0,30}://[^/\s:@\[]*:)[^/\s@\[]{3,}(@)",
+            r"(://(?<=[A-Za-z0-9+.-]://)[^/\s:@\[]*:)[^/\s@\[]{3,}(@)",
             r"\1[secret:url-password]\2",
         ),
         (
             "named-secret",
-            ("KEY", "SECRET", "TOKEN", "PASS", "CREDENTIAL"),
-            _WORD + r"([A-Z][A-Z0-9_]{0,60}(?:API_?KEY|ACCESS_?KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE"
-            r"|CREDENTIALS?|PRIVATE_?KEY)[A-Z0-9_]{0,60}|(?:API_?KEY|ACCESS_?KEY|SECRET|TOKEN|PASSWORD|PASSWD"
-            r"|PASSPHRASE|CREDENTIALS?|PRIVATE_?KEY)[A-Z0-9_]{0,60})([ \t]*[=:][ \t]*|[ \t]{2,})([\"']?)"
+            rf"({_KEY_NAME})([ \t]*[=:][ \t]*|[ \t]{{2,}})([\"']?)"
             r"(?=[A-Za-z._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{12,}",
             _named,
         ),
@@ -119,8 +108,9 @@ _RULES: tuple[tuple[str, tuple[str, ...], re.Pattern[str], Replacement], ...] = 
 # ---------------------------------------------------------------- known values
 
 _lock = threading.Lock()
-_known: dict[str, str] = {}  # value -> name
+_known: set[str] = set()  # values
 _forms: dict[str, str] = {}  # every spelling of a known value -> name
+_spaced: list[str] = []  # the spellings that are no single run of token characters
 
 
 @lru_cache(maxsize=4096)
@@ -136,15 +126,16 @@ def _is_limit(name: str, value: str) -> bool:
 
 def register_secret(name: str, value: str) -> None:
     """Have `redact()` replace this value, and its encoded spellings, from now on. Values under 8 characters are not."""
-    global _forms
+    global _forms, _spaced
     value = value.strip()
     if len(value) < MIN_CHARS or value in _known:
         return
     marker = re.sub(r"[^A-Za-z0-9_.:-]", "_", name)
     spellings = _spellings(value)
     with _lock:
-        _known[value] = marker
+        _known.add(value)
         _forms = dict.fromkeys(spellings, marker) | _forms
+        _spaced = [form for form in _forms if _NOT_TOKEN.search(form)]
     store = sys.modules.get("pyptr._store")
     for session in list(store.live.values()) if store else ():
         blocks = [block for message in list(session.messages) for block in message.content]
@@ -189,7 +180,7 @@ def _replace(text: str, found: Counter[str] | None = None) -> str:
     forms = _forms
     hits = sorted((form for form in forms if form in text), key=len, reverse=True)
     if hits:
-        markers = {f"[secret:{name}]": name for name in (*forms.values(), *(rule[0] for rule in _RULES))}
+        markers = {f"[secret:{name}]" for name in (*forms.values(), *(rule[0] for rule in _RULES))}
 
         def known(match: re.Match[str]) -> str:
             if match.group() in markers:  # written by an earlier pass
@@ -200,12 +191,11 @@ def _replace(text: str, found: Counter[str] | None = None) -> str:
             return f"[secret:{name}]"
 
         text = re.sub("|".join(map(re.escape, (*markers, *hits))), known, text)
-    for name, probes, pattern, replacement in _RULES:
-        if any(probe in text for probe in probes):
-            changed = pattern.sub(replacement, text)
-            if found is not None and changed != text:
-                found[name] += max(1, changed.count("[secret:") - text.count("[secret:"))
-            text = changed
+    for name, pattern, replacement in _RULES:
+        changed = pattern.sub(replacement, text)
+        if found is not None and changed != text:
+            found[name] += max(1, changed.count("[secret:") - text.count("[secret:"))
+        text = changed
     return text
 
 
@@ -225,8 +215,6 @@ def redact[T](x: T) -> T:
         >>> redact("Authorization: Bearer abcdef0123456789abcdef")
         'Authorization: Bearer [secret:auth-header]'
     """
-    if isinstance(x, str) and not x:
-        return x
     _scan_environment()
     return _each(x)
 
@@ -242,10 +230,9 @@ def _each(x: Any) -> Any:
 
 
 # Before a value, the words that make it a secret: "Bearer ", "API_KEY = ".
-_LEAD = re.compile(_WORD + r"(?:[Bb]earer|BEARER|Basic|BASIC|[A-Z][A-Z0-9_]{0,130}[ \t]*[=:]?)[ \t]+\Z")
+_LEAD = re.compile(rf"(?:{_AUTH}|{_after(_WORD, '[A-Z]')}[A-Z0-9_]{{0,150}}[ \t]*[=:]?)[ \t]+\Z")
 _OPEN_PEM = re.compile(rf"-----BEGIN[ A-Z0-9_-]{{0,100}}\Z|{_PEM_HEAD}{_PEM_BODY}(?:--[ A-Z0-9_-]{{0,120}})?\Z")
 _PEM_END = re.compile(_PEM_TAIL)
-_NOT_TOKEN = re.compile(r"[^!-~]")
 
 
 class Redactor:
@@ -294,17 +281,10 @@ class Redactor:
         text, cut = self._held, len(self._held)
         if pem := _OPEN_PEM.search(text):
             cut = pem.start()
-        for form in _forms:
-            if _NOT_TOKEN.search(form):  # others lie inside one run of token characters
-                cut = min(cut, _start_of(form, text))
-        spans = [
-            (at.start(), at.end()) for form in _forms if form in text for at in re.finditer(re.escape(form), text)
-        ] + [
-            at.span()
-            for _, probes, pattern, _ in _RULES
-            if any(probe in text for probe in probes)
-            for at in pattern.finditer(text)
-        ]
+        for form in _spaced:  # others lie inside one run of token characters
+            cut = min(cut, _start_of(form, text))
+        patterns = [re.compile(re.escape(form)) for form in _forms if form in text] + [rule[1] for rule in _RULES]
+        spans = [at.span() for pattern in patterns for at in pattern.finditer(text)]
         while True:
             cut = len(text[:cut].rstrip(_TOKEN))
             if lead := _LEAD.search(text, max(0, cut - 200), cut):
@@ -343,7 +323,7 @@ def scrub(path: str | Path | None = None, *, write: bool = False) -> list[str]:
         ConfigError: The path does not exist.
 
     Examples:
-        >>> scrub(".pyptr/sessions", write=True)
+        >>> pyptr.scrub(".pyptr/sessions", write=True)
         ['.pyptr/sessions/20260102T090000_ab12.jsonl: OPENAI_API_KEY (2)']
 
         As a check before a commit, which fails when something is found:
@@ -354,9 +334,8 @@ def scrub(path: str | Path | None = None, *, write: bool = False) -> list[str]:
     from ._config import project_dir, sessions_dir, write_file
 
     if path is None:
-        kept = (
-            [folder / name for name in ("sessions", "cache", "artifacts", "plans")] if (folder := project_dir()) else []
-        )
+        folder = project_dir()
+        kept = [folder / name for name in ("sessions", "cache", "artifacts", "plans")] if folder else []
         places = dict.fromkeys([*kept, sessions_dir(create=False)])
         return [line for place in places if place.exists() for line in scrub(place, write=write)]
     top = Path(path).expanduser()

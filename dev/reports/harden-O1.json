@@ -1,0 +1,40 @@
+{
+ "files": [
+  "src/pyptr/_evaluate.py",
+  "src/pyptr/_describe.py",
+  "src/pyptr/_workspace.py",
+  "src/pyptr/_text.py",
+  "src/pyptr/_typed.py",
+  "tests/test_evaluate.py",
+  "tests/test_workspace.py",
+  "dev/bench/O1.py"
+ ],
+ "code_lines": 1950,
+ "tests_passed": 234,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "defects_fixed": [
+  "Hang added by this pass, in _workspace._used_names (Layer.trim, at the end of a sub-agent). With `unittest.mock.call` in the namespace, trim() never returned: my script's 60 s watchdog fired inside _used_names. Cause: any `__code__` answer was queued, and such objects return a new object each time. Commit 2e2dde1 raised TypeError there instead (also with an XML-RPC ServerProxy). Now only real code objects are followed, and objects that refuse every attribute are skipped. Test: test_layer_lets_go_with_odd_objects_in_it.",
+  "evaluate() raised, though the contract says it raises nothing but KeyboardInterrupt, when an error had an `exceptions` attribute but was not an exception group. An int gave TypeError, a list of strings AttributeError, a failing property its own error. Already in 2e2dde1; the value None had been fixed by the implementer. Test: test_an_error_with_an_attribute_named_as_in_a_group.",
+  "Every subprocess of agent code failed with KeyError 'stdin' when another package had replaced Popen.__init__ with a plain (self, *args, **kwargs) function. Already in 2e2dde1. The streams are now found by position or name, without inspect.signature, so wrong arguments also show Popen's own TypeError and no inspect frames. Test: test_child_processes_when_another_package_has_replaced_popen.",
+  "After trim(), a sub-agent's function decorated with functools.cache or functools.wraps raised NameError for names it uses from the parent; the contract says trim keeps those. Already in 2e2dde1. `__wrapped__` is now followed. Test: test_layer_keeps_what_decorated_functions_use.",
+  "`breakpoint(what=1)` in agent code gave a TypeError about _refuse() instead of 'Agent code cannot open a debugger.' Added by this pass; the parameter is now positional only. Checked by reading, no test."
+ ],
+ "contract_changes": [
+  "Added by the implementer and used by _evaluate: _workspace.shell() -> Any  # The running IPython shell, if there is one",
+  "Removed by the implementer: _evaluate.stop(ns_or_thread: Any = None) -> None. It is not in the contract, and grep finds no user in src or tests."
+ ],
+ "needs_from_others": [
+  "Still open from the implementer: _session, _replaying, _notebook, _jupyter, _config and _mcp/server each look up the IPython shell themselves; they could use _workspace.shell() where the import order allows. I did not check each one."
+ ],
+ "concerns": [
+  "The goal of a fifth fewer lines is not reached: 2,031 before, 1,938 from the implementer, 1,950 after my fixes (4% fewer). I found nothing more to remove without losing behaviour.",
+  "trim() can still drop a parent's name that is used only through a decorator without functools.wraps (the function sits in a closure) or through a function kept in a dict or list. The later call raises NameError. I reproduced the dict case; the closure case is from reading. Same in 2e2dde1. For the fix round.",
+  "One visible difference, seen by me too: a new object that refuses every attribute is now listed with its class, `odd (Odd)`, where it was only `odd`. I kept it.",
+  "The full suite hangs when it is started as a shell background job (`pytest &`): SIGINT is then ignored, and test_mcp_server.py::test_block_serves_a_script_and_leaves_nothing_behind waits for a Ctrl-C that never works. I stopped one run for this reason. It also showed one failure whose name I did not get; the later complete run had none.",
+  "Not run: Windows, Linux, Python other than 3.13, and real torch, scipy, anndata, xarray, statsmodels. I read the changed lines for these only in the diff.",
+  "I did not see the rare failure of test_a_stopped_task_is_not_reported_by_asyncio that the implementer reports, and did not look for its cause."
+ ],
+ "notes": "Whole suite, after the last edit: 5,259 passed, 0 failed. The counts above are the unit's five test files. The old versions of those files (2e2dde1) also pass on the new code, except test_stop, which tests the removed function; my filter skipped four more tests with similar names, and their current versions pass.\n\nOld and new code compared by script: signatures and public docstrings (only private names, `stop` and Snapshot's row type differ); 6,605 lines of shortened texts, descriptions, sizes and workspace blocks, identical; about 45 hostile code samples, differing only as listed.\n\nBench, CPU ms, least of 3 alternating runs, 2e2dde1 / now (taken before the `__wrapped__` fix, which the bench does not reach):\n- one of 10,000 names changes: 18.0 / 14.1\n- snapshot of 10,000 lists: 8.5 / 6.2; of 10,000 own objects: 10.9 / 8.4\n- workspace_block of 10,000 names: 24.0 / 20.7\n- 1,000 statements: 7.3 / 6.9\n- describe a 10-million-row frame: 0.83 / 0.83\n\nThe claimed gains are confirmed, except evaluate of one line: 0.126 / 0.139 here, and mixed in a separate loop, so treat it as unchanged.\n\nLines per file: _evaluate 794, _describe 588, _workspace 439, _text 86, _typed 43.",
+ "parity_lines": []
+}

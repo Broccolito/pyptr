@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Mapping
+from typing import Any
 
 from ._errors import BudgetExceeded, ConfigError
 from ._providers import _catalog
@@ -32,19 +33,18 @@ class Ledger:
     def totals(self) -> Usage:
         """The sum of all rows. A field that is unknown in any row is unknown in the total."""
 
-        def add(name: str) -> int | None:
-            values = [getattr(u, name) for u in rows]
-            return None if None in values else sum(values)
+        def add(name: str, zero: float = 0) -> Any:
+            values = [getattr(usage, name) for usage in rows]
+            return None if None in values else sum(values, zero)
 
         with self._lock:
             rows = list(self.rows)
-        costs = [u.cost for u in rows]
         return Usage(
             input=add("input"),
             output=add("output"),
             cache_read=add("cache_read"),
             cache_write=add("cache_write"),
-            cost=None if None in costs else float(sum(c or 0 for c in costs)),
+            cost=add("cost", 0.0),
         )
 
     def check(self, budget: Mapping[str, float] | None) -> None:

@@ -87,18 +87,14 @@ def drop(chosen: Callable[[str, _Entry], bool]) -> bool:
     return bool(gone)
 
 
-def _allowed_source(kind: str, fn: Any) -> str:
-    """The source of a public addition. PermissionDenied when the model's own code makes it."""
+def _add_public(kind: str, name: str, value: Any, fn: Any) -> bool:
+    """Add for the person or a plugin. PermissionDenied when the model's own code does it."""
     source = _source(fn)
     if source != "builtin" and _loading.get() is None and in_agent():
         raise PermissionDenied(
             f"Code that the model runs cannot add a {kind} to pyptr.", hint="Ask the user to run it."
         )
-    return source
-
-
-def _add_public(kind: str, name: str, value: Any, fn: Any) -> bool:
-    return add(kind, name, value, _allowed_source(kind, fn), fn)
+    return add(kind, name, value, source, fn)
 
 
 def _source(fn: Any) -> str:
@@ -114,13 +110,17 @@ def loading(source: str) -> Iterator[list[str]]:
 
     Gives a list of what was not added because the person has something of that name.
     """
-    before, taken = dict(tables), list[str]()
+    from . import _providers
+
+    before, providers, taken = dict(tables), dict(_providers.registered), list[str]()
     token = _loading.set((source, taken))
     try:
         yield taken
     except BaseException:
         with _lock:
             tables.update(before)
+        _providers.registered.clear()
+        _providers.registered.update(providers)
         raise
     finally:
         _loading.reset(token)
@@ -489,7 +489,8 @@ def command(name: str, fn: Callable[[Any, str], Any] | None = None, *, help: str
 
     Args:
         name: The command without its slash.
-        fn: Called as `fn(console, args)`, where `args` is the text after the name. It is returned unchanged.
+        fn: Called as `fn(console, args)`, where `args` is the text after the name. A value that it returns is shown,
+            and `{"prompt": "..."}` is sent to the model. The function is returned unchanged.
         help: One line for `/help`; the default is the first line of the docstring.
 
     Returns:

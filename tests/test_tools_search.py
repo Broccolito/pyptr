@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from pyptr._tools import search
-from pyptr._tools.search import find, grep, ls, walk
+from pyptr._tools.search import find, grep, ls
 
 posix = pytest.mark.skipif(sys.platform == "win32", reason="POSIX only")
 
@@ -29,8 +29,8 @@ def tree(*names, **contents):
         path.write_bytes(text if isinstance(text, bytes) else text.encode())
 
 
-def walked(root=".", **kw):
-    return [p.relative_to(root).as_posix() for p in walk(Path(root), **kw)]
+def walked(root="."):
+    return [Path(p).relative_to(root).as_posix() for p in find("*", root)]
 
 
 @pytest.fixture(autouse=True)
@@ -45,8 +45,7 @@ def test_walk_order_hidden_and_pruned():
     tree(
         "b.txt", "B/x", "a/z", "a.txt", ".hidden", ".github/ci.yml", "node_modules/m", ".git/config", "a/__pycache__/c"
     )
-    assert walked() == ["a.txt", "a/z", "b.txt", "B/x"]
-    assert walked(hidden=True) == [".github/ci.yml", ".hidden", "a.txt", "a/z", "b.txt", "B/x"]
+    assert walked() == [".github/ci.yml", ".hidden", "a.txt", "a/z", "b.txt", "B/x"]
     tree(**{".gitignore": "!node_modules/\n"})
     assert not any("node_modules" in p for p in walked())
 
@@ -60,7 +59,8 @@ def test_walk_ignore_rules():
             "sub/.ignore": "!b.log   \n",
         }
     )
-    assert walked() == ["docs/x/a.pdf", "keep.log", "sub/b.log", "sub/build/y"]
+    kept = ["docs/x/a.pdf", "keep.log", "sub/b.log", "sub/build/y"]
+    assert walked() == [".gitignore", *kept[:2], "sub/.gitignore", "sub/.ignore", *kept[2:]]
 
 
 def test_walk_uses_the_rules_of_the_folders_above():
@@ -73,9 +73,9 @@ def test_walk_uses_the_rules_of_the_folders_above():
 def test_walk_searches_the_recordings_when_named():
     os.mkdir(".git")
     tree(**{".pyptr/.gitignore": "*\n", ".pyptr/sessions/s.jsonl": "needle\n"})
-    assert walked(hidden=True) == []
+    assert walked() == []
     assert walked(".pyptr/sessions") == ["s.jsonl"]
-    assert walked(".pyptr") == ["sessions/s.jsonl"]
+    assert walked(".pyptr") == [".gitignore", "sessions/s.jsonl"]
     assert [m.file for m in grep("needle", ".pyptr/sessions")] == [".pyptr/sessions/s.jsonl"]
 
 
@@ -126,9 +126,7 @@ def test_ignore_rules_agree_with_git():
             (top / "y" / ".gitignore").write_text("\n".join(rng.sample(RULES, 3)) + "\n")
         command = ["git", "-c", "core.quotepath=off", "ls-files", "-o", "--exclude-standard", str(top)]
         listed = subprocess.run(command, capture_output=True, text=True, check=True).stdout.splitlines()
-        assert sorted(f"{top}/{p}" for p in walked(top, hidden=True)) == sorted(listed), (
-            top / ".gitignore"
-        ).read_text()
+        assert sorted(f"{top}/{p}" for p in walked(top)) == sorted(listed), (top / ".gitignore").read_text()
 
 
 # ---------------------------------------------------------------- globs
@@ -262,8 +260,10 @@ def test_grep_stops_between_lines_on_other_threads(monkeypatch):
 def test_grep_stops_after_a_total_time(monkeypatch):
     monkeypatch.setattr(search, "TOTAL_SECONDS", -1.0)
     tree("a")
-    assert "stopped after" in str(grep("x"))
-    assert "stopped after" in str(find("*"))
+    for found in (grep("x"), find("*")):
+        assert found == []
+        assert found.notes == ["stopped after -1 s; results may be incomplete"]
+    assert grep("x", "a").notes == []  # one file has only its own limit
 
 
 @posix

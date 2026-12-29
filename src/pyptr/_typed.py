@@ -7,8 +7,6 @@ import weakref
 from collections.abc import Callable
 from typing import Any
 
-__all__ = ["typed"]
-
 
 def typed(default: Callable[..., Any]) -> Any:
     """Make `default` a function that dispatches on the class of its first argument.

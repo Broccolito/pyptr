@@ -1,0 +1,41 @@
+{
+ "files": [
+  "src/pyptr/_providers/__init__.py",
+  "src/pyptr/_providers/_http.py",
+  "src/pyptr/_providers/_catalog.py",
+  "src/pyptr/_providers/anthropic.py",
+  "src/pyptr/_providers/bedrock.py",
+  "src/pyptr/_providers/openai.py",
+  "src/pyptr/_providers/google.py",
+  "src/pyptr/_providers/fake.py",
+  "dev/bench/O6.py",
+  "tests/test_openai.py",
+  "tests/test_anthropic.py",
+  "tests/test_providers.py"
+ ],
+ "code_lines": 2847,
+ "tests_passed": 5216,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "defects_fixed": [
+  "Regression from this pass: `auth_header` set to \"Authorization\" with a capital sent the bare key without \"Bearer\" on the OpenAI routes, because `key_header()` compared the name exactly. HEAD sent a bearer token there. The name is now lower-cased. Evidence: test_the_header_of_a_key_can_be_chosen (Anthropic, Responses, chat and Google routes; requests and model listings).",
+  "The setting `wire_log` was read twice per request on the reader thread, once to collect the reply and once to write the log. A change in between could log an empty reply. It is read once again, as at HEAD. No new test; the two existing wire-log tests pass.",
+  "The implementer's own fixes had no tests. Added for: minimum thinking budget without a maximum, gateway listing with a bearer key and with no key, request id kept without token counts, and a request that cannot be encoded as JSON (HEAD raised on the OpenAI, chat and Google routes; now an error message on all five)."
+ ],
+ "contract_changes": [],
+ "needs_from_others": [
+  "claude_code.py and _cli.py (O7) still import b64 and schema_text from .anthropic. This works; the two now live in .openai and could be imported from there.",
+  "INTEGRATION.md asks for the shared reply code in one private module. Part, Reply, Adapter and the small helpers sit at the top of openai.py, because no new file is in this unit's FILES. Whoever may add a file could move them to _providers/_reply.py."
+ ],
+ "concerns": [
+  "The goal of a fifth fewer lines is missed: 2993 to 2847, 5%. A line trace of the seven test files found no dead code. The lines they never run are abstract stubs, blank-event skips and rare reply shapes.",
+  "There is no speed gain, and none was claimed. My own run of the bench on HEAD and on the new code differs only by noise: CPU per event 1.8-2.6 us before and 1.9-2.7 us after, request of 1,001 messages 2.4-4.7 ms and 2.5-4.7 ms, catalog first use 1.07 and 1.09 ms.",
+  "Two error wordings differ from HEAD on the OpenAI, chat and Google routes: \"The stream ended before the reply was complete.\" is now \"The provider's reply ended before it was complete.\", and \"The provider's reply has an unexpected form\" is now \"The request or its reply has an unexpected form\". No doc page or test quotes the old full texts.",
+  "A cancelled reply on the OpenAI, chat and Google routes now stops after the current piece, so it may hold one piece or a signature less than before. Such turns are not sent again.",
+  "Headers and body are now built anew for each retry on the OpenAI, chat and Google routes. On Anthropic the choice of a one-hour cache is made per attempt, so a retry more than 240 s after the attempt before it switches the session to one-hour entries.",
+  "`supports_tool_choice` in providers.json is read by no code, and the row key `small` only by a test. Both were left for the maintainer.",
+  "The test files are not mypy-clean, by the implementer's count; the project checks only src/pyptr."
+ ],
+ "notes": "Independent test of O6 against HEAD.\n\nOld and new code were run on the same seeded cases, on all HTTP providers with an address and four gateways of my own. Of 6,000 random requests, address, headers and body were identical in all; 18 that raised at HEAD now end as an error message. Of 12,000 mostly mutated replies nothing raised. They differ only in the two error wordings, a request id now kept, cancelled replies, and a few malformed Anthropic streams (a signature kept after a repeated block start).\n\nSignatures: every name in contract section 3 for these modules is unchanged; only internal helpers differ.\n\nOver a real loopback server, 40 threads on the Anthropic and chat routes each recovered from a 529 with the right text. Closing a stream early freed the socket and left no reader thread. A new test checks for all five adapters that the end does not wait for the garbage collector.\n\nI changed two places in the source (`key_header()` and the wire log) and added 21 tests. The seven test files of the unit hold 533 tests, all passing. The counts given here are those of one whole-suite run after my last edit: 5216 passed, 0 failed. ruff, ruff format and mypy are clean on the source files and the bench.",
+ "parity_lines": []
+}

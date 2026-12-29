@@ -1,0 +1,42 @@
+{
+ "files": [
+  "src/pyptr/_providers/__init__.py",
+  "src/pyptr/_providers/_http.py",
+  "src/pyptr/_providers/_catalog.py",
+  "src/pyptr/_providers/anthropic.py",
+  "src/pyptr/_providers/bedrock.py",
+  "src/pyptr/_providers/openai.py",
+  "src/pyptr/_providers/google.py",
+  "src/pyptr/_providers/fake.py",
+  "dev/bench/O6.py",
+  "tests/test_openai.py"
+ ],
+ "code_lines": 2847,
+ "tests_passed": 512,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Code lines 2993 to 2847 (-5%, not the fifth asked): __init__ 484/478, _http 417/401, _catalog 236/236, anthropic 403/293, bedrock 277/243, openai 852/862, google 155/162, fake 169/172. The rest is per-provider wire format and error handling that tests pin.\n\nBuilt: one Reply, Part and Adapter in openai.py, used by all adapters; Bedrock subclasses Anthropic.\nRemoved: Anthropic's own Reply/Part, respond, b64, schema_text and budget table; both _image helpers; _take/_resume; _settings; the unused T and __all__.\n\nNo speed change was made; differences are noise. Bench, CPU before/after: catalog first use 1.17/1.08 ms; resolve full ref 112/108 us, bare id 682/712 us; request of 1,001 messages: anthropic 2.50/2.63, openai 4.30/4.47, groq 4.81/4.68, google 4.21/4.21, bedrock 2.50/2.49 ms; one event 1.8-2.6/1.9-2.6 us. No httpx2 loads before a request.\n\nOld and new code compared on 360 requests and 12,000 mostly mutated replies: requests identical; replies differ only as listed under defects and concerns.\n\nWhole suite, one run: 5190 passed, 1 failed (test_gateway.py, caused by my changed _provider signature). I restored the signature; that file, ten other user files (685 tests) and my 512 then passed. The whole suite was not rerun.",
+ "defects_fixed": [
+  "budget() ignored a model's declared minimum of thinking tokens when no maximum was declared; it now honours it.",
+  "Listing the models of an Anthropic-format gateway with auth_header=\"authorization\" now sends the key as a bearer token, and no empty key header is sent when there is no key.",
+  "The provider's request id is now kept in a message's usage when the provider reported no token counts (OpenAI, chat-completions and Google routes).",
+  "A tool schema that cannot be encoded as JSON on the OpenAI routes now ends as an error message instead of a raw exception (from reading the code; I added no test)."
+ ],
+ "needs_from_others": [
+  "claude_code.py and _cli.py (O7) import b64, schema_text, Reply, STOPS, block_delta, start_block and take_usage from .anthropic. These still work. b64 and schema_text now live in .openai and could be imported from there.",
+  "INTEGRATION.md asks for the shared reply code in one private module of _providers. No new file is in my FILES, so it sits at the top of openai.py. Whoever may add a file could move Part, Reply, Adapter and the small helpers to _providers/_reply.py."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "The goal of a fifth fewer lines was missed by a wide margin: 5% was reached. _catalog.py lost no code lines, and openai.py, google.py and fake.py each grew slightly.",
+  "Two OpenAI-side messages changed wording: \"The stream ended before the reply was complete.\" is now \"The provider's reply ended before it was complete.\", and \"The provider's reply has an unexpected form\" is now \"The request or its reply has an unexpected form\". Tests quote only fragments that still match, and I found no doc page that quotes them.",
+  "On the Anthropic and Bedrock routes, a replacement id for a call without a usable id is now call_ plus 16 hex digits instead of 32.",
+  "Anthropic keeps its own argument parser and its own content builder, because tests pin its different messages and its treatment of blank text and foreign thinking.",
+  "test_openai.py: one patch of google.key_for was removed, because google.py no longer imports that name, and one Reply() call now passes a request. No assertion changed.",
+  "mypy is clean on the source files and the bench. Run on the test files it reports 77 errors; the project's mypy setting covers only src/pyptr. test_openai.py had 26 before my edit and has 25 now; I did not compare the others, which I did not edit.",
+  "A first whole-suite run was stopped by a signal (exit 144) at about 8%; I did not find the cause. The second run completed.",
+  "supports_tool_choice in providers.json is read by no code, and the catalog's `small` is used only by a test. Both were left in place.",
+  "Measured and not changed: import of pyptr._providers takes about 40 ms CPU, mostly _config and the standard library. The first request also pays about 50 ms for importing httpx2 and creating its client.",
+  "The bench timings are from a machine with load averages above 100, so compare CPU, not wall time. CPU for the new-process row is that of the parent only."
+ ]
+}

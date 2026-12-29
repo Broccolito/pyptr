@@ -154,6 +154,14 @@ def test_the_nearest_folder_wins(isolated, monkeypatch):
     assert "- mine: Near" in _skills.catalog(None)
 
 
+def test_marks_that_are_no_aliases_are_plain_text():
+    found = _skills.parse("---\nname: a\ndescription: Use *all* of **this**, now!!\ntags: &t [x]\nmore: *t\n---\nText")
+    assert found.problem is None and found.meta["description"] == "Use *all* of **this**, now!!"
+    assert found.meta["more"] == ["x"]
+    layers = [f"a{n}: &a{n} [{', '.join([f'*a{n - 1}'] * 9)}]" for n in range(1, 40)]
+    assert "aliases" in _skills.parse("\n".join(["---", "a0: &a0 [x]", *layers, "---"])).problem
+
+
 def test_what_is_searched(isolated):
     top = isolated.parent / "home/.pyptr/skills"
     skill(top / "group", "deep")
@@ -163,7 +171,10 @@ def test_what_is_searched(isolated):
     skill(top / "a/b/c/d", "too-deep")
     skill(top / "group/deep", "inside-a-skill")
     (top / "circle").symlink_to(top)
-    assert own(_skills.skills()) == ["deep", "outer"]
+    skill(isolated.parent / "elsewhere", "linked")
+    (top / "link").symlink_to(isolated.parent / "elsewhere")
+    (top / "same").symlink_to(isolated.parent / "elsewhere/linked")
+    assert own(_skills.skills()) == ["deep", "linked", "outer"]
 
 
 def test_files_that_are_left_out(isolated):
@@ -318,7 +329,7 @@ def test_a_long_skill_is_cut_by_lines(isolated):
     ],
 )
 def test_arguments(text, args, expected):
-    assert _skills.expand(text, args) == expected
+    assert _skills.Template("t", "", "", text, "user").expand(args) == expected
 
 
 def test_templates(isolated):

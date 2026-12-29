@@ -37,7 +37,10 @@ def fake(script: Any = None, *, name: str = "fake", kind: str = "chat") -> Fake:
         The provider. `.requests` holds every request it received.
 
     Examples:
-        >>> model = pyptr.fake([{"name": "python", "args": {"code": "total = sum(xs)"}}, "The total is in `total`."])
+        >>> model = pyptr.fake([
+        ...     {"name": "python", "args": {"code": "total = sum(xs)"}},
+        ...     "The total is in `total`.",
+        ... ])
         >>> peter("Add them up", xs, model=model)
         >>> peter("Is it about a dog?", text, model=pyptr.fake(0.94, kind="decision"))
     """

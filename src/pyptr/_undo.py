@@ -310,6 +310,10 @@ def preimage(obj: Any) -> Callable[[], None] | None:
     return _Image(obj, way) if isinstance(way, How) else None
 
 
+# of a function that somebody registered: it cannot tell what changed, so it always counts as changed
+_CUSTOM = How(preimage, lambda x, restore: restore(), lambda x, old: False, size=lambda x: 0, mark=lambda x: None)
+
+
 def _bytes(x: Any) -> int:
     """About how much memory an object holds."""
     with suppress(Exception):
@@ -594,10 +598,10 @@ class Journal:
         if now == e.before:
             return "restored"
         redo.save(e.path, going=True)
-        if e.kind == "dir" and e.before and now and stat.S_ISDIR(now[0]):
+        if e.kind == "dir" and e.before and _is_folder(now):
             os.chmod(e.path, stat.S_IMODE(e.before[0]))
             return "restored"
-        if now and stat.S_ISDIR(now[0]):
+        if _is_folder(now):
             os.rmdir(e.path)
         elif now and e.kind != "file":
             os.unlink(e.path)
@@ -661,7 +665,6 @@ class _Checkpoint:
     time: float = field(default_factory=time.time)
     names: dict[str, tuple[Any, Callable[[], Any]]] = field(default_factory=dict)  # name: (old, the one that followed)
     images: list[_Image] = field(default_factory=list)
-    custom: list[tuple[str, Any, Callable[[], None]]] = field(default_factory=list)  # from a registered `preimage`
     missed: dict[str, str] = field(default_factory=dict)  # name: why it cannot be undone
     surely: set[str] = field(default_factory=set)  # names whose objects the code changes for sure
     held: int = 0  # bytes
@@ -670,10 +673,10 @@ class _Checkpoint:
 
     def changed(self) -> bool:
         lost = self.surely & self.missed.keys()
-        return bool(self.names or self.images or self.custom or self.files.entries or lost)
+        return bool(self.names or self.images or self.files.entries or lost)
 
     def objects(self) -> builtins.list[str]:
-        return sorted({*self.names, *(image.label for image in self.images), *(name for name, *_ in self.custom)})
+        return sorted({*self.names, *(image.label for image in self.images)})
 
 
 class Checkpoints:
@@ -772,14 +775,12 @@ class Checkpoints:
             self._undone.clear()
             self._done.append(point)
             self._note(point)
-            extra = sum(c.held for c in self._done) - self._limits["memory"]
-            freed = [0, *itertools.accumulate(c.held for c in self._done[:-1])]
-            old_ones = [c for c, before_it in zip(self._done, freed, strict=True) if before_it < extra][
-                : len(freed) - 1
-            ]
-            if old_ones:
-                self._drop(old_ones)
-                notes.append(f"Undo no longer covers {', '.join(c.label for c in old_ones)} (undo.memory).")
+            newest = self._done[::-1]
+            totals = itertools.accumulate(c.held for c in newest)
+            full = [c for c, total in zip(newest, totals, strict=True) if total > self._limits["memory"]]
+            if oldest := [c for c in reversed(full) if c is not point]:
+                self._drop(oldest)
+                notes.append(f"Undo no longer covers {', '.join(c.label for c in oldest)} (undo.memory).")
         else:
             self._forget([point])
         return [f"note: {note}" for note in notes]
@@ -817,9 +818,8 @@ class Checkpoints:
         """Write down what a call did to files, for `keep()` in a later process."""
         if self._kept and point.files.entries:
             row = {"turn": point.turn, "label": redact(point.label), "time": point.time, "place": self.places[point.id]}
-            held = [
-                name for name in point.objects() if point.names.get(name, (None,))[0] is not MISSING
-            ]  # not new ones
+            # the names that the call made are not lost: they go with this process
+            held = [name for name in point.objects() if point.names.get(name, (None,))[0] is not MISSING]
             row |= {"objects": held, "files": [astuple(e) for e in point.files.entries]}
             with suppress(OSError):
                 _config.write_file(self._folder() / str(point.id) / _NOTE, json.dumps(row), private=True)
@@ -928,11 +928,7 @@ class Checkpoints:
                 continue
             seen.add(id(x))
             try:
-                if preimage.find(type(x)) is not preimage.__wrapped__:
-                    if restore := preimage(x):
-                        point.custom.append((name, x, restore))
-                    continue
-                way = _how(x)
+                way = _how(x) if preimage.find(type(x)) is preimage.__wrapped__ else _CUSTOM
                 if isinstance(way, str):
                     point.missed.setdefault(name, f"{type(x).__name__}: {way}")
                     continue
@@ -946,6 +942,8 @@ class Checkpoints:
                     point.missed[name] = f"{over}, larger than undo.{limit[1]}"
                     return
                 image = _Image(x, way, name, size)
+                if image.content is None:  # so says the registered function
+                    continue
             except Exception as error:  # the object's own code failed; the call must run all the same
                 point.missed.setdefault(name, f"{type(x).__name__}: copying it failed with {type(error).__name__}")
                 continue
@@ -972,7 +970,8 @@ class Checkpoints:
                     images.append(image)
                     continue
                 if way.preview:
-                    done[image.label] = "would be restored" + UNLESS_TEXT * again_too
+                    kept = again_too and image.way is not _CUSTOM  # that one is put back whatever happened to it
+                    done[image.label] = "would be restored" + UNLESS_TEXT * kept
                     way.left[id(image.x)] = None
                     continue
                 again = _Image(image.x, image.way, image.label, image.size)
@@ -982,20 +981,9 @@ class Checkpoints:
                 images.append(image)
                 continue
             again.finish()
-            back.images.append(again)
+            if again.content is not None:
+                back.images.append(again)
             done[image.label] = "restored"
-        for name, x, restore in point.custom:
-            if way.preview:
-                done[name] = "would be restored"
-                continue
-            try:
-                again_ = preimage(x)
-                restore()
-            except Exception as error:
-                failed[name] = f"{type(error).__name__}: {error}"
-                continue
-            back.custom += [(name, x, again_)] if again_ else []
-            done[name] = "restored"
         for name, (old, new) in point.names.items():
             now = way.left.get(name, ns.get(name, MISSING))
             if not (way.force or now is old or now is new()):
@@ -1022,8 +1010,7 @@ class Checkpoints:
                 report.add(f"{kind} {_shown(item) if kind == 'file' else item}", why=why)
         return back
 
-    def _drop(self, points: Iterable[_Checkpoint]) -> None:
-        points = list(points)
+    def _drop(self, points: builtins.list[_Checkpoint]) -> None:
         self._dropped |= {c.id: c.label for c in points}
         self._done = [c for c in self._done if c not in points]
         self._forget(points)
@@ -1116,9 +1103,11 @@ def _named_in(code: str, ns: Mapping[str, Any]) -> list[str]:
     """Strings in the code and paths its names hold: the files a compiled writer may change."""
     words: list[str] = []
     for node in ast.walk(parse(code) or ast.Module([], [])):
-        value = (
-            node.value if isinstance(node, ast.Constant) else ns.get(node.id) if isinstance(node, ast.Name) else None
-        )
+        value: Any = None
+        if isinstance(node, ast.Constant):
+            value = node.value
+        elif isinstance(node, ast.Name):
+            value = ns.get(node.id)
         if isinstance(value, str | os.PathLike) and 0 < len(text := os.fspath(value)) < 1000:
             words += [text, *_words_of(text)]
     return list(dict.fromkeys(words))

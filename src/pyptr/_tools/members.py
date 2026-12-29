@@ -428,7 +428,7 @@ def _rows(cursor: Any, frames: dict[str, Any]) -> Any:
 
 
 def compact() -> None:
-    """Summarise the older part of the conversation now, to make room. The recording keeps all of it.
+    """Summarize the older part of the conversation now, to make room. The recording keeps all of it.
 
     Examples:
         >>> peter.compact()

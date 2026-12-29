@@ -1,0 +1,32 @@
+{
+ "files": [
+  "src/pyptr/_evaluate.py",
+  "src/pyptr/_describe.py",
+  "src/pyptr/_workspace.py",
+  "src/pyptr/_text.py",
+  "src/pyptr/_typed.py",
+  "tests/test_evaluate.py",
+  "dev/bench/O1.py"
+ ],
+ "code_lines": 1938,
+ "tests_passed": 224,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Lines, non-blank and non-comment, before/after: _evaluate 851/788, _describe 599/588, _workspace 448/433, _text 89/86, _typed 44/43; total 2031/1938 (-4.6%).\n\nBench, CPU ms, least of 3 alternating runs, before/after:\n- evaluate, one of 10,000 names changes: 17.9/14.1\n- snapshot of 10,000 lists: 8.0/6.2; of 10,000 own objects: 10.3/8.0\n- workspace_block of 10,000 names: 23.9/20.4\n- evaluate 1,000 statements: 7.2/6.8 (exec 0.97)\n- evaluate one line: 0.16/0.13, within noise (exec 0.003)\n- describe a 10-million-row frame: 0.84/0.84\n\nRemoved: `_evaluate.stop()` (unused), nine wrapper factories (now one `_redirect`), the figures class, a second IPython lookup, a second walk over error chains, per-class caching in `snapshot()`, unused parameters, single-use helpers.\n\nTests: the live repository passed 5,227, 0 failed. Commit 158a90a with my files passed 5,176 plus one teardown error in test_app.py (a thread still alive under load); that file passed alone.\n\nA script compared old and new code on 13,415 outputs (descriptions, sizes, shortened texts, evaluations): identical.\n\ntest_stop tested the removed `stop()`; its replacement cancels code in another thread. I added a kernel check that `!cmd` sees a function's variables.\n\nMeasured, unchanged: result_text of 400 KB (11 ms), environment_block (0.04 ms), imports.",
+ "needs_from_others": [
+  "Owners of _session.py, _replaying.py, _notebook.py, _jupyter.py, _config.py and _mcp/server.py: each has its own lookup of the running IPython shell. `_workspace.shell()` now does this and returns None without IPython; use it where the import order allows (_workspace imports _config).",
+  "Owner of _app.py or tests/test_app.py: in one full run under a load of about 260, test_a_page_that_hangs_is_reported failed at teardown because the thread pyptr-app-check was still alive. It passed when the file ran alone and in the later full run."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "The goal of a fifth fewer lines was not reached: 4.6% fewer (5% without docstrings). What remains is one branch per behaviour that a test, the contract or a report asks for: Ctrl-C and stops, await in a running loop, matplotlib, IPython, child processes, a describer per library, a change signature per container type. Going further means dropping features. Candidates for the maintainer: the describers for statsmodels, xarray, AnnData and database connections, and the reporting of changed package options.",
+  "One visible difference, only for objects that raise when asked for their class or shape: a new name now shows its class, `odd (Odd)`, where it showed only `odd`.",
+  "test_a_stopped_task_is_not_reported_by_asyncio failed once, on the original code, under heavy load and with my line tracer on: asyncio logged 'Task was destroyed but it is pending'. 300 further tries did not reproduce it. I suspect a second stop that arrives while `_spin` cleans up. Left for the fix round.",
+  "Already in the old code: a process whose agent code used `await` can print 'Exception ignored in _Loop.__del__' when Python exits, because asyncio is already torn down. Seen when a logging handler was attached to asyncio's logger; three plain runs did not show it. Not changed, as it is behaviour.",
+  "The integration ledger asks for one way to carry context into threads. Both are still there: `_evaluate._start` carries the capture, and `_gate._gate_thread` sets the gate and the agent mark for the thread itself. Joining them needs both lanes.",
+  "pytest-cov is not installed, so coverage came from a small sys.monitoring plugin. Lines that only run in a kernel, a subprocess, on Windows or on Python 3.12 show as not run there; I kept them.",
+  "torch, scipy, anndata, xarray, statsmodels and sqlalchemy are not installed here. Their describers ran on stand-ins or not at all, as before. Windows, Linux and Python versions other than 3.13 were not run."
+ ],
+ "defects_fixed": [],
+ "parity_lines": []
+}

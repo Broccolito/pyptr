@@ -1,0 +1,34 @@
+{
+ "files": [
+  "src/pyptr/_team.py",
+  "src/pyptr/_skills.py",
+  "src/pyptr/_plugins.py",
+  "src/pyptr/_registry.py",
+  "dev/bench/O11.py",
+  "tests/test_skills.py"
+ ],
+ "code_lines": 2105,
+ "tests_passed": 5178,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "The speed work succeeded; the size target was missed: 1.5% fewer lines, not 20%.\n\nCode lines: _team 853 to 831, _skills 357 to 355, _plugins 374 to 364, _registry 553 to 555 (a requested docstring).\n\nBench, CPU ms, HEAD to now:\n- 500 skills cold: 143 to 84\n- listed warm: 31.6 to 12.5\n- catalog: 28.9 to 8.6\n- one resolved: 25.5 to 7.9\n- team of 8 with 500 skills: 289 to 130\n- unchanged: agents 1.0, plugin load 1.6 to 1.9 (noise), plugin recheck 0.29, 1000 events with 20 hooks 5.9\n\nFaster because:\n- the skill walk no longer resolves every folder's real path twice\n- YAML is scanned for aliases only when * or ! occur often enough\n\nRemoved or merged:\n- _Apart.pump (never called), _Chance._swapped, _bind, _new_team, _run, _adopt, _allowed_source, _start of skills\n- both copies of member creation are now _member()\n- expand() is now Template.expand(); its test calls that\n- the provider rollback moved from _plugins._load into _registry.loading()\n\nTests: all 64 files pass, on HEAD plus my files and in the live tree. I ran them one process per file, not as the single command asked for: two single-process attempts died without a summary, cause unknown. Old and new skill walks agreed on 300 random folder trees. No heavy imports.",
+ "needs_from_others": [
+  "Owner of _mcp/namespace.py: three of the four users of Listing are now in this lane. Moving it to a shared module such as _text.py would remove the TYPE_CHECKING and local imports in _team, _skills and _plugins.",
+  "Owner of _providers/_prompt: with no System 1 model set, _prompt._core() calls resolve(kind='decision'), which asks a running local Ollama for its models over HTTP. My profile of a team of 8 showed 9 such requests, about 7 ms each under the profiler. One answer per run would do."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "A fifth fewer lines is not possible here without losing behaviour. The four test files already ran nearly every line before this pass, and what remains is documented features, hardening fixes and public docstrings (about 340 lines).",
+  "To shrink further, the maintainer would have to drop features. Rough sizes: refusing in-place changes of shared objects in a team, about 80 lines (advisory only); separate random streams per member, about 75; reading other agents' tool names, modes and denied tools in agent files, about 60; pyptr.router(), about 60; the ${@:2:3} and default grammar of templates, about 30; returns: types in agent files, about 25; finding plugins that Claude Code installed, about 14; the plugin api version check, about 8.",
+  "One message can differ: a SKILL.md or agent file whose front matter has two YAML errors may now name the other one. In 40,000 random texts, which files are accepted and what is read from them did not change.",
+  "I did not use PyYAML's C loader, although it might speed up the cold listing. I expect deeply nested YAML from an untrusted project could overflow the C stack where the Python loader raises a RecursionError. I did not test this.",
+  "The cache of parsed Markdown files holds 1,000 entries. Somebody with more skill and agent files than that would parse them again for each prompt. I did not measure or change this.",
+  "Tests that send Ctrl-C hang when pytest is started with & from a non-interactive shell, because SIGINT is then ignored. This stalled test_team, test_coach and test_mcp_server and failed two tests of test_console_chat until I restored the handler. It is not a defect of the library, but it can mislead other lanes.",
+  "Left for the fix round, as asked: turning off a plugin with -name does nothing once it is loaded, until Python restarts."
+ ],
+ "defects_fixed": [
+  "_registry.command(): the docstring now says that a returned value is shown and that {\"prompt\": ...} is sent to the model (request from G7), checked against _console/commands.py.",
+  "_registry.loading() promised that nothing stays when the block raises, but left providers registered; only _plugins cleaned them up. It now restores them itself."
+ ],
+ "parity_lines": []
+}

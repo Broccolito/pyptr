@@ -150,7 +150,7 @@ class PlainUI:
             if found := _NO.fullmatch(answer):
                 return Answer(False, text=(found[1] or "").strip() or None)
             question = f"  Please answer y{', a, p' if rule else ''} or n:"
-        return Answer(False, text=None)
+        return Answer(False)
 
     def ask(self, questions: list[Question]) -> list[str]:
         return as_person(lambda: [self._ask(question) for question in questions])

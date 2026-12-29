@@ -16,8 +16,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from . import _config, _gate, _registry, _text, _workspace
-from ._describe import describe, shape_of, size_text
-from ._describe import nbytes as _nbytes
+from ._describe import describe, nbytes, shape_of, size_text
 from ._errors import PyptrError
 from ._redact import redact
 from ._types import UI, Image, Message, ModelInfo, Question, Request, Text, Thinking, ToolSpec
@@ -90,7 +89,7 @@ def _core() -> str:
     more += [f"  {line}" for line in shown]
     if left := len(helpers) - len(shown):
         more.append(f"  (+ {left} more: peter.search() finds them)")
-    lines = [line for line in (_replaced() or _shipped()).split("\n") if line != "{more}" or more]
+    lines = [line for line in (_replaced() or shipped("system")).split("\n") if line != "{more}" or more]
     return "\n".join(lines).replace("{more}", "\n".join(more)).replace("{modes}", _gate.MODES_TEXT)
 
 
@@ -106,8 +105,9 @@ def _replaced() -> str:
 
 
 @functools.cache
-def _shipped() -> str:
-    return (Path(__file__).parent / "data/prompts/system.md").read_text("utf-8").strip()
+def shipped(name: str) -> str:
+    """A prompt text of the package."""
+    return (Path(__file__).parent / f"data/prompts/{name}.md").read_text("utf-8").strip()
 
 
 # ---------------------------------------------------------------- blocks
@@ -141,7 +141,8 @@ def turn_blocks(run: Run) -> list[Text]:
     """
     session, state = run.session, memory(run.session)
     blocks: list[str | None] = []
-    known = {tag_of(text): text for message in visible(session.messages) for text in _sent(message)}  # the last of each
+    sent = [block for message in visible(session.messages) if message.role == "user" for block in message.content]
+    known = {tag_of(block.text): block.text for block in sent if isinstance(block, Text)}  # the last of each
     with _gate.trusted():
         if "seen" not in state or len(session.messages) < state["at"]:
             history = _history(session)
@@ -175,10 +176,6 @@ def _settle(session: Session) -> None:
 
 def as_blocks(blocks: Iterable[str | None]) -> list[Text]:
     return [Text(redact(block)) for block in blocks if block]
-
-
-def _sent(message: Message) -> list[str]:
-    return [block.text for block in message.content if isinstance(block, Text)] if message.role == "user" else []
 
 
 def tag_of(text: str) -> str | None:
@@ -296,7 +293,7 @@ def _changes(session: Session, state: Mapping[str, Any]) -> str | None:
 def _row(ns: Mapping[str, Any], name: str) -> str:
     x = ns.get(name)  # a thread may have removed it
     try:
-        about = shape_of(x), "" if callable(x) else size_text(_nbytes(x))
+        about = shape_of(x), "" if callable(x) else size_text(nbytes(x))
     except Exception:  # the object's own code
         about = "", ""
     return "  ".join(filter(None, (name, type(x).__name__, *about)))
@@ -380,8 +377,7 @@ def _instructions(session: Session) -> str | None:
 def instructions(*, own: bool = True) -> str | None:
     """The instruction files as blocks: the person's and, in a trusted project, the project's down to the working directory.
 
-    Args:
-        own: Also the person's own file.
+    `own=False` leaves out the person's.
     """
     root = _config.project_root()
     files: list[tuple[Path, Path | None]] = [(path, None) for path in _files_of(_config.home())] if own else []
@@ -392,7 +388,8 @@ def instructions(*, own: bool = True) -> str | None:
     blocks: list[str] = []
     left = INSTRUCTION_TOKENS
     for label, text in reversed(texts):  # the last file counts most, so it is cut last
-        text, cut = _start(text, left)
+        if cut := _text.tokens(text) > left:
+            text = "\n".join(within(text.split("\n"), left))
         left -= _text.tokens(text)
         if block := tag("project_instructions", text + ("\n[... the rest is left out]" if cut else ""), path=label):
             blocks.insert(0, block)
@@ -416,14 +413,7 @@ def _project_files(root: Path) -> list[Path]:
 
 
 def _read(path: Path, inside: Path | None, seen: set[str], depth: int = 0) -> str:
-    """An instruction file. A line `@file` is replaced by that file, each file once.
-
-    Args:
-        path: The file.
-        inside: The folder that included files must be in, or None for the person's own file.
-        seen: The files read so far, by real path.
-        depth: How many files include this one.
-    """
+    """An instruction file. A line `@file` is replaced by that file, once, if it lies `inside` (None: anywhere)."""
     real = os.path.realpath(path)
     if real in seen:
         return ""
@@ -447,10 +437,8 @@ def _read(path: Path, inside: Path | None, seen: set[str], depth: int = 0) -> st
     text = re.sub(r"^@([^\s\0]+)[ \t]*$", include, text, flags=re.MULTILINE)
     if len(raw) > FILE_BYTES or len(text.encode()) > FILE_BYTES:
         text = text.encode()[:FILE_BYTES].decode("utf-8", "ignore")
-        text = (
-            text[: text.rfind("\n") if "\n" in text else None]
-            + "\n[... the rest of the file is left out: it is over 64 KiB]"
-        )
+        text = text[: text.rfind("\n") if "\n" in text else None]
+        text += "\n[... the rest of the file is left out: it is over 64 KiB]"
     return text
 
 
@@ -461,13 +449,6 @@ def _allowed(real: str, inside: Path | None) -> bool:
             return False
         real = os.path.relpath(real, inside)
     return not _gate.secret_file(real)
-
-
-def _start(text: str, budget: int) -> tuple[str, bool]:
-    """The lines from the start that fit, and whether any are left out."""
-    if _text.tokens(text) <= budget:
-        return text, False
-    return "\n".join(within(text.split("\n"), budget)), True
 
 
 # ---------------------------------------------------------------- the request
@@ -491,9 +472,13 @@ def specs(run: Run, model: ModelInfo) -> list[ToolSpec]:
     return [tool.spec for tool in run.tools.values()] if model.tools else []
 
 
+def is_summary(message: Message) -> bool:
+    return message.meta.get("kind") == "summary"
+
+
 def positions(messages: Sequence[Message]) -> list[int]:
     """Where the messages are that the model sees: all, or the last summary, what it kept and what came after."""
-    summaries = [i for i, message in enumerate(messages) if message.meta.get("kind") == "summary"]
+    summaries = [i for i, message in enumerate(messages) if is_summary(message)]
     if not summaries:
         return list(range(len(messages)))
     kept = range(messages[summaries[-1]].meta["first_kept"], len(messages))
@@ -555,7 +540,7 @@ def _sealed(run: Run, model: ModelInfo, at: Sequence[int]) -> int:
         return len(messages)
     if getattr(getattr(run.provider, "record", None), "api", None) not in ("anthropic", "bedrock"):
         return 0
-    summary = at[0] if at and messages[at[0]].meta.get("kind") == "summary" else 0
+    summary = at[0] if at and is_summary(messages[at[0]]) else 0
     return max(summary, state["sealed"])
 
 

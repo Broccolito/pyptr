@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import pyptr
 from pyptr import _config, _lane, _store
 from pyptr._errors import ConfigError, MaxTurns, PermissionDenied, ProviderError
 from pyptr._gateway import peter
@@ -103,6 +104,19 @@ def test_a_refused_call_changes_nothing():
     assert not s._queue and s.file.stat().st_size == size and s.status == "done"
 
 
+def test_a_refused_call_keeps_what_was_queued_and_can_be_tried_again():
+    model = fake(["one", "two", "three"])
+    s = peter("a", ns={}, model=model, thinking="low")
+    s.steer("later", follow_up=True)
+    state, settings = dict(s.state), dict(s.settings)
+    for _ in range(2):
+        with pytest.raises(ConfigError):
+            s("b", thinking="high", budget={"nothing": 1})
+        assert s.settings == settings and s.state == state and [item.text for item in s._queue] == ["later"]
+    s("c")
+    assert [m.content[-1].text for m in s.messages if m.role == "user"] == ["a", "c", "later"]
+
+
 def test_mode_is_checked():
     s = ask("ok")
     with pytest.raises(ConfigError):
@@ -188,6 +202,16 @@ def test_waiting_for_several():
     assert (good.status, bad.status) == ("done", "error")
     with pytest.raises(ProviderError):
         bad.wait()
+
+
+def test_waiting_no_time_at_all(gate):
+    runs = [ask([{"name": "gate"}, "ok"], tools=[gate.tool], background=True) for _ in range(2)]
+    assert gate.started.wait(LONG)
+    for timeout in (0, -1):
+        assert wait(runs, timeout=timeout) == runs
+        assert runs[0].wait(timeout) is runs[0] and runs[0].status == "running"
+    gate.opened.set()
+    assert [s.text for s in wait(runs, timeout=LONG)] == ["ok", "ok"]
 
 
 def test_a_background_session_asks_through_wait(person):
@@ -631,6 +655,38 @@ def test_listeners():
         s.on("tool_ends", print)
 
 
+def test_a_listener_with_a_matcher_that_fails_is_named_and_can_be_taken_away():
+    s = new_session(ns={}, model=fake([code("x = 1"), code("y = 1"), "ok"]))
+    notices = []
+
+    def of_mine(event):
+        off()
+        raise ValueError("no")
+
+    off = s.on("tool_end", of_mine, matcher="python")
+    s.on("notice", lambda event: notices.append(event.text))
+    s("go")
+    assert len(notices) == 1 and "of_mine on tool_end failed: ValueError: no" in notices[0]
+    off()  # again: nothing is there to take away
+    assert s.objects == {"x": 1, "y": 1}
+
+
+@pytest.mark.parametrize("add", [Session.on, lambda s, event, fn: pyptr.hook(event, fn)], ids=["listener", "hook"])
+def test_a_hook_that_fails_is_told_where_notices_go(add, person):
+    s = new_session(ns={}, model=fake([code("x = 1"), code("y = 1"), "ok"]))
+    seen, notices = [], []
+
+    def broken(event):
+        seen.append(event.type)
+        raise ValueError("no")
+
+    add(s, "tool_end", broken)
+    s.on("notice", lambda event: notices.append(event.text))
+    shown = [event.text for event in s.stream("go") if event.type == "notice"]
+    assert shown == notices and len(notices) == 1 and "broken on tool_end failed: ValueError: no" in notices[0]
+    assert seen == ["tool_end"] * 2 and s.objects == {"x": 1, "y": 1}
+
+
 def test_a_listener_can_refuse_a_call():
     ns = {}
     s = peter("go", ns=ns, model=fake([code("x = 1"), "ok"]), run=False)
@@ -707,7 +763,7 @@ def test_ctrl_c_in_wait_leaves_the_session_running(gate, monkeypatch):
         raise KeyboardInterrupt
 
     with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
-        patch.setattr(s, "_asked", pressed)
+        patch.setattr(s, "_questions", SimpleNamespace(get=pressed))
         s.wait()
     assert s.status == "running"
     gate.opened.set()

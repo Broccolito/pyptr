@@ -17,6 +17,7 @@ from .._gateway import part, peter
 from .._registry import Command
 from .._types import Block, Image, Message, Text, Tool, ToolCall, to_json
 from .._undo import RewindReport
+from .grammar import counted
 
 if TYPE_CHECKING:
     from .._mcp.namespace import Listing
@@ -132,9 +133,7 @@ def _model(chat: Chat, args: str) -> str:
     model = resolve(args)[1]
     if model.kind == "decision":
         raise ConfigError(f"{model.ref} answers one question about data and cannot chat. Name a chat model.")
-    first = chat.first
     chat.session.configure({"model": args})
-    chat.first = first
     return f"Model: {model.ref} (from the next prompt)"
 
 
@@ -292,7 +291,7 @@ def _checkpoints(chat: Chat, args: str) -> str:
 # ---------------------------------------------------------------- the session
 
 
-@_command("compact", "Summarise the older part of the conversation now; /compact <what to keep>")
+@_command("compact", "Summarize the older part of the conversation now; /compact <what to keep>")
 def _compact(chat: Chat, args: str) -> str | None:
     if not chat.session.messages:
         return "There is nothing to compact yet."
@@ -348,7 +347,7 @@ def _status(chat: Chat, args: str) -> str:
     session = chat.session
     left = context_left(session)
     rows = {
-        "session": f"{session.id} ({session.status}, {session.turns} turn{'s' * (session.turns != 1)})",
+        "session": f"{session.id} ({session.status}, {counted(session.turns, 'turn')})",
         "model": chat.model(),
         "mode": session.mode,
         "context left": "unknown" if left is None else f"{left:.0%}",
@@ -367,8 +366,7 @@ def _usage(chat: Chat, args: str) -> str:
 
 def _spent(row: Mapping[str, Any]) -> str:
     counts = ", ".join(f"{_text.count(row[key])} {key.replace('_', ' ')}" for key in _store.COUNTS[:-1])
-    n = row["requests"]
-    return f"{n} request{'s' * (n != 1)} · tokens: {counts} · {_text.money(row['cost'])}"
+    return f"{counted(row['requests'], 'request')} · tokens: {counts} · {_text.money(row['cost'])}"
 
 
 @_command("sessions", "The recorded sessions of this project")
@@ -378,8 +376,8 @@ def _sessions(chat: Chat, args: str) -> str:
 
 
 def _session_row(row: Mapping[str, Any]) -> str:
-    turns = "?" if row["turns"] is None else row["turns"]
-    return f"{str(row['updated'])[:16].replace('T', ' ')}  {turns} turn{'s' * (turns != 1)}  {row['title']}"
+    turns = "? turns" if row["turns"] is None else counted(row["turns"], "turn")
+    return f"{str(row['updated'])[:16].replace('T', ' ')}  {turns}  {row['title']}"
 
 
 @_command("resume", "Go on with an earlier session: /resume <id>")
@@ -394,8 +392,7 @@ def _resume(chat: Chat, args: str) -> str:
         if not args:
             return "Nothing was changed."
     chat.begin(_store.resume(args, ns=chat.session.ns))
-    turns = chat.session.turns
-    return f"Resumed {chat.session.id} ({turns} turn{'s' * (turns != 1)}). Objects of that session may be gone."
+    return f"Resumed {chat.session.id} ({counted(chat.session.turns, 'turn')}). Objects of that session may be gone."
 
 
 @_command("fork", "Go on in a copy of the session")

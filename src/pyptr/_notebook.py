@@ -10,11 +10,11 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import signal
 import sys
 import textwrap
 import threading
-import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from . import _config, _lane, _text
 from ._errors import ConfigError, PermissionDenied
 from ._redact import redact
-from ._types import Message, Usage, message_from_json
+from ._types import Message, Text, Usage, message_from_json
 
 if TYPE_CHECKING:
     from ._replaying import Recording
@@ -136,7 +136,7 @@ def _code(kind: str, source: str, outputs: Sequence[Any] = (), *, failed: bool =
 
 
 def _id() -> str:
-    return uuid.uuid4().hex[:8]
+    return secrets.token_hex(4)
 
 
 def about(cell: Cell) -> dict[str, Any]:
@@ -205,8 +205,10 @@ def _wire(cell: Cell) -> Cell:
 
 
 def _joined(cell: Cell) -> Cell:
+    """A cell of a file with its source in one piece, and an id."""
     source = cell.get("source", "")
-    return {"id": _id(), **cell, "source": source if isinstance(source, str) else "".join(source)}
+    cell = cell | {"source": source if isinstance(source, str) else "".join(source)}
+    return cell if "id" in cell else cell | {"id": _id()}
 
 
 def _load(path: Path) -> dict[str, Any]:
@@ -298,12 +300,10 @@ class _Notebook(_Book):
         self._save(book)
 
     def _number(self, cells: list[Cell]) -> None:
-        count = self.count
         for cell in cells:
             if cell["cell_type"] == "code":
-                count += 1
-                cell["execution_count"] = count
-        self.count = count
+                self.count += 1
+                cell["execution_count"] = self.count
 
     def _book(self) -> dict[str, Any]:
         if not self.path.exists():
@@ -395,7 +395,7 @@ def _noted(mark: str) -> dict[str, Any]:
 
 
 def _body(cell: Cell, kind: str) -> str:
-    source, code = "\n".join(_rows(cell["source"])).strip("\n"), cell["cell_type"] == "code"
+    source, code = "\n".join(text_lines(cell["source"])).strip("\n"), cell["cell_type"] == "code"
     if kind == ".qmd":
         text = fence(f"#| error: true\n{source}" if failed(cell) else source, "{python}") if code else _inert(source)
         return "\n" + re.sub(r"^<!--(?= +pyptr )", "<!-- ", text, flags=re.MULTILINE)  # else it could pass for a mark
@@ -406,19 +406,19 @@ def _body(cell: Cell, kind: str) -> str:
             text += "\n#"
     else:
         text = "\n".join(f"# {line}" if line else "#" for line in lines)
-    shown = [line for line in _rows(printed(cell)) if line.strip()]
+    shown = [line for line in text_lines(printed(cell)) if line.strip()]
     more = [f"... ({len(shown) - 12} more lines)"] if len(shown) > 12 else []
-    outputs = [f"#> {_cut(line)}" for line in [*shown[:12], *more]]
+    outputs = [f"#> {cut(line, 76)}" for line in [*shown[:12], *more]]
     return "\n".join([re.sub(r"^(#+ %%)", r"#\1", text, flags=re.MULTILINE), *outputs])
 
 
-def _rows(text: str) -> list[str]:
+def text_lines(text: str) -> list[str]:
     """The lines of a text as Python and Quarto count them, so that none of them leaves its comment or block."""
     return re.sub(r"\r\n?", "\n", text.replace("\0", "")).split("\n")
 
 
-def _cut(line: str) -> str:
-    return line if len(line) <= 76 else line[:73] + "..."
+def cut(line: str, most: int) -> str:
+    return line if len(line) <= most else line[: most - 3] + "..."
 
 
 def printed(cell: Cell) -> str:
@@ -443,7 +443,7 @@ def plain(code: str, fails: bool = False) -> str | None:
         if fails:
             strings = [node for node in ast.walk(ast.parse(code)) if isinstance(node, ast.Constant | ast.JoinedStr)]
             inside = {n for node in strings for n in range(node.lineno + 1, (node.end_lineno or 0) + 1)}
-            lines = enumerate(code.split("\n"), 1)
+            lines = enumerate(text_lines(code), 1)
             block = "\n".join(line if n in inside or not line.strip() else f"    {line}" for n, line in lines)
             code = f"import contextlib\n\nwith contextlib.suppress(Exception, SystemExit):\n{block}"
         compile(code, "<recording>", "exec", dont_inherit=True)
@@ -631,8 +631,7 @@ class _Recorder:
         from ._session import is_answer
 
         message = message_from_json(entry["message"])
-        if message.usage:
-            self._spent(message.usage)
+        self._spent(message.usage)
         if message.role == "assistant":
             text, model = message.text, f"{message.provider}/{message.model}"
             if not is_answer(message):
@@ -667,8 +666,9 @@ class _Recorder:
         team = kind == "agent_report" and session is not None and session.kind == "team"
         return [self._cell("team" if team else "note", defang(text), **({"cost": self.cost} if team else {}))]
 
-    def _spent(self, usage: Usage) -> None:
-        self.cost = None if self.cost is None or usage.cost is None else self.cost + usage.cost
+    def _spent(self, usage: Usage | None) -> None:
+        if usage:
+            self.cost = None if self.cost is None or usage.cost is None else self.cost + usage.cost
 
     def _ran(self, entry: dict[str, Any]) -> list[Cell]:
         value, self.value = self.value, None
@@ -704,8 +704,7 @@ class _Recorder:
         work = self.agents.setdefault(id, {"prompt": "", "text": None, "code": []})
         if kind == "message":
             message = message_from_json(entry["message"])
-            if message.usage:
-                self._spent(message.usage)
+            self._spent(message.usage)
             if message.role == "user" and message.meta.get("kind") == "prompt":
                 work["prompt"] = _said(message)
             elif message.role == "assistant" and is_answer(message):
@@ -765,10 +764,8 @@ class _Recorder:
         change(self.book)
 
 
-def _said(message: Any) -> str:
+def _said(message: Message) -> str:
     """What the person wrote: the last text, after the blocks of context."""
-    from ._types import Text
-
     return next((block.text for block in reversed(message.content) if isinstance(block, Text)), "")
 
 
@@ -790,7 +787,7 @@ def _split(code: str, done: int) -> tuple[str, str]:
         end = ast.parse(code).body[: done or 0][-1]
     except (SyntaxError, ValueError, IndexError, RecursionError):
         return "", code
-    lines = code.replace("\r\n", "\n").split("\n")
+    lines = text_lines(code)
     line, column = (end.end_lineno or 1) - 1, end.end_col_offset or 0
     raw = lines[line].encode()
     first, second = raw[:column].decode(), raw[column:].decode().lstrip("; \t")
@@ -938,7 +935,7 @@ def export(
             lines = ",\n    ".join([prompt, *told])
             parts.append(f"{names[noted['session']]} = {name or 'peter'}(\n    {lines},\n)")
         elif calls and by_model(cell):
-            parts.append("\n".join(f"# {line}".rstrip() for line in _rows(cell["source"].strip("\n"))))
+            parts.append("\n".join(f"# {line}".rstrip() for line in text_lines(cell["source"].strip("\n"))))
         elif calls and noted.get("kind") == "import":
             pass
         elif cell["cell_type"] == "code" and cell["source"].strip():
@@ -951,7 +948,7 @@ def export(
                 )
             parts.append(code)
         elif noted.get("kind") == "prompt" and not noted.get("undone"):
-            rows = [textwrap.wrap(line, 86) or [""] for line in _rows(noted["prompt"].strip())]
+            rows = [textwrap.wrap(line, 86) or [""] for line in text_lines(noted["prompt"].strip())]
             parts.append("\n".join(f"# {line}".rstrip() for row in rows for line in row))
     _config.write_file(target, _encodable("\n\n".join(parts) + "\n"))
     return target

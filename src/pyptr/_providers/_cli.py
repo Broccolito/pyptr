@@ -91,14 +91,14 @@ class Cli:
             found = str(behind)
         return [found, *rest]
 
-    def environment(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+    def environment(self) -> dict[str, str]:
         """The variables the CLI gets: no secrets but its own, and none that would bill an API key."""
         env = {
             name: value
             for name, value in child_env(keep=self.keep).items()
             if name in self.keep or not (self.billing.match(name) or self.enclosing.match(name))
         }
-        return env | {"PATH": _search_path()} | dict(extra or {})  # a CLI installed by npm looks for `node`
+        return env | {"PATH": _search_path()}  # a CLI installed by npm looks for `node`
 
 
 def _search_path() -> str:

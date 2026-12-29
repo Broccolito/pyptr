@@ -12,7 +12,7 @@ import pytest
 
 from pyptr import _lane
 from pyptr._errors import Cancelled
-from pyptr._lane import EXEC_LOCK, Lane, agent_code, current, in_agent, person, use
+from pyptr._lane import EXEC_LOCK, Lane, agent_code, in_agent, person
 
 
 def start(fn):
@@ -198,14 +198,6 @@ def test_a_call_sees_the_callers_context_variables():
     assert seen == ["worker"] and variable.get() == "owner"
 
 
-def test_current_lane():
-    assert current().call(lambda: 5) == 5
-    lane = Lane()
-    with use(lane):
-        assert current() is lane
-    assert current() is not lane
-
-
 def test_agent_code_marks_only_this_thread_and_nests():
     seen = []
     assert not in_agent()
@@ -276,4 +268,3 @@ def test_a_failed_call_keeps_no_reference_to_the_callers_data():
         assert refs[0]() is None
     finally:
         gc.enable()
-    assert _lane._running.get() is None

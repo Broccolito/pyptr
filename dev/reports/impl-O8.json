@@ -1,0 +1,59 @@
+{
+ "files": [
+  "src/pyptr/_notebook.py",
+  "src/pyptr/_replaying.py",
+  "src/pyptr/_loops.py",
+  "src/pyptr/_harness.py",
+  "src/pyptr/_coach.py",
+  "src/pyptr/_child.py",
+  "dev/bench/O8.py",
+  "tests/test_replaying.py",
+  "tests/test_loops.py",
+  "tests/test_coach.py"
+ ],
+ "code_lines": 3557,
+ "tests_passed": 399,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "The budget was missed: code lines fell 1.2-1.5%, not a fifth.\n\nLines, non-blank non-comment, with docstrings (without): notebook 770 to 768 (685 to 682); replaying 578 to 567 (491 to 493); loops 510 to 508 (454, 454); harness 625 to 614 (544 to 533); coach 732 to 705 (666 to 640); child 395, 395 (376, 376). Total 3610 to 3557 (3216 to 3178).\n\nReal speed gains: a later replay look-up is about 10x faster, the first about 1.5x, and making a harness 2.4x. The bench table is in parity_lines.\n\nWhole suite: 5192 passed, 1 failed, run without -x. The failure was tests/test_gateway.py::test_model_code_may_use_a_model_whose_key_is_stored: the signature of _providers._provider was being changed by another lane. It passes now. After that run I changed only tests/test_coach.py, and re-ran that file (69 passed), not the whole suite.\n\nTests: assertions added to test_replaying.py (replay error texts) and test_loops.py (loop budget used up between rounds); both also pass on the old code. No test was removed or weakened. Prompt files are unchanged. Importing each of the six modules loads none of the listed heavy modules.",
+ "defects_fixed": [
+  "tests/test_coach.py::test_ctrl_c_stops_the_runs_and_returns_the_best hung until the 900 s timeout when pytest was started in the background by a shell that ignores SIGINT, because interrupt_main() then does nothing. Reproduced with SIGINT ignored (timeout at 60 s). The test now sets the default handler through a fixture and passes in 1.5 s. Two whole-suite runs of other lanes had a coaching child in the same state (a run that only sleeps); I inferred the same cause and did not confirm it in those processes."
+ ],
+ "parity_lines": [
+  "Bench before to after, CPU ms, two alternating runs of old and new code on a heavily loaded machine; wall times are too noisy to compare",
+  "write one of 1,000 calls to the notebook: 0.219/0.181 to 0.178/0.163 (partly noise)",
+  "size of that notebook: 720 KiB, unchanged",
+  "export() 1,000 calls to .py: 14.4/11.6 to 10.1/9.9 (may be noise; no change was aimed at it)",
+  "write one call to the notebook and the .py of record(): 0.554/0.460 to 0.464/0.403 (partly noise)",
+  "first look-up among 10,000 turns: 275/281 to 177/172",
+  "a later look-up: 0.980/0.696 to 0.071/0.071",
+  "make a harness with 50 guides, with its id: 6.74/6.48 to 2.85/2.74",
+  "make, save and load it: 94/93 to 82/80",
+  "a coaching run start to end: 443/428 to 458/460 (not improved; Python alone is about 20)",
+  "Removed, _notebook: a line-cutting duplicate, repeated None checks, a local counter, uuid",
+  "Removed, _replaying: the scan of all turns per look-up, a title-cutting duplicate, long docstring sections",
+  "Removed, _loops: a nested conditional, the single-use _Improving.better, repeated 'n round(s)' text",
+  "Removed, _harness: __slots__ with its setattr loop, a second check of the coaching parts, a loop over five hooks",
+  "Removed, _coach: _environment, _left and _scored; repeated schema parts (the JSON is identical to the old)",
+  "Removed, _child: duplicated describe-and-redact code",
+  "Measured, not changed: load() reads the YAML text twice (about 24 ms each, rare); ps -A at the end of each coaching child; packing 1 MB takes 0.3-0.4 ms; a tool call under a harness rule takes about 2.5 ms, the same as without a rule, so this row was dropped from the bench"
+ ],
+ "needs_from_others": [
+  "_config: project_root() stats about 25 paths on every get(). This is about half the CPU cost of writing one recorded call (through record_outputs).",
+  "_prompt / _providers: _prompt._core resolves the default decision model for every session. That imports httpx2 and connects to Ollama on localhost:11434, also in coaching runs and tests on the fake provider: two coaching children of other lanes' test runs held an open connection to that port. It is probably a large part of the 450 ms of a coaching run, but I did not measure its share.",
+  "_usage: Ledger.check computes the same used-of-budget values as the new _loops.left; one method on Ledger could serve both.",
+  "_usage or _providers: pricing a reply for which the provider gave no cost is repeated in _loop, _compact, _registry, _system1, _loops and _coach; a shared helper would remove that."
+ ],
+ "contract_changes": [
+  "No public name, signature, default value, message or file format changed.",
+  "coach(): the default of focus is now written out as (\"procedure\", \"domain\"), the same value as before.",
+  "New names in private modules: _loops.left(budget: Mapping[str, float], rows: Sequence[Usage]) -> dict[str, float]; _notebook.cut(line: str, most: int) -> str"
+ ],
+ "concerns": [
+  "A fifth fewer lines was not possible without losing behaviour. A line-coverage run found almost no dead code; what remains serves three file formats, undo and redo in notebooks, team replay, improve(), pickling of notebook functions and validation messages.",
+  "Harness no longer has __slots__. Its description, as the agent sees it, now lists the attributes in the order they are set instead of alphabetically. Its attributes are also reachable through vars(h); before, object.__setattr__ could already change them. Copying, pickling and the id are unchanged.",
+  "The whole-suite run was made while other lanes were editing their files, so it should be repeated once all lanes are done.",
+  "tests/test_tools_proc.py::test_interrupt_kills_the_tree (another lane) also relies on interrupt_main(), so it probably needs the same SIGINT fix when the suite runs in the background. I did not test it.",
+  "_coach._FOCUS now stands beside the written-out default of focus; the two must be kept equal."
+ ]
+}

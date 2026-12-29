@@ -1,0 +1,42 @@
+{
+ "files": [
+  "src/pyptr/__init__.py",
+  "src/pyptr/_errors.py",
+  "src/pyptr/_gateway.py",
+  "src/pyptr/_lane.py",
+  "src/pyptr/_loop.py",
+  "src/pyptr/_session.py",
+  "src/pyptr/_store.py",
+  "src/pyptr/_ui.py",
+  "src/pyptr/_usage.py",
+  "dev/bench/O3.py",
+  "tests/test_lane.py",
+  "tests/test_session.py"
+ ],
+ "code_lines": 3454,
+ "tests_passed": 5192,
+ "tests_failed": 1,
+ "lint_clean": true,
+ "notes": "BUDGET MISSED: 3524 to 3454 code lines (2%, not a fifth). Line coverage found almost no dead code; about 460 lines are docstrings, and this pass added some.\nLines: __init__ 92>56, _errors 56>59, _gateway 593>589, _lane 195>179, _loop 707>696, _session 938>929, _store 336>339; unchanged: __main__ 3, cli 115, _types 255, _ui 147, _usage 87.\nRemoved: _lane.current/use/_running; Session._asked; Run._about, _broken, _enough; three copies of result handling; repeated notice code; hand-kept OPTIONS and _PUBLIC lists.\nBench, CPU ms, least of 3 runs, before>after: sessions() with 30 files 10.5>2.6; Store.is_behind 0.0166>0.0012 (separate script).\nNo real change, differences are noise: import pyptr 3.9>4.0; import peter 12.0>10.9; import _loop 127>133; first call 233>227; later calls 5.5>5.8; python turn 1.6>1.75; further prompt 2.2>2.1; append 0.183>0.178; resume 10,000 events 43.5>44.5; cached decision 1.0>1.2. Resume is mostly JSON parsing.\nTests: my nine files 390 passed; no heavy modules imported. Whole suite: HEAD plus my files 5177 passed, 0 failed; shared tree 5192 passed, 1 failed (see concerns).\nRemoved test_current_lane (tested only removed helpers) and one _running assertion; the Ctrl-C wait test now patches _questions.",
+ "needs_from_others": [
+  "dev/CONTRACT.md section 3, line 149: drop `_lane.use` (and `current` if it is listed); nothing in src/ uses them.",
+  "_prompt._core / _providers: every new session resolves the default decision model, even with an explicit chat model. In profiling this could query a local Ollama. It is the largest avoidable cost I saw in starting a session, and it is outside my files.",
+  "docs results.md: the BudgetExceeded sentence is now in the docstring and can go from the page.",
+  "_harness/_loops/docs owners: check tests/test_docs.py [docs/guide/harnesses.md], which failed once in the shared tree (see concerns)."
+ ],
+ "contract_changes": [
+  "Removed `_lane.use(lane: Lane) -> Iterator[None]` and `_lane.current() -> Lane`: only tests used them.",
+  "`_lane.person() -> AbstractContextManager[None]` and `_lane.marked(agent: bool) -> AbstractContextManager[None]`: plain functions instead of @contextmanager generators, used the same way in `with`."
+ ],
+ "concerns": [
+  "One failure in the last whole-suite run of the shared tree: tests/test_docs.py::test_examples_run_and_show_what_the_page_says[docs/guide/harnesses.md] (score 1.0 instead of 0.0). It then passed 6 of 6 repeats there, 6 of 6 with HEAD plus my files, and 6 of 6 on HEAD. Other lanes were editing during the run (_harness.py was saved in that window), which is the likely cause, but I did not prove it; a flaky test is not ruled out.",
+  "An earlier shared-tree run with -x stopped at tests/test_gateway.py::test_model_code_may_use_a_model_whose_key_is_stored: _providers called `_provider` with one argument, while the test's stub takes two. It passes now. Rerun the whole suite once all lanes have stopped editing.",
+  "Small behaviour change: OPTIONS now follows the signature order of peter(), so a misspelling equally close to two options can get the other suggestion (sampled misspellings: 'leills' now suggests skills, before levels).",
+  "Small behaviour change: _session.optional() now also warns when a pyptr module is missing; before it was silent. Every module named in such calls exists today, so this shows only in a damaged install.",
+  "Timings come from a heavily loaded machine; only the sessions() and is_behind changes are clearly beyond noise.",
+  "I did not find any unused public option to list.",
+  "The behaviour requests in dev/needs.py were left alone, as asked."
+ ],
+ "defects_fixed": [],
+ "parity_lines": []
+}

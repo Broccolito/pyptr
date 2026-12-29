@@ -21,7 +21,7 @@ import pytest
 
 from pyptr import _config, _evaluate, _lane
 from pyptr._errors import Cancelled, Denied
-from pyptr._evaluate import evaluate, real_stdout, result_text, stop
+from pyptr._evaluate import evaluate, real_stdout, result_text
 
 os.environ["MPLCONFIGDIR"] = os.path.join(tempfile.gettempdir(), "pyptr-tests-matplotlib")  # its font cache is slow
 SOURCE = os.path.dirname(os.path.dirname(_evaluate.__file__))
@@ -129,6 +129,12 @@ def test_an_error_the_caller_handles_is_left_alone():
 def test_a_context_that_is_a_circle():
     code = "a, b = KeyError(1), KeyError(2)\na.__context__, b.__context__ = b, a\nraise a"
     assert ev(code).status == "error"
+
+
+@pytest.mark.parametrize("exceptions", ["None", "5", "['a', 'b']", "property(lambda self: 1 / 0)"])
+def test_an_error_with_an_attribute_named_as_in_a_group(exceptions):
+    result = ev(f"class E(Exception): exceptions = {exceptions}\nraise E('x')")
+    assert result.status == "error" and result.output.endswith("E: x\n")
 
 
 def test_errors_that_cannot_be_shown():
@@ -389,6 +395,24 @@ subprocess.run(['echo', 'six'], stdout=sys.stdout, stderr=sys.stderr);
     assert capfd.readouterr().out == ""
 
 
+def test_child_processes_when_another_package_has_replaced_popen(capfd, monkeypatch):
+    start = subprocess.Popen.__init__
+    monkeypatch.setattr(subprocess.Popen, "__init__", lambda self, *args, **kwargs: start(self, *args, **kwargs))
+    code = """
+import subprocess, sys
+subprocess.run(args=['echo', 'one'])
+subprocess.Popen(['echo', 'two'], -1, None, None, None, sys.stderr).wait()
+subprocess.Popen(['cat'], -1, None).wait()
+s = subprocess.Popen(['echo', 'three'], -1, None, None, subprocess.PIPE).communicate()[0]
+subprocess.Popen(['echo'], nothing=1)
+"""
+    ns = {}
+    result = ev(code, ns)
+    assert result.output.startswith("one\ntwo\nTraceback") and "unexpected keyword argument 'nothing'" in result.output
+    assert (result.n_done, ns["s"]) == (5, b"three\n")
+    assert capfd.readouterr().out == ""
+
+
 def test_output_of_a_child_that_still_runs():
     program = "import time\nfor i in range(300): print(i, flush=True); time.sleep(.001)"
     code = f"import subprocess, sys\nchild = subprocess.Popen([sys.executable, '-c', {program!r}])\n"
@@ -641,18 +665,15 @@ def test_cancel_before_and_during():
     assert raised.status == "interrupt" and raised.output == ""
 
 
-@pytest.mark.parametrize("how", ["any", "ns", "thread"])
-def test_stop(how):
-    ns, started, runs = {"started": threading.Event()}, None, []
-    started = ns["started"]
-    thread = threading.Thread(target=lambda: runs.append(ev("started.set()\nwhile True: pass", ns)))
+def test_cancel_reaches_code_in_another_thread():
+    cancel, started, runs = threading.Event(), threading.Event(), []
+    code = "started.set()\nwhile True: pass"
+    thread = threading.Thread(target=lambda: runs.append(ev(code, {"started": started}, cancel=cancel)))
     thread.start()
     assert started.wait(30)
-    stop({})  # another namespace
-    stop({"any": None, "ns": ns, "thread": thread}[how])
+    cancel.set()
     thread.join(50)
     assert runs[0].status == "interrupt"
-    stop()  # nothing runs
 
 
 def test_ctrl_c_is_raised_with_the_result():
@@ -797,7 +818,7 @@ def test_many_stops_at_random_moments():
         run = ev("for i in range(3000): str(i)", timeout=i * 2e-5)
         assert run.status in ("ok", "timeout")
         assert (run.status == "ok") == (run.n_done == 1)
-    assert not isinstance(sys.stdout, _evaluate._Stream)
+    assert not isinstance(sys.stdout, _evaluate._Routed)
 
 
 # ---------------------------------------------------------------- figures
@@ -1127,6 +1148,7 @@ def test_kernel_magics_and_shell(kernel):
     _, client = kernel
     assert agent(client, "!echo hello") == "ok|[]|hello\n"
     assert agent(client, "word = 'a b'\n!echo {word}; exit 3\n_exit_code").endswith("|a b\n3\n")
+    assert agent(client, "def f(inner):\n    !echo {inner}\nf('of the function')").endswith("|of the function\n")
     assert agent(client, "files = !echo one; echo two\nlist(files)").endswith("|['one', 'two']\n")
     assert "Wall time" in agent(client, "%time _z = 1")
     assert "not found" in agent(client, "%nosuchmagic")

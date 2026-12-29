@@ -8,6 +8,7 @@ import enum
 import io
 import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -844,7 +845,15 @@ def test_the_whole_tree_is_killed(tmp_path):
     assert not there()
 
 
-def test_ctrl_c_stops_the_runs_and_returns_the_best(monkeypatch):
+@pytest.fixture
+def ctrl_c():
+    """Ctrl-C as at a prompt: a shell starts a program in the background with SIGINT ignored."""
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, before)
+
+
+def test_ctrl_c_stops_the_runs_and_returns_the_best(monkeypatch, ctrl_c):
     spawned = threading.Event()
     children = []
     real = _coach._Work._trial

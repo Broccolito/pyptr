@@ -33,7 +33,7 @@ def fresh(monkeypatch):
     monkeypatch.setattr(_auth, "_env", {})
     monkeypatch.setattr(_config, "_session", {})
     monkeypatch.setattr(_providers, "_origins", {})
-    monkeypatch.setattr(_redact, "_known", {})
+    monkeypatch.setattr(_redact, "_known", set())
     monkeypatch.setattr(_redact, "_forms", {})
 
 
@@ -614,7 +614,7 @@ def test_without_a_browser_the_address_is_pasted(web, monkeypatch):
     for word, status in (("/Skip", "skipped"), ("", "skipped"), ("/CANCEL", "cancelled"), (None, "cancelled")):
         with pytest.raises(_auth.Dismissed) as end:
             _auth.sign_in(MCP, server, paste(lambda uri, q, word=word: word), scope="user")
-        assert end.value.status == status
+        assert str(end.value) == status
 
 
 def test_a_client_id_is_asked_for_when_the_server_does_not_register(web, browser):

@@ -1,0 +1,29 @@
+{
+ "files": [
+  "src/pyptr/_gate.py",
+  "src/pyptr/_undo.py",
+  "dev/bench/O2.py",
+  "tests/test_gate.py",
+  "tests/test_undo.py"
+ ],
+ "code_lines": 2761,
+ "tests_passed": 1607,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Test counts are for my two files. Code lines before/after: _gate 1858/1845, _undo 937/916; risk.json unchanged. That is 1%, not a fifth.\n\nCPU before/after, two runs each:\n- check_code, 567 lines: 42/28 ms\n- file open in manual mode: 62/47 us\n- undo around that block: 36/24 ms\n- No clear change: check_command 41/40 us, check_tool 47-60/42-49 us, idle event 80-90 ns, open in auto 1.5 us, 1 GB array 0.15 ms keeping about 0 MB (over capture_max, so named instead), 80 MB array about 14-20 ms keeping 80 MB, rewind and redo.\n\nRemoved: _from_popen, _made_in, a second getcwd per path, eager call text, a second tree walk, _Checkpoint.custom, duplicate scratch and settings checks.\n\nMeasured and left: hook (82 ns; an empty Python hook costs 72), CRC fingerprints, caching the reading (could go stale).\n\nEquivalence: 75,346 old/new results are identical (test strings in every mode with two rule sets, 256 library files).\n\nWhole suite, in parts: the -x run stopped after 2,694 passes at a test_gateway test, while another lane was editing; that file then passed (80). The remaining files gave 2,452 passed, 2 failed. Both failures are SIGINT tests: my background launch ignored SIGINT. They pass in the foreground, and fail with the original gate when launched that way.",
+ "defects_fixed": [
+  "os.chdir(fd) with an integer descriptor raised TypeError inside the audit hook; it is now judged by the folder it names (new test, which fails on the old code)."
+ ],
+ "needs_from_others": [],
+ "contract_changes": [],
+ "concerns": [
+  "The fifth fewer lines was not reached (34 of 2,795 lines, 1%). Line tracing of the two test files showed nearly every line in use; the 57 lines never run were mostly platform branches, torch, error paths and the fork child. A larger cut would remove tested protection.",
+  "No single uninterrupted whole-suite run was green; it was run in parts while other lanes were editing the tree, as described in the notes.",
+  "Two small undo side effects of treating registered pre-images like the others: in a container over the budget, a custom object inside is now dropped with the rest; and a preview over several calls may add 'unless it was changed between the calls' for it.",
+  "The gate tests were also run on Python 3.12 and 3.14 in a stand-in environment. The same 15 cases fail with the old and the new code; I put this down to pandas and requests being absent there, and did not check each case. The undo tests were not run on those versions.",
+  "Two thread mechanisms exist (_evaluate._start and _gate._gate_thread). Both are needed today, because _app uses the gate without the evaluator.",
+  "The operation kind 'import' is still listed in _gate.Kind but never emitted; left alone because it is a public name.",
+  "Requests in dev/needs.py that the current code already meets, by a direct probe: a deny rule now covers deleting or moving a parent folder with a shell command, `echo 'cat .env' | bash` and its here-string form ask, and `list(map(xs.append, [1]))` asks in manual mode. These entries can be closed.",
+  "Requests for behaviour changes that I left for the fix round and did not re-check: plan mode refusing peter.<name>() for readonly tools, rewind() when the working folder is gone, 'object peter' noise in rewind reports, RecursionError output from _leave(), long tracebacks for a refusal in a thread, being asked twice in manual mode, and memoryviews held by plain objects."
+ ]
+}

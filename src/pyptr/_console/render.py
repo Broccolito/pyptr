@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 from collections import deque
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import count
 from pathlib import Path
@@ -23,8 +23,7 @@ from .._redact import redact
 from .._tools.output import clean as printed
 from .._types import Answer, Approval, EvalResult, Event, Image, Question, ToolResult, Usage
 from .._ui import as_person
-from .._usage import Ledger
-from .grammar import approval, choices, elapsed
+from .grammar import approval, choices, counted, elapsed, spent
 from .markdown import BLUE, DIM, GOLD, RED, WIDTH, MarkdownStream, clean, code, render
 
 if TYPE_CHECKING:
@@ -69,7 +68,7 @@ def head(call: Call) -> Text:
     row = Text.assemble(("▎ ", GOLD), by, (_name(call.name), "bold"), "  ", no_wrap=True)
     if lines := call.code:
         first = next((line for line in lines if line.strip()), "")
-        return row.append_text(code(first)).append(_more(len(lines) - 1, "line"), DIM)
+        return row.append_text(code(first)).append(_more(len(lines) - 1), DIM)
     if call.name == "ask":
         asked = [str(x.get("question")) for x in call.args.get("questions") or () if isinstance(x, dict)]
         return row.append(clean(redact(" · ".join(asked))).replace("\n", " "))
@@ -78,6 +77,7 @@ def head(call: Call) -> Text:
 
 def _cut(row: Text, width: int, less: int) -> None:
     """Keep a row on one line of the terminal, with room for `less` more columns."""
+    row.expand_tabs()
     row.truncate(max(20, min(width, WIDTH + 2) - less), overflow="ellipsis")
 
 
@@ -90,8 +90,8 @@ def _name(name: str) -> str:
     return "/".join(name.split("__")[1:]) if name.startswith("mcp__") else name
 
 
-def _more(n: int, what: str) -> str:
-    return f"  (+{n} more {what}{'s' * (n != 1)})" if n > 0 else ""
+def _more(lines: int) -> str:
+    return f"  (+{counted(lines, 'more line')})" if lines > 0 else ""
 
 
 def call_rows(call: Call, width: int, *, whole: bool = False) -> str:
@@ -148,11 +148,11 @@ def _error(result: ToolResult, value: EvalResult | None) -> str:
     if value and value.status in ("error", "syntax"):  # the last line of the traceback says it
         text = text.rpartition("\n")[2]
     lines = text.split("\n")
-    return "\n".join(lines[:ERROR_ROWS]) + _more(len(lines) - ERROR_ROWS, "line")
+    return "\n".join(lines[:ERROR_ROWS]) + _more(len(lines) - ERROR_ROWS)
 
 
 def diff_text(diff: str) -> Text:
-    """The lines of a unified diff in colour."""
+    """The lines of a unified diff in color."""
     styles = {"+": BLUE, "-": RED}
     return Text("\n").join(Text(line, styles.get(line[:1], DIM)) for line in clean(diff).strip("\n").split("\n"))
 
@@ -176,32 +176,20 @@ def _whole(call: Call, value: EvalResult | None, diff: str) -> Iterable[Text]:
         yield code("\n".join(call.code))
     elif not diff:
         yield Text(clean(redact(json.dumps(call.args, ensure_ascii=False, indent=2, default=repr))), DIM)
-    text = _output(value.output if value else call.result.text if call.result else call.output)
-    if text and not diff:
+    if diff:
+        yield diff_text(diff)
+    elif text := _output(value.output if value else call.result.text if call.result else call.output):
         yield Text("─" * 3, DIM)
         yield Text(text)
-    elif diff:
-        yield diff_text(diff)
 
 
 def status_row(status: str, model: str, rows: Sequence[Usage], left: float | None = None) -> str:
     """The end of a run: how it ended, the model, the requests, the tokens and the cost."""
     says = "stopped · the session is kept" if status == "aborted" else status.replace("_", " ")
-    parts = [says, model, f"{len(rows)} request{'s' * (len(rows) != 1)}" if rows else "", spent(rows)]
+    parts = [says, model, counted(len(rows), "request") if rows else "", spent(rows)]
     if left is not None:
         parts.append(f"{left:.0%} context left")
     return clean(" · ".join(filter(None, parts)))
-
-
-def spent(rows: Sequence[Usage]) -> str:
-    """Tokens and cost. What is unknown is said to be; a cost of zero is left out."""
-    if not rows:
-        return ""
-    ledger = Ledger()
-    ledger.rows = list(rows)
-    total = ledger.totals()
-    cost = "unknown cost" if total.cost is None else _text.money(total.cost) if total.cost else ""
-    return " · ".join(filter(None, [f"{_text.count(total.total)} tokens", cost]))
 
 
 def context_left(session: Session) -> float | None:
@@ -227,9 +215,8 @@ def _everything() -> bool:
     return bool(_config.get("verbose") == "all")
 
 
-def save_images(session: Session, images: Iterable[Image]) -> list[str]:
+def save_images(session: Session, images: Sequence[Image]) -> list[str]:
     """Write figures into the folder of the session. Returns the paths, short where that is possible."""
-    images = list(images)
     if not images:
         return []
     if _config.get("record"):
@@ -308,7 +295,6 @@ class Renderer:
     # ---- the answer
 
     def _on_run_start(self, event: Event) -> None:
-        self._open.clear()
         self._said.clear()
         self.ended, self.term.spent = False, ""
         self._doing("thinking")
@@ -322,31 +308,35 @@ class Renderer:
             if not (delta := delta.lstrip("\r\n")):
                 return
             self._stream = MarkdownStream(self.term.width)
+        stream = self._stream
         self._end_thought()
         self.term.state = "responding"
-        start, rows = time.monotonic(), self._stream.feed(delta)
-        if rows or start >= self._due:  # a long line takes long to draw: at most a fifth of the time goes into it
-            self._put("text", rows, self._stream.live)
-            self._due = 5 * time.monotonic() - 4 * start
+        begun = time.monotonic()
+        self._go_on("text", begun, stream.feed(delta), lambda: stream.live)
 
     def _on_thinking(self, event: Event) -> None:
         if not _everything():
             return
         if self._stream:  # a model may think between two texts
             self._put("text", self._stream.finish())
-        start = time.monotonic()
-        *rows, self._thought = (self._thought + event.data["delta"]).split("\n")
-        if rows or start >= self._due:
-            self._put("thinking", "".join(map(self._dim, rows)), self._dim(self._thought).rstrip("\n"))
-            self._due = 5 * time.monotonic() - 4 * start
+        begun = time.monotonic()
+        *done, self._thought = (self._thought + event.data["delta"]).split("\n")
+        rows = "".join(map(self._dim, done))
+        self._go_on("thinking", begun, rows, lambda: self._dim(self._thought, whole=False).rstrip("\n"))
+
+    def _go_on(self, kind: str, begun: float, rows: str, live: Callable[[], str]) -> None:
+        """Write the rows and the one in progress, which takes long when it is long: at most a fifth of the time."""
+        if rows or begun >= self._due:
+            self._put(kind, rows, live())
+            self._due = 5 * time.monotonic() - 4 * begun
 
     def _end_thought(self) -> None:
         thought, self._thought = self._thought, ""
         if thought:
             self._put("thinking", self._dim(thought))
 
-    def _dim(self, line: str) -> str:
-        return render(Text(clean(line), DIM), self.term.width(), 4)
+    def _dim(self, line: str, *, whole: bool = True) -> str:
+        return render(Text(clean(line), DIM), self.term.width(), 4, whole=whole)
 
     def _on_message(self, event: Event) -> None:
         message = event.data["message"]
@@ -387,11 +377,8 @@ class Renderer:
         row = head(call)
         _cut(row, width, 2)
         last = _output("\n".join(call.output.rstrip("\n").rsplit("\n", OUTPUT_ROWS)[-OUTPUT_ROWS:]))
-        text = Text("\n").join([row, *([Text(last)] if last else [])])
-        for line in (lines := text.split("\n"))[1:]:
-            _cut(line, width, 6)
-            line.pad_left(2)
-        self._put("call", "", render(Text("\n").join(lines), width).rstrip("\n"))
+        rows = [render(row, width), *_folded(Text(last), OUTPUT_ROWS, width)]
+        self._put("call", "", "".join(rows).rstrip("\n"))
 
     def _on_tool_end(self, event: Event) -> None:
         data = event.data
@@ -522,17 +509,18 @@ class Renderer:
         """Show what needs approval. Returns whether a part of it was left out."""
         self._close()
         row = head(call)
+        said = row.plain
         _cut(row, width, 2)
         rows, cut = [render(row, width)], False
         text = self._detail(request, call)
         lines = text.split("\n", allow_blank=True)
         shown = clean(request.summary)
-        if text.plain.strip() not in ("", shown) and (len(lines) > 1 or text.plain not in head(call).plain):
+        if text.plain.strip() not in ("", shown) and (len(lines) > 1 or text.plain not in said):
             cut = len(lines) > DIFF_ROWS
             rows.append(render(Text("\n").join(lines[:DIFF_ROWS]), width, 4))
             if cut:
                 rows.append(render(Text(f"(+{len(lines) - DIFF_ROWS} more lines · ? shows all)", DIM), width, 4))
-        if shown not in head(call).plain:
+        if shown not in said:
             rows.append(render(Text(shown), width, 4))
         level = _gate.LABELS[request.level] if 0 <= request.level < len(_gate.LABELS) else ""
         rows.append(render(Text(" · ".join(filter(None, [clean(request.reason), level])), DIM), width, 4))

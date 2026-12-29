@@ -1,0 +1,29 @@
+{
+ "files": [
+  "src/pyptr/_gate.py",
+  "src/pyptr/_undo.py",
+  "tests/test_gate.py",
+  "tests/test_undo.py"
+ ],
+ "code_lines": 2770,
+ "tests_passed": 1611,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Test counts are for the two files of this unit. The whole suite passed in one uninterrupted run: 5,258 passed, 0 failed, 8 min.\n\nLines (non-blank, no comments, docstrings counted), HEAD to now: _gate 1858/1848, _undo 937/922.\n\nOld gate and undo compared with the new ones, each in the current tree:\n- 23,020 real file operations through the armed hook, in all five modes: identical decisions, questions, notes and undo calls.\n- About 36,000 random commands and 35,700 random programs: identical.\n- After my fixes I repeated a third of the random runs and the auto and manual file operations: still identical.\n- 4,500 random undo sessions: 48 differ after normalising addresses and object counts. All involve registered copiers (see concerns).\n- No public or contract signature, message or file format changed; only private helpers.\n\nBench, CPU, old/new, reproduced:\n- check_code, 567 lines: 40/28 ms\n- open in manual mode: 65/50 us\n- undo around that block: 37/24 ms\n- the rest unchanged\n\nAll claimed gains hold, so nothing was reverted for speed. I put back two passages that had been shortened at the cost of clarity (_named_in, and the append in _swap).",
+ "defects_fixed": [
+  "Introduced by this pass: rewind(preview=True) over several calls said 'would be restored, unless it was changed between the calls' for objects with a registered preimage. That is false, since they are always put back. Found by the old/new undo comparison; the old text is back, with a test.",
+  "Older defect: check_code raised ValueError for code with a non-decimal integer of more than 4,300 digits, such as f(0xfff...), because ast.unparse cannot write it. The code is now refused with a reason (new test).",
+  "Older defect: check_code raised when an object's own __module__ failed or when a lazily importing package raised something other than AttributeError. Both lookups now use the existing _attribute helper (new test)."
+ ],
+ "needs_from_others": [],
+ "contract_changes": [],
+ "concerns": [
+  "The target of a fifth fewer lines was missed: 25 of 2,795 lines (0.9%). I read every line and found no further block that could go without losing tested behaviour.",
+  "Changed behaviour I kept: when a container is over the undo budget, an object inside it with a registered preimage is no longer restored on its own. Before, it was put back while the report said the container was not restored. This follows the 'all or nothing' docstring, and the container is still named in the report. Seen in most of the 48 differing undo sessions.",
+  "Two other differences, both improvements: a registered object whose restore fails stays in the history and can be tried again after redo(), and an object held under two names is copied and listed once.",
+  "The new refusal text for over-long numbers catches any ValueError raised while code is read. I know of no other source, but the text would mislead if there is one.",
+  "Linux and Windows branches were checked by reading only; I did not run Python 3.12 or 3.14.",
+  "Behaviour requests in dev/needs.py were left for the fix round, as the brief says. I did not re-check the ones the implementer says can be closed.",
+  "The operation kind 'import' is still listed in _gate.Kind and never emitted."
+ ]
+}

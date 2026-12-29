@@ -1,0 +1,37 @@
+{
+ "files": [
+  "src/pyptr/_console/__init__.py",
+  "src/pyptr/_console/chat.py",
+  "src/pyptr/_console/commands.py",
+  "src/pyptr/_console/composer.py",
+  "src/pyptr/_console/grammar.py",
+  "src/pyptr/_console/markdown.py",
+  "src/pyptr/_console/plain.py",
+  "src/pyptr/_console/render.py",
+  "src/pyptr/_jupyter.py",
+  "dev/bench/O9.py"
+ ],
+ "code_lines": 2420,
+ "tests_passed": 5193,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Code lines went from 2,443 to 2,420 (1%, not the fifth asked for), and there is no speed gain. Line coverage of my four test files (271 tests) showed almost no dead code; the rest is features in dev/PARITY.md or hardening fixes with tests.\n\nLines before/after (no blanks, comments, docstrings): __init__ 38/38, chat 389/379, commands 363/360, complete 54/54, composer 439/437, grammar 79/92, markdown 149/149, plain 141/137, render 443/430, _jupyter 348/344.\n\nBench, two runs each, old then new:\n- chat, 100,000 characters in twenties, CPU: 0.82-0.85 s; 0.82-1.01 s\n- frames: 31-47; 25-56\n- key press to its frame, median: 2-10 ms; 7-14 ms\n- longest: 53-121 ms; 49-56 ms\n- notebook at 2,000 characters/s: 47 updates in 5 s; 47-48\n- chat start, CPU: 0.27-0.32 s; 0.28-0.30 s\n\nDifferences are noise (load 130-360). I made no speed change: no cost is one a user would notice.\n\nTwo visible changes: the /compact help says \"Summarize\" (docs ruling), and output of a running call is cut two columns later, as in the finished row.\n\nNo test was edited. The whole suite passed once. Old and new gave identical output on 300 random Markdown streams, status rows, call rows and notebook footers. The bench has 93 lines (76 non-blank) against 90.",
+ "needs_from_others": [
+  "_ui (security, not fixed): `_ui.safe()` lets invisible characters through that the terminal's `_console.markdown.clean()` shows as codes. Checked: safe('rm x\\U000e0041\\U000e0042') returns the hidden tag characters unchanged. The two functions differ on 2,198 code points (soft hyphen, U+206A to U+206F, tag characters, surrogates). Approvals in Jupyter and in the plain front end use safe(). Suggested: move clean() into _ui as the one function; I then import it and delete mine.",
+  "_ui.PlainUI: `_approve` and `_ask` parse answers with code that nearly repeats `_console.grammar.approval()` and `choices()`, including the `_NO` pattern. One copy would do. They differ slightly: _ui also takes the word 'session' for 'a', and choices() also takes the start of an option.",
+  "Release owner: from the earlier reviewer request on _jupyter.py `_finish`, change `{elapsed:.1f}s` to `{elapsed:.1f} s` together with docs/guide/jupyter.md. Left alone because it changes shown text.",
+  "dev/reports.py has no `--lines` option although the lane text mentions one. I counted with a script of my own."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "The size target was missed by a wide margin. Going much further means dropping features, which is the maintainer's decision. Candidates: the ASCII fallback for terminals without UTF-8, `breakpoint()` in the person's own code, /checkpoints, /env, /tools, and the redraw after a stopped question in `%%peter`.",
+  "Removed or merged: the save and restore of `chat.first` in /model (it did nothing); the `None` branch of `Chat.begin()`; an `except OSError` around os.isatty(), which does not raise; the second handling of carriage returns in `Printed._row`; the unused `margin` of MarkdownStream; the optional arguments of Composer; a second copy of the token and cost text in _jupyter (now `grammar.spent`); six hand-written plurals (now `grammar.counted`); the doubled redraw timing in Renderer; the doubled members of Plain and Inline (now one small base class); the doubled terminal check (now `_console.draws`).",
+  "`_jupyter` now imports `_console.grammar` when a run ends. That module loads no rich or prompt_toolkit.",
+  "Measured and left alone: 20,000 printed lines of the person's own code in the chat cost about 0.4 s CPU. The fast stream renders the live row about 1,900 times but draws only 25 to 56 frames; skipping renders would save CPU, but the end of a text could stay hidden while the model pauses.",
+  "In the notebook the fast stream shows only one update, because 100,000 characters pass in about 11 ms. The paced run is the one that shows the limit of about 10 updates a second.",
+  "The Windows branches were not run. pytest-cov is not installed, so coverage came from a scratch plugin that does not see child processes; `plain.Plain` runs mostly in those.",
+  "My first whole-suite run stalled because I had started it with `&`, which ignores SIGINT (the known rule in dev/INTEGRATION.md). I stopped it and ran the suite again with SIGINT at its default. Two other pytest processes on the machine, not mine, may be in the same state."
+ ],
+ "defects_fixed": [],
+ "parity_lines": []
+}

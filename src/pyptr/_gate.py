@@ -26,7 +26,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field, replace
 from functools import cached_property, lru_cache
-from itertools import islice, pairwise
+from itertools import islice, pairwise, takewhile
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, cast
 from urllib.parse import unquote, urlsplit
@@ -215,15 +215,16 @@ class Rule:
         level, tool, spec = self._parts  # type: ignore[attr-defined]
         if level is not None:
             return row.level <= int(level)
-        words = [word.strip() for word in spec.partition(":")[2].split(",")]
         kinds = {row.kind, "read"} if row.kind == "secret" and os.path.isabs(row.target) else {row.kind}
         if row.kind == "net" and row.target in os.environ:  # a command sends this variable
             kinds.add("secret")
-        if tool == "python" and spec.startswith("category:"):
-            return not kinds.isdisjoint(words)
-        if tool == "python" and spec.startswith("secret:"):
-            return "secret" in kinds and row.target in words
         if tool == "python":
+            key, _, listed = spec.partition(":")
+            words = [word.strip() for word in listed.split(",")]
+            if key == "category":
+                return not kinds.isdisjoint(words)
+            if key == "secret":
+                return "secret" in kinds and row.target in words
             ends = [name.rpartition(".")[2] for name in row.names]
             return any(re.fullmatch(_glob(word), name) for word in words for name in (*row.names, *ends))
         if tool == "sh":
@@ -430,14 +431,11 @@ def is_inside(path: str, folders: Iterable[str]) -> bool:
     return any(path == folder or path.startswith(folder.rstrip(os.sep) + os.sep) for folder in folders)
 
 
-def _made_in(path: str, made: set[str]) -> bool:
-    """Whether the path or a folder above it is in the set, however large that is."""
-    while path not in made:
-        above = os.path.dirname(path)
-        if above == path:
-            return False
+def _upwards(path: str) -> Iterator[str]:
+    """The path, and each folder above it but the top one."""
+    while path != (above := os.path.dirname(path)):
+        yield path
         path = above
-    return True
 
 
 class Folders:
@@ -467,9 +465,8 @@ class Folders:
         """pyptr, control, critical, protected, project, temp, library or outside. The first that fits counts."""
         ours, below = self._below(path)
         fold = str.lower if _FOLD else str
-        if is_inside(fold(path), [fold(self.pyptr)]) or fold(path) == fold(self.settings):
-            return "pyptr"
-        if fold(below).endswith("/.pyptr/settings.json"):
+        settings = fold(path) == fold(self.settings) or fold(below).endswith("/.pyptr/settings.json")
+        if settings or is_inside(fold(path), [fold(self.pyptr)]):
             return "pyptr"
         disk = path.startswith("/dev/") and not _DEVICE.match(path)
         if disk or _CONTROL.search(below) or path in self.startup:
@@ -595,10 +592,9 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Iterator[_Simple]
 
 def _opened(words: list[str], cwd: str, writes: list[str]) -> Iterator[_Simple]:
     known = table()
-    name = program_of(words)
     while words and re.fullmatch(r"\w+=.*", words[0], re.DOTALL):  # X=1 make
         words = words[1:]
-        name = program_of(words)
+    name = program_of(words)
     if name == "eval":
         yield from simple_commands(" ".join(words[1:]), cwd)
     if name in known["wrappers"]:
@@ -651,12 +647,7 @@ def _program_in(text: str, programs: Iterable[str]) -> bool:
 
 
 def _find_tops(words: list[str]) -> list[str]:
-    tops = []
-    for word in words[1:]:
-        if word.startswith(("-", "(", "!")):
-            break
-        tops.append(word)
-    return tops or ["."]
+    return list(takewhile(lambda word: not word.startswith(("-", "(", "!")), words[1:])) or ["."]
 
 
 def program_of(words: Sequence[str]) -> str:
@@ -904,7 +895,7 @@ def _row(op: Op, guard: Guard, *, names: tuple[str, ...] = (), commands: tuple[s
         level = levels.get(place, levels[""])
         if op.kind == "delete":
             why = _ASKED_TEXT.get(place, why)
-            if place not in ("control", "pyptr") and _made_in(op.target, guard._made):
+            if place not in ("control", "pyptr") and any(path in guard._made for path in _upwards(op.target)):
                 level = 1
     elif op.kind == "chdir":
         level = 1 if is_inside(op.target, [places.root or places.home, *places.temps]) else 4
@@ -1092,11 +1083,17 @@ class Reading(ast.NodeVisitor):
             self._follow_names()
         except RecursionError:
             self.refused = "the code is nested too deeply to be checked; split it into shorter statements"
+        except ValueError:  # Python writes no number of more than 4300 digits
+            self.refused = "the code has a number that is too long to be shown; read it from a file or compute it"
 
     def _prepare(self, tree: ast.Module) -> None:
-        for node in ast.walk(tree):
-            for child in ast.iter_child_nodes(node):
-                self._parents[child] = node
+        nodes: list[ast.AST] = [tree]
+        for node in nodes:
+            inside = list(ast.iter_child_nodes(node))
+            nodes += inside
+            self._parents.update(dict.fromkeys(inside, node))
+            if isinstance(node, (ast.expr, ast.expr_context)) and not isinstance(node, ast.NamedExpr):
+                continue  # most nodes, and they name nothing
             match node:
                 case ast.Import():
                     for a in node.names:
@@ -1198,14 +1195,16 @@ class Reading(ast.NodeVisitor):
         if isinstance(x, types.ModuleType):
             return x.__name__, False
         kind = x if isinstance(_attribute(x, "__qualname__"), str) else type(x)
-        module, full = getattr(kind, "__module__", None) or "", kind.__qualname__
+        module, full = _attribute(kind, "__module__"), kind.__qualname__
+        module = module if isinstance(module, str) else ""
         top = module.partition(".")[0]
-        if top != module and getattr(sys.modules.get(top), full, None) is kind:  # pandas.DataFrame, wherever it is made
+        if top != module and _attribute(sys.modules.get(top), full) is kind:  # pandas.DataFrame, wherever it is made
             module = top
         return full if module == "builtins" else f"{module}.{full}", kind is not x
 
-    def _is_fresh(self, name: str) -> bool:
-        """Whether every object the code gives this name is made by the code itself."""
+    def _is_fresh(self, node: ast.AST | None) -> bool:
+        """Whether this is a name, and every object that the code gives it is made by the code itself."""
+        name = getattr(node, "id", "")
         if name in self.ns or name not in self._values:
             return False
         return all(
@@ -1224,26 +1223,24 @@ class Reading(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call) -> None:
         name, is_object = self._name(node.func)
         last = getattr(node.func, "attr", "" if is_object else name)
-        text = ast.unparse(node) if len(node.args) < 9 else f"{ast.unparse(node.func)}(...)"
-        text = text if len(text) <= 80 else text[:77] + "..."
         changes = last in self.known["changing_methods"] and is_object
         inplace = any(k.arg in ("inplace", "out") and getattr(k.value, "value", True) for k in node.keywords)
-        fresh = changes and self._is_fresh(getattr(getattr(node.func, "value", None), "id", ""))
+        fresh = changes and self._is_fresh(getattr(node.func, "value", None))
         if last == "run_cell_magic" and len(node.args) == 3:
             self._cell_of_a_shell(*map(_literal, node.args))
         reset = last == "run_line_magic" and _text(node) == "reset"
         if reset or name in ("globals.clear", "locals.clear", "vars.clear"):
-            self.rows.append(Row(4, "clear", names=(name,), text=text, why=_ASKED_TEXT["clear"]))
+            self.rows.append(Row(4, "clear", names=(name,), text=_shown(node), why=_ASKED_TEXT["clear"]))
         elif name.startswith("<here>."):
             self._touch(node.args, node.keywords)
         elif not fresh and (inplace or not self._reads(node, name, last, is_object)):
-            self.rows += self._weigh(node, name, last, is_object, text, changes or inplace)
+            self.rows += self._weigh(node, name, last, is_object, changes or inplace)
             self._touch([node.func], [], sure=changes or inplace)
             self._touch(node.args, node.keywords)
         if name in ("os.getenv", "os.environ.get", "os.environ.pop", "os.environ.setdefault"):
             self._secret(node, _text(node))
         if _READERS.fullmatch(last.rpartition(".")[2]):
-            self._secret_file(node, name, last, text)
+            self._secret_file(node, name, last)
         self.generic_visit(node)
 
     def _cell_of_a_shell(self, magic: Any, line: Any, body: Any) -> None:
@@ -1269,7 +1266,7 @@ class Reading(ast.NodeVisitor):
         listed = self.known["readonly"]
         return name in listed or any(f"{name[: i + 1]}*" in listed for i, c in enumerate(name) if c in "._")
 
-    def _weigh(self, node: ast.Call, name: str, last: str, is_object: bool, text: str, changes: bool) -> list[Row]:
+    def _weigh(self, node: ast.Call, name: str, last: str, is_object: bool, changes: bool) -> list[Row]:
         kinds = self.known["kinds"]
         wild = next((k for n, k in kinds.items() if n.endswith(".*") and name.startswith(n[:-1])), None)
         kind = kinds.get(name) or wild or (kinds.get(f".{last}") if is_object or "." in name else None)
@@ -1287,9 +1284,9 @@ class Reading(ast.NodeVisitor):
             return [replace(row, names=names) for row in _command_rows(first, os.getcwd(), self.guard) if row.level]
         if kind in ("write", "delete", "chdir") and isinstance(first, str):
             op = Op(cast(Kind, kind), real_path(first, link=kind == "delete"))
-            return [_row(op, self.guard, names=names, text=text)]
+            return [_row(op, self.guard, names=names, text=_shown(node))]
         level = {"delete": 3, "spawn": 3, "dynamic": 3, None: 2 if changes else 1}.get(kind, 2)
-        return [Row(level, kind or ("object" if changes else "call"), names=names, text=text)]
+        return [Row(level, kind or ("object" if changes else "call"), names=names, text=_shown(node))]
 
     def _reference(self, node: ast.expr) -> None:
         """A name that is used: refuse some, and flag a risky function that is passed on."""
@@ -1303,9 +1300,9 @@ class Reading(ast.NodeVisitor):
                 self._refuse(f"the code refers to {name}: {_REFUSED_TEXT['pyptr']}")
             if not called and not isinstance(parent, ast.Attribute) and (kind := self.known["kinds"].get(name)):
                 self.rows.append(Row(3, kind, names=(name,), text=ast.unparse(node)))
-        method = isinstance(node, ast.Attribute) and is_object and node.attr in self.known["changing_methods"]
-        passed = method and not called and isinstance(parent, ast.Call | ast.keyword)  # map(xs.append, ys)
-        if passed and not self._is_fresh(getattr(getattr(node, "value", None), "id", "")):
+        passed = is_object and not called and isinstance(parent, ast.Call | ast.keyword)  # map(xs.append, ys)
+        method = isinstance(node, ast.Attribute) and node.attr in self.known["changing_methods"]
+        if passed and method and not self._is_fresh(getattr(node, "value", None)):
             self.rows.append(Row(2, "object", text=f"passes on {ast.unparse(node)[:70]}"))
             self._touch([node], [], sure=True)
         if name in _ENVIRON and (not is_object or isinstance(node, ast.Name)):
@@ -1353,7 +1350,8 @@ class Reading(ast.NodeVisitor):
 
     def visit_AugAssign(self, node: ast.AugAssign) -> None:
         name = getattr(node.target, "id", "")
-        if name and not self._is_fresh(name) and not isinstance(self.ns.get(name), int | float | str | bytes | tuple):
+        anew = isinstance(self.ns.get(name), int | float | str | bytes | tuple)  # the name gets another object
+        if name and not anew and not self._is_fresh(node.target):
             self.rows.append(Row(2, "object", text=ast.unparse(node)[:80]))
             self._change(name, sure=True)
         self.generic_visit(node)
@@ -1430,7 +1428,7 @@ class Reading(ast.NodeVisitor):
             self._refuse(f"the code would show the secret {name}")
         self._add_secret(Row(4, "secret", name, text=ast.unparse(node), why=_ASKED_TEXT["secret"].format(name)), node)
 
-    def _secret_file(self, node: ast.Call, name: str, last: str, text: str) -> None:
+    def _secret_file(self, node: ast.Call, name: str, last: str) -> None:
         """A call that reads a file, by a path in the code: `open(".env")` or `Path(".env").read_text()`."""
         calls = [node, *([node.func.value] if isinstance(node.func, ast.Attribute) else [])]
         given = [[*call.args, *(k.value for k in call.keywords)] for call in calls if isinstance(call, ast.Call)]
@@ -1442,7 +1440,7 @@ class Reading(ast.NodeVisitor):
             op = Op("read", self.guard.places.judged(path, read=True))
             if reason := _refusal(op, self.guard.places):
                 self._refuse(reason)
-            row = _row(op, self.guard, names=(name,), text=f"{text} (line {node.lineno})")
+            row = _row(op, self.guard, names=(name,), text=f"{_shown(node)} (line {node.lineno})")
             if row.kind == "secret":
                 self._add_secret(row, node)
 
@@ -1468,7 +1466,7 @@ class Reading(ast.NodeVisitor):
                 self._refuse(reason)
             if root not in self._environs:
                 self.rows.append(Row(2, "env", text=ast.unparse(node)))
-        elif not (root and isinstance(node.value, ast.Name) and self._is_fresh(root)):
+        elif not self._is_fresh(node.value):
             self.rows.append(Row(2, "object", text=f"changes {ast.unparse(node)[:70]}"))
             if root:
                 key = _literal(node.slice) if isinstance(node, ast.Subscript) else None
@@ -1512,6 +1510,12 @@ def _literal(node: ast.AST) -> Any:
         return None
 
 
+def _shown(node: ast.Call) -> str:
+    """A call as a question shows it."""
+    text = ast.unparse(node) if len(node.args) < 9 else f"{ast.unparse(node.func)}(...)"
+    return text if len(text) <= 80 else text[:77] + "..."
+
+
 def _text(node: ast.Call) -> Any:
     """The first argument when it is a text, or a list as a command is."""
     value = _literal(node.args[0]) if node.args else None
@@ -1537,7 +1541,6 @@ def check_code(code: str, guard: Guard, ns: Mapping[str, Any]) -> Verdict:
     if reading is None:
         return Verdict("allow", "the code cannot run")
     rows = sorted(reading.rows, key=lambda row: -row.level)
-    level = rows[0].level if rows else 0
     flagged = list(dict.fromkeys(str(row) for row in rows if row.level))
     summary = ", ".join(flagged[:5]) + (f" (+{len(flagged) - 5} more)" if len(flagged) > 5 else "")
     if reading.refused:
@@ -1550,13 +1553,12 @@ def check_code(code: str, guard: Guard, ns: Mapping[str, Any]) -> Verdict:
         _judge(op, _command_rows(op.target, op.detail, guard) if op.kind == "spawn" else [_row(op, guard)], guard)
         for op in reading.unseen
     ]
-    level = max([level, *(verdict.level for verdict, _ in judged)])
-    whole, by_mode = _judge(Op("tool", "python", code), rows, guard)
+    judged.append(_judge(Op("tool", "python", code), rows, guard))
+    whole = judged[-1][0]
     whole.summary = summary
+    level = max(verdict.level for verdict, _ in judged)
     for action in ("deny", "ask"):
-        if found := [
-            verdict for verdict, moded in (*judged, (whole, by_mode)) if verdict.action == action and not moded
-        ]:
+        if found := [verdict for verdict, by_mode in judged if verdict.action == action and not by_mode]:
             rule = found[0].rule if len(found) == 1 else None
             return replace(found[0], level=level, summary=found[0].summary if action == "deny" else summary, rule=rule)
     whole.level = level
@@ -1734,7 +1736,9 @@ _OTHERS: dict[str, Callable[..., Op | None]] = {
         argv if isinstance(argv, str) else [exe or argv[0], *argv[1:]], cwd
     ),
     # Popen has reported its own, with the folder
-    "_posixsubprocess.fork_exec": lambda exes, argv, *_: None if _from_popen() else _process(argv or exes[:1]),
+    "_posixsubprocess.fork_exec": lambda exes, argv, *_: (
+        None if next(_frames()).f_globals.get("__name__") == "subprocess" else _process(argv or exes[:1])
+    ),
     "os.posix_spawn": lambda path, argv, *_: _process(argv),
     "os.spawn": lambda mode, path, argv, *_: _process(argv),
     "os.exec": lambda path, argv, *_: Op("exit", "os.exec"),
@@ -1770,13 +1774,6 @@ def _database(path: Any) -> str:
     return "" if path.startswith(":") else path
 
 
-def _from_popen() -> bool:
-    frame: Any = sys._getframe()
-    while frame and frame.f_globals.get("__name__") == __name__:
-        frame = frame.f_back
-    return bool(frame) and frame.f_globals.get("__name__") == "subprocess"
-
-
 def _process(command: Any, cwd: Any = None) -> Op:
     if not isinstance(command, str):
         words = [_decoded(word) for word in ([command] if isinstance(command, bytes | os.PathLike) else command)]
@@ -1791,6 +1788,7 @@ def _address(address: Any) -> Op | None:
 
 
 def _hook(event: str, args: tuple[Any, ...], watched: frozenset[str] = _WATCHED, active: Any = _active) -> None:
+    """Every operation of the process pays this. The defaults stay when Python, as it ends, clears the module."""
     if event in watched and (call := active.get()) is not None:
         call.on(event, args)
 
@@ -1819,16 +1817,14 @@ class _Call:
         self.rows: list[Row] = []
         self.secret = ""  # the code uses this secret
         self.names: set[str] = set()  # what the code assigns
-        self._ours = (
-            guard.places.pyptr.replace(os.sep, "/").lower() + "/"
-        )  # not when a file is opened: finding the folders opens some
+        # not when a file is opened: finding the folders opens some
+        self._ours = guard.places.pyptr.replace(os.sep, "/").lower() + "/"
         self._folders: dict[str, tuple[str, bool]] = {}  # where a folder leads, and whether that needs a closer look
         self.looked_up = False  # a host name passed, so its address does
         self.answers: list[tuple[str, str, bool]] = []  # (kind, target, yes)
         # in auto mode the usual read costs nothing, unless somebody has a say in it
-        speaks = re.compile("read|python|level")
         self.reads_matter = bool(_registry.policies()) or any(
-            rule.action != "allow" and speaks.match(rule.text.strip()) for rule in guard.rules
+            rule.action != "allow" and rule.text.strip().startswith(("read", "python", "level")) for rule in guard.rules
         )
 
     @property
@@ -1925,7 +1921,8 @@ class _Call:
         if isinstance(path, int) and kind in ("read", "write"):
             return  # checked when it was opened
         follow = kind in ("read", "write", "chdir")
-        real = _resolve(path, fd, follow=follow)
+        written = _whole(path, fd)
+        real = _resolve(written, follow=follow)
         if real == "/dev/tty":
             return self._check(Op("stdin", real), [])
         if _DEVICE.match(real) or (event in ("open", "os.mkdir") and os.path.isdir(real)):
@@ -1934,8 +1931,6 @@ class _Call:
             return None
         if kind in ("write", "delete") and self._is_scratch(real):
             return None
-        named = _fd_path(fd) if isinstance(fd, int) and fd >= 0 else ""
-        written = os.path.abspath(os.path.join(named, os.fsdecode(path)))
         there = event == "sqlite3.connect" and os.path.exists(real)  # opened, and nothing written yet
         does: Kind = "read" if there else kind
         op = Op(does, self.guard.places.judged(written, real, read=does == "read") if follow else real)
@@ -1949,12 +1944,12 @@ class _Call:
 
     def _second_name(self, event: str, path: Any, fd: Any) -> None:
         """A link to a file that its own name protects counts as a change of that file."""
-        op = Op("write", _resolve(path, fd, follow=True))
+        op = Op("write", _resolve(_whole(path, fd), follow=True))
         if self.guard.places.of(op.target) in ("pyptr", "control"):
             self._check(op, [_row(op, self.guard, names=(event,))])
 
     def _move(self, src: Any, dst: Any, src_fd: Any = None, dst_fd: Any = None) -> None:
-        old, new = _resolve(src, src_fd, follow=False), _resolve(dst, dst_fd, follow=False)
+        old, new = (_resolve(_whole(path, fd), follow=False) for path, fd in ((src, src_fd), (dst, dst_fd)))
         scratch = self._is_scratch(old)
         if self.guard.places.secret(old):
             self._file("os.rename", "read", src, src_fd)
@@ -1979,19 +1974,12 @@ class _Call:
             _by_import() or places.of(path) not in ("pyptr", "control")
         ):
             return True
-        if (
-            (places.root and is_inside(path, [places.root]))
-            or not is_inside(path, places.temps)
-            or places.of(path) != "temp"
-        ):
+        if places.of(path) != "temp":
             return False
-        while len(path) > 1:
-            if path in made:
-                return True
-            if os.path.lexists(path):
-                return False
-            new, path = path, os.path.dirname(path)
-            if os.path.isdir(path):
+        for new in _upwards(path):
+            if new in made or os.path.lexists(new):
+                return new in made
+            if os.path.isdir(os.path.dirname(new)):
                 made.add(new)
                 return True
         return False
@@ -2033,14 +2021,19 @@ class _Call:
             return refusal
 
 
-def _resolve(path: Any, fd: Any, *, follow: bool) -> str:
-    """The real path. The last part keeps its name when the operation is about the link itself."""
+def _whole(path: Any, fd: Any) -> str:
+    """The path that an operation gives, from the root on. A `~` means nothing to Python's `open`."""
     if isinstance(path, int):
         return _fd_path(path)
     path = os.fsdecode(path)
     if isinstance(fd, int) and fd >= 0:
-        path = os.path.join(_fd_path(fd), path)
-    path = real_path(f"./{path}" if path.startswith("~") else path, link=True)  # Python's `open` knows no `~`
+        return os.path.join(_fd_path(fd), path)
+    return path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+
+
+def _resolve(path: str, *, follow: bool) -> str:
+    """The real path. The last part keeps its name when the operation is about the link itself."""
+    path = real_path(path, link=True)
     return real_path(path) if follow and os.path.islink(path) else path
 
 

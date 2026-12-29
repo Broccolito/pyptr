@@ -463,6 +463,17 @@ def test_an_empty_tool_result_is_no_blank_block(claude):
     assert "[called tool python]" in history["text"] and rest == []
 
 
+def test_an_earlier_image_is_named_and_what_an_agent_of_the_cli_says_is_not_shown(claude):
+    delta = {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "inner"}}
+    claude.plays([{"say": {"type": "stream_event", "event": delta, "parent_tool_use_id": "t"}}, {"write": "ok"}, {"result": {}}])  # fmt: skip
+    claude.messages = [
+        Message("user", [Image(b"png")]),
+        Message("assistant", [Text("A cat.")], provider="openai", model="gpt"),
+    ]
+    assert claude.turn("sure?")[-1].text == "ok"
+    assert "User: [image omitted]\n\nAssistant: A cat." in told(claude)[0][0]["text"]
+
+
 # ---------------------------------------------------------------- the end of a turn that fails
 
 
@@ -630,6 +641,13 @@ def test_another_failure_keeps_its_usage(claude):
     claude.plays([{"result": {"subtype": "error_during_execution", "is_error": True, "errors": ["overloaded"]}}])
     last = claude.turn()[-1]
     assert last.error == "Claude Code reported an error: overloaded" and last.usage.cost == 0.1
+
+
+def test_a_turn_the_cli_broke_off_itself(claude):
+    aborted = {"subtype": "error_during_execution", "is_error": True, "terminal_reason": "aborted_streaming"}
+    claude.plays([{"write": "half"}, {"result": aborted}])
+    last = claude.turn()[-1]
+    assert (last.error, last.text) == ("Claude Code's turn was interrupted.", "half")
 
 
 # ---------------------------------------------------------------- the environment, finding the CLI, models

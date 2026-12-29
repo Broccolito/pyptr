@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from types import FrameType, ModuleType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from . import _config, _notebook
 from ._errors import ConfigError, ReplayError
@@ -58,8 +58,7 @@ class Recording:
 
     @property
     def title(self) -> str:
-        line = " ".join(self.prompt.split())
-        return line if len(line) <= 60 else line[:57] + "..."
+        return _notebook.cut(" ".join(self.prompt.split()), 60)
 
 
 @dataclass
@@ -93,7 +92,15 @@ class _Scope:
     layers: list[Layer] = field(default_factory=list)  # the namespaces of its sub-agents
 
 
-_Index = tuple[list[Cell], list[Recording], dict[str, Recording]]
+class _Index(NamedTuple):
+    """What a recording holds."""
+
+    cells: list[Cell]  # without their outputs
+    turns: list[Recording]
+    owner: dict[str, Recording]  # the turn of each cell, by the cell's id
+    calls: dict[tuple[str, int], list[Recording]]  # the turns of each call, by the hash of its prompt and its number
+
+
 _indexes: dict[Path, tuple[tuple[int, int], _Index]] = {}  # of recordings, by file, with its time and size
 _scope: ContextVar[_Scope | None] = ContextVar("pyptr_replay", default=None)
 played: ContextVar[Recording | None] = ContextVar("pyptr_played", default=None)  # the last turn that was replayed
@@ -101,7 +108,7 @@ _counts: dict[Any, int] = {}  # of prompts, by where they come from
 _cells: set[str] = set()  # the notebook cells of this kernel that made calls, by their text
 _lock = threading.Lock()  # for what is counted and taken here: recorded code may start sub-agents from threads
 _missed: dict[str, list[dict[str, Any]]] = {}  # places of calls that no recording answered: they are recorded next
-_made: dict[Any, tuple[int, list[str]]] = {}  # the turns of this run of a script or cell, by the ids of their prompts
+_made: dict[Any, tuple[int, set[str]]] = {}  # the turns of this run of a script or cell, by the ids of their prompts
 _replaced: dict[Any, set[str]] = {}  # cells of turns that made room for another one in this run
 
 
@@ -155,7 +162,7 @@ def _place(prompt: str, frame_key: str) -> dict[str, Any]:
         n = counts[tick, key] = counts.get((tick, key), -1) + 1
         if _made.get(_site(where), (tick,))[0] != tick:
             del _made[_site(where)]
-        _made.setdefault(_site(where), (tick, []))
+        _made.setdefault(_site(where), (tick, set()))
     return where | {"hash": key, "n": n}
 
 
@@ -181,19 +188,11 @@ def lookup(prompt: str, frame_key: str, options: Mapping[str, Any] | None = None
     """The recorded turn for a call: by its prompt, and by how many calls with that prompt came before.
 
     It comes from the file of `record()`. In the mode "replay" without such a file, it comes from the last sessions that
-    the same script or notebook made in this project.
+    the same script or notebook (its file is `frame_key`) made in this project. `options` are the settings and the mode
+    of the session with the options of the call: a turn that was recorded with another harness or system prompt does not
+    fit, nor does a plan when this is none. Without them any does.
 
-    Args:
-        prompt: The prompt of the call.
-        frame_key: The file name of the code that makes the call.
-        options: The settings and the mode of its session with the options of the call. A turn that was recorded with
-            another harness or system prompt does not fit, nor does a plan when this is none. None: any does.
-
-    Returns:
-        The turn, or None: ask the model.
-
-    Raises:
-        ReplayError: There is none, and the mode is "replay".
+    Returns None when the model is to be asked. In the mode "replay" that is a ReplayError.
     """
     return _lookup(prompt, frame_key, lambda turn: options is None or _fits(turn, options))
 
@@ -218,7 +217,7 @@ def _lookup(prompt: str, frame_key: str, fits: Callable[[Recording], bool]) -> R
         found, near = _find(where, strict, fits)
     if found and (found.undone or found.finished):
         if where and found.cells:
-            _made[_site(where)][1].append(found.cells[0])
+            _made[_site(where)][1].add(found.cells[0])
         return found
     if strict:
         why = "was recorded, but its run did not finish" if found else f"has no recorded answer{near}"
@@ -237,20 +236,22 @@ def _find(where: Mapping[str, Any], strict: bool, fits: Callable[[Recording], bo
     files = ([file] if file.exists() else []) if file else _notebook.recordings() if strict else []
     for path in files:
         try:
-            turns = _indexed(path)[1]
+            index = _indexed(path)
         except ConfigError:  # it is broken, and the recorder says so when it writes
             if strict:
                 raise
             continue
-        own = [turn for turn in turns if turn.caller == where["caller"]]
-        near = near or (CHANGED_TEXT if own else "")
-        same = [turn for turn in (turns if file else own) if (turn.hash, turn.n) == (where["hash"], where["n"])]
-        found = [turn for turn in same if fits(turn)]
-        near = OTHER_TEXT if same and not found else near
-        exact = [turn for turn in found if (turn.caller, turn.cell) == (where["caller"], where["cell"])]
+        same = index.calls.get((where["hash"], where["n"]), [])
+        same = same if file else [turn for turn in same if turn.caller == where["caller"]]
+        fitting = [turn for turn in same if fits(turn)]
+        exact = [turn for turn in fitting if (turn.caller, turn.cell) == (where["caller"], where["cell"])]
         # A cell that was edited since is found by its prompt. A turn of a cell that ran here is not for another cell.
-        if found := exact or [turn for turn in found if turn.cell not in _cells]:
-            return found[-1], near
+        if found := exact or [turn for turn in fitting if turn.cell not in _cells]:
+            return found[-1], ""
+        if same and not fitting:
+            near = OTHER_TEXT
+        elif any(turn.caller == where["caller"] for turn in index.turns):
+            near = near or CHANGED_TEXT
     return None, near
 
 
@@ -265,9 +266,9 @@ def replaced(cell: Cell) -> list[Recording]:
         return []
     where, file, turns = about(cell), _notebook.bound(), list[Recording]()
     with suppress(ConfigError, OSError):
-        turns = [turn for turn in _indexed(file)[1] if turn.cells] if file else []
+        turns = [turn for turn in _indexed(file).turns if turn.cells] if file else []
     with _lock:
-        made = _made.setdefault(_site(where), (0, []))[1]
+        made = _made.setdefault(_site(where), (0, set()))[1]
         key = [where[name] for name in ("caller", "cell", "hash", "n")]
         old = [
             turn for turn in turns if [turn.caller, turn.cell, turn.hash, turn.n] == key and turn.cells[0] not in made
@@ -276,7 +277,7 @@ def replaced(cell: Cell) -> list[Recording]:
             here = [turn for turn in turns if _site(turn.noted) == _site(where)]
             last = max((n for n, turn in enumerate(here) if turn.cells[0] in made), default=-1)
             old = [turn for turn in here[last + 1 :] if turn.cells[0] not in made][:1]
-        made.append(cell["id"])
+        made.add(cell["id"])
     return old
 
 
@@ -288,7 +289,7 @@ def replace(old: list[Recording]) -> set[str]:
 
 
 def _indexed(path: Path) -> _Index:
-    """The cells of a recording, its turns, and the turn of each cell by the cell's id. The last state is kept."""
+    """What a recording holds. Its last state is kept."""
     stat = os.stat(path)
     version, (known, index) = (stat.st_mtime_ns, stat.st_size), _indexes.pop(path, (None, None))
     if index is None or known != version:
@@ -301,6 +302,7 @@ def _indexed(path: Path) -> _Index:
 
 def _index(cells: list[Cell]) -> _Index:
     turns: list[Recording] = []
+    calls: dict[tuple[str, int], list[Recording]] = {}
     steers: list[tuple[Recording, Recording]] = []
     now: dict[str | None, Recording] = {}  # the turn that each session is in: sessions may take turns
     owner: dict[str, Recording] = {}
@@ -318,6 +320,7 @@ def _index(cells: list[Cell]) -> _Index:
             elif session in now:  # in a replay the run is over by then: the text finds the answer that is there
                 steers.append((new, now[session]))
             turns.append(new)
+            calls.setdefault((new.hash, new.n), []).append(new)
         turn = now.get(session)
         if turn is None or not noted:
             continue
@@ -345,24 +348,18 @@ def _index(cells: list[Cell]) -> _Index:
             turn.agents.append(agent)
     for steer, turn in steers:
         steer.answer, steer.undone = turn.answer, turn.undone
-    return [{key: x for key, x in cell.items() if key != "outputs"} for cell in cells], turns, owner
+    bare = [{key: x for key, x in cell.items() if key != "outputs"} for cell in cells]
+    return _Index(bare, turns, owner, calls)
 
 
 # ---------------------------------------------------------------- playing a turn
 
 
 def play(recording: Recording, ns: dict[str, Any]) -> Session:
-    """Run the code of a recorded turn. No model is asked.
+    """Run the code of a recorded turn, in a session that is done then and has the recorded answer.
 
-    Args:
-        recording: What `lookup()` found.
-        ns: The namespace. The code of a sub-agent gets one of its own above it, as it did, and keeps that.
-
-    Returns:
-        A session that is done, with the recorded answer.
-
-    Raises:
-        ReplayError: Code that ran in the recording fails now.
+    The code of a sub-agent gets a namespace of its own above `ns`, as it did, and keeps that. A ReplayError says that
+    code fails now that ran in the recording.
     """
     from . import _ui
     from ._session import Session
@@ -385,13 +382,8 @@ def play(recording: Recording, ns: dict[str, Any]) -> Session:
 def answered(session: Any) -> bool:
     """Answer a prepared session from a recording: one agent, or a team with its members, whose prompts wait in them.
 
-    Each member's code runs in the member's own names, so it finds the element that it was given.
-
-    Returns:
-        False: ask the models.
-
-    Raises:
-        ReplayError: There is no recorded answer and the mode is "replay", or code that ran in the recording fails now.
+    Each member's code runs in the member's own names, so it finds the element that it was given. Returns False when the
+    models are to be asked, and raises as `lookup()` and `play()` do.
     """
     from . import _lane, _ui
     from ._workspace import caller_frame
@@ -572,7 +564,7 @@ def _replay_recording(
     """Run a recording, up to a number of turns. With `sessions`, by their recorded ids, the model is asked again."""
     from ._store import ID
 
-    cells, recorded, owner = _indexed(file)
+    cells, recorded, owner, _ = _indexed(file)
     if sessions is not None and any(turn.team or "harness" in turn.noted for turn in recorded):
         raise ReplayError(
             f"{file.name} has a call with a harness or a team, which cannot be asked again from the recording.",
@@ -647,7 +639,7 @@ def turns(path: str | os.PathLike[str] | None = None) -> list[dict[str, Any]]:
     cells, rows = _notebook.read(file), []
     if not _notebook.is_recording(cells):
         raise ConfigError(f"{file.name} is not a pyptr recording.")
-    for turn in _index(cells)[1]:
+    for turn in _index(cells).turns:
         status = "undone" if turn.undone else "recorded" if turn.finished else "unfinished"
         about_it = {key: turn.noted.get(key) for key in ("mode", "harness", "cost")}
         when, model = turn.noted.get("ts"), turn.model or turn.noted.get("model")
@@ -655,13 +647,7 @@ def turns(path: str | os.PathLike[str] | None = None) -> list[dict[str, Any]]:
     return rows
 
 
-def _replay_calls(
-    file: Path,
-    cells: list[Cell],
-    ns: dict[str, Any],
-    result: ReplayResult,
-    model: Any = None,
-) -> None:
+def _replay_calls(file: Path, cells: list[Cell], ns: dict[str, Any], result: ReplayResult, model: Any) -> None:
     """Run a script, or the code cells of a notebook. What it prints is shown."""
     from . import _evaluate
 

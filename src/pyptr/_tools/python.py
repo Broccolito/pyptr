@@ -26,14 +26,15 @@ def run(ctx: Run, *, code: str, record: bool = True, timeout: float | None = Non
     ns = dict(session.ns) if plan else session.ns  # what a plan assigns is thrown away
     asked = [x for x in (timeout, session.settings.get("timeout")) if x and 0 < x < math.inf]
     limit = min(asked, default=None if ctx.ui.can_ask else UNATTENDED_SECONDS)  # the model cannot raise the person's
-    loop = getattr(ctx, "loop", None)  # of a caller that awaits
     stream = _Stream(ctx)
     interrupt: KeyboardInterrupt | None = None
     if not plan:
         session.checkpoints.before(ns, code, label=code.strip().partition("\n")[0][:80], turn=session.turns)
     try:
         with _gate.armed(guard):
-            result = _evaluate.evaluate(code, ns, timeout=limit, cancel=ctx.cancel, on_output=stream.write, loop=loop)
+            result = _evaluate.evaluate(
+                code, ns, timeout=limit, cancel=ctx.cancel, on_output=stream.write, loop=ctx.loop
+            )
     except KeyboardInterrupt as error:
         interrupt, result = error, getattr(error, "result", None) or EvalResult("interrupt")
     if plan:
@@ -102,7 +103,7 @@ class _Stream:
             self.held.append(text)
             left = _PAUSE - (time.monotonic() - self.sent)
             if left <= 0:
-                self._send(self._ready())
+                self._send()
             elif self.late is None:
                 self.late = threading.Timer(left, self._send_late)
                 self.late.daemon = True
@@ -113,21 +114,20 @@ class _Stream:
         with self.lock:
             if self.late:
                 self.late = None
-                self._send(self._ready())
+                self._send()
 
     def close(self) -> None:
         with self.lock:
             if self.late:
                 self.late.cancel()
                 self.late = None
-            self._send(self._ready() + self.redactor.flush())
+            self._send(last=True)
 
-    def _ready(self) -> str:
+    def _send(self, *, last: bool = False) -> None:
         text = self.redactor.feed("".join(self.held))
+        if last:
+            text += self.redactor.flush()
         self.held.clear()
-        return text
-
-    def _send(self, text: str) -> None:
         self.sent = time.monotonic()
         if text:
             with _gate.trusted():

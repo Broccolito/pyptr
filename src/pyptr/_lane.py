@@ -11,7 +11,7 @@ import contextvars
 import queue
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any, TypeVar
 
 from ._errors import Cancelled
@@ -96,7 +96,6 @@ class Mark[T]:
 
 _agent = Mark("pyptr_agent", False)
 turns: contextvars.ContextVar[Turns] = contextvars.ContextVar("pyptr_turns", default=Turns(EXEC_LOCK))  # noqa: B039
-_running: contextvars.ContextVar[Lane | None] = contextvars.ContextVar("pyptr_lane", default=None)
 
 
 def in_agent() -> bool:
@@ -108,11 +107,9 @@ def in_agent() -> bool:
     return _agent.get()
 
 
-@contextmanager
-def marked(agent: bool) -> Iterator[None]:
+def marked(agent: bool) -> AbstractContextManager[None]:
     """Mark what runs in the block as agent code, or as not."""
-    with _agent.use(agent):
-        yield
+    return _agent.use(agent)
 
 
 @contextmanager
@@ -126,11 +123,9 @@ def agent_code() -> Iterator[None]:
         lock.release()
 
 
-@contextmanager
-def person() -> Iterator[None]:
+def person() -> AbstractContextManager[None]:
     """Mark this thread as acting for the person, e.g. to store the answer to a question asked during agent code."""
-    with marked(False):
-        yield
+    return marked(False)
 
 
 class _Call:
@@ -227,18 +222,3 @@ class Lane:
                 for waiting in self._waiting:
                     waiting.cancel()
             raise
-
-
-def current() -> Lane:
-    """The lane of the running session, else a lane of this thread, whose calls run directly."""
-    return _running.get() or Lane()
-
-
-@contextmanager
-def use(lane: Lane) -> Iterator[None]:
-    """Make `lane` the current lane inside the block."""
-    token = _running.set(lane)
-    try:
-        yield
-    finally:
-        _running.reset(token)

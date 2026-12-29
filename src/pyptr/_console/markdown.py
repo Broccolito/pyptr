@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import re
 import unicodedata
+from collections import deque
 from collections.abc import Callable
 
 from markdown_it import MarkdownIt
@@ -34,7 +35,7 @@ _CODE = ANSISyntaxTheme(
         Keyword.Constant: Style(color=BLUE),
     }
 )
-_CONTEXT = 60  # lines before a line of code that its colours depend on
+_CONTEXT = 60  # lines before a line of code that its colors depend on
 _INLINE = MarkdownIt("commonmark").enable("strikethrough")
 _STYLES = {"strong": "bold", "em": "italic", "s": "strike", "link": BLUE}
 _FENCE = re.compile(r"\s*(`{3,}(?!.*`)|~{3,})\s*([\w+-]*)")
@@ -54,7 +55,7 @@ def clean(text: str) -> str:
 
 
 def code(text: str, language: str = "python") -> Text:
-    """Source code in colour."""
+    """Source code in color."""
     text = text.expandtabs(4)  # as the highlighter does, which also adds a line end
     found = Syntax("", language, theme=_CODE).highlight(text)
     if len(found) > len(text):
@@ -86,10 +87,10 @@ def inline(text: str, style: str = "") -> Text:
 class MarkdownStream:
     """`feed(delta)` returns the rows finished by it; `live` is the line in progress."""
 
-    def __init__(self, width: Callable[[], int], margin: int = 2) -> None:
-        self.width, self.margin = width, margin
+    def __init__(self, width: Callable[[], int]) -> None:
+        self.width = width
         self.line, self.fence, self.language = "", "", ""
-        self.code: list[str] = []
+        self.code: deque[str] = deque(maxlen=_CONTEXT)
         self.table: list[str] = []
 
     def feed(self, delta: str) -> str:
@@ -106,7 +107,7 @@ class MarkdownStream:
         line = clean(self.line.removesuffix("\r"))
         raw = bool(self.table) or (line.startswith("|") and not self.fence)
         block = Text("\n".join([*self.table, line]), no_wrap=True) if raw else self._block(line)
-        return render(block, self.width(), self.margin, whole=False).rstrip("\n") if line or raw else ""
+        return render(block, self.width(), whole=False).rstrip("\n") if line or raw else ""
 
     def _line(self, line: str) -> str:
         line = clean(line.removesuffix("\r"))
@@ -115,19 +116,20 @@ class MarkdownStream:
         if not self.fence and line.startswith("|"):
             self.table.append(line)
             return ""
-        return self._flush_table() + self._show(self._block(line, final=True))
+        return self._flush_table() + render(self._block(line, final=True), self.width())
 
     def _block(self, line: str, final: bool = False) -> RichCast | ConsoleRenderable:
         fence, mark = _FENCE.match(line), line.strip()
         if self.fence and (not mark.startswith(self.fence) or mark.strip(self.fence[0])):
-            before = self.code[-_CONTEXT:]
-            row = code("\n".join([*before, line]), self.language or "text").split("\n", allow_blank=True)[len(before)]
+            block = code("\n".join([*self.code, line]), self.language or "text")
+            row = block.split("\n", allow_blank=True)[len(self.code)]
             if final:
                 self.code.append(line)
             return row
         if fence:
             if final:
-                self.fence, self.language, self.code = "" if self.fence else fence[1], fence[2], []
+                self.fence, self.language = "" if self.fence else fence[1], fence[2]
+                self.code.clear()
             return Text(line, DIM)
         if re.fullmatch(r"\s*([-*_]\s*){3,}", line):
             return Text("─" * 3, DIM)
@@ -158,14 +160,11 @@ class MarkdownStream:
         for row in cells[1:]:
             if not all(re.fullmatch(r":?-+:?", c) for c in row):
                 grid.add_row(*(inline(c) for c in row[: len(cells[0])]))
-        return self._show(grid)
-
-    def _show(self, renderable: ConsoleRenderable | RichCast) -> str:
-        return render(renderable, self.width(), self.margin)
+        return render(grid, self.width())
 
 
 def render(renderable: ConsoleRenderable | RichCast, width: int = WIDTH, margin: int = 2, *, whole: bool = True) -> str:
-    """Rows of text with colour codes, each with its line end.
+    """Rows of text with color codes, each with its line end.
 
     With `whole`, long rows of code, paths and addresses are left to the terminal to wrap, so that they can be copied.
     Else no row is wider than `width`, and code is cut there.

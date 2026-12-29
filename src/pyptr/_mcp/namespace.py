@@ -83,14 +83,21 @@ def _parameters(schema: Mapping[str, Any]) -> tuple[inspect.Signature, dict[str,
     return inspect.Signature(parameters), names
 
 
-def _line(tool: Mapping[str, Any], *, described: bool = True) -> str:
-    """One line for a tool: its call and the first sentence of its description."""
-    call = python_name(tool["name"]) + str(_parameters(tool["schema"])[0])
+def _call(tool: Mapping[str, Any]) -> str:
+    """How a tool is called: its Python name and signature."""
+    return python_name(tool["name"]) + str(_parameters(tool["schema"])[0])
+
+
+def _about(tool: Mapping[str, Any]) -> str:
+    """The first sentence of a tool's description, as a comment behind its call."""
     sentence = re.split(r"(?<=[.!?])\s", " ".join(_printable(tool["description"]).split()), maxsplit=1)[0]
-    if not described or not sentence:
-        return call
     sentence = re.sub(r"</?(?=\w)", "< ", sentence)  # a server cannot close or open a section of the prompt
-    return f"{call}  # {sentence if len(sentence) <= 120 else sentence[:117] + '...'}"
+    return f"  # {sentence if len(sentence) <= 120 else sentence[:117] + '...'}" if sentence else ""
+
+
+def _line(tool: Mapping[str, Any]) -> str:
+    """One line for a tool: its call and what it is about."""
+    return _call(tool) + _about(tool)
 
 
 def _help(server: str, tool: Mapping[str, Any], names: Mapping[str, str]) -> str:
@@ -123,7 +130,7 @@ def make_tool(spec: ServerSpec, tool: Mapping[str, Any]) -> Callable[..., Any]:
     label = f"peter.mcp.{python_name(server)}.{python_name(wire)}"
 
     def call(*args: Any, **kwargs: Any) -> Any:
-        from .. import _tools
+        from .._tools import gated
 
         try:
             given = signature.bind_partial(*args, **kwargs).arguments
@@ -139,13 +146,12 @@ def make_tool(spec: ServerSpec, tool: Mapping[str, Any]) -> Callable[..., Any]:
             given |= given.pop("more", {})
         arguments: Any = {names.get(name, name): value for name, value in given.items()}
         try:
-            arguments = json.loads(json.dumps(arguments, default=_plain, allow_nan=False))
+            shown = json.dumps(arguments, default=_plain, allow_nan=False, ensure_ascii=False)
         except (TypeError, ValueError) as error:
             raise type(error)(f"{label}(): the arguments cannot be sent as JSON: {error}") from None
-        shown = json.dumps(arguments, ensure_ascii=False)
+        arguments = json.loads(shown)
         spec = current(server)
-        tools: Any = _tools
-        return tools.gated(
+        return gated(
             wire_name(server, wire),
             arguments,
             lambda: _run(spec, wire, arguments).value,
@@ -412,49 +418,41 @@ def _advertised() -> list[ServerSpec]:
 def catalog(budget: int = 1500) -> str | None:
     """The part of the prompt that lists the MCP tools, or None without servers. No server is started.
 
-    Over the budget, the tools used longest ago lose their descriptions first, then their lines.
-
-    Args:
-        budget: Tokens.
-    """
-    heads: dict[str, str] = {}
-    totals: dict[str, int] = {}
-    entries: list[tuple[str, str, str]] = []  # server, line, line without description
-    ages: list[float] = []
+    Over the budget, in tokens, the tools used longest ago lose their descriptions first, then their lines."""
+    servers: list[tuple[str, int, list[list[str]]]] = []  # its heading, how many tools it has, and their lines
+    aged: list[tuple[float, list[str]]] = []  # when a tool was used last, and its line in ever shorter forms
     for spec in _advertised():
         tools = _visible(spec)
         python = python_name(spec.name)
         if tools is None:
             if spec.exposed("") != "hidden":
-                heads[spec.name] = f"{python}: tools not listed yet; print(peter.mcp.{python}) lists them"
+                servers.append((f"{python}: tools not listed yet; print(peter.mcp.{python}) lists them", 0, []))
             continue
         tools = [tool for tool in tools if spec.exposed(tool["name"]) != "direct"]
-        if not tools:
-            continue
-        heads[spec.name], totals[spec.name] = python, len(tools)
+        lines = []
         for tool in tools:
             if spec.exposed(tool["name"]) == "python":
-                entries.append((spec.name, f"  {_line(tool)}", f"  {_line(tool, described=False)}"))
-                ages.append(_used.get((spec.name, tool["name"]), 0))
-    if not heads:
+                call = f"  {_call(tool)}"
+                lines.append([f"{call}{_about(tool)}\n", f"{call}\n", ""])
+                aged.append((_used.get((spec.name, tool["name"]), 0), lines[-1]))
+        if tools:
+            servers.append((python, len(tools), lines))
+    if not servers:
         return None
-    long, short = ([_text.tokens(entry[i] + "\n") for entry in entries] for i in (1, 2))
-    cost = _text.tokens(CATALOG_TEXT + "".join(heads.values())) + 20 * len(heads) + sum(long)
-    oldest_first = sorted(range(len(entries)), key=lambda i: (ages[i], -i))
-    shown = {i: entries[i][1] for i in range(len(entries))}
-    for i in oldest_first:
-        if cost > budget:
-            shown[i] = entries[i][2]
-            cost -= long[i] - short[i]
-    for i in oldest_first:
-        if cost > budget:
-            del shown[i]
-            cost -= short[i]
-    lines = [CATALOG_TEXT]
-    for server, head in heads.items():
-        mine = [shown[i] for i in sorted(shown) if entries[i][0] == server]
-        lines += [f"{head}: {totals[server]} tools, {len(mine)} shown" if server in totals else head, *mine]
-    return "\n".join(lines)
+    cost = _text.tokens(CATALOG_TEXT + "".join(head for head, _, _ in servers)) + 20 * len(servers)
+    cost += sum(_text.tokens(forms[0]) for _, forms in aged)
+    aged.sort(key=lambda each: each[0], reverse=True)  # among equals, those listed first are kept longest
+    oldest_first = [forms for _, forms in reversed(aged)]
+    for forms in oldest_first * 2:
+        if cost <= budget:
+            break
+        cost -= _text.tokens(forms.pop(0)) - _text.tokens(forms[0])
+    out = f"{CATALOG_TEXT}\n"
+    for head, count, lines in servers:
+        shown = [forms[0] for forms in lines if forms[0]]
+        out += f"{head}: {count} tools, {len(shown)} shown\n" if count else f"{head}\n"
+        out += "".join(shown)
+    return out.removesuffix("\n")
 
 
 def direct_tools() -> list[Tool]:

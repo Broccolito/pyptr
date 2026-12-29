@@ -19,19 +19,9 @@ from .._auth import key_pair
 from .._errors import ProviderError, SetupError
 from .._redact import redact
 from .._types import Delta, Image, Message, ModelInfo, Request, Thinking, ToolCall
-from . import ProviderRecord, _catalog, _http, key_for, offline
-from .anthropic import (
-    NO_IMAGES_TEXT,
-    Reply,
-    b64,
-    plan_thinking,
-    respond,
-    same_model,
-    schema_text,
-    tool_id,
-    with_own,
-    without_thinking,
-)
+from . import _catalog, _http, key_for
+from .anthropic import Anthropic, Reply, plan_thinking, same_model, tool_id, with_own, without_thinking
+from .openai import NO_IMAGES_TEXT, b64, compact, schema_text
 
 CACHES = ("anthropic", "amazon")  # makers whose models take cache points; others cache by themselves or not at all
 CACHE_POINT = {"cachePoint": {"type": "default"}}
@@ -44,22 +34,13 @@ TRANSIENT = (
 SIZES = {0: 0, 1: 0, 2: 1, 3: 2, 4: 4, 5: 8, 8: 8, 9: 16}  # bytes of a header value by its type; 6 and 7 carry theirs
 
 
-class Bedrock:
+class Bedrock(Anthropic):
     """Amazon Bedrock. `record.extra["region"]` names the region when the address does not, as with a gateway."""
 
-    def __init__(self, record: ProviderRecord) -> None:
-        self.name, self.record = record.name, record
-
-    def models(self) -> list[ModelInfo]:
-        return offline(self.record)
-
-    def stream(self, request: Request) -> Iterator[Delta | Message]:
-        yield from respond(request, self._events)
-
-    def _events(self, reply: Reply, changed: bool) -> Iterator[Delta]:
+    def _attempt(self, reply: Reply, changed: bool) -> Iterator[Delta]:
         request = without_thinking(reply.request) if changed else reply.request
         url = f"{self.record.base_url}/model/{quote(request.model.id, safe='')}/converse-stream"
-        body = json.dumps(_body(request), separators=(",", ":"), ensure_ascii=False).encode("utf-8", "replace")
+        body = compact(_body(request)).encode("utf-8", "replace")
         sent = self._headers(url, body)
         silence = _config.get("first_byte_timeout")  # for the whole reply: Bedrock sends nothing while a model thinks
         for headers, payload in frames(
@@ -73,21 +54,15 @@ class Bedrock:
                 yield from _delta(reply, index, event["delta"])
             elif kind == "contentBlockStart":
                 if call := event["start"].get("toolUse"):
-                    part = reply.part(index, "tool")
-                    part.id, part.name = str(call.get("toolUseId") or ""), str(call.get("name") or "")
+                    reply.part(index, "tool", id=call.get("toolUseId") or "", name=call.get("name") or "")
             elif kind == "contentBlockStop":
                 if index in reply.parts:
                     reply.parts[index].done = True
             elif kind == "messageStop":
                 reply.stop = event.get("stopReason")
             elif kind == "metadata":
-                reply.count(
-                    event.get("usage"),
-                    input="inputTokens",
-                    output="outputTokens",
-                    cache_read="cacheReadInputTokens",
-                    cache_write="cacheWriteInputTokens",
-                )
+                cached = "cacheReadInputTokens", "cacheWriteInputTokens"
+                reply.count(event.get("usage"), "inputTokens", "outputTokens", *cached, "hour")
 
     def _headers(self, url: str, body: bytes) -> dict[str, str]:
         """The request headers, signed anew for each attempt when there is no API key."""
@@ -120,21 +95,10 @@ def sign(
     service: str = "bedrock",
     now: datetime | None = None,
 ) -> dict[str, str]:
-    """AWS Signature Version 4 of a request.
+    """`headers` with `x-amz-date` and `authorization`: AWS Signature Version 4 of a request.
 
-    Args:
-        method: HTTP method.
-        url: The address as sent.
-        headers: Lower-case headers to sign besides `host` and `x-amz-date`.
-        digest: SHA-256 of the body in hex.
-        id: Access key id.
-        secret: Secret access key.
-        region: AWS region.
-        service: AWS service.
-        now: Time of the signature; the current time when omitted.
-
-    Returns:
-        `headers` with `x-amz-date` and `authorization`.
+    `url` is the address as sent, `headers` are lower-case and signed besides `host` and `x-amz-date`, and `digest` is
+    the SHA-256 of the body in hex.
     """
     parts = urlsplit(url)
     stamp = (now or datetime.now(UTC)).strftime("%Y%m%dT%H%M%SZ")
@@ -217,9 +181,9 @@ def _delta(reply: Reply, index: int, delta: dict[str, Any]) -> Iterator[Delta]:
         yield from reply.add(reply.part(index, "tool"), delta["toolUse"].get("input"))
     elif thought := delta.get("reasoningContent"):
         part = reply.part(index, "thinking")
-        part.signature += thought.get("signature") or ""
+        part.signature = (part.signature or "") + (thought.get("signature") or "")
         if data := thought.get("redactedContent"):  # each piece is encoded by itself
-            part.data = b64(b64decode(part.data) + b64decode(data))
+            part.data = b64(b64decode(part.data or "") + b64decode(data))
         yield from reply.add(part, thought.get("text"))
 
 
@@ -276,8 +240,11 @@ def _content(message: Message, model: ModelInfo, tools: bool) -> list[dict[str, 
     """The blocks of one message. Without tools to send, Converse refuses past calls and results, so they are text."""
     out: list[dict[str, Any]] = []
     for block in message.content:
-        if isinstance(block, Image):
-            out.append(_image(block, model))
+        if isinstance(block, Image) and model.images:
+            kind = block.media_type.removeprefix("image/").replace("jpg", "jpeg")
+            out.append({"image": {"format": kind, "source": {"bytes": b64(block.data)}}})
+        elif isinstance(block, Image):
+            out.append({"text": NO_IMAGES_TEXT})
         elif isinstance(block, ToolCall):
             if tools:
                 out.append({"toolUse": {"toolUseId": tool_id(block.id), "name": block.name, "input": block.args}})
@@ -300,10 +267,3 @@ def _content(message: Message, model: ModelInfo, tools: bool) -> list[dict[str, 
     if message.is_error:
         result["status"] = "error"
     return [{"toolResult": result}]
-
-
-def _image(image: Image, model: ModelInfo) -> dict[str, Any]:
-    if not model.images:
-        return {"text": NO_IMAGES_TEXT}
-    kind = image.media_type.removeprefix("image/").replace("jpg", "jpeg")
-    return {"image": {"format": kind, "source": {"bytes": b64(image.data)}}}

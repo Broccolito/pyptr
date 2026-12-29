@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import operator
 import os
 import re
 import time
 from collections import deque
 from collections.abc import Iterable, Iterator
+from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -116,9 +118,10 @@ def parse(text: str) -> Page:
     problem = None
     for source in (head, quoted):
         try:
-            marks = [token for token in yaml.scan(source) if isinstance(token, yaml.AliasToken | yaml.TagToken)]
-            if len(marks) > 4:  # nothing here needs them, and nested ones can grow without end
-                return Page({}, body, "its front matter has too many aliases or tags")
+            if source.count("*") + source.count("!") > 4:  # the marks of aliases and tags, also found in plain text
+                marks = [token for token in yaml.scan(source) if isinstance(token, yaml.AliasToken | yaml.TagToken)]
+                if len(marks) > 4:  # nothing here needs them, and nested ones can grow without end
+                    return Page({}, body, "its front matter has too many aliases or tags")
             meta = yaml.load(source, Loader=yaml.BaseLoader)
             return Page(meta if isinstance(meta, dict) else {}, body)
         except (yaml.YAMLError, RecursionError, ValueError) as error:
@@ -148,8 +151,8 @@ def places(kind: str) -> Iterator[Place]:
     homes = (".agents", ".claude", ".codex") if kind != "prompts" else ()
     root = _config.project_root()
     trusted = root is not None and _config.trusted(root)
+    source = "project" if trusted else "project (untrusted)"
     if root is not None:
-        source = "project" if trusted else "project (untrusted)"
         here = Path.cwd()
         for folder in [x for x in (here, *here.parents) if x.is_relative_to(root)] or [root]:
             for name in (".pyptr", *homes):
@@ -157,7 +160,7 @@ def places(kind: str) -> Iterator[Place]:
     paths = [Path(os.path.expanduser(path)) for path in (_config.get("skills.paths") if kind == "skills" else ())]
     for path in paths:
         if not path.is_absolute() and root is not None:
-            yield Place(root / path, "project" if trusted else "project (untrusted)", trusted)
+            yield Place(root / path, source, trusted)
     yield Place(_config.home() / kind, "user")
     yield from (Place(Path.home() / name / kind, "user") for name in homes)
     yield from (Place(path, "user") for path in paths if path.is_absolute())
@@ -188,24 +191,25 @@ class Skill(NamedTuple):
     visible: bool  # False: only a person loads it, with skills=
 
 
-def _walk(top: Path) -> Iterator[Path]:
-    """The folders below `top`, itself included, that hold a SKILL.md."""
-    waiting, seen = deque([(str(top), 0)]), set[str]()
+def _walk(top: Path) -> Iterator[tuple[Path, str]]:
+    """The folders below `top`, itself included, that hold a SKILL.md, each with its real path."""
+    waiting, seen = deque([(str(top), "", 0)]), set[str]()
     while waiting and len(seen) < 2000:
-        folder, depth = waiting.popleft()
-        try:
-            if (real := os.path.realpath(folder)) in seen:  # a link in a circle
+        folder, real, depth = waiting.popleft()
+        with suppress(OSError, ValueError):
+            real = real or os.path.realpath(folder)
+            if real in seen:  # a link in a circle
                 continue
             seen.add(real)
             if os.path.isfile(os.path.join(folder, "SKILL.md")):
-                yield Path(folder)
+                yield Path(folder), real
             elif depth < 4:
                 with os.scandir(folder) as entries:
-                    names = sorted(x.name for x in entries if x.is_dir())
-                kept = [name for name in names if not name.startswith(".") and name not in _SKIPPED]
-                waiting.extend((os.path.join(folder, name), depth + 1) for name in kept)
-        except (OSError, ValueError):
-            continue
+                    below = sorted((x for x in entries if x.is_dir()), key=operator.attrgetter("name"))
+                for x in below:
+                    if not x.name.startswith(".") and x.name not in _SKIPPED:
+                        linked = x.is_symlink() or x.is_junction()
+                        waiting.append((x.path, "" if linked else os.path.join(real, x.name), depth + 1))
 
 
 def _skill(folder: Path, place: Place) -> Skill | str:
@@ -230,8 +234,8 @@ def _found() -> tuple[list[Skill], list[str]]:
     skills: dict[tuple[str, bool], Skill] = {}
     problems, seen = [], set()
     for place in places("skills"):
-        for folder in _walk(place.path):
-            if (real := os.path.realpath(folder)) in seen:
+        for folder, real in _walk(place.path):
+            if real in seen:
                 continue
             seen.add(real)
             skill = _skill(folder, place)
@@ -359,28 +363,31 @@ def near(name: str, options: Iterable[str]) -> str:
 
 
 def _pinned(session: Session) -> str | None:
-    """The text of the skills that the session loads."""
+    """The text of the skills that the session loads, each cut to as many lines as one of several may have."""
+    from ._prompt import within
+
     wanted, usable = names(session.settings.get("skills")), _usable()
     parts = []
     for name in wanted:
         if skill := usable.get(name):
             _used[name] = time.monotonic()
             text = f"[skill: {name}]\n{page(skill.folder / 'SKILL.md').body}"
-            parts.append(f"{_start(text, name, len(wanted))}\n\n{FILES_TEXT.format(name)}")
+            budget = max(200, min(SKILL_TOKENS, PINNED_TOKENS // len(wanted)))
+            if _text.tokens(text) > budget:
+                text = "\n".join([*within(text.split("\n"), budget), CUT_TEXT.format(name)])
+            parts.append(f"{text}\n\n{FILES_TEXT.format(name)}")
     return "\n\n".join(parts) or None
 
 
-def _start(text: str, name: str, many: int) -> str:
-    """As many lines as one of several skills may have."""
-    from ._prompt import within
-
-    budget = max(200, min(SKILL_TOKENS, PINNED_TOKENS // many))
-    if _text.tokens(text) <= budget:
-        return text
-    return "\n".join([*within(text.split("\n"), budget), CUT_TEXT.format(name)])
-
-
 # ---------------------------------------------------------------- prompt templates
+
+
+# The grammar of Pi (MIT license), https://github.com/badlogic/pi-mono, and Claude Code's $ARGUMENTS[N].
+_SLOT = re.compile(
+    r"\$\{(\d+|ARGUMENTS|@):-([^}]*)\}|\$\{@:(\d+)(?::(\d+))?\}|\$ARGUMENTS\[(\d+)\]|\$(ARGUMENTS|@|\d+)", re.ASCII
+)
+_QUOTED = re.compile(r"\"([^\"]*)\"?|'([^']*)'?|([^\s\"']+)", re.ASCII)
+_WORD = re.compile(r"(?:\"[^\"]*\"?|'[^']*'?|[^\s\"'])+", re.ASCII)
 
 
 class Template(NamedTuple):
@@ -393,8 +400,32 @@ class Template(NamedTuple):
     source: str
 
     def expand(self, args: str = "") -> str:
-        """The prompt with the arguments in their places."""
-        return expand(self.text, args)
+        """The prompt with the arguments in their places. What an argument or a default holds is not expanded again.
+
+        `$1` is the first argument, `$ARGUMENTS` or `$@` all of them, `${2:-text}` one with a default, `${@:2}` those
+        from the second on, `${@:2:3}` three of these, and `$ARGUMENTS[0]` counts from 0. Quotes keep words together.
+        """
+        words = ["".join(map("".join, _QUOTED.findall(word))) for word in _WORD.findall(args)]
+        words = [word for word in words if word]
+
+        def number(digits: str) -> int:
+            return int(digits[:9])
+
+        def pick(key: str) -> str:
+            if not key.isdigit():
+                return " ".join(words)
+            return words[n - 1] if 0 < (n := number(key)) <= len(words) else ""
+
+        def fill(slot: re.Match[str]) -> str:
+            with_default, default, start, length, index, plain = slot.groups()
+            if with_default:
+                return pick(with_default) or default
+            if start:
+                first = max(number(start), 1) - 1
+                return " ".join(words[first : first + number(length) if length else None])
+            return pick(str(number(index) + 1) if index else plain)
+
+        return _SLOT.sub(fill, self.text)
 
 
 def templates() -> dict[str, Template]:
@@ -414,40 +445,3 @@ def templates() -> dict[str, Template]:
     ):
         found.setdefault(name, Template(name, about, hint, body, "builtin"))
     return found
-
-
-# The grammar of Pi (MIT license), https://github.com/badlogic/pi-mono, and Claude Code's $ARGUMENTS[N].
-_SLOT = re.compile(
-    r"\$\{(\d+|ARGUMENTS|@):-([^}]*)\}|\$\{@:(\d+)(?::(\d+))?\}|\$ARGUMENTS\[(\d+)\]|\$(ARGUMENTS|@|\d+)", re.ASCII
-)
-_QUOTED = re.compile(r"\"([^\"]*)\"?|'([^']*)'?|([^\s\"']+)", re.ASCII)
-_WORD = re.compile(r"(?:\"[^\"]*\"?|'[^']*'?|[^\s\"'])+", re.ASCII)
-
-
-def expand(text: str, args: str = "") -> str:
-    """Put arguments into a template. What an argument or a default holds is not expanded again.
-
-    `$1` is the first argument, `$ARGUMENTS` or `$@` all of them, `${2:-text}` one with a default, `${@:2}` those from
-    the second on, `${@:2:3}` three of these, and `$ARGUMENTS[0]` counts from 0. Quotes keep words together.
-    """
-    words = ["".join(map("".join, _QUOTED.findall(word))) for word in _WORD.findall(args)]
-    words = [word for word in words if word]
-
-    def number(digits: str) -> int:
-        return int(digits[:9])
-
-    def pick(key: str) -> str:
-        if not key.isdigit():
-            return " ".join(words)
-        return words[n - 1] if 0 < (n := number(key)) <= len(words) else ""
-
-    def fill(slot: re.Match[str]) -> str:
-        with_default, default, start, length, index, plain = slot.groups()
-        if with_default:
-            return pick(with_default) or default
-        if start:
-            first = max(number(start), 1) - 1
-            return " ".join(words[first : first + number(length) if length else None])
-        return pick(str(number(index) + 1) if index else plain)
-
-    return _SLOT.sub(fill, text)

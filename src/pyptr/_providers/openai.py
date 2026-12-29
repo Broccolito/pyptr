@@ -1,5 +1,5 @@
-"""The OpenAI adapters: the Responses API, and chat completions for every compatible endpoint. What the Google adapter
-shares is here too: the streamed reply, tool arguments, and history as another model may read it."""
+"""The OpenAI adapters: the Responses API, and chat completions for every compatible endpoint. What every adapter shares
+is here too: the request with its retries, the reply being streamed, and the pieces of a request."""
 
 from __future__ import annotations
 
@@ -17,14 +17,15 @@ from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from itertools import groupby
 from typing import Any, Literal
+from urllib.parse import quote
 
-from .._errors import ProviderError
+from .._errors import ProviderError, PyptrError
 from .._redact import redact
 from .._types import Block, Delta, Image, Message, ModelInfo, Request, Text, Thinking, ToolCall, Usage
-from . import ProviderRecord, _catalog, key_for, offline
+from . import ProviderRecord, _catalog, key_for, key_header, offline
 from ._http import failed, retryable, send, stream_sse, with_retries
 
-IMAGE_NOTE_TEXT = "(image omitted: this model does not accept images)"
+NO_IMAGES_TEXT = "(image omitted: this model does not accept images)"
 SCHEMA_TEXT = (
     "When your work is complete, reply with only a JSON value that matches this JSON Schema, "
     "with no other text and no code fence: "
@@ -35,8 +36,8 @@ TOOL_IMAGES_TEXT = "Attached image(s) from tool result:"
 
 LISTING_SECONDS = 30  # how long a local server's model list is reused
 REASONING_FIELDS = ("reasoning_content", "reasoning", "reasoning_text")
-Kind = Literal["text", "thinking"]
 CONTEXT_FIELDS = ("context_length", "max_context_length", "max_model_len", "context_window")
+Kind = Literal["text", "thinking", "tool"]
 
 _told: set[str] = set()  # notices given in this process
 _listings: dict[tuple[str, str], tuple[float, list[ModelInfo]]] = {}  # by name and address
@@ -45,45 +46,52 @@ _listings: dict[tuple[str, str], tuple[float, list[ModelInfo]]] = {}  # by name 
 # ---------------------------------------------------------------- the reply being streamed
 
 
-@dataclass(eq=False)
+@dataclass(slots=True)
 class Part:
     """One block of the reply, in pieces."""
 
-    kind: Literal["text", "thinking", "tool"]
+    kind: Kind
     index: int
     id: str = ""
     name: str = ""
     signature: str | None = None
     data: str | None = None
     phase: str | None = None
-    chunks: list[str] = field(default_factory=list)
+    args: Any = None  # arguments that came whole
+    pieces: list[str] = field(default_factory=list)
+    done: bool = False
 
     @property
     def text(self) -> str:
-        return "".join(self.chunks)
+        return "".join(self.pieces)
 
 
 class Reply:
-    """What has arrived of one reply."""
+    """What has arrived of one attempt at a reply."""
 
-    def __init__(self) -> None:
-        self.parts: list[Part] = []
+    def __init__(self, request: Request) -> None:
+        self.request = request
+        self.parts: dict[int, Part] = {}  # by the provider's index, else by position
         self.stop: str | None = None
         self.note: str | None = None  # why it stopped, when that is not usual
-        self.usage: Usage | None = None
+        self.counts: Usage | None = None  # None until the provider reports any
         self.id: str | None = None
 
-    def open(self, kind: Literal["text", "thinking", "tool"], **known: Any) -> Part:
-        self.parts.append(Part(kind, len(self.parts), **known))
-        return self.parts[-1]
+    def part(self, index: int, kind: Kind, **known: Any) -> Part:
+        """The part at that index, opened when it is new."""
+        return self.parts.setdefault(index, Part(kind, len(self.parts), **known))
+
+    def open(self, kind: Kind, **known: Any) -> Part:
+        return self.part(len(self.parts), kind, **known)
 
     def going(self, kind: Kind) -> Part:
         """The part that text of this kind continues."""
-        return self.parts[-1] if self.parts and self.parts[-1].kind == kind else self.open(kind)
+        last = self.parts.get(len(self.parts) - 1)
+        return last if last and last.kind == kind else self.open(kind)
 
     def add(self, part: Part, text: Any) -> Iterator[Delta]:
         if isinstance(text, str) and text:
-            part.chunks.append(text)
+            part.pieces.append(text)
             yield Delta(part.kind, text, part.index)
 
     def settle(self, part: Part, text: Any) -> Iterator[Delta]:
@@ -92,19 +100,21 @@ class Reply:
         if isinstance(text, str) and text.startswith(had):
             yield from self.add(part, text[len(had) :])
         elif isinstance(text, str) and text:
-            part.chunks = [text]
+            part.pieces = [text]
 
-    def content(self, *, calls: bool = True) -> list[Block]:
-        """The blocks so far. A signature that came with a text or a call goes before it, in a Thinking without text."""
+    def blocks(self, *, whole: bool) -> list[Block]:
+        """The blocks so far. A signature that came with a text or a call goes before it, in a Thinking without text.
+        Unless the reply is whole, a call that is not known to be complete is left out."""
         blocks: list[Block] = []
         seen = {""}
-        for part in self.parts:
+        for part in self.parts.values():
             text = part.text
             if part.kind == "thinking":
                 if text or part.signature or part.data:
-                    blocks.append(Thinking(text, part.signature, part.data))
+                    blocks.append(Thinking(text, part.signature or None, part.data or None))
                 continue
-            if not (calls if part.kind == "tool" else text):
+            wanted = whole or part.done if part.kind == "tool" else text
+            if not wanted:
                 continue
             if part.signature:
                 blocks.append(Thinking(signature=part.signature))
@@ -114,30 +124,47 @@ class Reply:
             id = str(part.id)  # some servers number their calls
             id = id if id not in seen else f"call_{secrets.token_hex(8)}"
             seen.add(id)
-            blocks.append(ToolCall(id, str(part.name or "unknown_tool"), *arguments(text)))
+            args, problem = self.arguments(text or compact(part.args or {}))
+            blocks.append(ToolCall(id, str(part.name or "unknown_tool"), args, problem))
         return blocks
 
-    def message(self, request: Request) -> Message:
-        content = self.content()
-        stop = self.stop
-        if stop in ("stop", "tool_use"):
-            stop = "tool_use" if any(isinstance(b, ToolCall) for b in content) else "stop"
-        phases = [part.phase for part in self.parts if part.kind == "text" and part.text]
+    def arguments(self, text: str) -> tuple[dict[str, Any], str | None]:
+        return arguments(text)
+
+    def close(self) -> None:
+        """Raise when the reply is not complete."""
+        if self.stop is None:
+            raise ProviderError("The provider's reply ended before it was complete.", retryable=True)
+
+    def ending(self) -> tuple[str | None, str | None]:
+        """The stop reason, and why when that is not usual."""
+        return self.stop, self.note or ("The model declined to answer." if self.stop == "refusal" else None)
+
+    def message(self) -> Message:
+        content, (stop, note), model = self.blocks(whole=True), self.ending(), self.request.model
+        if stop in ("stop", "tool_use"):  # what the reply holds counts, not what the provider calls it
+            stop = "tool_use" if any(isinstance(block, ToolCall) for block in content) else "stop"
+        phases = [part.phase for part in self.parts.values() if part.kind == "text" and part.pieces]
         return Message(
             "assistant",
             content,
-            provider=request.model.provider,
-            model=request.model.id,
+            provider=model.provider,
+            model=model.id,
             stop_reason=stop,
-            usage=self.spent(request) or Usage(provider=request.model.provider, model=request.model.id),
-            error=self.note or ("The model declined to answer." if stop == "refusal" else None),
+            usage=self.usage(),
+            error=note,
             meta={"phase": phases} if any(phases) else {},
         )
 
-    def spent(self, request: Request) -> Usage | None:
-        """The usage reported so far."""
-        model = request.model
-        return self.usage and replace(self.usage, provider=model.provider, model=model.id, request_id=self.id)
+    def failed(self, error: ProviderError) -> Message:
+        if error.request_id:
+            error = ProviderError(f"{error} (request {error.request_id})")
+        usage = self.usage() if self.counts else None
+        return failed(self.request, error, self.blocks(whole=False), usage=usage)
+
+    def usage(self) -> Usage:
+        model = self.request.model
+        return replace(self.counts or Usage(), provider=model.provider, model=model.id, request_id=self.id)
 
 
 def arguments(text: str) -> tuple[dict[str, Any], str | None]:
@@ -168,7 +195,7 @@ def _finite(text: str) -> float:
 def count(source: dict[str, Any], *keys: str) -> int | None:
     """A token count: 0 when the report leaves it out, None when it is not a count."""
     value = next((source[key] for key in keys if key in source), 0)
-    return value if type(value) is int and value >= 0 else None
+    return value if type(value) is int and 0 <= value < 1 << 53 else None
 
 
 def fresh(prompt: int | None, *cached: int | None) -> int | None:
@@ -193,8 +220,17 @@ def compact(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+def schema_text(schema: dict[str, Any]) -> str:
+    """The instruction for a model without structured output."""
+    return SCHEMA_TEXT + compact(schema)
+
+
+def b64(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
 def data_url(image: Image) -> str:
-    return f"data:{image.media_type};base64,{base64.b64encode(image.data).decode('ascii')}"
+    return f"data:{image.media_type};base64,{b64(image.data)}"
 
 
 def wire_id(id: str, most: int = 64) -> str:
@@ -224,7 +260,7 @@ def history(request: Request) -> Iterator[Message]:
             elif isinstance(block, Text) and not block.text:
                 continue
             elif isinstance(block, Image) and not model.images:
-                block = Text(IMAGE_NOTE_TEXT)
+                block = Text(NO_IMAGES_TEXT)
             content.append(block)
         yield replace(message, content=content, meta={} if other else message.meta)
 
@@ -243,73 +279,66 @@ def split(message: Message) -> tuple[str, list[Image]]:
 
 def budget(level: str | None, limits: dict[str, int]) -> int:
     """The thinking tokens of a level, for models that take a number instead."""
-    wanted = {"minimal": 1024, "low": 2048, "medium": 8192}.get(level or "", 16384)
-    return min(max(wanted, limits.get("min", 0)), limits.get("max", wanted))
+    wanted = max({"minimal": 1024, "low": 2048, "medium": 8192}.get(level or "", 16384), limits.get("min", 0))
+    return min(wanted, limits.get("max", wanted))
 
 
 class Adapter:
-    """What the adapters of this module and Google's share: one streamed request, its retries and its errors."""
+    """What the adapters share: one streamed request, its retries and its errors."""
 
-    path = ""
+    path = ""  # `{model}` stands for the model's id
+    reply: type[Reply] = Reply
+    unusable = "The request or its reply has an unexpected form"
 
     def __init__(self, record: ProviderRecord) -> None:
         self.record = record
         self.name = record.name
 
     def models(self) -> list[ModelInfo]:
-        """The models of the catalogue and of the settings."""
+        """The models of the catalog and of the settings."""
         return offline(self.record)
 
     def stream(self, request: Request) -> Iterator[Delta | Message]:
         """Send a request; yield the reply in pieces, then as one Message."""
-        reply = Reply()
-        url = f"{self.record.base_url}{self.url_path(request)}"
+        reply: Reply
+        message: Message
 
         def attempt() -> Iterator[Delta]:
-            nonlocal reply
-            reply = Reply()
+            nonlocal reply, message
+            reply = self.reply(request)
             try:
-                with closing(stream_sse("POST", url, headers=headers, json=body, cancel=request.cancel)) as raw:  # type: ignore[type-var]
-                    yield from self.read(_events(raw, request), reply)
-            except ProviderError:
+                for delta in self.events(reply):
+                    yield delta
+                    if request.cancel.is_set():
+                        break
+                if request.cancel.is_set():  # a cancelled reply never counts as finished
+                    raise ProviderError("The request was cancelled.")
+                reply.close()
+                message = reply.message()
+            except PyptrError:  # a missing key or a wrong setting is the person's to fix
                 raise
             except Exception as error:  # the server decides what is in a reply
-                raise ProviderError(redact(f"The provider's reply has an unexpected form: {error!r}")[:500]) from error
-            if request.cancel.is_set():  # a cancelled reply never counts as finished
-                raise ProviderError("The request was cancelled.")
-            if reply.stop is None:
-                raise ProviderError("The stream ended before the reply was complete.", retryable=True)
+                raise ProviderError(redact(f"{self.unusable}: {error!r}")[:500]) from error
 
         try:
-            headers = {
-                **self.record.extra.get("headers", {}),
-                "accept": "text/event-stream",
-                "content-type": "application/json",
-                **self.headers(request),
-            }
-            body = compact(self.body(request)).encode("utf-8", "replace")
             yield from with_retries(attempt, cancel=request.cancel, on_retry=request.options.get("on_retry"))
-            message = reply.message(request)
         except ProviderError as error:  # its calls never run
-            if error.request_id:
-                error = ProviderError(f"{error} (request {error.request_id})")
-            message = failed(request, error, reply.content(calls=False), usage=reply.spent(request))
+            message = reply.failed(error)
         yield message
 
-    def url_path(self, request: Request) -> str:
-        return self.path
+    def events(self, reply: Reply) -> Iterator[Delta]:
+        """Send the request of a reply once and fill the reply."""
+        request = reply.request
+        url = f"{self.record.base_url}{self.path.format(model=quote(request.model.id))}"
+        headers, body = self.headers(request), self.body(request)
+        with closing(stream_sse("POST", url, headers=headers, json=body, cancel=request.cancel)) as raw:  # type: ignore[type-var]
+            yield from self.read(_events(raw), reply)
 
     def headers(self, request: Request) -> dict[str, str]:
-        return self.auth()
+        return {**self.record.extra.get("headers", {}), "accept": "text/event-stream", **self.auth()}
 
     def auth(self) -> dict[str, str]:
-        """The header that carries the key."""
-        key = key_for(self.name)
-        if key is None:
-            return {}
-        if self.record.extra.get("auth_header") == "api-key":
-            return {"api-key": key}
-        return {"authorization": f"Bearer {key}"}
+        return key_header(self.record, key_for(self.name))
 
     def body(self, request: Request) -> dict[str, Any]:
         raise NotImplementedError
@@ -319,10 +348,8 @@ class Adapter:
         raise NotImplementedError
 
 
-def _events(raw: Iterator[tuple[str, str]], request: Request) -> Iterator[dict[str, Any]]:
+def _events(raw: Iterator[tuple[str, str]]) -> Iterator[dict[str, Any]]:
     for _, data in raw:
-        if request.cancel.is_set():
-            raise ProviderError("The request was cancelled.")
         data = data.strip()
         if data == "[DONE]":
             return
@@ -358,11 +385,7 @@ STREAMED = {  # event type to the kind of part it extends
     "response.reasoning_text.delta": "thinking",
     "response.function_call_arguments.delta": "tool",
 }
-ITEMS: dict[str, Literal["text", "thinking", "tool"]] = {
-    "message": "text",
-    "reasoning": "thinking",
-    "function_call": "tool",
-}
+ITEMS: dict[str, Kind] = {"message": "text", "reasoning": "thinking", "function_call": "tool"}
 
 
 class OpenAIResponses(Adapter):
@@ -411,7 +434,7 @@ class OpenAIResponses(Adapter):
                 form = {"type": "json_schema", "name": "answer", "schema": schema, "strict": _closed(schema)}
                 body["text"] = {"format": form}
             else:
-                items.append({"role": "developer", "content": SCHEMA_TEXT + compact(schema)})
+                items.append({"role": "developer", "content": schema_text(schema)})
         body["input"] = items
         return body
 
@@ -460,7 +483,8 @@ class OpenAIResponses(Adapter):
 
         def gap(part: Part) -> str:
             """What separates a message from an earlier one of the same reply."""
-            return "\n\n" if any(p.kind == "text" and p.chunks for p in reply.parts[: part.index]) else ""
+            earlier = any(p.kind == "text" and p.pieces for p in reply.parts.values() if p.index < part.index)
+            return "\n\n" if earlier else ""
 
         def finish(index: Any, item: dict[str, Any]) -> Iterator[Delta]:
             nonlocal refused
@@ -488,7 +512,7 @@ class OpenAIResponses(Adapter):
                 part = find(event.get("output_index"), event.get("item_id"))
                 if part and part.kind == STREAMED[type]:
                     refused = refused or type == "response.refusal.delta"
-                    if part.kind == "text" and not part.chunks and event["delta"]:
+                    if part.kind == "text" and not part.pieces and event["delta"]:
                         yield from reply.add(part, gap(part))
                     yield from reply.add(part, event["delta"])
             elif type == "response.output_item.added":
@@ -506,7 +530,7 @@ class OpenAIResponses(Adapter):
             elif type in ("response.completed", "response.incomplete", "response.failed"):
                 response = event["response"]
                 reply.id = response.get("id")
-                reply.usage = _usage(response.get("usage"), "input_tokens", "output_tokens")
+                reply.counts = _usage(response.get("usage"), "input_tokens", "output_tokens")
                 if type == "response.failed":
                     raise reported(response.get("error"))
                 for index, item in enumerate(response.get("output") or []):  # what the events left out
@@ -610,7 +634,7 @@ class OpenAIChat(Adapter):
                     "json_schema": {"name": "answer", "schema": request.schema},
                 }
             else:
-                messages.append({"role": "user", "content": SCHEMA_TEXT + compact(request.schema)})
+                messages.append({"role": "user", "content": schema_text(request.schema)})
         body["messages"] = messages
         return body
 
@@ -645,20 +669,16 @@ class OpenAIChat(Adapter):
             if on and "budget" in facts and not facts.get("effort"):
                 return {"reasoning": {"max_tokens": budget(level, facts["budget"])}}
             return {"reasoning": {"effort": effort}} if effort else {}
-        if form == "deepseek":
-            return (
-                {"thinking": {"type": "enabled"}, "reasoning_effort": level}
-                if on
-                else {"thinking": {"type": "disabled"}}
-            )
-        if form == "zai":
-            return {"thinking": {"type": "enabled", "clear_thinking": False} if on else {"type": "disabled"}}
-        if form == "qwen":
-            return {"enable_thinking": on}
-        if form == "qwen-chat-template":
-            return {"chat_template_kwargs": {"enable_thinking": on, "preserve_thinking": True}}
-        if form == "together":
-            return {"reasoning": {"enabled": on}}
+        switch = {"type": "enabled" if on else "disabled"}
+        forms: dict[str, dict[str, Any]] = {
+            "deepseek": {"thinking": switch} | ({"reasoning_effort": level} if on else {}),
+            "zai": {"thinking": switch | ({"clear_thinking": False} if on else {})},
+            "qwen": {"enable_thinking": on},
+            "qwen-chat-template": {"chat_template_kwargs": {"enable_thinking": on, "preserve_thinking": True}},
+            "together": {"reasoning": {"enabled": on}},
+        }
+        if form in forms:
+            return forms[form]
         named = facts.get("effort", not facts) and self._switch("supports_reasoning_effort", True)
         return {"reasoning_effort": effort} if effort and named else {}
 
@@ -743,9 +763,8 @@ class OpenAIChat(Adapter):
                 raise reported(event["error"])
             reply.id = reply.id or event.get("id")
             choice = (event.get("choices") or [{}])[0]
-            reply.usage = (
-                _usage(event.get("usage") or choice.get("usage"), "prompt_tokens", "completion_tokens") or reply.usage
-            )
+            counts = _usage(event.get("usage") or choice.get("usage"), "prompt_tokens", "completion_tokens")
+            reply.counts = counts or reply.counts
             delta = choice.get("delta") or {}
             if name := next((name for name in REASONING_FIELDS if delta.get(name)), None):
                 part = reply.going("thinking")
@@ -775,7 +794,7 @@ class OpenAIChat(Adapter):
                 if piece:
                     yield from reply.add(reply.going(of), piece)
         if details:
-            thinking = next((p for p in reply.parts if p.kind == "thinking"), None) or reply.open("thinking")
+            thinking = next((p for p in reply.parts.values() if p.kind == "thinking"), None) or reply.open("thinking")
             thinking.data = compact([{**item, key: "".join(texts)} if key else item for item, key, texts in details])
         if reply.stop is None and not self._switch("supports_finish_reason", True):
             reply.stop = "stop"
@@ -789,7 +808,7 @@ class OpenAIChat(Adapter):
             part = None
         part = part or calls.get(id or None)
         if part is None and index is None and not id and not name:
-            part = next((p for p in reversed(reply.parts) if p.kind == "tool"), None)
+            part = next((p for p in reversed(reply.parts.values()) if p.kind == "tool"), None)
         part = part or reply.open("tool")
         part.id, part.name = part.id or id or "", part.name or name or ""
         for key in (index, id):

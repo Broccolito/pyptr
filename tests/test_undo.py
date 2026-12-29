@@ -739,6 +739,31 @@ def test_an_object_that_fails_stops_neither_the_call_nor_the_undo(monkeypatch):
     assert calls.ns["rows"] == [1] and "object own" in report.not_restored
 
 
+def test_a_registered_copier_decides_by_itself():
+    """It may say that there is nothing to copy, and its objects are put back whatever happened to them since."""
+    preimage.register(Custom)(lambda c: None if c.x == 0 else (lambda x=c.x: setattr(c, "x", x)))
+    calls = Calls(still=Custom(0), own=Custom(1))
+    calls("still.x = 5; own.x = 0")
+    calls.ns["own"].x = 7
+    assert calls.rewind().restored == {"object own": "restored"}
+    assert calls.ns["own"].x == 1 and calls.ns["still"].x == 5
+    assert calls.redo().restored == {"object own": "restored"} and calls.ns["own"].x == 7
+    calls("own.x = 3")
+    told = calls.rewind(1, preview=True).restored
+    assert told == {"object own": "would be restored"}  # it does not depend on what happened between the calls
+
+
+def test_the_oldest_calls_go_first_when_the_copies_are_too_large():
+    setting("undo.memory", 20_000_000)
+    calls = Calls(a=np.zeros(10**6), b=np.zeros(10**6), c=np.zeros(10**6))
+    calls("a[0] = 1")
+    calls("b[0] = 1")
+    setting("undo.memory", 9_000_000)
+    calls("c[0] = 1")
+    assert calls.notes == ["note: Undo no longer covers a[0] = 1, b[0] = 1 (undo.memory)."]
+    assert [call["label"] for call in calls.undo.list()] == ["c[0] = 1"]
+
+
 def test_one_object_that_cannot_be_put_back_does_not_stop_the_rest():
     a = np.arange(3)
     calls = Calls(a=a, rows=[1])

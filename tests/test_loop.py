@@ -303,6 +303,14 @@ def test_refusal_ends_the_run_and_is_told():
     assert any(event.type == "notice" and "declined" in event.text for event in events)
 
 
+def test_notices_hold_no_secret(monkeypatch):
+    monkeypatch.setattr(_loop._plugins, "prepare", lambda session: [f"loaded with {KEY}"])
+    session = session_with([Message("assistant", [], stop_reason="refusal", error=f"not with {KEY}")])
+    notices = [event.text for event in play(session) if event.type == "notice"]
+    assert len(notices) == 2 and KEY not in str(notices)
+    assert notices[0].startswith("loaded with ") and "declined to answer: not with " in notices[1]
+
+
 def test_unknown_tool_and_bad_json_are_results():
     call = ToolCall("c1", "python", {}, error="the arguments are not valid JSON")
     model = fake([{"name": "nope"}, Message("assistant", [call], stop_reason="tool_use"), "ok"])

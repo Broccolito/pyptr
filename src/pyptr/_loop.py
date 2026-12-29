@@ -9,10 +9,11 @@ import math
 import re
 import threading
 from collections import deque
-from collections.abc import Generator, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import replace
 from datetime import date
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from . import _config, _gate, _lane, _plugins, _prompt, _providers, _redact, _store, _text, _tools
@@ -109,12 +110,6 @@ def run(session: Session, ui: UI | None = None) -> Iterator[Event]:
     return Run(session, ui).events()
 
 
-class _NoModel:
-    """The provider of a run in which no model is asked."""
-
-    name = "mcp"
-
-
 def run_call(
     session: Session,
     call: ToolCall,
@@ -142,8 +137,8 @@ def run_call(
     from ._ui import QuietUI
 
     with _config.override(noninteractive_ask="deny", replay="off"):
-        about: Any = _NoModel(), ModelInfo("mcp", "client", images=True, local=True), None
-        run = Run(session, QuietUI(), route=about)
+        nobody: Any = SimpleNamespace(name="mcp")  # no model is asked
+        run = Run(session, QuietUI(), route=(nobody, ModelInfo("mcp", "client", images=True, local=True), None))
         run.cancel = cancel or run.cancel
         session.claim(run)
         session.status, session.reason = "running", None
@@ -161,15 +156,15 @@ def run_call(
             run._add(Message("assistant", [call], "mcp", "client", stop_reason="tool_use"))
             run.guard.mode = mode or run.guard.mode
             timed = call if timeout is None else replace(call, args={**call.args, "timeout": timeout})
+            results: list[ToolResult] = []
             try:
-                result = run._call(timed)
-            except KeyboardInterrupt as stop:  # it ends this call and nothing else
-                found = getattr(stop, "result", None)
-                result = found if isinstance(found, ToolResult) else ToolResult.of("Interrupted.", is_error=True)
-            run._answer_call(call, result)
+                run._call(timed, lambda _, result: results.append(result))
+            except KeyboardInterrupt:  # it ends this call and nothing else
+                results = results or [ToolResult.of("Interrupted.", is_error=True)]
+            run._answer_call(call, results[0])
         finally:
             run._settle("done", None)
-    return result
+    return results[0]
 
 
 class _Stopped(Exception):
@@ -247,7 +242,10 @@ class Run:
                 if not setup(ask=AskThrough(ui)):
                     raise
                 route = _providers.resolve()
-            self._about(route[0], route[1])
+            provider, model, _ = route
+            keeps = getattr(provider, "runs_tools", False)  # to the limits, itself
+            if not (keeps or model.local or model.context_window or _catalog.facts(model)):
+                self._notices.append(UNLISTED_TEXT.format(model.ref))
         provider, model, thinking = route
         if model.kind == "decision":
             raise ConfigError(
@@ -265,12 +263,6 @@ class Run:
             self._notices.append(UNTHOUGHT_TEXT)
         return provider, model, thinking
 
-    def _about(self, provider: Provider, model: ModelInfo) -> None:
-        if getattr(provider, "runs_tools", False):  # it keeps to the limits itself
-            return
-        if not model.local and not _catalog.facts(model) and model.context_window is None:
-            self._notices.append(UNLISTED_TEXT.format(model.ref))
-
     def _check_input(self) -> None:
         limit = (self.budget or {}).get("cost")
         if limit is not None and self.model.price_in is None:
@@ -278,10 +270,9 @@ class Run:
         waiting = list(self.session._queue)
         if any(item.images for item in waiting) and not self.model.images:
             raise ConfigError(f"{self.model.ref} does not take images.")
-        secret = any(item.secret for item in waiting)
-        if secret and _config.get("prompt_secrets") == "ask" and not (self.ui.can_ask and yes(self.ui, SECRET_ASK)):
-            raise PermissionDenied("Nothing was sent: the prompt holds a secret.")
-        if secret:
+        if any(item.secret for item in waiting):
+            if _config.get("prompt_secrets") == "ask" and not (self.ui.can_ask and yes(self.ui, SECRET_ASK)):
+                raise PermissionDenied("Nothing was sent: the prompt holds a secret.")
             self._notices.append(SECRET_TEXT)
 
     # ---- the run
@@ -302,8 +293,7 @@ class Run:
         """This is the current run inside the block."""
         token = _current.set(self)
         try:
-            with _lane.use(self.lane):
-                yield
+            yield
         finally:
             _current.reset(token)
 
@@ -332,7 +322,7 @@ class Run:
             session.emit("session_start", reason=reason)
         session.emit("run_start")
         for text in self._notices:
-            session.emit("notice", text=text, level="info")
+            session._notice(text, "info")
 
     def events(self) -> Generator[Event, None, None]:
         """The run. Its generator has to be read to the end, or closed."""
@@ -405,9 +395,7 @@ class Run:
                 elif not session._queue:
                     self._close()
                     return "done"
-            self._check()
-            if self.turn >= self.most:
-                raise self._enough()
+            self._may_ask()
             if self.steps is not None and self.turn >= self.steps:
                 return "idle"
             if self.turn:  # nothing leaves the queue when no more may be sent
@@ -427,7 +415,7 @@ class Run:
             text = UNMET_TEXT.format(_type_name(session.settings["returns"]))
             if why := session.state.pop("unmet", None):
                 text += f" What it gave last does not fit: {why}."
-            session.emit("notice", text=_redact.redact(text), level="warn")
+            session._notice(text)
         if self.guard.mode == "plan" and session._store and "<proposed_plan>" in session.text and session.plan:
             self._keep(_redact.redact(session.plan) + "\n")
 
@@ -443,13 +431,18 @@ class Run:
                 path = folder / "plans" / f"{date.today()}-{name}{f'-{n}' if n > 1 else ''}.md"
                 if not path.exists():
                     path.write_bytes(text)
-                    self.session.emit("notice", text=PLAN_TEXT.format(path), level="info")
+                    self.session._notice(PLAN_TEXT.format(path), "info")
                 if path.read_bytes() == text:
                     return
 
-    def _enough(self) -> MaxTurns:
-        text = f"The run stopped after its maximum number of turns ({self.most})."
-        return MaxTurns(text, hint='To go on: session("Go on"). To allow more: max_turns=...')
+    def _may_ask(self) -> None:
+        """Stop when no further request may be sent."""
+        self._check()
+        if self.turn >= self.most:
+            raise MaxTurns(
+                f"The run stopped after its maximum number of turns ({self.most}).",
+                hint='To go on: session("Go on"). To allow more: max_turns=...',
+            )
 
     def _check(self) -> None:
         """Stop when the person wants it, or when this run or one above it has used its budget."""
@@ -564,19 +557,9 @@ class Run:
             request = _prompt.request(self)
         ran: list[tuple[ToolCall, ToolResult]] = []  # by a route that runs the tools itself
 
-        def call_tool(call: ToolCall) -> ToolResult:
-            try:
-                result = self._call(call)
-            except KeyboardInterrupt as error:
-                if isinstance(found := getattr(error, "result", None), ToolResult):
-                    ran.append((call, found))
-                raise
-            ran.append((call, result))
-            return result
-
         request.options |= {
-            "call_tool": call_tool,
-            "notice": lambda text: session.emit("notice", text=_redact.redact(text), level="info"),
+            "call_tool": lambda call: self._call(call, lambda *both: ran.append(both)),
+            "notice": lambda text: session._notice(text, "info"),
             "on_retry": lambda attempt, delay, error: session.emit(
                 "retry", attempt=attempt, delay=delay, reason=_redact.redact(str(error))
             ),
@@ -593,9 +576,7 @@ class Run:
         try:
             for item in stream:
                 if stepped and not (isinstance(item, Message) and item.role == "tool"):
-                    self._check()
-                    if self.turn >= self.most:
-                        raise self._enough()
+                    self._may_ask()
                     self.turn += 1
                     stepped = False
                 if isinstance(item, Delta):
@@ -615,7 +596,7 @@ class Run:
                 content = [*shown.partial, *calls]
                 self._receive(Message("assistant", content, self.model.provider, self.model.id, stop_reason="tool_use"))
             elif shown.partial:
-                self._receive(self._broken("aborted", "aborted (interrupted)", shown.partial))
+                self._break_off("aborted", "aborted (interrupted)", shown.partial)
             for call, result in ran:
                 if call.id not in answered:
                     self._answer_call(call, result)
@@ -623,44 +604,46 @@ class Run:
         except (PyptrError, _Stopped):
             raise
         except Exception as error:  # the provider itself is faulty
-            reply = self._broken("error", f"{type(error).__name__}: {error}", shown.partial)
-            self._receive(reply)
+            reply = self._break_off("error", f"{type(error).__name__}: {error}", shown.partial)
         finally:
             shown.end()
             if close := getattr(stream, "close", None):
                 close()
         if reply is None:
-            reply = self._broken("error", "the reply ended without a message", shown.partial)
-            self._receive(reply)
+            reply = self._break_off("error", "the reply ended without a message", shown.partial)
         if reply.usage:  # what such a route tells at its end only counts for all its steps
             for usage in filter(None, (message.usage for message in session.messages[begun:-1])):
-                for name in ("input", "output", "cache_read", "cache_write", "cost"):
+                for name in _store.COUNTS:
                     if getattr(usage, name) is None and getattr(reply.usage, name) is not None:
                         setattr(usage, name, 0)
         yield from self._news()
         return reply
 
-    def _broken(self, stop: str, error: str, partial: list[Block]) -> Message:
-        return Message("assistant", partial, self.model.provider, self.model.id, stop_reason=stop, error=error)
+    def _break_off(self, stop: str, error: str, partial: list[Block]) -> Message:
+        """Append what there is of a reply that has no end."""
+        reply = Message("assistant", partial, self.model.provider, self.model.id, stop_reason=stop, error=error)
+        self._receive(reply)
+        return reply
 
     def _receive(self, message: Message) -> None:
         """Append a message of the provider, and count what it cost."""
-        if message.role == "assistant":
-            usage = message.usage
-            if usage is None and (message.stop_reason != "error" and message.content):  # it may be billed: unknown
-                usage = Usage(provider=self.model.provider, model=self.model.id)
-            if usage is not None:
-                usage = message.usage = replace(
-                    usage, provider=usage.provider or self.model.provider, model=usage.model or self.model.id
-                )
-                if usage.cost is None:
-                    usage.cost = price(usage, self.model)
-                self.session.usage.add(usage)
+        if message.role != "assistant":
+            self._add(message)
+            return
+        usage = message.usage
+        if usage is None and message.stop_reason != "error" and message.content:
+            usage = Usage()  # it may be billed: unknown
+        if usage:
+            usage = message.usage = replace(
+                usage, provider=usage.provider or self.model.provider, model=usage.model or self.model.id
+            )
+            if usage.cost is None:
+                usage.cost = price(usage, self.model)
+            self.session.usage.add(usage)
         self._add(message)
-        if message.role == "assistant":
-            self.session.emit("message", message=message)
-            if message.usage:
-                self.session.emit("usage", usage=message.usage)
+        self.session.emit("message", message=message)
+        if usage:
+            self.session.emit("usage", usage=usage)
 
     # ---- the tools
 
@@ -670,23 +653,16 @@ class Run:
         if getattr(self.provider, "runs_tools", False):
             calls = []  # they ran while it answered
         elif stop == "length" and reply.text.strip() and not calls:
-            self.session.emit("notice", text=CUT_TEXT, level="warn")
+            self.session._notice(CUT_TEXT)
         if stop == "refusal":
-            text = _redact.redact(f": {reply.error}" if reply.error else ".")
-            self.session.emit("notice", text=f"The model declined to answer{text}", level="warn")
+            self.session._notice(f"The model declined to answer{f': {reply.error}' if reply.error else '.'}")
         results: list[ToolResult] = []
         for call in calls:
             if stop == "tool_use":
-                try:
-                    result = self._call(call)
-                except KeyboardInterrupt as error:
-                    if isinstance(found := getattr(error, "result", None), ToolResult):
-                        self._answer_call(call, found)
-                    raise
+                results.append(self._call(call, self._answer_call))
             else:
-                result = ToolResult.of(UNRUN_TEXT.format(stop), is_error=True)
-            self._answer_call(call, result)
-            results.append(result)
+                results.append(ToolResult.of(UNRUN_TEXT.format(stop), is_error=True))
+                self._answer_call(call, results[-1])
             yield from self._news()
         if self.guard.blocked:
             raise PermissionDenied(
@@ -696,12 +672,20 @@ class Run:
             )
         return bool(results) and stop != "refusal" and not all(result.terminate for result in results)
 
-    def _call(self, call: ToolCall) -> ToolResult:
+    def _call(self, call: ToolCall, keep: Callable[[ToolCall, ToolResult], None]) -> ToolResult:
+        """Run a call, and hand its result to `keep`: also the one that a Ctrl-C leaves, which goes on."""
         self.nested = 0
         if self.session.layer:
             self.session.layer.refresh()
-        with self.active():
-            return _tools.dispatch(self, call)
+        try:
+            with self.active():
+                result = _tools.dispatch(self, call)
+        except KeyboardInterrupt as error:
+            if isinstance(found := getattr(error, "result", None), ToolResult):
+                keep(call, found)
+            raise
+        keep(call, result)
+        return result
 
     def _answer_call(self, call: ToolCall, result: ToolResult) -> None:
         content: list[Block] = list(result.content)

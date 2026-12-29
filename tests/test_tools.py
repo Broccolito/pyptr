@@ -82,6 +82,7 @@ def make_run(tmp_path, isolated, monkeypatch):
             lane=_lane.Lane(),
             model=ModelInfo("fake", "m", images=images),
             call_id=None,
+            loop=None,
         )
         run.tools = for_run(run)
         monkeypatch.setitem(sys.modules, "pyptr._loop", SimpleNamespace(current_run=lambda: run))

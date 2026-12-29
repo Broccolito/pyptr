@@ -70,30 +70,31 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | Docs site, guides, examples, user and agent cheat sheets, README, llms.txt | scaffold D1, cheat sheet D2, figures D3 built, hardened, pushed; guides and reference pages after M1 |
 | CI (GitHub Actions: test matrix, lint, docs deploy), release notes | `ci.yml` green on Ubuntu 3.12 to 3.15 and macOS 3.13 (commit b911631); docs deploy and release notes last |
 
-## Now running and next steps (written 07:10 PST, 29 Dec; replace this section at each milestone)
+## Now running and next steps (written 07:50 PST, 29 Dec; replace this section at each milestone)
 
-On origin/main: `158a90a` (parity lanes, kernel lanes, final integration, live-test patches, documentation, suite
-isolation; 5,178 tests in one process) and `0e1f9d6` (the documentation rulings applied: 233 edits, glossary, the
-agent's cheat sheet page). CI on `158a90a`: lint, Linux 3.13, 3.14, 3.15 and macOS 3.13 green; Linux 3.12 RED with
-one failure, `tests/test_plugins.py::test_what_cannot_be_read_stops_nothing` (PermissionError from pathlib on 3.12: a
-plugin folder that cannot be read stops a call). Once before, on 3.12, `tests/test_console_commands.py::
-test_threads_that_print` gave 1601 for 1600 (intermittent).
+origin/main is `3ccd46f`: `158a90a` (parity, kernel joins, integration, live-test patches, docs, suite isolation),
+`0e1f9d6` (documentation rulings applied), `3ccd46f` (fix: an unreadable plugin folder stops nothing on Python 3.12;
+threads that print take turns). CI on `3ccd46f` was started at 07:45; a background watcher reports it. The Python 3.12
+job was red before this fix; all six jobs must be green now. If not: fix in the worktree again.
 
-Running:
+THE MAIN CHECKOUT IS ONE COMMIT BEHIND origin/main (the fix was made in the git worktree `<scratchpad>/fix312`,
+branch `fix312`, and pushed from there). Do not commit on local main until the simplification pass has ended. Then:
+`git add -A` (check for scratch files), clean-copy check, commit, `git fetch && git rebase origin/main` (the tree is
+clean by then; resolve `src/pyptr/_plugins.py`, `src/pyptr/_console/chat.py` and their two test files by hand if the
+lanes touched the same lines: keep BOTH the fix and the simplification), rerun the tests of those files, then the
+whole suite on Python 3.12 AND 3.13 in a clean copy, push, watch CI. Afterwards `git worktree remove
+<scratchpad>/fix312` and `git branch -D fix312`. This file itself is modified in the working tree and not committed.
 
-1. `wf_2a2b2bab-5a6` fixes both in a separate git worktree, `<scratchpad>/fix312` on branch `fix312` (from
-   `0e1f9d6`), with its own Python 3.12 environment, then an independent check on Linux 3.12 in Docker. The agents
-   commit nothing. When it has ended: read the diff, commit in the worktree, `git push origin fix312:main`, watch CI
-   until all six jobs are green. The main checkout stays behind by that commit until the simplification pass is
-   committed there; then `git rebase fix312` (or merge) in the main checkout and resolve `_plugins.py` by hand if
-   needed, `git worktree remove` the worktree and delete the branch.
-2. `wf_bb362d93-a19` the simplification and speed pass in the main checkout, lanes O1 to O11 (spec
-   `dev/units/optimize.json`), each with a tester who defends behaviour. Nothing of it is staged.
+Running: `wf_bb362d93-a19`, the simplification and speed pass in the main checkout, lanes O1 to O11 (spec
+`dev/units/optimize.json`), each with a tester who defends behaviour. At 07:15 three lanes were in their tester stage.
+Note: lane O4 killed the suite runs of O1, O6, O10 and O11 once by a process-name pattern; those runs are neither
+passes nor failures. Future briefs must say: stop processes by id only, never by name pattern.
 
-Owed from the suite-isolation work (`dev/reports/suite-isolation.json`): a shuffled-order whole-suite run; a read of
-the `tests/conftest.py` restore mechanism by the review's test-quality lens; two library items for the fix round.
-The review's platform lens must look for more Python 3.12 differences of the pathlib kind (the fix312 report lists
-candidates). Before each push of code from now on, run the suite on Python 3.12 as well as 3.13.
+For the fix round (besides what the reports already hold): `dev/reports/fix312.json` lists 25 places where a pathlib
+probe can raise on a path that cannot be read (the first, `_auth.py` `_project_key`, stops peter() when the project's
+.pyptr is closed); `tests/test_public.py::test_import_loads_nothing_heavy_and_is_quick` has a 50 ms CPU limit that a
+busy machine misses (measure on CI before changing); `dev/reports/suite-isolation.json` (two library items; a
+shuffled-order run is owed; the review's test lens reads the conftest restore mechanism).
 
 After that, in order (specs are written and staged; each step starts from the commit of the step before):
 

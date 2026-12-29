@@ -147,9 +147,32 @@ def test_json_that_is_no_message(add):
     write("s", {"command": sys.executable, "args": ["-c", code]})
     link = client._Stdio(load()["s"], lambda link, message: None)
     until(lambda: any(b"Starting the test server" in said for said in link.said))
+    assert link._answers.qsize() == 1  # only what could be an answer is kept, or a long log would fill the memory
     ping = {"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {}}
     try:
         assert link.exchange(ping, client._Clock(60), {})["error"]["code"] == -32601
+    finally:
+        link.close()
+
+
+def test_a_late_answer_is_not_taken_for_the_next_one():
+    """The server answers the first call only once it has the second, and repeats itself."""
+    code = """import json, sys
+    first = json.loads(input())["id"]
+    second = json.loads(input())["id"]
+    for id in (first, "second", None, first, second, second):
+        print(json.dumps({"jsonrpc": "2.0", "id": id, "result": {"for": id}}), flush=True)
+    third = json.loads(input())["id"]
+    print(json.dumps({"jsonrpc": "2.0", "id": third, "result": {"for": third}}), flush=True)
+    """
+    write("s", {"command": sys.executable, "args": ["-c", inspect.cleandoc(code)]})
+    link = client._Stdio(load()["s"], lambda link, message: None)
+    try:
+        with pytest.raises(client.NoReply):
+            link.exchange({"id": 1, "method": "a"}, client._Clock(0.1), {})
+        for id in (2, 3):
+            answer = link.exchange({"id": id, "method": "b"}, client._Clock(60), {})
+            assert answer["result"] == {"for": id}
     finally:
         link.close()
 

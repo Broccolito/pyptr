@@ -87,7 +87,7 @@ def sh(
         FileNotFoundError: The program or the folder does not exist.
 
     Examples:
-        >>> sh(["git", "status", "--short"])  # doctest: +SKIP
+        >>> peter.sh(["git", "status", "--short"])  # doctest: +SKIP
     """
     begun = time.monotonic()
     code: int | None = None
@@ -319,7 +319,7 @@ def bg(cmd: Command, *, name: str | None = None, cwd: str | os.PathLike[str] | N
         FileNotFoundError: The program or the folder does not exist.
 
     Examples:
-        >>> job = bg(["python", "-m", "http.server"]).wait(30, until="Serving")  # doctest: +SKIP
+        >>> job = peter.bg(["python", "-m", "http.server"]).wait(30, until="Serving")  # doctest: +SKIP
     """
     job = Job(cmd, name, cwd, stdin)
     if not _jobs:
@@ -332,7 +332,7 @@ def jobs() -> list[Job]:
     """The background jobs of this process, oldest first.
 
     Examples:
-        >>> jobs()
+        >>> peter.jobs()
         []
     """
     return list(_jobs.values())

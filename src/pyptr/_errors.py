@@ -53,7 +53,8 @@ class NobodyToAsk(PermissionDenied):
 
 
 class BudgetExceeded(PyptrError):
-    """The run reached a limit of its budget: `kind` is which, `limit` how much and `used` how much was used."""
+    """The run reached a limit of `budget=`. `kind` is `tokens`, `cost` or `turns`, `limit` the limit and `used` what
+    was used."""
 
     def __init__(self, message: str, *, kind: str, limit: float, used: float, **kw: Any) -> None:
         super().__init__(message, **kw)
@@ -69,7 +70,10 @@ class ReplayError(PyptrError):
 
 
 class NoAnswerError(PyptrError):
-    """A decision model gave no usable answer and the value was used as if it had."""
+    """A decision model gave no usable answer and the value was used as if it had.
+
+    With `uncertain="stop"`, `answers` holds all the answers and `index` the list of positions of the uncertain ones.
+    """
 
 
 class McpError(PyptrError):

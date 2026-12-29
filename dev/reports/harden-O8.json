@@ -1,0 +1,57 @@
+{
+ "files": [
+  "src/pyptr/_notebook.py",
+  "src/pyptr/_replaying.py",
+  "src/pyptr/_loops.py",
+  "src/pyptr/_harness.py",
+  "src/pyptr/_coach.py",
+  "src/pyptr/_child.py",
+  "dev/bench/O8.py",
+  "tests/test_notebook.py",
+  "tests/test_replaying.py",
+  "tests/test_loops.py",
+  "tests/test_harness.py",
+  "tests/test_coach.py"
+ ],
+ "code_lines": 3558,
+ "tests_passed": 5227,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "The simplification pass lost no behaviour that I could find; I reverted nothing. The defects I fixed were all there before the pass.\n\nHow I checked, with the six files at HEAD against the new ones and the rest of the library equal:\n- Signatures and constants: public ones unchanged. The coaching JSON schema is identical.\n- 3,600 random replay look-ups and replacements over 400 generated recordings: identical results and error texts.\n- 1,500 rounds of hostile text through .py, .qmd, harness files and the statement splitter: identical before my fixes.\n- The updated tests on the old source fail only at the assertions I added for my fixes.\n\nBench, two alternating runs: the claimed gains hold, namely later look-up (about 1.0 to 0.07 ms), first look-up (about 275 to 180 ms) and making a harness (6.8 to 2.8 ms). The small gains in writing and exporting are within noise; no code was added for them. A coaching run is not faster.\n\nWhole suite: 5,227 passed, 0 failed. It started before my last fix (the \\x85 one in _harness) and its test. After that I re-ran the five test files of this lane: 400 passed. ruff and mypy are clean on the source files.\n\nCode lines 3,610 to 3,558. A fifth fewer was not reached. I read all six files and found no large part to remove without losing behaviour.",
+ "defects_fixed": [
+  "_notebook._split: code with a bare carriage return as line end that was stopped (for example by a timeout) raised IndexError in the recorder, and the session lost its notebook (session.notebook was None). Reproduced with 'a = 1\\rb = 2\\rimport time; time.sleep(30)' and a timeout. It now uses the one line splitter that the other writers use.",
+  "_notebook.plain (export): failed code with bare carriage returns was exported with only its first line inside the block that lets the error pass, so the script stopped at the error. Seen in the exported bytes. Same fix.",
+  "_loops._own (improve): a notebook cell with bare carriage returns and a statement that uses pyptr raised IndexError out of improve(). Reproduced. Same fix.",
+  "Harness: `del h.id` raised 'TypeError: __setattr__() missing 1 required positional argument' instead of the read-only AttributeError. Reproduced; a type-ignore comment went away with the fix.",
+  "Harness.save: a fixed text such as system= that holds U+0085 came back as a line feed, so the loaded harness had another id and other text, and recordings made with it would no longer be found. Found by fuzzing. Such text is now written escaped; 20,000 random texts then came back unchanged.",
+  "Confirmed the implementer's test fix: with SIGINT ignored, the old test_ctrl_c_stops_the_runs_and_returns_the_best hangs (timeout at 45 s) and the new one passes."
+ ],
+ "needs_from_others": [
+  "Owner of tests/test_tools_proc.py: test_interrupt_kills_the_tree hangs when SIGINT is ignored, as in a pytest started in the background by a shell. Confirmed when run alone (timeout at 60 s). It needs the same fixture as test_coach.py: set signal.default_int_handler for the test.",
+  "The implementer's requests stand (_config.project_root() on every get(), the default decision model resolved for every session, one used-of-budget method on Ledger, one shared pricing helper). I did not measure them."
+ ],
+ "contract_changes": [
+  "No public name, signature, default, message or file format changed.",
+  "coach(): the contract shows `focus = _FOCUS`; the signature now has the same value written out, (\"procedure\", \"domain\"), as G5 had asked.",
+  "Private modules: _notebook._rows(text) is now _notebook.text_lines(text) -> list[str], because _loops uses it too. The implementer's _loops.left(budget, rows) and _notebook.cut(line, most) stay."
+ ],
+ "concerns": [
+  "The line budget was missed by a wide margin: 1.4% fewer lines, not a fifth. Going further needs a decision about scope, for example the .qmd format, improve() or sending notebook functions to coaching runs by value.",
+  "The last fix (U+0085 in _harness) was tested with the lane's five test files, not with another whole-suite run. Other lanes were still editing, so a final suite run is needed anyway.",
+  "Harness has no __slots__ any more, so its description for the agent lists the same attributes in another order. The only visible difference I found.",
+  "Coaching runs return some pandas columns changed, although the Trial docstring says tables come back as they were: Int64 with missing values becomes float64, a categorical becomes text, and time-zone-aware times become descriptions. Older behaviour, left for a fix round.",
+  "test_control_c_while_recording_loses_and_repeats_nothing in test_notebook.py tests nothing when SIGINT is ignored, because its signal then has no effect. It passes in that case; I did not change it."
+ ],
+ "parity_lines": [
+  "Bench by the tester, HEAD to new, CPU ms, two alternating runs",
+  "write one of 1,000 calls to the notebook: 0.210/0.212 to 0.204/0.199 (noise)",
+  "size of that notebook: 720 KiB, unchanged",
+  "export() 1,000 calls to .py: 12.4/12.2 to 10.3/10.0",
+  "write one call to the notebook and the .py of record(): 0.496/0.495 to 0.514/0.540 (no gain)",
+  "first look-up among 10,000 turns: 286/269 to 175/191",
+  "a later look-up: 1.065/0.965 to 0.073/0.075",
+  "make a harness with 50 guides, with its id: 6.79/6.75 to 2.77/2.82",
+  "make, save and load it: 95/94 to 83/83",
+  "a coaching run: 447/445 to 427/444 (no gain)"
+ ]
+}

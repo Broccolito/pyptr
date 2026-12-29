@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import difflib
+import errno
 import io
 import json
 import os
 import random
+import re
 import stat
 import subprocess
 import sys
@@ -396,6 +399,46 @@ def test_diff_of_far_apart_edits_is_small():
     result = edit("p", one("line 99\nend", "fin"))
     assert result.details["first_line"] == 200_000
     assert len(result.details["diff"]) < 200
+
+
+def test_the_diff_is_what_difflib_makes_of_the_whole_files():
+    rng = random.Random(5)
+    for _ in range(300):
+        lines = [f"line {i}" for i in range(rng.choice([1, 2, 9, 60]))]
+        before = "\n".join(lines) + rng.choice(["", "\n"])
+        put("p", before)
+        at = rng.sample(range(len(lines)), rng.randint(1, min(6, len(lines))))
+        # with their line ends, so that "line 1" is not found in "line 10"
+        olds = [lines[i] + "\n" * (i < len(lines) - 1 or before.endswith("\n")) for i in at]
+        edits = [{"oldText": old, "newText": rng.choice(["", "x\n", "x\ny\nz\n", old + "more\n"])} for old in olds]
+        if any(before.count(old) > 1 for old in olds):
+            continue
+        result = edit("p", edits)
+        assert not result.is_error, result.text
+        sides = [text.removesuffix("\n").split("\n") if text else [] for text in (before, get("p").decode())]
+        whole = "\n".join(difflib.unified_diff(*sides, "p", "p", lineterm=""))
+        assert result.details["diff"] == re.sub(r"(?<=[-+])(\d+)(?= )", r"\1,1", whole)
+        assert result.details["first_line"] == min(at) + 1
+
+
+def test_the_diff_of_many_edits():
+    put("p", "".join(f"line {i};  \n" for i in range(3000)))
+    result = edit("p", [{"oldText": f"line {i};\n", "newText": f"new {i}\n"} for i in range(2999, -1, -3)])
+    assert not result.is_error
+    assert get("p").decode().splitlines()[:4] == ["line 0;  ", "line 1;  ", "new 2", "line 3;  "]
+    assert result.details["diff"].count("@@ -") == 1
+    assert result.details["diff"].count("\n+new ") == 1000
+
+
+def test_edit_that_cannot_store_is_a_result(monkeypatch):
+    def full(*_):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    put("p", "one")
+    monkeypatch.setattr(files.os, "replace", full)
+    assert edit("p", one("one", "x")).text == "Could not edit file: p. Error code: ENOSPC."
+    assert get("p") == b"one"
+    assert not [name for name in os.listdir() if name.endswith(".tmp")]
 
 
 # ---------------------------------------------------------------- write

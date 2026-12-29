@@ -612,6 +612,12 @@ def test_another_harness_or_system_prompt_is_another_call():
     again("a.ipynb")
     with _config.override(replay="replay"), pytest.raises(ReplayError, match="another harness, system prompt"):
         _replaying.lookup("Go", key, {"harness": harness})
+    # of a prompt that is new, the error says what may have changed, if this script made any call that is there
+    with _config.override(replay="replay"):
+        with pytest.raises(ReplayError, match=r"no recorded answer\. The prompt may have changed"):
+            _replaying.lookup("New", key)
+        with pytest.raises(ReplayError, match=r"no recorded answer\.\n"):
+            _replaying.lookup("New", "other.py")
 
 
 def test_asking_again_uses_the_recorded_model_and_no_looser_mode(monkeypatch):

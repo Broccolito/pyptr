@@ -1,0 +1,33 @@
+{
+ "files": [
+  "src/pyptr/_app.py",
+  "src/pyptr/_mcp/client.py",
+  "src/pyptr/_mcp/config.py",
+  "src/pyptr/_mcp/namespace.py",
+  "src/pyptr/_mcp/server.py",
+  "dev/bench/O10.py"
+ ],
+ "code_lines": 3154,
+ "tests_passed": 270,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "The fifth was not reached: 3,199 to 3,154 non-blank, non-comment lines (2,899 to 2,869 without docstrings).\n- client 611>598, config 426>414, namespace 400>393, server 796>793, _app 752>742; bridge 209 and __init__ 5 unchanged\n\nA line trace of my five test files found only a few unrun lines in the original (bridge runs in child processes, so it was not traced). Further cuts would lose behaviour.\n\nBench, minimum of 3 runs, CPU ms before > after:\n- prompt list of 50 tools: 2.03 > 1.17\n- argument of 100,000 rows: 185 > 138 (wall too noisy to show it)\n\nMeasured, not changed (CPU ms):\n- stdio message: client 0.0015, bridge 0.07\n- 50 tools: cold 5, kept 0.46\n- tool call 1.0; load() 0.12\n- reading 1M rows and an image 380-400, by profile JSON decoding\n- showing 1M rows 11, result 7.4 KB\n- app request 0.25; bridge import 102-111\n\nRemoved:\n- _app._run, _mcp.config._refuse_agent and _forget, the second timestamp format: shared helpers exist\n- _Stdio._awaited; reply buffering loop; second JSON pass over arguments\n- second signature build per tool in the catalogue; its output matched the old code on 400 random configurations at 6 budgets\n- one of two session scans in the server\n\nNo test was edited. Whole suite, run without -x: 5,192 passed, 1 failed in another lane's file.",
+ "needs_from_others": [
+  "O1 (_config.py): keep the public name refuse_agent(what, why=...). _mcp/config.py now calls it instead of its own copy; it is not in the last commit, only in the working tree, so both files must be committed together.",
+  "Owner of _tools/__init__.py: keep active_run() and gated(). _app.py now uses active_run() instead of its own copy, and imports gated directly.",
+  "Owner of _store.py: keep now(). _app.py uses it for the times in artifact.json."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Size: these files are about 1.4% smaller, not 20%. What is left is mostly protocol versions, the configuration formats of other agents, security checks of the discovery record and app token, the browser check, and tool texts that must not change. A larger cut means dropping a feature, which is the maintainer's decision.",
+  "Whole-suite failure: tests/test_gateway.py::test_model_code_may_use_a_model_whose_key_is_stored (a lambda in the test lacked an argument 'model'). It is not in my files and passed when I ran it alone after the suite; other lanes were editing at the time.",
+  "An earlier whole-suite run was killed from outside (exit code 144) after about 3% of the tests. I do not know what killed it; the second run, in its own process session, finished.",
+  "One run of my test files, on a snapshot copy, had a teardown error in test_a_shiny_server_function_that_raises: the page-check thread had not ended after 30 s. It did not recur in the whole-suite run or the last run of my files. I put it down to slow browser closing under a load of 150 to 350, but did not prove it.",
+  "_mcp/config.py::_read caches a parsed file by time stamp, size and inode. _config._file_settings also refuses to cache a file changed in the last two seconds; _read does not, so a second edit of the same size within one time stamp could be missed. This was so before; I left it because the fix changes behaviour.",
+  "dev/reports.py has no --lines option, so I counted lines with a small script of my own (non-blank lines that are not comments, docstrings included).",
+  "pytest-cov is not installed, so coverage was measured with sys.monitoring.",
+  "Requests for a change of behaviour were left alone, as told: serve(label=...) missing from tool results, 'script' reported when served from the chat, the CSS in Shiny errors, and exposure 'hidden' making tools uncallable."
+ ],
+ "defects_fixed": [],
+ "parity_lines": []
+}

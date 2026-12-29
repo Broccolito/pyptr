@@ -9,6 +9,7 @@ import threading
 import types
 import weakref
 from collections import deque
+from unittest import mock
 
 import pytest
 
@@ -122,6 +123,43 @@ def test_layer_keeps_what_classes_use():
     evaluate("class A:\n    @property\n    def x(self): return rate\nclass B(A): pass\nb = B", child.ns)
     child.trim()
     assert child.ns["b"]().x == 2 and "unused" not in child.ns
+
+
+def test_layer_keeps_what_decorated_functions_use():
+    child = Layer({"__name__": "__main__", "rate": 2, "unused": 3})
+    code = (
+        "import functools\n@functools.cache\ndef f(): return rate\ndef twice(g):\n    @functools.wraps(g)\n"
+        "    def run(): return 2 * g()\n    return run\n@twice\n@functools.cache\ndef h(): return rate + 1"
+    )
+    evaluate(code, child.ns)
+    child.trim()
+    assert (child.ns["f"](), child.ns["h"]()) == (2, 6) and "unused" not in child.ns
+
+
+class Anything:
+    """Answers to any attribute with a new object, as `mock.call` and XML-RPC proxies do."""
+
+    def __getattr__(self, name):
+        return Anything()
+
+
+class Refuses:
+    """A proxy with nothing behind it, as those of Flask outside a request."""
+
+    __slots__ = ()
+
+    def __getattribute__(self, name):
+        raise RuntimeError(name)
+
+
+@pytest.mark.parametrize("make", [Anything, Refuses, mock.MagicMock, lambda: mock.call])
+def test_layer_lets_go_with_odd_objects_in_it(make):
+    odd = make()
+    child = Layer({"__name__": "__main__", "odd": odd, "rate": 2, "unused": 3})
+    evaluate("mine = odd\nclass A:\n    def f(self): return odd, rate\nf = A().f", child.ns)
+    child.trim()
+    found, rate = child.ns["f"]()
+    assert found is odd and rate == 2 and "unused" not in child.ns
 
 
 # ---------------------------------------------------------------- what changed

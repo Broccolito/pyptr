@@ -55,7 +55,6 @@ FIGURE_LIMIT = 50  # figures drawn per call
 _POLL = 0.05  # seconds between two looks at the cancel event, and between two tries to stop
 _AGAIN = 1.0  # seconds after which a stop that the code swallowed is sent again
 
-_PACKAGE = os.path.dirname(os.path.abspath(__file__)) + os.sep
 _FUTURE = functools.reduce(int.__or__, (getattr(__future__, n).compiler_flag for n in __future__.all_feature_names))
 _current: contextvars.ContextVar[_Evaluation | None] = contextvars.ContextVar("pyptr_evaluation", default=None)
 _numbers = itertools.count(1)
@@ -153,18 +152,6 @@ class _CtrlC:
         return None
 
 
-def stop(ns_or_thread: Any = None) -> None:
-    """Interrupt the evaluation that is running, from any thread.
-
-    Args:
-        ns_or_thread: Only the evaluation in this namespace, or on this thread. By default the outermost one.
-    """
-    for run in list(_running):
-        if ns_or_thread is None or run.ns is ns_or_thread or run.thread == getattr(ns_or_thread, "ident", ns_or_thread):
-            run.stop("interrupt")
-            return
-
-
 def real_stdout() -> TextIO:
     """The person's own standard output, also while agent code runs."""
     return _real("stdout")
@@ -218,8 +205,6 @@ def result_text(result: EvalResult, *, budget: int) -> str:
 class _Evaluation:
     """One call of `evaluate`."""
 
-    figures: _Figures
-
     def __init__(
         self,
         code: str,
@@ -229,10 +214,8 @@ class _Evaluation:
         loop: Any,
     ) -> None:
         self.code, self.ns, self.cancel, self.on_output, self.loop = code, ns, cancel, on_output, loop
-        self.name = f"{CODE_PREFIX}{next(_numbers)}>"
-        self.lines: list[str] = []
         self.body: list[ast.stmt] = []
-        self.total = self.done = 0
+        self.done = 0  # statements
         self.value: Any = None
         self.outputs: list[dict[str, Any]] = []
         self.text: list[str] = []  # the same as plain text
@@ -240,8 +223,14 @@ class _Evaluation:
         self.pressed = False  # Ctrl-C came while it was not open
         self.outside = False  # the stop was meant for an outer evaluation
         self.finished = False  # from then on what its threads print goes to the person
-        self.streams: dict[str, Any] = {"stdout": _sink(self, "stdout"), "stderr": _sink(self, "stderr")}
-        self.streams["stdin"] = _NoInput()
+        self.own: dict[str, Any] = {  # what the code gets in place of the person's
+            "stdin": _NoInput(),
+            "stdout": _sink(self, "stdout"),
+            "stderr": _sink(self, "stderr"),
+            "figures": OrderedDict(),
+        }
+        self.shown: set[int] = set()  # the ids of values
+        self.drawn = 0  # figures
         self.thread = threading.get_ident()  # the thread that runs the code
         self._size = 0
         self._child: IO[bytes] | None = None
@@ -260,7 +249,8 @@ class _Evaluation:
         before = _workspace.snapshot(self.ns)
         started = time.perf_counter()
         main = threading.current_thread() is threading.main_thread() and hasattr(signal, "SIGURG")
-        with _Installed(), _ipython_builtins():
+        shell = _workspace.shell()
+        with _Installed(), shell.builtin_trap if shell else contextlib.nullcontext():
             token = _current.set(self)
             _running.append(self)
             handler = signal.signal(signal.SIGURG, _on_stop) if main else None
@@ -285,11 +275,11 @@ class _Evaluation:
         result.output = "".join(self.text)
         result.outputs = [o | {"text": "".join(o["text"])} if "text" in o else o for o in self.outputs]
         result.images = _images(result.outputs)
-        result.n_done, result.n_total = self.done, self.total
+        result.n_done, result.n_total = self.done, len(self.body)
         if result.status == "ok":
             result.value = self.value
         self.value = None
-        if self.total:
+        if self.body:
             result.changes = changes = _workspace.diff(before, _workspace.snapshot(self.ns))
             _workspace.add_assigned(changes, before, self.body[: self.done + 1])
             kinds = {name: _workspace.kind_of(self.ns.get(name)) for name in changes.added[:12]}
@@ -298,7 +288,6 @@ class _Evaluation:
 
     def _run(self, timeout: float | None) -> None:
         units, quiet = self._compile()
-        self.figures = _Figures(self)
         self.ns.pop("__warningregistry__", None)  # else a warning shows in the first call only
         awaits = any(u.co_flags & inspect.CO_COROUTINE for u in units)
         kept = _kept_loop() if awaits and self.loop is None else None  # made before a stop can arrive
@@ -312,31 +301,33 @@ class _Evaluation:
         finally:
             try:
                 self.open = True
-                self.figures.collect()
+                self.collect_figures()
                 self._child_output()
             finally:
                 self.open = False
 
     def _compile(self) -> tuple[list[CodeType], bool]:
         """The statements, all compiled before the first one runs, and whether the last value stays hidden."""
-        self.code = _ipython_syntax(self.code).replace("\r\n", "\n").replace("\r", "\n")
-        self.lines = list(io.StringIO(self.code))
+        shell, name = _workspace.shell(), f"{CODE_PREFIX}{next(_numbers)}>"
+        code = shell.transform_cell(self.code) if shell else self.code
+        code = code.replace("\r\n", "\n").replace("\r", "\n")
+        lines = list(io.StringIO(code))
         # The size and no time: linecache never drops the lines as stale.
-        cast(dict[str, Any], linecache.cache)[self.name] = (len(self.code), None, self.lines, self.name)
+        cast(dict[str, Any], linecache.cache)[name] = (len(code), None, lines, name)
         flags = ast.PyCF_ALLOW_TOP_LEVEL_AWAIT
-        body = cast(ast.Module, compile(self.code, self.name, "exec", ast.PyCF_ONLY_AST, dont_inherit=True)).body
+        body = cast(ast.Module, compile(code, name, "exec", ast.PyCF_ONLY_AST, dont_inherit=True)).body
         units: list[CodeType] = []
         for node in body:
             if isinstance(node, ast.Expr):  # compiled as an expression, so that a lone string is no __doc__
-                units.append(compile(ast.Expression(node.value), self.name, "eval", flags, dont_inherit=True))
+                units.append(compile(ast.Expression(node.value), name, "eval", flags, dont_inherit=True))
             else:
-                units.append(compile(ast.Module([node], []), self.name, "exec", flags, dont_inherit=True))
+                units.append(compile(ast.Module([node], []), name, "exec", flags, dont_inherit=True))
             flags |= units[-1].co_flags & _FUTURE
-        self.body, self.total = body, len(units)
+        self.body = body
         if not body or not isinstance(body[-1], ast.Expr):
             return units, True
         end = body[-1]
-        rest = self.lines[cast(int, end.end_lineno) - 1].encode()[end.end_col_offset :]
+        rest = lines[cast(int, end.end_lineno) - 1].encode()[end.end_col_offset :]
         return units, rest.lstrip().startswith(b";")
 
     async def _statements(self, units: list[CodeType], quiet: bool) -> None:
@@ -387,24 +378,35 @@ class _Evaluation:
 
     def show(self, value: Any, kind: str = "display_data") -> None:
         self.add(kind, _mimebundle(value))
-        self.figures.shown.add(id(value))
+        self.shown.add(id(value))
+
+    def collect_figures(self) -> None:
+        """Show the open figures and close them, as Jupyter does."""
+        while self.own["figures"]:
+            figure = self.own["figures"].popitem(last=False)[1].canvas.figure
+            if figure.stale or id(figure) not in self.shown:
+                self.drawn += 1
+                if self.drawn <= FIGURE_LIMIT:
+                    self.show(figure)
+                elif self.drawn == FIGURE_LIMIT + 1:
+                    self.write("stderr", f"[Figures after the first {FIGURE_LIMIT} are not shown.]\n")
 
     def add(self, kind: str, data: Mapping[str, Any], metadata: Mapping[str, Any] | None = None) -> None:
         output: dict[str, Any] = {"output_type": kind, "data": data, "metadata": dict(metadata or {})}
         if kind == "execute_result":
             output["execution_count"] = None
         self.outputs.append(output)
-        self._tell(self._break() + _cut(str(data.get("text/plain", ""))) + "\n")
+        self._tell_apart(_cut(str(data.get("text/plain", ""))) + "\n")
 
-    def _break(self) -> str:
-        """A line end when the text before does not have one."""
+    def _tell_apart(self, text: str) -> None:
+        """Text that starts on a line of its own."""
         last = next((t for t in reversed(self.text) if t), "\n")
-        return "" if last.endswith("\n") else "\n"
+        self._tell(text if last.endswith("\n") else "\n" + text)
 
     def _tell(self, text: str) -> None:
         self.text.append(text)
         if self.on_output:
-            token = _current.set(None)
+            token = _current.set(None)  # as `aside` does, but for each print() that costs too much
             try:
                 self.on_output(text)
             except Exception:  # a front end that fails must not fail the agent's code
@@ -462,7 +464,7 @@ class _Evaluation:
         lines = _traceback(error)
         output = {"output_type": "error", "ename": type(error).__name__, "evalue": _message(error), "traceback": lines}
         self.outputs.append(output)
-        self._tell(self._break() + "".join(lines))
+        self._tell_apart("".join(lines))
 
     # ------------------------------------------------------------ stopping
 
@@ -502,10 +504,6 @@ class _Evaluation:
             elif time.monotonic() >= end:
                 self.stop("timeout")
 
-    @property
-    def stopping(self) -> bool:
-        return self._why is not None and self.open and not self._over.is_set()
-
 
 def _raise_in(thread: int, error: type[BaseException] | None) -> None:
     """Raise an error in a thread at its next step of Python code, or with None take back one that is waiting."""
@@ -515,7 +513,7 @@ def _raise_in(thread: int, error: type[BaseException] | None) -> None:
 
 def _on_stop(signum: int, frame: Any) -> None:
     here = [run for run in _running if run.thread == threading.main_thread().ident]
-    if any(run.stopping for run in here):  # else the code ended meanwhile
+    if any(run._why and run.open and not run._over.is_set() for run in here):  # else the code ended meanwhile
         if here[-1].open and not _importing(frame):
             raise _Stop
         for run in here:
@@ -538,16 +536,18 @@ def _active() -> _Evaluation | None:
 # ---------------------------------------------------------------- errors
 
 
-def _chain(error: BaseException) -> Iterator[BaseException]:
-    """An error with its causes, its contexts and the members of groups."""
+def _chain(error: Any) -> Iterator[Any]:
+    """An error, or a TracebackException, with its causes, its contexts and the members of groups."""
     seen: set[int] = set()
-    todo: list[BaseException | None] = [error]
+    todo: list[Any] = [error]
     while todo:
         each = todo.pop()
         if each is not None and id(each) not in seen:
             seen.add(id(each))
             yield each
-            todo += [each.__cause__, each.__context__, *getattr(each, "exceptions", ())]
+            todo += [each.__cause__, each.__context__]
+            if isinstance(each, (BaseExceptionGroup, traceback.TracebackException)):  # others use the name too
+                todo += each.exceptions or ()
 
 
 def _traceback(error: BaseException) -> list[str]:
@@ -556,12 +556,8 @@ def _traceback(error: BaseException) -> list[str]:
 
     with trusted():  # it reads the source of each frame
         whole = traceback.TracebackException.from_exception(error)
-        todo: list[Any] = [whole]
-        while todo:
-            each = todo.pop()
-            if each is not None:
-                each.stack[:] = [frame for frame in each.stack if not frame.filename.startswith(_PACKAGE)]
-                todo += [each.__cause__, each.__context__, *(each.exceptions or ())]
+        for each in _chain(whole):
+            each.stack[:] = [frame for frame in each.stack if _workspace.place(frame.filename) != "pyptr"]
         return [_cut(line) for line in whole.format()]
 
 
@@ -666,15 +662,15 @@ def _png(figure: Any) -> bytes:
 # ---------------------------------------------------------------- streams
 
 
-class _Stream:
-    """Stands for the stream of the current evaluation, or else for the person's own."""
+class _Routed:
+    """Stands for a stream of the current evaluation, or else for the person's own."""
 
     def __init__(self, name: str, real: Any) -> None:
-        self.__dict__.update(_name=name, _real=real._real if isinstance(real, _Stream) else real)
+        self.__dict__.update(_name=name, _real=real._real if isinstance(real, _Routed) else real)
 
     def _target(self) -> Any:
         run = _active()
-        return self._real if run is None else run.streams[self._name]
+        return self._real if run is None else run.own[self._name]
 
     def __getattr__(self, attribute: str) -> Any:
         return getattr(self._target(), attribute)
@@ -682,13 +678,13 @@ class _Stream:
     def __setattr__(self, attribute: str, value: Any) -> None:
         setattr(self._target(), attribute, value)  # IPython replaces sys.stdout.write while a cell runs
 
-    def __iter__(self) -> Iterator[str]:
+    def __iter__(self) -> Iterator[Any]:
         return iter(self._target())
 
 
 def _real(name: str) -> Any:
     stream = getattr(sys, name)
-    return stream._real if isinstance(stream, _Stream) else stream
+    return stream._real if isinstance(stream, _Routed) else stream
 
 
 class _Raw(io.RawIOBase):
@@ -733,19 +729,19 @@ class _Installed:
         with _patch_lock:
             _installs += 1
             for name in ("stdout", "stderr", "stdin"):
-                _patch(sys, name, functools.partial(_Stream, name))
-            _patch(sys, "breakpointhook", _refused("open a debugger"))
-            _patch(builtins, "input", _input)  # a kernel's input() would ask in the notebook
-            _patch(threading.Thread, "start", _start)
-            _patch(subprocess.Popen, "__init__", _popen)
-            _patch(os, "system", _system)
-            _patch(logging.StreamHandler, "emit", _emit)
-            if shell := _shell():
-                _patch(shell.display_pub, "publish", _publish)
-                _patch(shell, "ask_exit", _refused("end the session"))  # quit() in IPython
-                _patch(shell, "system", functools.partial(_shell_system, shell))
-            if _finder not in sys.meta_path:
-                sys.meta_path.insert(0, _finder)
+                _patch(sys, name, functools.partial(_Routed, name))
+            _redirect(sys, "breakpointhook", functools.partial(_refuse, "open a debugger"))
+            _redirect(builtins, "input", _input)  # a kernel's input() would ask in the notebook
+            _redirect(threading.Thread, "start", _start)
+            _redirect(subprocess.Popen, "__init__", _popen)
+            _redirect(os, "system", _system)
+            _redirect(logging.StreamHandler, "emit", _emit)
+            if shell := _workspace.shell():
+                _redirect(shell.display_pub, "publish", _publish)
+                _redirect(shell, "ask_exit", functools.partial(_refuse, "end the session"))  # quit() in IPython
+                _redirect(shell, "system", _shell_system)
+            if _Finder not in sys.meta_path:
+                sys.meta_path.insert(0, _Finder)
             for name, route in _ROUTES.items():
                 if (module := sys.modules.get(name)) and not getattr(module.__spec__, "_initializing", False):
                     route(module)
@@ -755,8 +751,8 @@ class _Installed:
         with _patch_lock:
             _installs -= 1
             if _installs == 0:
-                if _finder in sys.meta_path:
-                    sys.meta_path.remove(_finder)
+                if _Finder in sys.meta_path:
+                    sys.meta_path.remove(_Finder)
                 for (owner, name), (old, new, own) in _patches.items():
                     if getattr(owner, name) is not new:  # someone else replaced it since
                         continue
@@ -777,105 +773,83 @@ def _patch(owner: Any, name: str, wrap: Callable[[Any], Any]) -> None:
         setattr(owner, name, new)
 
 
-def _refused(what: str) -> Callable[[Any], Any]:
+def _redirect(owner: Any, name: str, ours: Callable[..., Any]) -> None:
+    """Have agent code call `ours(run, original, ...)` in place of a function."""
+
     def wrap(original: Any) -> Any:
-        def refuse(*args: Any, **kwargs: Any) -> Any:
-            if _active():
-                raise RuntimeError(f"Agent code cannot {what}.")
-            return original(*args, **kwargs)
+        def call(*args: Any, **kwargs: Any) -> Any:
+            run = _active()
+            return original(*args, **kwargs) if run is None else ours(run, original, *args, **kwargs)
 
-        return refuse
+        return call
 
-    return wrap
-
-
-def _input(original: Any) -> Any:
-    def ask(*args: Any) -> str:
-        run = _active()
-        return original(*args) if run is None else run.streams["stdin"].readline()
-
-    return ask
+    _patch(owner, name, wrap)
 
 
-def _start(original: Any) -> Any:
-    def start(self: threading.Thread) -> None:
-        """A thread started by agent code belongs to the same evaluation, and stays agent code for the gate."""
-        if _active():
-            context = contextvars.copy_context()
-            for name in ("run", "_invoke_excepthook"):  # the second prints the error that ends the thread
-                if hasattr(self, name):
-                    setattr(self, name, functools.partial(context.run, getattr(self, name)))
-        original(self)
-
-    return start
+def _refuse(what: str, /, *args: Any, **kwargs: Any) -> None:
+    raise RuntimeError(f"Agent code cannot {what}.")
 
 
-def _popen(original: Any) -> Any:
-    def __init__(self: Any, *args: Any, **kwargs: Any) -> None:
-        """A child process of agent code writes to the evaluation, not to the terminal, and cannot read the keyboard."""
-        if run := _active():
-            call = inspect.signature(original).bind(self, *args, **kwargs)
-            call.apply_defaults()
-            for name in ("stdin", "stdout", "stderr"):
-                if call.arguments[name] is None or isinstance(call.arguments[name], _Stream):
-                    call.arguments[name] = subprocess.DEVNULL if name == "stdin" else run.child_file()
-            args, kwargs = call.args[1:], call.kwargs
-        original(self, *args, **kwargs)
-
-    return __init__
+def _input(run: _Evaluation, original: Any, *args: Any) -> str:
+    return run.own["stdin"].readline()
 
 
-def _system(original: Any) -> Any:
-    def system(command: Any) -> int:
-        if _active() is None:
-            return original(command)
-        code = subprocess.call(command, shell=True)
-        return code if os.name == "nt" else -code if code < 0 else code << 8
+def _start(run: _Evaluation, original: Any, thread: threading.Thread) -> None:
+    """A thread started by agent code belongs to the same evaluation, and stays agent code for the gate."""
+    context = contextvars.copy_context()
+    for name in ("run", "_invoke_excepthook"):  # the second prints the error that ends the thread
+        if hasattr(thread, name):
+            setattr(thread, name, functools.partial(context.run, getattr(thread, name)))
+    original(thread)
 
-    return system
+
+def _popen(run: _Evaluation, original: Any, *args: Any, **kwargs: Any) -> None:
+    """A child process of agent code writes to the evaluation, not to the terminal, and cannot read the keyboard."""
+    given = list(args)
+    for place, name in enumerate(("stdin", "stdout", "stderr"), 4):  # after the process, args, bufsize, executable
+        value = given[place] if place < len(given) else kwargs.get(name)
+        if value is None or isinstance(value, _Routed):
+            value = subprocess.DEVNULL if name == "stdin" else run.child_file()
+        if place < len(given):
+            given[place] = value
+        else:
+            kwargs[name] = value
+    original(*given, **kwargs)
 
 
-def _emit(original: Any) -> Any:
-    def emit(self: Any, record: logging.LogRecord) -> None:
-        """A log handler made before the call holds the person's stream."""
-        run = _active()
-        if run is None or (self.stream is not _real("stdout") and self.stream is not _real("stderr")):
-            original(self, record)
-            return
-        try:
-            run.write("stderr", self.format(record) + self.terminator)
-        except Exception:
-            self.handleError(record)
+def _system(run: _Evaluation, original: Any, command: Any) -> int:
+    code = subprocess.call(command, shell=True)
+    return code if os.name == "nt" else -code if code < 0 else code << 8
 
-    return emit
+
+def _emit(run: _Evaluation, original: Any, handler: Any, record: logging.LogRecord) -> None:
+    """A log handler made before the call holds the person's stream."""
+    if handler.stream is not _real("stdout") and handler.stream is not _real("stderr"):
+        original(handler, record)
+        return
+    try:
+        run.write("stderr", handler.format(record) + handler.terminator)
+    except Exception:
+        handler.handleError(record)
 
 
 # ---------------------------------------------------------------- matplotlib
 
 
-class _Tables:
+class _Tables(_Routed):
     """pyplot's table of open figures. Each evaluation has its own: agent code cannot draw into, or close, the
     figures of the person or of another agent."""
 
-    def __init__(self, user: Any) -> None:
-        self._user = user
 
-    def _table(self) -> Any:
-        run = _active()
-        return self._user if run is None else run.figures.table
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._table(), name)
-
-
-for _name in ("__setitem__", "__getitem__", "__contains__", "__iter__", "__len__"):
-    setattr(_Tables, _name, lambda self, *args, _name=_name: getattr(self._table(), _name)(*args))
+for _name in ("__setitem__", "__getitem__", "__contains__", "__len__"):
+    setattr(_Tables, _name, lambda self, *args, _name=_name: getattr(self._target(), _name)(*args))
 
 
 class _Finder:
     """Routes matplotlib at the end of its import, which may happen inside `df.plot()`."""
 
-    def find_spec(self, name: str, path: Any = None, target: Any = None) -> Any:
+    @staticmethod
+    def find_spec(name: str, path: Any = None, target: Any = None) -> Any:
         if name not in _ROUTES:
             return None
         spec = importlib.machinery.PathFinder.find_spec(name, path)
@@ -893,9 +867,6 @@ class _Finder:
         return spec
 
 
-_finder = _Finder()
-
-
 def _route_pyplot(pyplot: Any) -> None:
     """Figures of agent code are drawn by Agg, whatever the person's backend is: no window opens."""
     from matplotlib.backend_bases import _Backend
@@ -907,93 +878,40 @@ def _route_pyplot(pyplot: Any) -> None:
         @classmethod
         def show(cls, *args: Any, **kwargs: Any) -> None:
             if run := _active():
-                run.figures.collect()
+                run.collect_figures()
 
-    _patch(pyplot._pylab_helpers.Gcf, "figs", _Tables)
-    _patch(pyplot, "_get_backend_mod", lambda users: lambda: users() if _active() is None else Backend)
-    _patch(pyplot, "switch_backend", _switch)
+    _patch(pyplot._pylab_helpers.Gcf, "figs", functools.partial(_Tables, "figures"))
+    _redirect(pyplot, "_get_backend_mod", lambda run, original: Backend)
+    _redirect(pyplot, "switch_backend", _switch)
 
 
-def _switch(original: Any) -> Any:
+def _switch(run: _Evaluation, original: Any, *args: Any, **kwargs: Any) -> None:
     """`matplotlib.use("Agg")`, which agent code often starts with, would close the person's windows for good."""
+    if not any(isinstance(x, str) for x in (*args, *kwargs.values())):
+        from ._gate import trusted
 
-    def switch(*args: Any, **kwargs: Any) -> None:
-        if _active() is None:
-            original(*args, **kwargs)
-        elif not any(isinstance(x, str) for x in (*args, *kwargs.values())):
-            from ._gate import trusted
-
-            with trusted():
-                contextvars.Context().run(original, *args)  # matplotlib finds out which backend the person has
-
-    return switch
+        with trusted():
+            contextvars.Context().run(original, *args)  # matplotlib finds out which backend the person has
 
 
 _ROUTES: dict[str, Callable[[Any], None]] = {
-    "matplotlib": lambda module: _patch(module, "use", _switch),
+    "matplotlib": lambda module: _redirect(module, "use", _switch),
     "matplotlib.pyplot": _route_pyplot,
 }
-
-
-class _Figures:
-    """The open figures of an evaluation."""
-
-    def __init__(self, run: _Evaluation) -> None:
-        self.run = run
-        self.table: Any = OrderedDict()
-        self.shown: set[int] = set()
-        self.drawn = 0
-
-    def collect(self) -> None:
-        """Show the open figures and close them, as Jupyter does."""
-        while self.table:
-            figure = self.table.popitem(last=False)[1].canvas.figure
-            if figure.stale or id(figure) not in self.shown:
-                self.drawn += 1
-                if self.drawn <= FIGURE_LIMIT:
-                    self.run.show(figure)
-                elif self.drawn == FIGURE_LIMIT + 1:
-                    self.run.write("stderr", f"[Figures after the first {FIGURE_LIMIT} are not shown.]\n")
 
 
 # ---------------------------------------------------------------- IPython
 
 
-def _shell() -> Any:
-    """The running IPython shell, if there is one."""
-    get = getattr(sys.modules.get("IPython"), "get_ipython", None)
-    return get() if get else None
+def _shell_system(run: _Evaluation, original: Any, command: str) -> None:
+    """!command. IPython would fork a terminal, where neither the gate nor the capture sees it."""
+    shell = _workspace.shell()
+    command = shell.var_expand(command, depth=2)  # {names} of the code, two calls up
+    shell.user_ns["_exit_code"] = subprocess.call(command, shell=True)
 
 
-def _ipython_builtins() -> Any:
-    shell = _shell()
-    return shell.builtin_trap if shell else contextlib.nullcontext()
-
-
-def _ipython_syntax(code: str) -> str:
-    shell = _shell()
-    return shell.transform_cell(code) if shell else code
-
-
-def _shell_system(shell: Any, original: Any) -> Any:
-    def system(command: str) -> None:
-        """!command. IPython would fork a terminal, where neither the gate nor the capture sees it."""
-        if _active() is None:
-            original(command)
-        else:
-            shell.user_ns["_exit_code"] = subprocess.call(shell.var_expand(command, depth=1), shell=True)
-
-    return system
-
-
-def _publish(original: Any) -> Any:
-    def publish(data: Any, metadata: Any = None, **kwargs: Any) -> None:
-        if run := _active():
-            run.add("display_data", _bounded(data), metadata)
-        else:
-            original(data, metadata, **kwargs)
-
-    return publish
+def _publish(run: _Evaluation, original: Any, data: Any, metadata: Any = None, **kwargs: Any) -> None:
+    run.add("display_data", _bounded(data), metadata)
 
 
 # ---------------------------------------------------------------- await

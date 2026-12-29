@@ -49,11 +49,12 @@ def fresh(monkeypatch):
         (_auth, "_env"),
         (_config, "_session"),
         (_providers, "_origins"),
-        (_redact, "_known"),
         (_redact, "_forms"),
         (Adapter, "installed"),
     ):
         monkeypatch.setattr(module, name, {})
+    monkeypatch.setattr(_redact, "_known", set())
+    monkeypatch.setattr(_setup, "_CLI_WAIT", 600)  # a busy machine is slow to start a program
     for api in list(_providers.ADAPTERS):
         monkeypatch.setitem(_providers.ADAPTERS, api, f"{__name__}:Adapter")
     for name in ("AWS_REGION", "AWS_DEFAULT_REGION", "AZURE_OPENAI_ENDPOINT", "PYTEST_CURRENT_TEST"):

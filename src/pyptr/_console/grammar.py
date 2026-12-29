@@ -1,4 +1,4 @@
-"""What typed text means: a prompt, Python, a command, and the names in it."""
+"""What typed text means: a prompt, Python, a command, and the names in it. How counts, times and costs are written."""
 
 from __future__ import annotations
 
@@ -7,9 +7,12 @@ import codeop
 import re
 import textwrap
 import warnings
+from collections.abc import Sequence
 from typing import NamedTuple
 
-from .._types import Answer
+from .. import _text
+from .._types import Answer, Usage
+from .._usage import Ledger
 
 _FENCE = re.compile(r"(`{3,})[ \t]*(\S*)[ \t]*(?:\n|\Z)")
 _COMMAND = re.compile(r"/([\w:.-]+)(?:\s+(.*))?", re.DOTALL)
@@ -99,6 +102,22 @@ def choices(text: str, options: list[str], *, multi: bool = False) -> str:
             return text.strip()
         chosen.append((exact or starts)[0])
     return ", ".join(dict.fromkeys(chosen))
+
+
+def counted(n: int, what: str) -> str:
+    """A number of things: 1 line, 2 lines."""
+    return f"{n} {what}{'s' * (n != 1)}"
+
+
+def spent(rows: Sequence[Usage]) -> str:
+    """Tokens and cost. What is unknown is said to be; a cost of zero is left out."""
+    if not rows:
+        return ""
+    ledger = Ledger()
+    ledger.rows = list(rows)
+    total = ledger.totals()
+    cost = "unknown cost" if total.cost is None else _text.money(total.cost) if total.cost else ""
+    return " · ".join(filter(None, [f"{_text.count(total.total)} tokens", cost]))
 
 
 def clock(seconds: float) -> str:

@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import functools
 import json
 import math
 import re
 from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import replace
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import _config, _gate, _prompt, _text
@@ -80,7 +78,7 @@ def context_tokens(run: Run) -> int:
     """The size of the next request: what the provider last counted, and an estimate of what was added since."""
     messages = run.session.messages
     at = _prompt.positions(messages)
-    start = at[0] if at and _is_summary(messages[at[0]]) else -1
+    start = at[0] if at and _prompt.is_summary(messages[at[0]]) else -1
     added = 0
     for i in reversed(at):
         message, usage = messages[i], messages[i].usage
@@ -107,10 +105,6 @@ def estimate(message: Message) -> int:
     return total
 
 
-def _is_summary(message: Message) -> bool:
-    return message.meta.get("kind") == "summary"
-
-
 def _keeps_itself(provider: Provider) -> bool:
     """Whether the route is a program that holds the conversation, such as Claude Code."""
     return getattr(provider, "runs_tools", False)
@@ -124,11 +118,7 @@ def compact(run: Run, *, reason: str = "auto", focus: str | None = None) -> None
 
     The summary is a message at the end of `session.messages` with `meta["kind"] == "summary"`; `_prompt.positions`
     puts it before the messages it kept. When no summary can be had, the session stays as it is and a notice says why.
-
-    Args:
-        run: The run.
-        reason: `auto`, `overflow`, `user` or `agent`. Only `auto` is silent when there is nothing to do.
-        focus: What the summary must keep, in the person's or the agent's words.
+    The reason is `auto`, `overflow`, `user` or `agent`; only `auto` is silent when there is nothing to do.
     """
     session, state = run.session, _prompt.memory(run.session)
     if _keeps_itself(run.provider):
@@ -141,7 +131,7 @@ def compact(run: Run, *, reason: str = "auto", focus: str | None = None) -> None
     if reason == "overflow":  # the window is smaller than it was thought to be
         window = min(window, before)
     first = _first_kept(messages, at, min(KEPT_TOKENS, window // 10))
-    if all(_is_summary(messages[i]) for i in at[:first]):
+    if all(_prompt.is_summary(messages[i]) for i in at[:first]):
         if reason != "auto":
             _prompt.notice(session, NOTHING_TEXT)
         return
@@ -171,7 +161,7 @@ def _first_kept(messages: Sequence[Message], at: Sequence[int], budget: int) -> 
     for n in reversed(range(len(at))):
         message = messages[at[n]]
         total += estimate(message)
-        if _is_summary(message) or (first < len(at) and total > budget):
+        if _prompt.is_summary(message) or (first < len(at) and total > budget):
             break
         if message.role != "tool":
             first = n
@@ -184,7 +174,7 @@ def _summary(run: Run, older: list[int], size: int, window: int, focus: str | No
     provider, model, thinking = _writer(run, size)
     history = _prompt.sendable(session.messages, older, run, model)
     most = min(SUMMARY_TOKENS, model.max_output or SUMMARY_TOKENS, window // 4)
-    ask = _request_text() + (f"\n{FOCUS_TEXT.format(redact(focus))}" if focus else "")
+    ask = _prompt.shipped("compact") + (f"\n{FOCUS_TEXT.format(redact(focus))}" if focus else "")
     problem = NO_SUMMARY_TEXT
     for attempt in range(2):
         request = Request(
@@ -214,11 +204,6 @@ def _summary(run: Run, older: list[int], size: int, window: int, focus: str | No
             history = [Message("user", [Text(LEFT_OUT_TEXT)]), *map(_without_reasoning, history)]
     _prompt.notice(session, FAILED_TEXT.format(problem), level="warn")
     return None
-
-
-@functools.cache
-def _request_text() -> str:
-    return (Path(__file__).parent / "data/prompts/compact.md").read_text("utf-8").strip()
 
 
 def _writer(run: Run, size: int) -> tuple[Provider, ModelInfo, str | None]:
@@ -253,7 +238,7 @@ def _reply(run: Run, provider: Provider, request: Request) -> Message:
 
 def _newer_half(messages: Sequence[Message], at: list[int]) -> list[int]:
     """The positions without the older half of the messages. An earlier summary stays."""
-    head = at[:1] if _is_summary(messages[at[0]]) else []
+    head = at[:1] if _prompt.is_summary(messages[at[0]]) else []
     rest = at[len(head) :]
     left = sum(estimate(messages[i]) for i in rest) / 2
     while rest and (left > 0 or messages[rest[0]].role == "tool"):

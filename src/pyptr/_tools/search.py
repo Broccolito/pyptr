@@ -10,7 +10,6 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Any, NamedTuple
 
 from pyptr import _config, _gate
@@ -151,17 +150,21 @@ def _slash(folder: str) -> str:
     return folder.replace(os.sep, "/").rstrip("/") + "/"
 
 
-def _walk(root: str, hidden: bool, unreadable: list[str]) -> Iterator[str]:
-    """Files under a folder as relative paths with `/`, in path order. Links to folders are not followed.
+def _walk(root: str, notes: list[str], unreadable: list[str]) -> Iterator[str]:
+    """Files under a folder as relative paths with `/`, in path order, without what git ignores and without caches and
+    environments. Links to folders are not followed.
 
-    Folders that cannot be read are added to `unreadable`.
+    Folders that cannot be read are added to `unreadable`. When the time is over, a note says so.
     """
-    root = os.path.abspath(root)
+    end = time.monotonic() + TOTAL_SECONDS
     base = _slash(root)
     waiting = [("", _inherited(root))]
     while waiting:
         path, ignores = waiting.pop()
         if path and not path.endswith("/"):
+            if time.monotonic() > end:
+                notes.append(f"stopped after {TOTAL_SECONDS:.0f} s; results may be incomplete")
+                return
             yield path
             continue
         try:
@@ -177,7 +180,7 @@ def _walk(root: str, hidden: bool, unreadable: list[str]) -> Iterator[str]:
         listed = []
         for entry in entries:
             name = entry.name
-            if name in PRUNED or (not hidden and name.startswith(".")):
+            if name in PRUNED:
                 continue
             try:
                 folder = entry.is_dir(follow_symlinks=False)
@@ -190,19 +193,6 @@ def _walk(root: str, hidden: bool, unreadable: list[str]) -> Iterator[str]:
                 listed.append(inner)
         listed.sort(key=lambda inner: (inner.lower(), inner), reverse=True)
         waiting += [(inner, ignores) for inner in listed]
-
-
-def walk(root: Path, *, hidden: bool = False) -> Iterator[Path]:
-    """The files under a folder, without what git ignores and without caches and environments.
-
-    Args:
-        root: The folder. One that is itself ignored, such as `.pyptr/sessions`, is searched when named.
-        hidden: Include names that start with a dot.
-
-    Returns:
-        Files in path order. Links to folders are not followed.
-    """
-    return (Path(root, path) for path in _walk(os.fspath(root), hidden, []))
 
 
 # ---------------------------------------------------------------- results
@@ -347,14 +337,14 @@ def grep(
     context: int = 0,
     limit: int = 100,
 ) -> Matches:
-    """Search the lines of files with a regular expression.
+    """Find text in files: search their contents for the lines that match a regular expression.
 
     Skips what git ignores, links, binary files, files over 20 MB, and files that hold keys, such as `.env`, unless
     `path` names them or their folder.
 
     Args:
-        pattern: A Python regular expression.
-        path: A folder or a file.
+        pattern: The text to find, as a Python regular expression.
+        path: The folder or file to search.
         glob: Only files that match, such as `"*.py"`, `"src/**/*.py,!*_test.py"`.
         ignore_case: Ignore upper and lower case.
         context: Lines to keep before and after each match.
@@ -368,7 +358,7 @@ def grep(
         FileNotFoundError: The path does not exist.
 
     Examples:
-        >>> grep(r"def \\w+", "src", glob="*.py")  # doctest: +SKIP
+        >>> peter.grep(r"def \\w+", "src", glob="*.py")  # doctest: +SKIP
     """
     try:
         search = re.compile(pattern, re.IGNORECASE if ignore_case else 0).search
@@ -387,11 +377,7 @@ def grep(
     places = _gate.Folders(_config.project_root())
     named = single or places.secret(real)  # the gate asked about it
     unreadable: list[str] = []
-    end = time.monotonic() + TOTAL_SECONDS
-    for file in [root] if single else _walk(root, True, unreadable):
-        if time.monotonic() > end:
-            found.notes.append(f"stopped after {TOTAL_SECONDS:.0f} s; results may be incomplete")
-            break
+    for file in [root] if single else _walk(root, found.notes, unreadable):
         if (wanted and not any(g.fullmatch(file) for g in wanted)) or any(g.fullmatch(file) for g in unwanted):
             continue
         full = os.path.join(root, file)
@@ -471,19 +457,15 @@ def find(pattern: str, path: str | os.PathLike[str] = ".", *, limit: int = 1000)
         FileNotFoundError: The folder does not exist.
 
     Examples:
-        >>> find("*.csv", "data")  # doctest: +SKIP
+        >>> peter.find("*.csv", "data")  # doctest: +SKIP
     """
     matches = _glob(pattern, 0 if pattern != pattern.lower() else re.IGNORECASE).fullmatch
     root, shown = _start(path)
     if not os.path.isdir(root):
         raise NotADirectoryError(f"Not a directory: {root}")
     found = Files()
-    end = time.monotonic() + TOTAL_SECONDS
     unreadable: list[str] = []
-    for file in _walk(root, True, unreadable):
-        if time.monotonic() > end:
-            found.notes.append(f"stopped after {TOTAL_SECONDS:.0f} s; results may be incomplete")
-            break
+    for file in _walk(root, found.notes, unreadable):
         if matches(file):
             if len(found) == limit:
                 found.notes.append(f"{limit} results limit reached. Use limit={2 * limit} for more, or refine pattern")
@@ -509,7 +491,7 @@ def ls(path: str | os.PathLike[str] = ".", *, limit: int = 500) -> Listing:
         NotADirectoryError: The path is a file.
 
     Examples:
-        >>> ls("data")  # doctest: +SKIP
+        >>> peter.ls("data")  # doctest: +SKIP
     """
     root, _ = _start(path)
     if not os.path.isdir(root):

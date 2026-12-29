@@ -47,15 +47,10 @@ class _Refused(Exception):
 # ---------------------------------------------------------------- the tools
 
 
-@functools.cache
-def prompt(name: str) -> str:
-    """A text of `data/prompts`."""
-    return (Path(__file__).parents[1] / "data" / "prompts" / name).read_text(encoding="utf-8")
-
-
 def _described(name: str, fn: Callable[..., Any], *, readonly: bool = False) -> Tool:
-    """A tool whose file holds the description, then the schema as a JSON block."""
-    text, _, schema = prompt(f"tool-{name}.md").partition("```json\n")
+    """A tool whose file in `data/prompts` holds the description, then the schema as a JSON block."""
+    file = Path(__file__).parents[1] / "data" / "prompts" / f"tool-{name}.md"
+    text, _, schema = file.read_text(encoding="utf-8").partition("```json\n")
     return Tool(name, text.strip(), json.loads(schema.partition("```")[0]), fn, readonly=readonly)
 
 

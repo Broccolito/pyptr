@@ -14,19 +14,20 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
-from typing import TYPE_CHECKING, Any, TypeVar
+from itertools import chain, islice
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from .. import _config
 from .._errors import ProviderError
 from .._redact import redact
 from .._types import Block, Message, Request, Usage
+from . import LOOPBACK
 
 if TYPE_CHECKING:
     import httpx2
-
-T = TypeVar("T")
 
 ERROR_BYTES = 65536
 SECRET_HEADER = re.compile(r"authorization|api-?key|token|secret|cookie", re.I)
@@ -119,15 +120,8 @@ def stream_sse(
     """Send a request and yield the (event, data) pairs of its server-sent event stream.
 
     A thread does the blocking read, so `cancel` and Ctrl-C take effect at once, also before the first byte.
-
-    Args:
-        method: HTTP method.
-        url: Full address.
-        headers: Request headers, the key included.
-        json: The request body.
-        cancel: Set it to stop.
-        timeout: Longest silence in seconds. By default the settings `first_byte_timeout` and, after the first byte,
-            `idle_timeout`.
+    `timeout` is the longest silence in seconds; by default the settings `first_byte_timeout` and, after the first
+    byte, `idle_timeout`.
 
     Raises:
         ProviderError: The server cannot be reached, answers with an error, or `cancel` was set.
@@ -174,26 +168,21 @@ def stream_bytes(
         reader.stop()
 
 
+@dataclass
 class _Reader:
     """Reads one reply on its own thread."""
 
-    def __init__(
-        self,
-        method: str,
-        url: str,
-        headers: dict[str, str],
-        body: bytes | None,
-        timeout: float,
-        on_headers: Callable[[Mapping[str, str]], None] | None,
-    ) -> None:
-        self.method, self.url, self.headers, self.body = method, url, headers, body
-        self.on_headers = on_headers
-        self.chunks: queue.SimpleQueue[bytes | ProviderError | None] = queue.SimpleQueue()  # None ends it
-        self.timeout = timeout
-        self.log: list[bytes] | None = [] if _config.get("wire_log") else None
-        self.response: httpx2.Response | None = None
-        self.stopped = False
-        self.done = threading.Event()
+    method: str
+    url: str
+    headers: dict[str, str]
+    body: bytes | None
+    timeout: float
+    on_headers: Callable[[Mapping[str, str]], None] | None
+    chunks: queue.SimpleQueue[bytes | ProviderError | None] = field(default_factory=queue.SimpleQueue)  # None ends it
+    log: list[bytes] | None = None  # the reply, with the setting `wire_log`
+    response: httpx2.Response | None = None
+    stopped: bool = False
+    done: threading.Event = field(default_factory=threading.Event)
 
     def run(self) -> None:
         end: ProviderError | None = None
@@ -204,7 +193,7 @@ class _Reader:
                 end = _unreachable(error, self.url, self.headers)
             if self.log is not None:
                 with contextlib.suppress(OSError):  # a log that cannot be written must not end the run
-                    self._write_log(b"".join(self.log).decode("utf-8", "replace"), str(end or ""))
+                    self._write_log(str(end or ""))
         finally:
             self.chunks.put(end)
             self.done.set()
@@ -212,6 +201,7 @@ class _Reader:
     def _read(self) -> ProviderError | None:
         import httpx2
 
+        self.log = [] if _config.get("wire_log") else None
         limit = httpx2.Timeout(self.timeout, connect=_config.get("connect_timeout"))
         with client().stream(self.method, self.url, headers=self.headers, content=self.body, timeout=limit) as response:
             self.response = response
@@ -233,7 +223,7 @@ class _Reader:
                 return status_error(response.status_code, response.headers, problem, secrets=self.headers)
         return None
 
-    def _write_log(self, reply: str, error: str) -> None:
+    def _write_log(self, error: str) -> None:
         """One line of JSON per request in `cache/wire.jsonl` of the user folder (setting `wire_log`)."""
         path = _config.home() / "cache" / "wire.jsonl"
         row = {
@@ -241,7 +231,7 @@ class _Reader:
             "url": _redacted(self.url, self.headers),
             "status": self.response.status_code if self.response is not None else None,
             "request": _redacted((self.body or b"").decode("utf-8", "replace"), self.headers),
-            "reply": _redacted(reply, self.headers),
+            "reply": _redacted(b"".join(self.log or ()).decode("utf-8", "replace"), self.headers),
             "error": error,
         }
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -349,8 +339,8 @@ def with_retries[T](
             result = fn()
             if not isinstance(result, Iterator):
                 return result
-            first = list(_take(result))
-            return _resume(first, result)  # type: ignore[return-value]
+            first = list(islice(result, 1))
+            return chain(first, result)  # type: ignore[return-value]
         except ProviderError as error:
             if not error.retryable or attempt >= most:
                 raise
@@ -360,17 +350,6 @@ def with_retries[T](
                 on_retry(attempt, delay, error)
             if cancel.wait(delay):
                 raise
-
-
-def _take(items: Iterator[Any]) -> Iterator[Any]:
-    for item in items:
-        yield item
-        return
-
-
-def _resume(first: list[Any], rest: Iterator[Any]) -> Iterator[Any]:
-    yield from first
-    yield from rest
 
 
 def retryable(text: str) -> bool:
@@ -454,8 +433,7 @@ def _unreachable(error: Exception, url: str, headers: Mapping[str, str]) -> Prov
     where, reason = parts.netloc.rpartition("@")[2], _redacted(str(error) or type(error).__name__, headers)
     if isinstance(error, httpx2.ConnectTimeout | httpx2.ConnectError | httpx2.ProxyError):
         # nothing listens on this computer: waiting does not start it
-        local = parts.hostname in ("127.0.0.1", "localhost", "::1")
-        return ProviderError(f"Cannot reach {where}: {reason}", retryable=not local)
+        return ProviderError(f"Cannot reach {where}: {reason}", retryable=parts.hostname not in LOOPBACK)
     if isinstance(error, httpx2.TimeoutException):
         return _silent(where)
     lost = isinstance(error, httpx2.NetworkError | httpx2.RemoteProtocolError)

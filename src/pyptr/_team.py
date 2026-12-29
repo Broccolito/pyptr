@@ -349,11 +349,8 @@ class Team(Session):
     def text(self) -> str:
         if any(is_answer(message) for message in self.messages):
             return super().text
-        parts = []
-        for name, member in self.members.items():
-            ended = "" if member.status == "done" else f"(ended with status {member.status})\n"
-            parts.append(f"### {name} ({member.model})\n{ended}{member.text}".rstrip())
-        return "\n\n".join(parts)
+        members = self.members.items()
+        return "\n\n".join(f"### {name} ({x.model})\n{_how(x)}{x.text}".rstrip() for name, x in members)
 
     @property
     def value(self) -> Any:
@@ -421,24 +418,21 @@ class _Chance:
         """
         lock = _lane.turns.get().acquire()
         try:
-            return self._swapped(fn)
+            before = {name: get() for name, (get, _, _) in _generators().items()}
+            for name, (_, put, seed) in _generators().items():
+                if name in self.states:
+                    put(self.states[name])
+                else:
+                    seed(self.seed)
+            try:
+                return fn()
+            finally:
+                for name, (get, put, _) in _generators().items():
+                    self.states[name] = get()
+                    if name in before:
+                        put(before[name])
         finally:
             lock.release()
-
-    def _swapped(self, fn: Callable[[], Any]) -> Any:
-        before = {name: get() for name, (get, _, _) in _generators().items()}
-        for name, (_, put, seed) in _generators().items():
-            if name in self.states:
-                put(self.states[name])
-            else:
-                seed(self.seed)
-        try:
-            return fn()
-        finally:
-            for name, (get, put, _) in _generators().items():
-                self.states[name] = get()
-                if name in before:
-                    put(before[name])
 
 
 def _generators() -> dict[str, tuple[Callable[[], Any], Callable[[Any], None], Callable[[int], Any]]]:
@@ -476,9 +470,6 @@ class _Apart(_lane.Lane):
 
     def call(self, fn: Callable[[], Any]) -> Any:
         return self.team.call(lambda: self.chance.run(fn))
-
-    def pump(self, done: Callable[[], bool]) -> None:
-        self.team.pump(done)
 
 
 class _Together(Run):
@@ -626,15 +617,19 @@ class _Together(Run):
         super()._settle(status, reason)
 
 
+def _how(member: Session) -> str:
+    """A line before the answer of a member that did not finish."""
+    return "" if member.status == "done" else f"(ended with status {member.status})\n"
+
+
 def _reports(members: Mapping[str, Session]) -> Message:
     """What the members said, as data for the model that goes on."""
     from ._prompt import tag
 
     reports = []
     for name, member in members.items():
-        ended = "" if member.status == "done" else f"(ended with status {member.status})\n"
         text = _text.middle(redact(member.text), min(REPORT_TOKENS, REPORTS_TOKENS // len(members)))[0]
-        reports.append(tag("agent_report", f"{ended}{text or '(no report)'}", **{"from": name}))
+        reports.append(tag("agent_report", f"{_how(member)}{text or '(no report)'}", **{"from": name}))
     text = str(tag("agent_reports", "\n".join(map(str, reports))))
     return Message("user", [Text(text)], meta={"kind": "agent_report"})
 
@@ -645,20 +640,14 @@ _CHANGERS = {"append", "appendleft", "extend", "insert", "pop", "popleft", "popi
 _MAY_COPY = {"remove", "clear", "update", "sort", "reverse", "fill", "resize", "setflags"}  # in polars and torch
 
 
-def _keep_shared(member: Session) -> Callable[[Event], dict[str, str] | None]:
-    """A listener that refuses code which would change, in place, an object that the other members see too.
-
-    It reads the names in the code, so it finds the usual ways and no others.
-    """
-
-    def check(event: Event) -> dict[str, str] | None:
-        changed = _changed(str(event.args.get("code", "")), member)
-        return {"decision": "block", "reason": SHARED_TEXT.format(", ".join(changed))} if changed else None
-
-    return check
+def _keep_shared(member: Session, event: Event) -> dict[str, str] | None:
+    """Refuse code of a member that would change, in place, an object that the other members see too."""
+    changed = _changed(str(event.args.get("code", "")), member)
+    return {"decision": "block", "reason": SHARED_TEXT.format(", ".join(changed))} if changed else None
 
 
 def _changed(code: str, member: Session) -> list[str]:
+    """The shared objects that the code would change. It reads the names in it, so it finds the usual ways and no others."""
     try:
         nodes = list(ast.walk(ast.parse(code)))
     except (SyntaxError, ValueError, RecursionError):
@@ -672,7 +661,7 @@ def _changed(code: str, member: Session) -> list[str]:
             own.add(node.arg)
         elif isinstance(node, ast.alias):
             own.add(node.asname or node.name.partition(".")[0])
-    changed = {}
+    changed: dict[str, None] = {}
     for node in nodes:
         target: ast.AST | None = None
         if isinstance(node, ast.Attribute | ast.Subscript) and isinstance(node.ctx, ast.Store | ast.Del):
@@ -688,7 +677,7 @@ def _changed(code: str, member: Session) -> list[str]:
         if not isinstance(target, ast.Name) or target.id not in member.ns or target.id in own:
             continue
         if not isinstance(member.ns[target.id], ModuleType | FunctionType | type):
-            changed[target.id] = True
+            changed[target.id] = None
     return list(changed)
 
 
@@ -718,21 +707,20 @@ def _reached(node: ast.AST, ns: Mapping[str, Any]) -> Any:
 # ---------------------------------------------------------------- starting one
 
 
+class _Task(NamedTuple):
+    """What a new sub-agent starts with."""
+
+    prompt: Input
+    made: Agent
+    objects: Mapping[str, Any]
+
+
 def run_team(
     prompt: str, data: Mapping[str, Any], *, agents: Any, parallel: int | None, options: Mapping[str, Any]
 ) -> Session:
-    """Do `peter(prompt, ..., agents=..., parallel=...)`.
+    """Do `peter(prompt, ..., agents=..., parallel=...)`; `options` has the others, `ns` always.
 
-    Args:
-        prompt: The prompt.
-        data: The objects of the call, by name.
-        agents: One agent, by name or as `Agent`: its session is returned. A list, or a dict by role: a team.
-        parallel: Start the prompt for each element of the one list-like object, this many at a time.
-        options: The other options of the call. `ns` is always there.
-
-    Raises:
-        ConfigError: The options do not go together, or there is no such agent.
-        PyptrError: No member finished. Its `session` is the team.
+    One agent, by name or as `Agent`, gives its session. A list, a dict by role, or `parallel` gives a team.
     """
     options = dict(options)
     background = options.pop("background", False)
@@ -743,25 +731,17 @@ def run_team(
     _plugins.load(_skills.names(options.get("plugins")))  # they may bring the agent
     ns, images = options.pop("ns"), _gateway.to_images(options.pop("images", ()))
     if parallel is None and isinstance(agents, str | Agent):
-        return _alone(prompt, ns, data, _one(agents), options, images, background)
+        return _alone(Input("prompt", prompt, images), ns, data, _one(agents), options, background)
     if background:
         raise ConfigError(FOREGROUND_TEXT)
     chosen = {"": Agent()} if agents is None else _chosen(agents)
     if parallel is None:
-        tasks = [(name, prompt, data, made) for name, made in chosen.items()]
+        tasks = {name: _Task(Input("prompt", prompt, images), made, data) for name, made in chosen.items()}
+    elif len(chosen) == 1:
+        tasks = _spread(Input("prompt", prompt, images), data, next(iter(chosen.values())), options)
     else:
-        if len(chosen) != 1:
-            raise ConfigError("parallel= goes with one agent, which works on each element.")
-        tasks = _spread(prompt, data, next(iter(chosen.values())), options)
-    team, back = _new_team(prompt, ns, data, options, tasks=len(tasks))
-    shared = {key: options[key] for key in _FOR_MEMBERS if key in options}
-    for name, task, objects, made in tasks:
-        member = new_session(ns=team.ns, parent=team, kind="child", **{**_merged(shared, made), "name": name})
-        member.ns.update(objects)
-        member.state["attached"] = dict(objects)
-        member.put(Input("prompt", task, images))
-        team.members[name] = member
-    return _run(team, parallel, back)
+        raise ConfigError("parallel= goes with one agent, which works on each element.")
+    return _start(prompt, ns, data, options, tasks, parallel)
 
 
 def parallel(
@@ -806,53 +786,60 @@ def parallel(
     ns = options.pop("ns", None)
     ns = of_frame(caller_frame()) if ns is None else ns
     if isinstance(items, Mapping):
-        tasks = {str(name): item for name, item in items.items()}
+        named = {str(name): item for name, item in items.items()}
     else:
         given = list(items)
-        tasks = _named([getattr(item, "name", None) for item in given], given)
-    waiting: dict[str, Session] = {}
-    for name, item in tasks.items():
+        named = _named([getattr(item, "name", None) for item in given], given)
+    tasks: dict[str, _Task | Session] = {}
+    about = []
+    for name, item in named.items():
         if isinstance(item, Session):
-            if item.runs or item.messages or not item.has_work() or item in waiting.values():
+            if item.runs or item.messages or not item.has_work() or item in tasks.values():
                 raise ConfigError(f'Member "{name}" has nothing to run. Make it with peter(..., run=False).')
-            waiting[name] = item
-        elif not isinstance(item, str) or not item.strip():
+            tasks[name] = item
+            about.append(f"### {name}\n{item._queue[0].text}")
+        elif isinstance(item, str) and item.strip():
+            tasks[name] = _Task(Input("prompt", item), Agent(), {})
+            about.append(f"### {name}\n{item}")
+        else:
             raise ConfigError(f'Member "{name}" is neither a prompt nor a session.')
     if not tasks:
         raise ConfigError("There is nothing to run.")
-    about = [f"### {name}\n{waiting[name]._queue[0].text if name in waiting else item}" for name, item in tasks.items()]
-    team, back = _new_team("\n\n".join(about), ns, {}, options, tasks=len(tasks) - len(waiting))
-    shared = {key: options[key] for key in _FOR_MEMBERS if key in options}
-    for name, item in tasks.items():
-        if isinstance(item, Session):
-            _adopt(team, item)
-            team.members[name] = item
-        else:
-            team.members[name] = new_session(ns=team.ns, parent=team, kind="child", **{**shared, "name": name})
-            team.members[name].put(Input("prompt", item))
-    _run(team, max_active, back)
+    team = _start("\n\n".join(about), ns, {}, options, tasks, max_active)
     for name, member in team.members.items() if on_error == "stop" else ():
         if member.status != "done":  # one from a recording has no error
             raise member.error or PyptrError(f"Sub-agent {name} ended with status {member.status}.", session=team)
     return team
 
 
-def _new_team(
-    prompt: str, ns: dict[str, Any], data: Mapping[str, Any], options: Mapping[str, Any], *, tasks: int
-) -> tuple[Team, Callable[[], None]]:
-    """A team without members, and a function that takes back what it put into the namespace."""
+def _prepared(
+    prompt: Input,
+    ns: dict[str, Any],
+    data: Mapping[str, Any],
+    options: Mapping[str, Any],
+    kind: str = "",
+    tasks: int = 1,
+) -> tuple[Session, Callable[[], None]]:
+    """A session with its prompt and objects, and a function that takes back what it put into the namespace.
+
+    It is a child of the session whose code makes the call, if any, and `tasks` sub-agents count for that code.
+    """
     run = current_run() if _lane.in_agent() else None
     for _ in range(tasks if run else 0):
         _gateway.count_call(run, new=True)
-    own = {key: value for key, value in options.items() if key not in ("returns", "max_turns", "skills")}
-    session = new_session(ns=ns, parent=run.session if run else None, kind="team", **own)
-    session.__class__ = Team  # `new_session()` has the rules of what a session takes over from its parent
-    team = cast(Team, session)
-    team.members = {}
-    team.home = None if run else _home(ns)
-    back = _bind(team, data)
-    team.put(Input("prompt", prompt))
-    return team, back
+    kind = kind or ("child" if run else "chat")
+    session = new_session(ns=ns, parent=run.session if run else None, kind=kind, **options)
+    session.home = None if run else _home(ns)
+    bound = _gateway.bind(session.ns, data)
+    session.state["attached"] = {name: session.ns[name] for name in bound}
+    session.put(prompt)
+
+    def back() -> None:
+        for name, new in bound.items():
+            if new:
+                session.ns.pop(name, None)
+
+    return session, back
 
 
 def _home(ns: Mapping[str, Any]) -> CodeType | None:
@@ -863,30 +850,33 @@ def _home(ns: Mapping[str, Any]) -> CodeType | None:
     return frame.f_code if inside else None
 
 
-def _bind(session: Session, data: Mapping[str, Any]) -> Callable[[], None]:
-    """Give a session its objects by name. Returns a function that takes the new names back."""
-    ns = session.ns
-    bound = _gateway.bind(ns, data)
-    session.state["attached"] = {name: ns[name] for name in bound}
-
-    def back() -> None:
-        for name, new in bound.items():
-            if new:
-                ns.pop(name, None)
-
-    return back
-
-
-def _run(team: Team, most: int | None, back: Callable[[], None]) -> Team:
-    limit = _config.get("subagents.max_active")
+def _start(
+    prompt: str,
+    ns: dict[str, Any],
+    data: Mapping[str, Any],
+    options: Mapping[str, Any],
+    tasks: Mapping[str, _Task | Session],
+    most: int | None,
+) -> Team:
+    """Run a team of new sub-agents and of sessions that wait, `most` at a time."""
     if most is not None and (not isinstance(most, int) or most < 1):
-        back()
         raise ConfigError("The number of sub-agents at a time is a whole number above 0.")
-    together = team.members.values() if len(team.members) > 1 else ()
-    alone = [member.on("tool_start", _keep_shared(member), matcher="python") for member in together]
+    limit = _config.get("subagents.max_active")
+    own = {key: value for key, value in options.items() if key not in ("returns", "max_turns", "skills")}
+    new = sum(isinstance(task, _Task) for task in tasks.values())
+    session, back = _prepared(Input("prompt", prompt), ns, data, own, "team", new)
+    session.__class__ = Team  # `new_session()` has the rules of what a session takes over from its parent
+    team = cast(Team, session)
+    team.members = {}
+    shared = {key: options[key] for key in _FOR_MEMBERS if key in options}
+    alone = []
     try:
         with _gateway.undone(team, back), _gate.trusted():
-            for member in team.members.values():
+            for name, task in tasks.items():
+                member = team.members[name] = _member(team, name, task, shared)
+                if len(tasks) > 1:
+                    check = functools.partial(_keep_shared, member)
+                    alone.append(member.on("tool_start", check, matcher="python"))
                 _skills.pin(member)  # a wrong name is told before anything runs
             team.chances = _chances(team)
             if _replaying.answered(team):
@@ -902,40 +892,35 @@ def _run(team: Team, most: int | None, back: Callable[[], None]) -> Team:
     return team
 
 
+def _member(team: Team, name: str, task: _Task | Session, shared: Mapping[str, Any]) -> Session:
+    """A sub-agent of the team. A session that waits becomes one that keeps its names to itself."""
+    if isinstance(task, _Task):
+        member = new_session(ns=team.ns, parent=team, kind="child", **{**_merged(shared, task.made), "name": name})
+        member.ns.update(task.objects)
+        member.state["attached"] = dict(task.objects)
+        member.put(task.prompt)
+        return member
+    if task.parent is None:
+        task.layer = Layer(task.ns)
+        task.ns, task.home = task.layer.ns, None
+    if task.route is None:
+        task.use(team.route)
+    task.kind, task.begun = "child", "child"
+    task.parent, task.usage.parent, task.checkpoints.parent = team, team.usage, team.checkpoints
+    return task
+
+
 def _alone(
-    prompt: str,
-    ns: dict[str, Any],
-    data: Mapping[str, Any],
-    made: Agent,
-    options: dict[str, Any],
-    images: list[Any],
-    background: bool,
+    prompt: Input, ns: dict[str, Any], data: Mapping[str, Any], made: Agent, options: dict[str, Any], background: bool
 ) -> Session:
     """One agent without a team: a session with the agent's options."""
-    run = current_run() if _lane.in_agent() else None
-    if run:
-        _gateway.count_call(run, new=True)
     chosen = {"name": made.name, **_merged(options, made)}
     base = options.get("mode") or _config.get("mode")
     chosen["mode"] = stricter(chosen.get("mode", base), base)
-    session = new_session(ns=ns, parent=run.session if run else None, kind="child" if run else "chat", **chosen)
-    session.home = None if run else _home(ns)
-    back = _bind(session, data)
-    session.put(Input("prompt", prompt, images))
+    session, back = _prepared(prompt, ns, data, chosen)
     with _gateway.undone(session, back):
         _skills.pin(session)
         return session if _replaying.answered(session) else session.go(background=background)
-
-
-def _adopt(team: Team, member: Session) -> None:
-    """Make a session that has not started a member: a sub-agent that keeps its names to itself."""
-    if member.parent is None:
-        member.layer = Layer(member.ns)
-        member.ns, member.home = member.layer.ns, None
-    if member.route is None:
-        member.use(team.route)
-    member.kind, member.begun = "child", "child"
-    member.parent, member.usage.parent, member.checkpoints.parent = team, team.usage, team.checkpoints
 
 
 def _merged(options: Mapping[str, Any], made: Agent) -> dict[str, Any]:
@@ -977,9 +962,7 @@ def _named[T](names: Sequence[Any], items: Sequence[T]) -> dict[str, T]:
     return dict(zip(names, items, strict=True))
 
 
-def _spread(
-    prompt: str, data: Mapping[str, Any], made: Agent, options: Mapping[str, Any]
-) -> list[tuple[str, str, Mapping[str, Any], Agent]]:
+def _spread(prompt: Input, data: Mapping[str, Any], made: Agent, options: Mapping[str, Any]) -> dict[str, _Task]:
     """One task for each element of the only list-like object."""
     if (options.get("context") or _config.get("context")) == "none":
         raise ConfigError('parallel= tells each sub-agent its element, so it does not go with context="none".')
@@ -992,15 +975,11 @@ def _spread(
     ((listed, elements),) = lists.items()
     others = {name: x for name, x in data.items() if name != listed}
     name = _gateway.free_name("item", others, None)
-    return [
-        (
-            key,
-            f"{prompt}\n\n{ITEM_TEXT.format(name, key, n, len(elements))}",
-            {**others, name: element},
-            made,
-        )
-        for n, (key, element) in enumerate(elements.items(), 1)
-    ]
+    tasks = {}
+    for n, (key, element) in enumerate(elements.items(), 1):
+        text = f"{prompt.text}\n\n{ITEM_TEXT.format(name, key, n, len(elements))}"
+        tasks[key] = _Task(Input("prompt", text, prompt.images), made, {**others, name: element})
+    return tasks
 
 
 def _elements(x: Any) -> dict[str, Any] | None:

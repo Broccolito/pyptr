@@ -12,7 +12,7 @@ import zlib
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from types import BuiltinFunctionType, FrameType, FunctionType, ModuleType
+from types import BuiltinFunctionType, CodeType, FrameType, FunctionType, ModuleType
 from typing import Any
 
 from . import _config
@@ -26,7 +26,7 @@ _MISSING: Any = object()
 _ROWS = 12  # objects listed one by one in the workspace block
 _RAN = 20  # statements of the person listed
 _PACKAGE = os.path.dirname(os.path.abspath(__file__))
-_LIBRARY = tuple({os.path.dirname(os.__file__), os.path.dirname(os.path.realpath(os.__file__))})
+_LIBRARY = ("<frozen ", *{os.path.dirname(f) + os.sep for f in (os.__file__, os.path.realpath(os.__file__))})
 # What the environment block looks for, by name of distribution.
 _PACKAGES = (
     "numpy pandas polars pyarrow duckdb scipy scikit-learn statsmodels matplotlib seaborn plotly numba dask xarray "
@@ -57,9 +57,8 @@ def place(filename: str) -> str:
     if filename.startswith(_PACKAGE + os.sep):
         return "pyptr"
     parts = filename.replace("\\", "/").split("/")
-    if filename.startswith(("<frozen ", *(root + os.sep for root in _LIBRARY))):
-        return "library"
-    return "library" if "site-packages" in parts or "dist-packages" in parts else "user"
+    library = filename.startswith(_LIBRARY) or "site-packages" in parts or "dist-packages" in parts
+    return "library" if library else "user"
 
 
 def globals_of(frame: FrameType) -> dict[str, Any]:
@@ -146,18 +145,22 @@ def _used_names(values: Iterable[Any], ns: Mapping[str, Any]) -> set[str]:
         if id(x) in seen:
             continue
         seen.add(id(x))
-        if isinstance(x, type) and x.__module__ == ns.get("__name__"):
-            todo += [*vars(x).values(), *x.__bases__]
-        if isinstance(x, property):
-            todo += [x.fget, x.fset, x.fdel]
-        whole = getattr(getattr(x, "__func__", x), "__code__", None)
-        codes: list[Any] = [whole] if hasattr(whole, "co_names") else []
-        while codes:
-            code = codes.pop()
-            new = {n for n in code.co_names if n in ns} - names
+        kind = type(x)  # isinstance() would ask the object, which may refuse anything
+        if issubclass(kind, CodeType):
+            new = {n for n in x.co_names if n in ns} - names
             names |= new
-            todo += [ns[n] for n in new]
-            codes += [c for c in code.co_consts if hasattr(c, "co_names")]
+            todo += [*(ns[n] for n in new), *x.co_consts]  # among them the code of inner functions
+        elif issubclass(kind, property):
+            todo += [x.fget, x.fset, x.fdel]
+        elif issubclass(kind, type):
+            if x.__module__ == ns.get("__name__"):
+                todo += [*vars(x).values(), *x.__bases__]
+        else:
+            with contextlib.suppress(Exception):
+                todo.append((fields_of(x) or {}).get("__wrapped__"))  # what a decorator such as `cache` was given
+                code = getattr(getattr(x, "__func__", x), "__code__", None)
+                if isinstance(code, CodeType):  # some objects answer to any attribute, each time with a new object
+                    todo.append(code)
     return names
 
 
@@ -166,9 +169,9 @@ def _used_names(values: Iterable[Any], ns: Mapping[str, Any]) -> set[str]:
 
 @dataclass(slots=True)
 class Snapshot:
-    """The names of a namespace, each with id, type name and a cheap signature, and the settings of the process."""
+    """The names of a namespace, each with its id, its class and a cheap signature, and the settings of the process."""
 
-    rows: dict[str, tuple[int, str, Any]] = field(default_factory=dict)
+    rows: dict[str, tuple[int, int, Any]] = field(default_factory=dict)  # the class as an id too
     state: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
@@ -185,20 +188,13 @@ class Difference(Changes):
 
 def snapshot(ns: Mapping[str, Any]) -> Snapshot:
     """Take a snapshot of the public names that are not modules. Of a large object it reads a few thousand values."""
-    rows: dict[str, tuple[int, str, Any]] = {}
-    kinds: dict[type, tuple[str, Callable[[Any], Any]]] = {}
+    rows: dict[str, tuple[int, int, Any]] = {}
     for name, x in _public(ns):
-        cls = type(x)
-        kind, sign = "", None
         try:
-            if cls not in kinds:
-                kinds[cls] = cls.__name__, _signature.find(cls)
-            kind, how = kinds[cls]
-            sign = how(x)
+            sign = _signature(x)
         except Exception:  # an object may refuse anything
-            with contextlib.suppress(Exception):
-                sign = shape_of(x)
-        rows[name] = id(x), kind, sign
+            sign = _shape(x)
+        rows[name] = id(x), id(type(x)), sign
     return Snapshot(rows, _state())
 
 
@@ -215,8 +211,12 @@ def diff(before: Snapshot, after: Snapshot) -> Difference:
 
 def kind_of(x: Any) -> str:
     """ "DataFrame 10 x 3", or "" for a plain value or a function, which the code shows."""
+    return "" if issubclass(type(x), (*PLAIN, *CODE)) else f"{type(x).__name__} {_shape(x)}".rstrip()
+
+
+def _shape(x: Any) -> str:
     try:
-        return "" if isinstance(x, (*PLAIN, *CODE)) else f"{type(x).__name__} {shape_of(x)}".rstrip()
+        return shape_of(x)
     except Exception:
         return ""
 
@@ -295,13 +295,13 @@ def add_assigned(changes: Changes, before: Snapshot, body: Iterable[ast.stmt]) -
     known = {*changes.added, *changes.modified, *changes.removed}
     for node in _outside_functions(body):
         target: ast.AST | None = None
-        if isinstance(node, ast.Name | ast.Attribute | ast.Subscript) and not isinstance(node.ctx, ast.Load):
+        if isinstance(getattr(node, "ctx", None), (ast.Store, ast.Del)):
             target = node
         elif isinstance(node, ast.Call) and any(
             k.arg == "inplace" and isinstance(k.value, ast.Constant) and k.value.value is True for k in node.keywords
         ):
             target = node.func
-        while isinstance(target, ast.Attribute | ast.Subscript):
+        while isinstance(target, (ast.Attribute, ast.Subscript)):
             target = target.value
         if isinstance(target, ast.Name) and target.id in before.rows and target.id not in known:
             known.add(target.id)
@@ -310,7 +310,7 @@ def add_assigned(changes: Changes, before: Snapshot, body: Iterable[ast.stmt]) -
 
 def _outside_functions(body: Iterable[ast.AST]) -> Iterator[ast.AST]:
     """All nodes that run in the namespace itself."""
-    own_names = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda | ast.comprehension
+    own_names = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.comprehension)
     todo = list(body)
     while todo:
         node = todo.pop()
@@ -321,7 +321,7 @@ def _outside_functions(body: Iterable[ast.AST]) -> Iterator[ast.AST]:
 
 def _public(ns: Mapping[str, Any]) -> Iterator[tuple[str, Any]]:
     """The names a person would list: no private ones, no modules, nothing IPython or pyptr put there."""
-    hidden = getattr(_shell(), "user_ns_hidden", {})
+    hidden = getattr(shell(), "user_ns_hidden", {})
     for name, x in list(ns.items()):
         if (
             not isinstance(name, str)
@@ -440,14 +440,8 @@ def workspace_block(ns: Mapping[str, Any], *, budget: int = 600, focus: Iterable
     most = max(100, 20_000 // max(1, total))  # parts of each that are measured
     sizes = {name: nbytes(x, most=most) for name, x in objects.items() if not issubclass(type(x), code)}
     rest = sorted(sizes.keys() - set(first), key=lambda name: (-(sizes[name] or 0), name))
-    rows = []
-    for name in (first + rest)[: max(_ROWS, len(first))]:
-        x = objects[name]
-        try:
-            shape = shape_of(x)
-        except Exception:
-            shape = ""
-        rows.append((name, type(x).__name__, shape, size_text(sizes.get(name))))
+    shown = {name: objects[name] for name in (first + rest)[: max(_ROWS, len(first))]}
+    rows = [(name, type(x).__name__, _shape(x), size_text(sizes.get(name))) for name, x in shown.items()]
     widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
     lines: list[str] = []
     left = budget - 40  # the tags and the last line
@@ -501,10 +495,9 @@ def _memory() -> str:
 
 
 def _front_end() -> str:
-    shell = _shell()
-    if shell is None:
-        return "Python session" if hasattr(sys, "ps1") else "Python script"
-    return "Jupyter kernel" if hasattr(shell, "kernel") else "IPython terminal"
+    if ipython := shell():
+        return "Jupyter kernel" if hasattr(ipython, "kernel") else "IPython terminal"
+    return "Python session" if hasattr(sys, "ps1") else "Python script"
 
 
 def _installed() -> dict[str, str]:
@@ -530,9 +523,9 @@ def _versions(folders: tuple[tuple[str, int], ...]) -> dict[str, str]:
     return found
 
 
-def _shell() -> Any:
-    get = getattr(sys.modules.get("IPython"), "get_ipython", None)
-    return get() if get else None
+def shell() -> Any:
+    """The running IPython shell, if there is one."""
+    return getattr(sys.modules.get("IPython"), "get_ipython", lambda: None)()
 
 
 def mark() -> int:
@@ -567,8 +560,8 @@ def user_ran(since: Any) -> list[str]:
 
 
 def _cells() -> list[str]:
-    if _shell() or not hasattr(sys, "ps1"):
-        return getattr(getattr(_shell(), "history_manager", None), "input_hist_parsed", [])
+    if shell() or not hasattr(sys, "ps1"):
+        return getattr(getattr(shell(), "history_manager", None), "input_hist_parsed", [])
     for name in ("_pyrepl.readline", "readline"):  # the prompt of 3.13 and later, and the one before
         if (history := sys.modules.get(name)) and (n := history.get_current_history_length()):
             return [history.get_history_item(i) or "" for i in range(1, n + 1)]

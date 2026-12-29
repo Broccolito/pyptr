@@ -41,9 +41,9 @@ Message = dict[str, Any]
 class _Refused(McpError):
     """The server answered with an error (a JSON-RPC `code`, or an HTTP `status`) or cannot be reached."""
 
-    code: int | None = None
-    status: int | None = None
-    data: Any = None
+    def __init__(self, message: str, *, code: Any = None, status: int | None = None, data: Any = None) -> None:
+        super().__init__(message)
+        self.code, self.status, self.data = code, status, data
 
 
 class NoReply(McpError):
@@ -106,7 +106,6 @@ class _Stdio:
         self.alive = True
         self._name, self._handle = spec.name, handle
         self._end = 0.0  # when it is killed, once it was asked to end
-        self._awaited = 0
         self._answers: queue.SimpleQueue[Message | None] = queue.SimpleQueue()  # None: the process has ended
         self._outgoing: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()  # None: close its input
         self.said: deque[bytes] = deque(maxlen=50)  # the last it wrote that is no message
@@ -133,10 +132,10 @@ class _Stdio:
                     if messages is None:
                         self.said.append(line[-65536:])
                     for message in messages or ():
-                        if "method" not in message and message.get("id") == self._awaited:
-                            self._answers.put(message)
-                        else:
+                        if "method" in message:
                             self._handle(self, message)
+                        elif "id" in message:  # else a server that logs JSON would fill the memory
+                            self._answers.put(message)
         finally:
             self.alive = False
             self._answers.put(None)
@@ -148,7 +147,6 @@ class _Stdio:
 
     def exchange(self, message: Message, clock: _Clock, headers: Mapping[str, str]) -> Message:
         """Send a request and wait for its answer, in short steps so that Ctrl-C works everywhere."""
-        self._awaited = message["id"]
         self.send(message, headers)
         while not clock.is_set():
             try:
@@ -158,7 +156,7 @@ class _Stdio:
             if answer is None:
                 self._answers.put(None)
                 raise _Exited(self._ending())
-            if answer["id"] == self._awaited:  # not a late one
+            if answer["id"] == message["id"]:  # not a late one
                 return answer
         raise NoReply("")
 
@@ -264,9 +262,7 @@ class _Http:
             )
         if error.status is None and clock.is_set():
             return NoReply("")
-        failure = _Refused(f"MCP server {self._name}: {error.message}")
-        failure.status = error.status
-        return failure
+        return _Refused(f"MCP server {self._name}: {error.message}", status=error.status)
 
     def send(self, message: Message, headers: Mapping[str, str]) -> None:
         """A message without an answer: a notification, or the answer to a request of the server."""
@@ -313,18 +309,12 @@ def _messages(chunks: Iterator[bytes]) -> Iterator[Message]:
     """The messages of an HTTP reply, JSON or server-sent events."""
     from .._providers._http import sse_events
 
-    start = b""
-    for chunk in chunks:
-        start += chunk
-        if start.strip():
-            break
-    if not start.strip():
-        return
+    start = next(filter(bytes.strip, chunks), b"")
     if start.lstrip()[:1] in (b"{", b"["):
         yield from _decoded(start + b"".join(chunks)) or ()
-        return
-    for _, data in sse_events(itertools.chain([start], chunks)):
-        yield from _decoded(data) or ()
+    elif start:
+        for _, data in sse_events(itertools.chain([start], chunks)):
+            yield from _decoded(data) or ()
 
 
 # ---------------------------------------------------------------- results
@@ -533,10 +523,9 @@ class Connection:
             self._running = None
         if error := answer.get("error"):
             error = error if isinstance(error, dict) else {"message": error}
-            text = redact(str(error.get("message") or "no message"))[:4000]
-            refused = _Refused(f"MCP server {self.spec.name} answered {method} with error {error.get('code')}: {text}")
-            refused.code, refused.data = error.get("code"), error.get("data")
-            raise refused
+            code, text = error.get("code"), redact(str(error.get("message") or "no message"))[:4000]
+            why = f"MCP server {self.spec.name} answered {method} with error {code}: {text}"
+            raise _Refused(why, code=code, data=error.get("data"))
         result = answer.get("result")
         return result if isinstance(result, dict) else {}
 
@@ -711,10 +700,7 @@ def opened(spec: ServerSpec) -> Connection | None:
 
 def connection(spec: ServerSpec) -> Connection:
     """The open connection of a server, made now when there is none, it has ended or its configuration changed.
-
-    Raises:
-        McpError: The server cannot be reached or refuses.
-    """
+    McpError when the server cannot be reached or refuses."""
     global _hooked
     if not _hooked:
         _hooked = True

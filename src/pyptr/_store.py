@@ -7,7 +7,7 @@ import os
 import re
 import secrets
 import weakref
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -74,15 +74,14 @@ class Store:
     def is_behind(self) -> bool:
         """Whether another process has written to the file since."""
         try:
-            with open(self.path, "rb") as file:
-                size = file.seek(0, os.SEEK_END)
-                if size == self._size:
-                    return False
-                file.seek(0)
-                entries = map(_parse, reversed(file.readlines()))  # `pyptr.scrub()` changes the size too
-                last = next((entry["id"] for entry in entries if entry and "id" in entry), self._last)
+            size = self.path.stat().st_size
+            if size == self._size:
+                return False
+            lines = self.path.read_bytes().splitlines()
         except OSError:
             return False
+        entries = map(_parse, reversed(lines))  # `pyptr.scrub()` changes the size too
+        last = next((entry["id"] for entry in entries if entry and "id" in entry), self._last)
         if last == self._last:
             self._size = size
         return last != self._last
@@ -141,8 +140,10 @@ def _parse(line: bytes) -> dict[str, Any] | None:
     return entry if isinstance(entry, dict) and isinstance(entry.get("type"), str) else None
 
 
-def _is_header(entry: dict[str, Any] | None) -> bool:
-    return entry is not None and entry["type"] == "header" and bool(ID.fullmatch(str(entry.get("id"))))
+def _header(line: bytes) -> dict[str, Any] | None:
+    """The first entry of a session file. None when the line is no such entry."""
+    entry = _parse(line)
+    return entry if entry and entry["type"] == "header" and ID.fullmatch(str(entry.get("id"))) else None
 
 
 def read(path: Path) -> Stored:
@@ -153,12 +154,10 @@ def read(path: Path) -> Stored:
     """
     pending: list[Usage] = []  # of the run that has not settled yet
     with open(path, "rb") as file:
-        header = _parse(file.readline())
-        if header is None or not _is_header(header):
+        if (header := _header(file.readline())) is None:
             raise ConfigError(f"{path} is not a pyptr session file.")
-        found = Stored(path, header, last=header["id"])
-        _apply(found, {**header, "type": "mode", "value": header.get("mode")}, pending)
-        _apply(found, {**header, "type": "model", "value": header.get("model")}, pending)
+        found = Stored(path, header, last=header["id"], thinking=header.get("thinking"))
+        found.model, found.mode = header.get("model") or "", header.get("mode") or ""
         line = b"\n"
         for line in file:
             if (entry := _parse(line)) and entry.get("id") != found.last:
@@ -219,22 +218,26 @@ def _row(path: Path) -> dict[str, Any] | None:
     """What a listing says about a file, from its start and its end. None when it is not a session file, or damaged."""
     try:
         with open(path, "rb") as file:
-            header = _parse(file.readline())
-            if header is None or not _is_header(header):
+            if (header := _header(file.readline())) is None:
                 return None
             head = [entry for entry in map(_parse, islice(file, 10)) if entry]
             size = file.seek(0, os.SEEK_END)
             file.seek(max(0, size - WINDOW))
-            tail = [entry for entry in map(_parse, file) if entry and "session" not in entry]
+            tail = file.readlines()
             updated = os.fstat(file.fileno()).st_mtime
-        last = [entry for entry in reversed(tail) if entry["type"] in ("settle", "message")]
-        end = last[0] if last else {"type": "settle", "status": "idle"}
+        turns, end = None, {"type": "settle", "status": "idle"}
+        for entry in map(_parse, reversed(tail)):  # from the end: mostly the last line says all
+            if entry and "session" not in entry:
+                turns = entry.get("turn") if turns is None else turns
+                if entry["type"] in ("settle", "message"):
+                    end = entry
+                    break
         return {
             "id": header["id"],
             "file": path,
             "created": header.get("created"),
             "updated": datetime.fromtimestamp(updated, UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
-            "turns": next((e["turn"] for e in reversed(tail) if "turn" in e), 0 if size <= WINDOW else None),
+            "turns": 0 if turns is None and size <= WINDOW else turns,
             "model": end.get("model") or header.get("model"),
             "status": end["status"] if end["type"] == "settle" else "interrupted",
             "title": _title(next((e["message"] for e in head if e["type"] == "message"), {})),
@@ -244,7 +247,7 @@ def _row(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _files() -> Iterator[Path]:
+def _files() -> list[Path]:
     """The session files of the project, the last changed first."""
 
     def changed(path: Path) -> float:
@@ -253,7 +256,7 @@ def _files() -> Iterator[Path]:
         except OSError:
             return 0
 
-    yield from sorted(_config.sessions_dir(create=False).glob("*.jsonl"), key=changed, reverse=True)
+    return sorted(_config.sessions_dir(create=False).glob("*.jsonl"), key=changed, reverse=True)
 
 
 def sessions(*, project: bool = True) -> list[dict[str, Any]]:
@@ -272,16 +275,18 @@ def sessions(*, project: bool = True) -> list[dict[str, Any]]:
     """
     rows = {row["id"]: row for row in map(_row, _files()) if row}
     for session in list(live.values()):
-        if session.parent is not None or not session.messages:
-            continue
-        if session.id in rows or not project:
-            created = {"id": session.id, "file": session.file, "created": session.created, "updated": session.used}
-            now_ = {"turns": session.turns, "model": session.model, "status": session.status, "live": True}
+        if session.parent is None and session.messages and (session.id in rows or not project):
             rows[session.id] = {
-                **created,
+                "id": session.id,
+                "file": session.file,
+                "created": session.created,
+                "updated": session.used,
                 "title": _title(to_json(session.messages[0])),
                 **rows.get(session.id, {}),
-                **now_,
+                "turns": session.turns,
+                "model": session.model,
+                "status": session.status,
+                "live": True,
             }
     return sorted(rows.values(), key=lambda row: row["updated"], reverse=True)
 
@@ -363,12 +368,10 @@ def resume(which: str | Path | None = None, *, ns: dict[str, Any] | None = None)
         return which
     if (session := _here(which)) is not None:
         return session
-    path = find(which)
-    with open(path, "rb") as file:
-        header = _parse(file.readline())
-    if header and (session := _here(header.get("id"))) is not None:
+    stored = read(find(which))
+    if (session := _here(stored.header["id"])) is not None:
         return session
-    return Session.restored(read(path), of_frame(caller_frame()) if ns is None else ns)
+    return Session.restored(stored, of_frame(caller_frame()) if ns is None else ns)
 
 
 def _here(id: Any) -> Session | None:

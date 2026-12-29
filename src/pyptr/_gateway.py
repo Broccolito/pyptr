@@ -24,12 +24,6 @@ if TYPE_CHECKING:
     from ._types import Event, Image
 
 SYSTEM1 = ("choices", "levels", "threshold", "min_confidence", "uncertain")
-OPTIONS = (
-    *SYSTEM1,
-    *("model", "mode", "session", "ns", "tools", "skills", "plugins", "agents", "parallel", "returns", "budget"),
-    *("until", "replay", "background", "run", "thinking", "max_turns", "context", "system", "images", "timeout"),
-    *("quiet", "name", "record"),
-)
 _FOR_ANSWERS = (*SYSTEM1, "model", "returns", "session", "budget", "replay", "images", "quiet", "harness")
 _COMMANDS = ("/goal", "/loop")
 _PLAIN = (str, bytes, int, float, complex, type(None))  # equal values may be one object by chance
@@ -93,7 +87,7 @@ class Peter:
                 "-name" leaves one out.
             skills: Skills to load.
             plugins: Plugins to use.
-            agents: Sub-agents by name, for a team.
+            agents: Sub-agents: a name or `pyptr.agent()` for one session, a list or dict of them for a team.
             parallel: Do the prompt for each element of the data, this many at a time.
             returns: The type of the result, which is then in `session.value`.
             choices: System 1: the labels to choose from.
@@ -106,7 +100,8 @@ class Peter:
             replay: auto, replay, live or off: whether a recorded answer is used.
             background: Return at once; `session.wait()` waits for the end.
             run: False only prepares the session.
-            thinking: off, low, medium, high or max.
+            thinking: off, minimal, low, medium, high, xhigh or max. A model without the level gets the nearest one
+                it has.
             max_turns: The most model requests in this call.
             context: summary, names or none: what the model is told about the namespace.
             system: Text to add to the system prompt.
@@ -135,7 +130,7 @@ class Peter:
         """Like `peter()`, but gives the events while the run goes on. The last one is "run_end".
 
         Examples:
-            >>> for event in peter.stream("Summarise the data", df):
+            >>> for event in peter.stream("Summarize the data", df):
             ...     if event.type == "text":
             ...         print(event.delta, end="")
         """
@@ -149,7 +144,7 @@ class Peter:
         """Like `peter()`, for `await`. The event loop goes on meanwhile, and the model's code can await on it.
 
         Examples:
-            >>> session = await peter.aio("Summarise the data", df)
+            >>> session = await peter.aio("Summarize the data", df)
         """
         import asyncio
 
@@ -199,6 +194,7 @@ class Peter:
 
 
 peter = Peter()
+OPTIONS = tuple(Peter.__call__.__kwdefaults__ or ())  # the arguments that go by name
 
 
 @functools.cache

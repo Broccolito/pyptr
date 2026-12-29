@@ -46,8 +46,9 @@ KEYS = {
 
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
-    monkeypatch.setattr(_redact, "_known", {})
+    monkeypatch.setattr(_redact, "_known", set())
     monkeypatch.setattr(_redact, "_forms", {})
+    monkeypatch.setattr(_redact, "_spaced", [])
 
 
 def test_known_value_and_its_spellings():
@@ -161,6 +162,7 @@ def test_patterns_at_the_start_of_an_escaped_line(before):
 def test_header_url_and_assignment():
     assert redact("Authorization: Bearer abcdef0123456789abcdef") == "Authorization: Bearer [secret:auth-header]"
     assert redact("redis://:hunter2x@db") == "redis://:[secret:url-password]@db"
+    assert redact("lab_db://u:hunter2x@db") == "lab_db://u:[secret:url-password]@db"
     assert redact("LAB_TOKEN = 'abc123def456ghi'") == "LAB_TOKEN = '[secret:LAB_TOKEN]'"
     assert redact("TOKEN=abc123def456ghi") == "TOKEN=[secret:TOKEN]"
     for text in (
@@ -173,6 +175,35 @@ def test_header_url_and_assignment():
         assert redact(text) == text
 
 
+def test_names_of_secrets_in_assignments():
+    value = made(20)
+    words = (
+        "API_KEY",
+        "ACCESSKEY",
+        "PRIVATE_KEY",
+        "SECRET",
+        "TOKEN",
+        "PASSWORD",
+        "PASSWD",
+        "PASSPHRASE",
+        "CREDENTIALS",
+    )
+    names = [f"{before}{word}{after}" for word in words for before in ("", "X_", "L4_" * 20) for after in ("", "_2")]
+    for name in [*names, "TOKEN_" + "A" * 58]:
+        for sign in ("=", ": ", "   ", "\t\t", " = '"):
+            text = f"set {name}{sign}{value} now"
+            assert redact(text) == f"set {name}{sign}[secret:{name}] now"
+            assert through(text, iter(lambda: 1, 0)) == redact(text)
+    for text in (f"xTOKEN={value}", f"_TOKEN={value}", f"TOKEN {value}", f"GENE={value}", f"TOKENx={value}"):
+        assert redact(text) == text
+    assert redact(f"GENE=API_KEY={value}") == "GENE=API_KEY=[secret:API_KEY]"
+
+
+def test_sequences_and_gene_names_are_untouched():
+    text = ">chr1 TP53\n" + "ACGTNACGTTAG" * 5 + "\nBRCA1  TP53  EPAS1 = 0.0123456789012  HIF1A: NA\tHBB\n"
+    assert redact(text * 50) == text * 50
+
+
 def test_a_cut_private_key_is_still_hidden():
     for text in (PEM[:120], json.dumps(PEM[:140])):
         clean = redact("k " + text)
@@ -183,7 +214,15 @@ def test_a_cut_private_key_is_still_hidden():
 
 def test_hostile_text_takes_linear_time():
     head = "-----BEGIN PRIVATE KEY-----"
-    for text in (head * 1000, head + "Abc: " * 5000, "KEY" * 15000, "a." * 25000, "Bearer " * 7000, "x://" * 10000):
+    for text in (
+        head * 1000,
+        head + "Abc: " * 5000,
+        "KEY" * 15000,
+        "a." * 25000,
+        "Bearer " * 7000,
+        "x://" * 10000,
+        "A_TOKEN_" * 9000,
+    ):
         began = time.perf_counter()
         redact(text)
         stream = Redactor()

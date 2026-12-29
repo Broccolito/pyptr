@@ -242,6 +242,10 @@ def test_the_budget_is_for_the_whole_loop():
     with pytest.raises(BudgetExceeded) as caught:
         peter("Count", ns=ns, model=scripted(rounds(9)), until=lambda s: False, budget={"turns": 5})
     assert ns["x"] == 3 and caught.value.session.turns == 3
+    # it is used up at the end of a round: the next one does not start
+    with pytest.raises(BudgetExceeded) as caught:
+        peter("Count", ns=ns, model=scripted(rounds(9)), until=lambda s: False, budget={"turns": 4})
+    assert ns["x"] == 5 and caught.value.session.turns == 2
 
 
 def test_a_loop_does_not_run_in_the_background():
@@ -484,6 +488,7 @@ def test_the_options_of_a_call_count_in_every_round(document):
 def test_the_document_runs_without_what_would_ask_a_model():
     code = "a = 1; peter('é'); b = 2\npyptr.record('x.ipynb')\n@peter.tool\ndef f():\n    pass\nimport pyptr\nc = 3"
     assert _loops._own(code) == "a = 1; pass; b = 2\npass\npass\n\n\nimport pyptr\nc = 3"
+    assert _loops._own("x = 1\rpeter('Go')\ry = 2") == "x = 1\npass\ny = 2"
     assert _loops._own("peter(") == "peter(" and _loops._own("x = 1") == "x = 1"
 
 

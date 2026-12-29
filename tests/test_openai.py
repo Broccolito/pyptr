@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import subprocess
 import sys
@@ -12,7 +13,7 @@ import pytest
 
 from pyptr import _config, _providers
 from pyptr._errors import ProviderError, SetupError
-from pyptr._providers import _catalog, openai, record, resolve
+from pyptr._providers import _catalog, _http, openai, record, resolve
 from pyptr._providers.openai import OpenAIChat, OpenAIResponses, Reply, arguments
 from pyptr._types import (
     Delta,
@@ -814,7 +815,6 @@ def test_odd_replies_never_raise_and_can_be_sent_on(make, monkeypatch, name):
     adapters["google"] = Google(record("google"))
     adapter = adapters.get(name) or make(name)
     monkeypatch.setattr(openai, "key_for", lambda name: None)
-    monkeypatch.setattr("pyptr._providers.google.key_for", lambda name: None)
     model = ModelInfo(name, "x", images=True, thinking=True)
     stops = set()
     with _config.override(max_attempts=1):
@@ -845,6 +845,104 @@ def test_a_stream_can_be_dropped(server, make):
     assert list(stream) == []
 
 
+ADAPTERS = {
+    "anthropic": ("https://api.example/v1", "ANTHROPIC_API_KEY"),
+    "openai": ("https://api.example/v1", "OPENAI_API_KEY"),
+    "groq": ("https://api.example/v1", "GROQ_API_KEY"),
+    "google": ("https://api.example/v1", "GEMINI_API_KEY"),
+    "bedrock": ("https://bedrock-runtime.us-east-1.amazonaws.com", "AWS_BEARER_TOKEN_BEDROCK"),
+}
+
+
+def routed(monkeypatch, name, **extra):
+    """The adapter `resolve()` would make for a provider, with a key."""
+    url, variable = ADAPTERS[name]
+    monkeypatch.setenv(variable, KEY)
+    rec = record(name)
+    rec.base_url, rec.extra = url, {**rec.extra, **extra}
+    return _providers._provider(rec, "")
+
+
+@pytest.mark.parametrize("name", ADAPTERS)
+def test_a_dropped_stream_ends_its_request_at_once(monkeypatch, name):
+    from test_bedrock import delta
+    from test_google import chunk as part
+
+    first = {
+        "anthropic": sse({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": "a"}}),
+        "openai": sse(
+            {"type": "response.output_item.added", "output_index": 0, "item": {"type": "message", "id": "m"}},
+            {"type": "response.output_text.delta", "output_index": 0, "item_id": "m", "delta": "a"},
+        ),
+        "groq": sse(chunk(content="a")),
+        "google": sse(part({"text": "a"})),
+        "bedrock": (200, delta(0, text="a"), {}),
+    }
+    ended = []
+
+    def endless(*args, **kw):
+        try:
+            while True:
+                yield first[name][1]
+        finally:
+            ended.append(name)
+
+    monkeypatch.setattr(_http, "stream_bytes", endless)
+    stream = routed(monkeypatch, name).stream(Request(ModelInfo(name, "x"), "", [user("Hi")]))
+    gc.disable()  # the end must not wait for the garbage collector
+    try:
+        assert next(stream) == Delta("text", "a")
+        assert not ended
+        stream.close()
+        assert ended == [name]
+    finally:
+        gc.enable()
+
+
+@pytest.mark.parametrize("name", ADAPTERS)
+def test_a_request_that_is_not_json_ends_as_an_error(monkeypatch, name):
+    monkeypatch.setattr(_http, "client", lambda: pytest.fail("the request was sent"))
+    adapter = routed(monkeypatch, name)
+    deep = []
+    for _ in range(100_000):
+        deep = [deep]
+    calls = Message("assistant", [ToolCall("c", "python", {"x": deep})], name, "x")
+    for sent in (
+        {"schema": {"enum": {1, 2}}},
+        {"tools": [ToolSpec("t", "", {"default": object()})]},
+        {"messages": [calls, result("c", "1")]},
+    ):
+        (message,) = adapter.stream(Request(**{"model": ModelInfo(name, "x"), "system": "", "messages": [], **sent}))
+        assert (message.stop_reason, message.content) == ("error", [])
+        assert "The request or its reply" in message.error
+
+
+@pytest.mark.parametrize("name", [name for name in ADAPTERS if name != "bedrock"])
+@pytest.mark.parametrize(
+    ("header", "carried"),
+    [("api-key", {"api-key": KEY}), ("Authorization", {"authorization": f"Bearer {KEY}"})],
+)
+def test_the_header_of_a_key_can_be_chosen(monkeypatch, name, header, carried):
+    seen = []
+
+    def refuse(method, url, *, headers, json, **more):
+        seen.append(_http._prepare(headers, json)[0])
+        raise ProviderError("not sent")
+
+    monkeypatch.setattr(_http, "stream_bytes", refuse)
+    adapter = routed(monkeypatch, name, auth_header=header, headers={header.upper(): "old"})
+    list(adapter.stream(Request(ModelInfo(name, "x"), "", [user("Hi")])))
+    seen.append(_http._prepare(_providers.listing_request(adapter.record, KEY)[1], None)[0])
+    for sent in seen:
+        assert {k: v for k, v in sent.items() if KEY in v or v == "old"} == carried
+
+
+def test_the_request_id_is_kept_without_token_counts(server, make):
+    server.replies = [sse(chunk(content="a"), chunk("stop"), "[DONE]")]
+    usage = ask(make("groq"), "x")[1].usage
+    assert (usage.request_id, usage.input, usage.output, usage.cost) == ("chatcmpl-1", None, None, None)
+
+
 def test_long_streams_are_linear():
     def run(n):
         def events():
@@ -854,7 +952,7 @@ def test_long_streams_are_linear():
             yield chunk("stop")
 
         rec = record("openrouter")
-        reply = Reply()
+        reply = Reply(Request(ModelInfo("openrouter", "x"), "", []))
         for _ in OpenAIChat(rec).read(events(), reply):
             pass
         return reply

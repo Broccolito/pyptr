@@ -185,7 +185,7 @@ def _checked_text(given: Any, who: str, most: int) -> str:
         raise ConfigError(f"{who} must be text, not {type(given).__name__}.")
     if len(given) > most:
         raise ConfigError(f"{who} is longer than {most:,} characters.")
-    if any(unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") and c not in "\n\t" for c in given):
+    if any(unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") for c in set(given) - {"\n", "\t"}):
         raise ConfigError(f"{who} contains control, bidirectional or zero-width characters.")
     if tag := _TAG.search(given):
         raise ConfigError(f"{who} contains {tag[0]}>, a tag that pyptr itself uses.")
@@ -256,8 +256,6 @@ class Harness:
         >>> careful("Describe cars", cars).text
     """
 
-    __slots__ = ("_args", "_coaching", "_deny", "_history", "_require", "_rules", "id")
-
     id: str
     _args: dict[str, Any]
     _rules: dict[str, Any] | None
@@ -281,17 +279,15 @@ class Harness:
             for part, mark in zip(parts, (" (", _COACHED), strict=True)
             for rule in part.get("never", ())
         ]
-        values = {
-            "id": hashlib.sha256(content.encode()).hexdigest()[:12],
-            "_args": _copied(args),
-            "_rules": rules,
-            "_coaching": coaching,
-            "_history": list(history),
-            "_deny": deny,
-            "_require": [rule for part in parts for rule in part.get("require", ())],
-        }
-        for name, value in values.items():
-            object.__setattr__(self, name, value)
+        vars(self).update(  # it cannot be changed in the usual way
+            id=hashlib.sha256(content.encode()).hexdigest()[:12],
+            _args=_copied(args),
+            _rules=rules,
+            _coaching=coaching,
+            _history=list(history),
+            _deny=deny,
+            _require=[rule for part in parts for rule in part.get("require", ())],
+        )
 
     @property
     def args(self) -> dict[str, Any]:
@@ -309,10 +305,10 @@ class Harness:
     def history(self) -> list[dict[str, Any]]:
         return copy.deepcopy(self._history)
 
-    def __setattr__(self, name: str, value: Any) -> None:
+    def __setattr__(self, name: str, value: Any = None) -> None:
         raise AttributeError("A harness is read-only. Make a new one: pyptr.tailor(h, ...).")
 
-    __delattr__ = __setattr__  # type: ignore[assignment]
+    __delattr__ = __setattr__
 
     def __reduce__(self) -> tuple[Any, ...]:  # to copy it, or send it to another process
         return Harness, (self._args, self._rules, self._coaching, self._history)
@@ -440,7 +436,8 @@ def as_yaml(data: Any) -> str:
             return True
 
     def text(dumper: Any, value: str) -> Any:
-        return dumper.represent_scalar("tag:yaml.org,2002:str", value, style="|" if "\n" in value else None)
+        style = '"' if "\x85" in value else "|" if "\n" in value else None  # YAML reads a bare \x85 as \n
+        return dumper.represent_scalar("tag:yaml.org,2002:str", value, style=style)
 
     Dumper.add_representer(str, text)
     return yaml.dump(data, Dumper=Dumper, allow_unicode=True, sort_keys=False, width=100)
@@ -530,7 +527,7 @@ def tailor(
 
     def make() -> Harness:
         base = made(x)
-        parts: Any = base._coaching if coaching is None else coaching
+        parts = checked_coaching(base._coaching if coaching is None else coaching)
         given = [] if skills is None else _listed(skills)
         guides = [skill for skill in given if isinstance(skill, Mapping)]
         names = [skill for skill in given if not isinstance(skill, Mapping)]
@@ -542,13 +539,9 @@ def tailor(
             "skills": None if skills is None or (names and not guides) else guides,
         }
         if change := {key: value for key, value in change.items() if value is not None}:
-            parts = {**checked_coaching(parts), **change}
-        found = Harness(
-            merged(base._args, checked_args(fixed)),
-            base._rules if rules is None else checked_rules(rules),
-            checked_coaching(parts),
-            base._history,
-        )
+            parts = checked_coaching(parts | change)
+        own = base._rules if rules is None else checked_rules(rules)
+        found = Harness(merged(base._args, checked_args(fixed)), own, parts, base._history)
         warn(found)
         if dir is not None:
             found.save(Path(dir) / "harness.yaml")
@@ -581,14 +574,11 @@ def tell(text: str) -> None:
 
 def install() -> None:
     """Have the sessions of harnesses follow their rules and coaching. For other sessions this does nothing."""
-    for event, fn in (
-        ("run_start", _begin),
-        ("tool_start", _before),
-        ("tool_end", _after),
-        ("turn_end", _finish),
-        ("run_end", _end),
-    ):
-        _registry.hook(event, fn)
+    _registry.hook("run_start", _begin)
+    _registry.hook("tool_start", _before)
+    _registry.hook("tool_end", _after)
+    _registry.hook("turn_end", _finish)
+    _registry.hook("run_end", _end)
     _registry.prompt_block("coaching", _guidance, when="system")
 
 
@@ -689,9 +679,8 @@ def _after(event: Event) -> None:
     if event.refused:
         state["refused"] |= _COACHED not in result.text
     elif args is not None and not result.is_error:
-        state["met"] |= {
-            n for n, rule in enumerate(harness._require) if _meets(rule, event.name, args, result, session)
-        }
+        met = (n for n, rule in enumerate(harness._require) if _meets(rule, event.name, args, result, session))
+        state["met"].update(met)
 
 
 def _meets(rule: Mapping[str, Any], name: str, args: Mapping[str, Any], result: ToolResult, session: Session) -> bool:

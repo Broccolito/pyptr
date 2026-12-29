@@ -10,8 +10,7 @@ import shlex
 import subprocess
 import sys
 import warnings
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -202,6 +201,8 @@ def setup(
         OpenAI is ready. The key is in auth.json on this computer.
         Default chat model: openai/gpt-6.2-sol
     """
+    from ._gate import trusted
+
     by_agent = in_agent()
     if by_agent and (ack or scope != "user" or not (key is url is ask is None)):
         raise PermissionDenied(
@@ -210,23 +211,11 @@ def setup(
             hint=f"Ask the user to run: {_command(what)}",
         )
     _auth.check_scope(scope)
-    with _for_person():
+    with trusted(), person():  # the person answers and pyptr stores it, also when model code asked for the setup
         try:
             return _setup(what, key, url, ack, scope, ask or Terminal(), by_agent)
         except Dismissed as end:
-            return SetupResult(False, f"{end.status.capitalize()}: the setup is not finished.")
-
-
-@contextmanager
-def _for_person() -> Iterator[None]:
-    """The person answers and pyptr stores it, also when model code asked for the setup."""
-    if not in_agent():
-        yield
-        return
-    from ._gate import trusted
-
-    with trusted(), person():
-        yield
+            return SetupResult(False, f"{str(end).capitalize()}: the setup is not finished.")
 
 
 def _command(what: str | None, *, url: bool = False, key: bool = True) -> str:
@@ -478,11 +467,7 @@ def _save_provider(rec: ProviderRecord, given: str | None, url: str | None, scop
 
 
 def _check(rec: ProviderRecord, key: str, source: str) -> str:
-    """Have the provider list its models, which is free. Returns '' or why the key could not be checked.
-
-    Raises:
-        SetupError: The provider refused the key.
-    """
+    """Have the provider list its models, which is free. Returns '' or why the key could not be checked."""
     from ._providers import _http
 
     if rec.api == "custom":  # only its own code knows how it is asked
@@ -670,7 +655,7 @@ def login(
         else:
             _login_provider(key, method, scope, slot, ask)
     except Dismissed as end:
-        return LoginResult(end.status, f"{end.status.capitalize()}: no credential was stored for {key}.")
+        return LoginResult(str(end), f"{str(end).capitalize()}: no credential was stored for {key}.")
     return LoginResult("stored", f"Stored the credential for {key} in {_auth.storage(key)}.")
 
 

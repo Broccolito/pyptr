@@ -467,6 +467,9 @@ def test_what_can_be_spread():
         ({"a": [1]}, {"background": True}, "foreground"),
         ({"a": [1]}, {"until": lambda s: True}, "until= does not go"),
         ({"a": [1]}, {"skills": "nonne"}, 'no skill "nonne"'),
+        ({"a": [1]}, {"returns": 5}, "returns= is a type"),
+        ({"a": [1]}, {"parallel": None, "agents": [Agent(), Agent(max_turns=-1)]}, "above 0"),
+        ({"a": [1]}, {"parallel": None, "agents": {"x": {"mode": "loose"}}}, '"mode" takes one of'),
     ],
 )
 def test_what_is_refused(data, options, text):
@@ -474,6 +477,16 @@ def test_what_is_refused(data, options, text):
     with pytest.raises(ConfigError, match=text):
         peter("Go", ns=ns, model=model, **{"parallel": 2, **options}, **data)
     assert not model.requests and ns.keys() <= {"peter"}
+
+
+def test_a_refused_team_lets_go_of_its_sessions():
+    model = fake("ok")
+    waiting = peter("look", ns={}, model=model, run=False)
+    for options in {"max_active": 0}, {"returns": 5}:
+        with pytest.raises(ConfigError):
+            parallel([waiting, "plan"], ns={}, model=model, **options)
+        assert not waiting._listeners and not model.requests
+    assert parallel([waiting, "plan"], ns={}, model=model).status == "done"
 
 
 def test_one_agent_for_each_element():

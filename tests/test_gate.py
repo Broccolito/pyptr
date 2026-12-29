@@ -1301,6 +1301,38 @@ def test_a_link_counts_as_its_target(box):
     assert outcome(run("import os; os.remove('link')")) == "allow"
 
 
+@posix
+def test_a_folder_given_by_its_descriptor(box, monkeypatch):
+    monkeypatch.chdir(".")
+    (box / "sub").mkdir()
+    for folder, asks in {"sub": "allow", "../other": "ask"}.items():
+        fd = os.open(folder, os.O_RDONLY)
+        result = run("import os; os.chdir(fd)", ns={"fd": fd})
+        os.close(fd)
+        assert outcome(result) == asks and isinstance(result.error, Denied) == (asks == "ask"), result.error
+        os.chdir(box)
+
+
+@posix
+def test_paths_below_a_folder_descriptor_and_names_with_a_tilde(box):
+    for name in ("sub", "~"):
+        (box / name).mkdir()
+        (box / name / "f").write_text("")
+    for folder, asks in {"sub": "allow", "~": "allow", "../other": "ask"}.items():
+        fd = os.open(folder, os.O_RDONLY)
+        for code in ("os.remove('data.csv', dir_fd=fd)", "os.rename('data.csv', 'x', src_dir_fd=fd, dst_dir_fd=fd)"):
+            assert outcome(run(f"import os; {code}", ns={"fd": fd})) == asks, (folder, code)
+        os.close(fd)
+    assert run("import os; os.remove('~/f')", rules=[("write(sub/**)", "deny")]).error is None
+    assert not (box / "~/f").exists()
+
+
+def test_the_settings_of_a_project_inside_this_one_are_refused(box):
+    (box / "inner/.pyptr").mkdir(parents=True)
+    result = run("open(p, 'w')", "yolo", YES, ns={"p": "inner/.pyptr/settings.json"})
+    assert result.notes and not result.asked and not (box / "inner/.pyptr/settings.json").exists()
+
+
 # ---- whose work it is
 
 
@@ -1522,6 +1554,15 @@ def test_a_deny_rule_holds_for_every_way_to_run_a_command():
     for code in ("import subprocess; subprocess.run(['true', 'x'])", "import os; os.system('tr' + 'ue x')"):
         result = run(code, "yolo", YES, rules=rules)
         assert (result.refused or result.notes[0]).count("your rule sh(true *) refuses it") == 1
+
+
+def test_rules_about_sql_and_hosts(server):
+    g = guard("yolo", rules=[("sql(delete, DROP)", "deny"), ("net(127.*)", "deny")])
+    assert [check_tool("sql", {"query": f"{word} table t"}, g).action for word in ("Drop", "create")] == [
+        "deny",
+        "allow",
+    ]
+    assert "your rule net(127.*) refuses it" in run(DIRECT["connect"], g=g, ns={"server": server}).notes[0]
 
 
 def test_ask_beats_allow_and_deny_beats_ask():
@@ -1903,6 +1944,29 @@ def test_tools_with_paths_that_are_none():
     for path in ("a\0b", "\ud800", "x" * 5000, "", None):
         for name in ("read", "write", "edit"):
             assert check_tool(name, {"path": path}, guard()).action == "allow", "the tool itself says what is wrong"
+
+
+def test_a_number_too_long_to_be_shown_is_refused():
+    result = run("f(0x" + "f" * 6000 + ")")
+    assert "a number that is too long" in result.refused
+
+
+def test_an_object_whose_own_attributes_fail_is_still_judged(monkeypatch):
+    class Proxy:
+        __qualname__ = "Thing"
+
+        def __getattribute__(self, name):
+            if name == "__module__":
+                raise RuntimeError(name)
+            return object.__getattribute__(self, name)
+
+    lazy = type(sys)("lazy")
+    lazy.__getattr__ = lambda name: 1 / 0  # a package that imports its parts on first use, and one is broken
+    monkeypatch.setitem(sys.modules, "lazy", lazy)
+    ns = {"proxy": Proxy(), "part": type("Part", (), {"__module__": "lazy.parts"})()}
+    for name in ns:
+        verdict = check_code(f"{name}.append(1)", guard("manual"), ns)
+        assert (verdict.action, verdict.level) == ("ask", 2)
 
 
 def test_code_nested_too_deeply_is_refused_and_not_run():

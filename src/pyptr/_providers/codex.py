@@ -221,10 +221,7 @@ class CodexTurn(Turn):
             grown[key] = None if total is None or start is None or total < start else total - start
         whole, read, write, out = grown.values()
         fresh = None if None in (whole, read, write) else whole - read - write  # type: ignore[operator]
-        usage = Usage(provider=self.request.model.provider, model=self.model)
-        usage.input, usage.output = count(fresh), out
-        usage.cache_read, usage.cache_write = read, write
-        return usage
+        return Usage(count(fresh), out, read, write, provider=self.request.model.provider, model=self.model)
 
 
 class ToolServer:
@@ -245,14 +242,9 @@ class ToolServer:
             text = {"type": "text", "text": "The turn is over; nothing was run."}
             return rpc(message, {"content": [text], "isError": True})
 
-        class Server(ThreadingHTTPServer):
-            daemon_threads = True
-
-            def handle_error(self, *args: Any) -> None:  # a caller that hangs up; the default prints a traceback
-                pass
-
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            disable_nagle_algorithm = True  # else Linux holds the body of an answer back for 40 ms
 
             def do_POST(self) -> None:
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -286,7 +278,9 @@ class ToolServer:
             def log_message(self, *args: Any) -> None:
                 pass
 
-        self._server = Server(("127.0.0.1", 0), Handler)
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        # a caller that hangs up; the default prints a traceback
+        self._server.handle_error = lambda *args: None  # type: ignore[method-assign]
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}/mcp"
         threading.Thread(target=self._server.serve_forever, args=(0.05,), name="pyptr-codex", daemon=True).start()
 

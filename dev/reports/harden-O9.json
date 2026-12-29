@@ -1,0 +1,31 @@
+{
+ "files": [
+  "src/pyptr/_console/render.py",
+  "tests/test_console_render.py",
+  "tests/test_console_commands.py"
+ ],
+ "code_lines": 2422,
+ "tests_passed": 5273,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "I compared the unit with HEAD by reading the whole diff and by script. Public signatures did not change. Only private ones did: Chat.begin, Composer, MarkdownStream, _more, save_images. About 2,500 random event streams (hostile text, eight widths) gave the same finished rows, approval prompts and questions, apart from the progress-bar case below. 301 usage combinations gave identical notebook footers.\n\nThe pass had introduced one regression in rows in progress. I fixed it and two older defects nearby, for 2 more code lines (2,420 to 2,422). I added 6 test cases; all fail on the HEAD version of the front end.\n\nOne improvement over HEAD now has a test: a coloured progress bar ending in a carriage return and a colour reset keeps its last state, where it used to go blank.\n\nBench, HEAD then new: fast stream 0.85 and 0.75 s CPU, paced stream 0.51 and 0.51 s, 47 and 47 notebook updates, chat start 0.30 and 0.31 s. This confirms the report: no real speed change, and none was claimed.\n\nTests: the four unit test files pass (277). The whole suite passed only in two halves: 2,963 passed, then 2,309 passed and 1 failed. The failure, in test_tools_python.py (another lane), passed when rerun alone. My single whole-suite run stalled; see concerns.",
+ "defects_fixed": [
+  "Regression from this pass (render.py, Renderer._show): the row of a running call whose preview has tabs was no longer wrapped. In an 80-column terminal it was 251 columns wide. Inline counts such a row as one line, so drawing over it would leave remains on screen. _cut() now expands tabs before it shortens. Test: test_no_row_in_progress_is_wider_than_the_terminal (4 widths).",
+  "Older defect (render.py, _folded): output or a diff with tabs, such as a printed TSV table, took two rows for each line, although each line is meant to take one. In 80 columns 'value9 value10 v…' went onto a second row. The same change in _cut() fixes it. Test: test_output_with_tabs_is_one_row_for_each_line.",
+  "Older defect (render.py, _on_thinking with verbose='all'): reasoning in progress that holds a long address was 122 columns wide in an 80-column terminal, with the same drawing problem. The row in progress is now folded to the width; the finished row still stays whole, so it can be copied. Same width test."
+ ],
+ "needs_from_others": [
+  "_ui (security, confirmed by me): safe('rm x\\U000e0041\\u00ad') returns the hidden characters unchanged, while _console.markdown.clean() shows <U+E0041><U+00AD>. Approvals in Jupyter and in the plain front end use safe(). Make clean() the one function in _ui; _console and _jupyter then import it.",
+  "tests/test_tools_python.py::test_the_model_cannot_raise_the_timeout_of_the_person: its limit of 0.4 s is too short for a loaded machine. It failed once in my run (0 of 1 statements completed) and passed alone.",
+  "_ui.PlainUI and _console.grammar still parse approval answers and choices separately (from the implementer's report; I saw both copies)."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "The size goal is missed: 2,443 to 2,422 code lines instead of a fifth fewer. I found no more dead code. Going further means dropping features, which is for the maintainer.",
+  "Whole-suite stall, cause not found: my single background run, with SIGINT at its default, stopped making progress after 2,938 passing tests, about where tests/test_joins.py starts. It waited in poll() for more than 20 minutes, and neither the 900 s test limit nor the 180 s subprocess limit fired. Another lane's whole-suite process showed the same signs (idle, almost the same CPU time). I killed only my own. The same tests passed in the foreground, also in the same order up to test_joins.py. I found no link to this unit, but I cannot rule one out.",
+  "In terminals narrower than 24 columns a row in progress can still be wider than the screen, as before this pass.",
+  "Renderer no longer clears the open calls when a run starts, only when one ends. If a run ends without its run_end event, for example because the disk is full, an old call stays in memory until the next run ends. I judged this harmless from reading the code: an approval uses the newest call of its tool and always shows its own code.",
+  "The Windows branches were read, not run. draws() keeps the old conditions."
+ ],
+ "parity_lines": []
+}

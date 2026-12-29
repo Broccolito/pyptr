@@ -125,6 +125,8 @@ def test_it_is_read_only_and_prints_short():
     h = tailor(note="Report units.", rules=never("net(*)"), mode="auto", system="x" * 500)
     with pytest.raises(AttributeError):
         h.args = {}
+    with pytest.raises(AttributeError, match="read-only"):
+        del h.id
     h.coaching["note"] = "changed"
     h.args["mode"] = "yolo"
     assert h.coaching["note"] == "Report units." and h.args["mode"] == "auto"
@@ -471,6 +473,8 @@ def test_any_text_survives_the_file(tmp_path):
         h = tailor(note=text, review=f"x{text}", skills=[skill], system=text, rules=never("net(*)", text))
         back = tailor(h.save(tmp_path / "a.yaml"))
         assert (back.args, back.rules, back.coaching, back.id) == (h.args, h.rules, h.coaching, h.id)
+    h = tailor(system="Wait\x85\nthen go\u2028on")  # YAML has more line ends than Python code
+    assert tailor(h.save(tmp_path / "b.yaml")).id == h.id
 
 
 def test_a_secret_does_not_reach_the_file(tmp_path):

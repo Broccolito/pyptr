@@ -11,9 +11,9 @@ import re
 import stat
 import unicodedata
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from io import BytesIO
-from itertools import accumulate, pairwise
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, BinaryIO
 from urllib.parse import unquote
@@ -229,20 +229,7 @@ _LOADERS = {
 
 
 def read(path: str | os.PathLike[str], *, offset: int | None = None, limit: int | None = None) -> ToolResult:
-    """Read a text file, an image or a notebook.
-
-    Args:
-        path: The file.
-        offset: First line, counted from 1.
-        limit: Most lines to return. At most 2000 lines, 50 KB or 12,000 tokens come back in one call.
-
-    Returns:
-        The text as it is in the file, without line numbers, followed by a notice when there is more. Images
-        come as an `Image` block, notebooks as readable text. `value` holds the text without notices.
-
-    Examples:
-        >>> read("analysis.py", offset=10, limit=5)  # doctest: +SKIP
-    """
+    """Read a text file, an image or a notebook. `value` is the text without notices; see `peter.read`."""
     shown = os.fspath(path)
     try:
         p = resolve(path)
@@ -462,31 +449,20 @@ _FOLD = str.maketrans(
 
 
 def edit(path: str | os.PathLike[str], edits: Sequence[Mapping[str, str]]) -> ToolResult:
-    """Replace pieces of a text file, all of them or none.
+    """Replace pieces of a text file, all of them or none; see `peter.edit`.
 
-    Every edit is matched against the original file. When the exact text is not there, differences in trailing
-    spaces, quotes, dashes and Unicode forms are ignored. Only the matched text changes: other bytes, the
-    encoding and the line endings stay.
-
-    Args:
-        path: The file.
-        edits: Mappings with `oldText`, which must occur once, and `newText`.
+    When the exact text is not there, differences in trailing spaces, quotes, dashes and Unicode forms are ignored.
+    Only the matched text changes: other bytes, the encoding and the line endings stay.
 
     Returns:
         A one-line report. `details` has the unified `diff` and the `first_line` that changed.
-
-    Examples:
-        >>> edit("model.py", [{"oldText": "lr = 0.1", "newText": "lr = 0.01"}])  # doctest: +SKIP
     """
     shown = os.fspath(path)
     try:
         pairs = edit_pairs(edits)
-        try:
-            p = resolve(path)
-            _check_file(p)
-            decoded = decode(p.read_bytes())
-        except (OSError, ValueError) as error:
-            raise _Refused(f"Could not edit file: {shown}. Error code: {_code(error)}.") from None
+        p = resolve(path)
+        _check_file(p)
+        decoded = decode(p.read_bytes())
         if decoded is None:
             raise _Refused(f"Could not edit file: {shown}. It is a binary file.")
         text, codec, bom = decoded
@@ -508,12 +484,11 @@ def edit(path: str | os.PathLike[str], edits: Sequence[Mapping[str, str]]) -> To
             raise _Refused(
                 f"Could not edit file: {shown}. Its encoding ({codec}) cannot hold {error.object[error.start]!a}."
             ) from None
-        try:
-            _store(p, data)
-        except OSError as error:
-            raise _Refused(f"Could not edit file: {shown}. Error code: {_code(error)}.") from None
+        _store(p, data)
     except _Refused as refusal:
         return ToolResult.of(str(refusal), is_error=True)
+    except (OSError, ValueError) as error:
+        return ToolResult.of(f"Could not edit file: {shown}. Error code: {_code(error)}.", is_error=True)
     diff, first_line = _diff(base, spans, shown)
     message = f"Successfully replaced {len(pairs)} block(s) in {shown}."
     if fuzzy:
@@ -560,8 +535,7 @@ Span = tuple[int, int, str]  # start and end in the LF view of the file, and the
 def _locate(base: str, pairs: list[tuple[str, str]], shown: str) -> tuple[list[Span], bool]:
     """Where each edit applies, in file order, and whether any needed the looser match."""
     lines = base.split("\n")
-    folded = [_fold(line) for line in lines]
-    loose = "\n".join(folded)
+    loose = "\n".join(line.rstrip() if line.isascii() else _fold(line) for line in lines)
     many = len(pairs) > 1
     found = []
     fuzzy = False
@@ -588,7 +562,7 @@ def _locate(base: str, pairs: list[tuple[str, str]], shown: str) -> tuple[list[S
         elif count:
             fuzzy = True
             start = loose.index(needle)
-            span = _unfold(lines, folded, start, start + len(needle))
+            span = _unfold(lines, loose, start, start + len(needle))
         if span is None:
             raise _Refused(
                 f"Could not find edits[{i}] in {shown}. The oldText must match exactly including all whitespace "
@@ -607,17 +581,6 @@ def _locate(base: str, pairs: list[tuple[str, str]], shown: str) -> tuple[list[S
     return [(start, end, new) for start, end, new, _ in found], fuzzy
 
 
-def _pieces(line: str) -> Iterator[tuple[str, int]]:
-    """Each character with its combining marks in the loose form, and where it ends in the line."""
-    i = 0
-    while i < len(line):
-        j = i + 1
-        while j < len(line) and unicodedata.combining(line[j]):
-            j += 1
-        yield _plain(line[i:j]), j
-        i = j
-
-
 def _plain(text: str) -> str:
     """NFKC with plain quotes, dashes and spaces."""
     return text if text.isascii() else unicodedata.normalize("NFKC", text).translate(_FOLD)
@@ -631,28 +594,28 @@ def _fold(line: str) -> str:
     return line
 
 
-def _unfold(lines: list[str], folded: list[str], *offsets: int) -> tuple[int, int] | None:
+def _unfold(lines: list[str], loose: str, *offsets: int) -> tuple[int, int] | None:
     """Offsets in the loose text as offsets in the text; None when one falls inside a character
     or cannot be placed."""
-    loose_starts = list(accumulate((len(line) + 1 for line in folded), initial=0))
-    starts = list(accumulate((len(line) + 1 for line in lines), initial=0))
     out = []
     for offset in offsets:
-        n = bisect_right(loose_starts, offset) - 1
-        column = offset - loose_starts[n]
-        if not lines[n].isascii():
-            ends = {0: 0}
-            loose = ""
-            for piece, end in _pieces(lines[n]):
-                if len(loose) >= column:
-                    break
-                loose += piece
-                ends[len(loose)] = end
-            # some scripts also join characters that _pieces keeps apart
-            if column not in ends or not folded[n].startswith(loose[:column]):
+        n = loose.count("\n", 0, offset)
+        column = offset - (loose.rfind("\n", 0, offset) + 1)
+        line = lines[n]
+        if not line.isascii():
+            begun = ""
+            end = 0
+            while len(begun) < column and end < len(line):  # a character with its combining marks at a time
+                start = end
+                end += 1
+                while end < len(line) and unicodedata.combining(line[end]):
+                    end += 1
+                begun += _plain(line[start:end])
+            # some scripts also join characters that are kept apart here
+            if len(begun) != column or not _fold(line).startswith(begun):
                 return None
-            column = ends[column]
-        out.append(starts[n] + column)
+            column = end
+        out.append(sum(map(len, lines[:n])) + n + column)
     return out[0], out[1]
 
 
@@ -666,60 +629,57 @@ def _splice(text: str, spans: list[Span], newline: str = "\n", carriage: Sequenc
     return "".join([*parts, text[done:]])
 
 
+_THREE_MORE = re.compile(r"(?:[^\n]*\n){0,3}[^\n]*")  # the rest of a line and the next three
+
+
 def _diff(base: str, spans: list[Span], shown: str) -> tuple[str, int]:
-    """A unified diff and the first changed line. Only the edited places are compared, so size does not matter."""
-    new = _splice(base, spans)
-    old_lines, new_lines = base.split("\n"), new.split("\n")
-    places: list[list[int]] = []  # first and last line of each hunk, in the old and in the new text
-    old_starts = list(accumulate((len(line) + 1 for line in old_lines), initial=0))
-    new_starts = list(accumulate((len(line) + 1 for line in new_lines), initial=0))
-    shift = 0
-    for start, end, text in spans:
-        a, b = (bisect_right(old_starts, x) - 1 for x in (start, end))
-        c, d = (bisect_right(new_starts, x) - 1 for x in (start + shift, start + shift + len(text)))
-        shift += len(text) - (end - start)
-        if places and a - places[-1][1] <= 6:
-            places[-1][1], places[-1][3] = b, d
-        else:
-            places.append([a, b, c, d])
-    if not old_lines[-1]:
-        old_lines.pop()
-    if not new_lines[-1]:
-        new_lines.pop()
+    """A unified diff and the first changed line. Only the lines around the edits are compared, so size does not matter."""
+    blocks: list[tuple[int, int, list[Span]]] = []  # where the lines around some edits start and end, and these edits
+    for span in spans:
+        begin, end, _ = span
+        for _ in range(4):  # the line and three before it
+            begin = base.rfind("\n", 0, max(begin, 0))
+        begin += 1
+        end = _THREE_MORE.match(base, end).end()  # type: ignore[union-attr]
+        near = [span]
+        if blocks and begin <= blocks[-1][1]:
+            begin, _, before = blocks.pop()
+            near = before + near
+        blocks.append((begin, end, near))
     out = [f"--- {shown}", f"+++ {shown}"]
-    for a, b, c, d in places:
-        lead = min(a, c, 3)
-        before, after = old_lines[a - lead : b + 4], new_lines[c - lead : d + 4]
+    line = done = shift = 0  # lines of the file before a block, and how many more there are in the new text
+    for begin, end, near in blocks:
+        line += base.count("\n", done, begin)
+        done = begin
+        text = base[begin:end]
+        old = text.split("\n")
+        new = _splice(text, [(a - begin, b - begin, x) for a, b, x in near]).split("\n")
+        if end == len(base):  # no line follows the last line end
+            old, new = (lines if lines[-1] else lines[:-1] for lines in (old, new))
         # Three lines of context on each side of a change, as diff writes it: GNU patch reads uneven context as
         # "this hunk is at the start (or end) of the file".
-        for group in difflib.SequenceMatcher(None, before, after, autojunk=False).get_grouped_opcodes(3):
+        for group in difflib.SequenceMatcher(None, old, new, autojunk=False).get_grouped_opcodes(3):
             (_, i, _, j, _), (_, _, i2, _, j2) = group[0], group[-1]
-            out.append(f"@@ -{a - lead + i + (i2 > i)},{i2 - i} +{c - lead + j + (j2 > j)},{j2 - j} @@")
+            out.append(f"@@ -{line + i + (i2 > i)},{i2 - i} +{line + shift + j + (j2 > j)},{j2 - j} @@")
             for tag, i, i2, j, j2 in group:
                 if tag == "equal":
-                    out += [" " + line for line in before[i:i2]]
+                    out += [" " + x for x in old[i:i2]]
                 else:
-                    out += ["-" + line for line in before[i:i2]] + ["+" + line for line in after[j:j2]]
-    return visible("\n".join(out)), places[0][2] + 1
+                    out += ["-" + x for x in old[i:i2]] + ["+" + x for x in new[j:j2]]
+        shift += len(new) - len(old)
+    return visible("\n".join(out)), base.count("\n", 0, spans[0][0]) + 1
 
 
 # ---------------------------------------------------------------- write
 
 
 def write(path: str | os.PathLike[str], content: str) -> ToolResult:
-    """Write a text file, creating its folders.
+    """Write a text file, creating its folders; see `peter.write`.
 
     A text file that is replaced keeps its encoding, its byte order mark and its kind of line ending.
 
-    Args:
-        path: The file.
-        content: Its whole new content.
-
     Returns:
         A one-line report. `details` has the `bytes` written and whether the file was `created`.
-
-    Examples:
-        >>> write("results/notes.md", "# Notes")  # doctest: +SKIP
     """
     shown = os.fspath(path)
     codec, bom, note = "utf-8", b"", ""

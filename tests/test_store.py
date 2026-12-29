@@ -192,6 +192,34 @@ def test_listing_reads_only_the_ends(monkeypatch):
     assert (row["title"], row["turns"], row["status"]) == ("Go", 1, "done")
 
 
+def test_listing_of_a_run_that_broke_off_among_entries_of_a_sub_agent():
+    s = peter("Go", ns={}, model=fake(["A", "B"]))
+    s("Again")
+    path = forget(s)
+    lines = path.read_bytes().splitlines(keepends=True)
+    of_child = {"type": "settle", "session": "child", "status": "error", "turn": 9, "model": "other"}
+    end = json.dumps(of_child).encode() + b"\nnot JSON\n[]\n" + b'{"type": "settle", "status": "do'
+    path.write_bytes(b"".join(lines) + end)
+    row = _store.sessions()[0]
+    assert (row["turns"], row["status"], row["model"]) == (2, "done", "fake/scripted")
+    path.write_bytes(b"".join(lines[:-1]) + end)
+    row = _store.sessions()[0]
+    assert (row["turns"], row["status"]) == (2, "interrupted")
+    path.write_bytes(lines[0])
+    row = _store.sessions()[0]
+    assert (row["turns"], row["status"], row["title"]) == (0, "idle", "")
+
+
+def test_resume_of_a_session_that_is_still_here():
+    s = peter("Go", ns={}, model=fake("A"))
+    assert all(_store.resume(which) is s for which in (s, s.id, s.id[:6], s.file, str(s.file), s.notebook))
+    with open(s.file, "a", encoding="utf-8") as file:
+        file.write('{"type": "mode", "id": "ffffffff", "value": "manual"}\n')
+    other = _store.resume(s.file)
+    assert other is not s and other.id == s.id and other.text == "A" and other.mode == "manual"
+    assert _store.resume(s.file) is other
+
+
 def test_without_recording():
     with _config.override(record=False):
         s = peter("Go", ns={}, model=fake("ok"))

@@ -27,14 +27,22 @@ def _size(file: Any) -> os.terminal_size:
     return os.terminal_size((columns or 80, lines or 24))
 
 
-class Plain:
-    """The methods of `Composer`, in lines and without escape codes. What is typed while Peter works waits."""
+class _Lines:
+    """A terminal where nobody types while Peter works."""
 
     live = state = spent = ""
+    interrupted = False
+    drain: Callable[[], None] = staticmethod(lambda: None)
+
+    def steers(self) -> list[str]:
+        return []
+
+
+class Plain(_Lines):
+    """The methods of `Composer`, in lines and without escape codes. What is typed while Peter works waits."""
+
     label = "peter> "
     more: Callable[[], str]
-    drain: Callable[[], None] = staticmethod(lambda: None)
-    interrupted = False
 
     def __init__(self) -> None:
         # Its own descriptors: the chat points 0, 1 and 2 elsewhere.
@@ -76,9 +84,6 @@ class Plain:
                     return None
                 leaving = True
                 self._print("\nctrl-c again leaves\n")
-
-    def steers(self) -> list[str]:
-        return []
 
     def queued(self) -> bool:
         return bool(self._next)
@@ -139,12 +144,8 @@ class Plain:
         return line.rstrip("\r\n") if line else None
 
 
-class Inline:
+class Inline(_Lines):
     """A terminal that shows one call: finished rows stay, and the row in progress is drawn over."""
-
-    state = spent = ""
-    interrupted = False
-    drain: Callable[[], None] = staticmethod(lambda: None)
 
     def __init__(self) -> None:
         self._drawn = 0  # rows of the part that is drawn over
@@ -168,9 +169,6 @@ class Inline:
         from .._evaluate import real_stdout
 
         return _size(real_stdout()).columns
-
-    def steers(self) -> list[str]:
-        return []
 
     def ask(self, question: str, secret: bool = False) -> str:
         from .._setup import Terminal

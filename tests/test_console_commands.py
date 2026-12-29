@@ -616,6 +616,17 @@ def test_a_thread_prints_after_the_one_before_it():
     assert shown == [("", "    a"), ("    ab\n", "")]
 
 
+def test_a_colored_progress_bar_keeps_its_last_state():
+    seen = []
+    rows = Printed(lambda done, live: seen.append((done, live)))
+    for n in (1, 2):
+        rows.add(f"\x1b[32m{n} of 2\r\x1b[0m")
+    assert seen == [("", "    1 of 2"), ("", "    2 of 2")]
+    rows.add("\n\r\n")
+    rows.end()
+    assert seen[2:] == [("    2 of 2\n\n", "")]
+
+
 def test_what_other_code_writes(isolated):
     register_secret("DEMO", "hunter5-hunter5")
     term, before = Lines(), len(os.listdir("/dev/fd"))

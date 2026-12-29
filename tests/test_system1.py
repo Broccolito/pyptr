@@ -25,7 +25,7 @@ import polars as pl
 import pytest
 
 import pyptr
-from pyptr import _config, _providers
+from pyptr import _config, _gate, _lane, _providers
 from pyptr import _system1 as s1
 from pyptr._errors import (
     BudgetExceeded,
@@ -347,6 +347,7 @@ def test_several_inputs_are_combined():
     assert model.requests[0]["question"]["instructions"] == (
         "Do they agree? The inputs are in `input`, `left` and `right`."
     )
+    assert sent("a", "b", input_1="c") == [{"input_1": "a", "input_2": "b", "input_1_": "c"}]
     with pytest.raises(ConfigError, match="have 3, 2 elements"):
         ask("Is it?", [1, 2, 3], [1, 2], model=model)
 
@@ -403,6 +404,16 @@ def test_inputs_and_question_are_redacted(monkeypatch):
     model = fake(0.9, kind="decision")
     ask("Is s3cret-value-9 in it?", {"note": "s3cret-value-9"}, model=model)
     assert "s3cret" not in json.dumps(model.requests)
+
+
+def test_values_are_redacted_at_any_depth_and_names_are_not():
+    from pyptr import _redact
+
+    _redact.register_secret("LAB_KEY", "s3cret-value-9")
+    assert sent(["s3cret-value-9"]) == sent(["s3cret-value-9", "s3cret-value-9"]) == [{"input": "[secret:LAB_KEY]"}]
+    assert {"input": "[secret:LAB_KEY]"} in sent(["s3cret-value-9", 1])
+    table = pd.DataFrame({"s3cret-value-9": ["s3cret-value-9"], "note": [{"a": ["s3cret-value-9"]}]})
+    assert sent(table) == [{"input": {"s3cret-value-9": "[secret:LAB_KEY]", "note": {"a": ["[secret:LAB_KEY]"]}}}]
 
 
 def test_descriptions_are_redacted():
@@ -604,6 +615,8 @@ def test_a_fixed_choice_and_edges_of_confidence():
     stop = ask("Go?", "x", model=always(0.5, 0.5), choices=["go", "stop"],
                min_confidence=0.5, uncertain="stop")  # fmt: skip
     assert stop == "stop"
+    score = ask("How?", "x", model=model, levels=["low", "mid", "high"], min_confidence=0.9, uncertain=1)
+    assert score == 1.0 and type(score) is s1.Score
     assert ask("Is it?", "x", model=fake(0.95, kind="decision"), min_confidence=0.9)  # 2 * 0.95 - 1 < 0.9
     assert not ask("Is it?", "x", model=fake(0.6, kind="decision"), threshold=0.7)
     assert ask("Is it?", "x", model=fake(0.7, kind="decision"), threshold=0.7)
@@ -734,6 +747,34 @@ def test_calls_on_several_threads_share_a_new_cache(jev):
     before = len(jev.seen)
     ask("Is it?", [str(i) for i in range(20)], model="jev")
     assert len(jev.seen) == before
+
+
+def test_the_gate_does_not_watch_the_requests_and_the_cache(jev, isolated, monkeypatch):
+    monkeypatch.setitem(sys.modules, "pyptr._gate", _gate)
+    guard = _gate.Guard("auto", isolated, _gate.Rules(()), None)
+    with _lane.agent_code(), _gate.armed(guard):
+        assert ask("Is it?", list("abc"), model="jev") == [1, 1, 1]
+    assert guard.notes == [] and s1.cache.info()["answers"] == 3
+
+
+def test_any_error_of_a_model_ends_the_batch():
+    from queue import Empty  # what the batch itself waits with
+
+    def broken(state, question):
+        raise Empty
+
+    raised = []
+
+    def call():
+        try:
+            ask("Is it?", list("abc"), model=fake(broken, kind="decision"))
+        except Empty:
+            raised.append(True)
+
+    caller = threading.Thread(target=call, daemon=True)  # so that a batch that never ends fails the test
+    caller.start()
+    caller.join(60)
+    assert raised
 
 
 def test_a_budget_stops_the_batch_and_parents_pay():
@@ -1054,6 +1095,16 @@ def test_emulation(chat):
 
 
 @pytest.mark.filterwarnings("ignore:.*calibrated")
+def test_the_route_of_a_session_decides_and_is_not_cached(chat):
+    model = chat('{"answers": {"answer": 0.8}}')
+    for _ in range(2):
+        answer = ask("Is it?", "x", model=(model, model.models()[0], "low"))
+        assert answer.prob == 0.8 and answer.meta["cached"] == [False]
+        assert answer.meta["ref"] == "emulate:fake/scripted:low"
+        assert model.requests[-1].thinking == "low"
+
+
+@pytest.mark.filterwarnings("ignore:.*calibrated")
 def test_emulated_yes_no_and_scores(chat):
     chat('{"answers": {"answer": 0.8}}')
     assert ask("Is it?", "x", model="emulate:fake").prob == 0.8
@@ -1301,14 +1352,15 @@ def test_images_are_judged_by_a_model_that_sees_them(clef):
 
 
 @pytest.mark.parametrize("model", ["jev", "emulate:sonnet", fake(0.9, kind="decision")])
-def test_images_are_refused_by_a_model_that_does_not_see_them(jev, model):
+def test_images_are_refused_by_a_model_that_does_not_see_them(jev, model, isolated):
     for data, more in (((PNG,), {}), (("a text",), {"images": [PNG]})):
         with pytest.raises(ConfigError, match="judges text and data, not images"):
             ask("Is it a cat?", *data, model=model, **more)
-    assert not jev.seen
+    assert not jev.seen and not (isolated / ".pyptr/cache").exists()
 
 
 def test_images_that_cannot_be_judged(clef):
+    clef.tags = None  # and no answer of Ollama is needed to say so
     with pytest.raises(ConfigError, match="PNG, JPEG or WebP"):
         ask("Is it a cat?", Image(b"GIF89a", "image/gif"), model="ollama/clef-flash")
     with pytest.raises(ConfigError, match="An image is an input of its own"):

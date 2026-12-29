@@ -145,12 +145,8 @@ def _foreground() -> Session | None:
 
 
 def _on_main(wake: Callable[[], None], work: Callable[[], ToolResult], limit: float, cancel: threading.Event) -> Any:
-    """Run `work` on the main thread once it is free, from another thread.
-
-    Raises:
-        _Busy: It was not free for `BUSY` seconds. The work will not run.
-        TimeoutError: The work did not stop at its limit.
-    """
+    """Run `work` on the main thread once it is free, from another thread. _Busy when it was not free for `BUSY`
+    seconds, and TimeoutError when the work did not stop at its limit."""
     job = _Job(work)
     _jobs.append(job)
     try:
@@ -303,12 +299,17 @@ class Target:
         return ": the user's code or a background session runs, or a plot window has the prompt"
 
 
-def _running() -> list[Session]:
-    """The sessions of this process that run now, without sub-agents."""
+def _all() -> list[Session]:
+    """The sessions of this process, without sub-agents."""
     from .._store import live
 
-    found = [ref() for ref in live.valuerefs()]
-    return [session for session in found if session is not None and session._run and session.parent is None]
+    found = [ref() for ref in live.valuerefs()]  # values() fails when another thread starts a session meanwhile
+    return [session for session in found if session is not None and session.parent is None]
+
+
+def _running() -> list[Session]:
+    """Those that run now."""
+    return [session for session in _all() if session._run]
 
 
 def _doing(session: Session) -> str:
@@ -324,17 +325,14 @@ def _doing(session: Session) -> str:
 
 
 def _status(target: Target) -> ToolResult:
-    from .._store import live
-
     info, own = client_info(), target.session
-    sessions = [found for ref in live.valuerefs() if (found := ref()) is not None and found.parent is None]
     lines = [
         f"pyptr {info['version']}, Python {sys.version.split()[0]}, {target.front_end}; folder {_folder()}",
         f"Mode {own.mode}; what needs the user's approval is refused",
         f"Default model: {_config.get('model') or 'none is set up'}",
         "Sessions of the user's agent:",
     ]
-    for session in sorted(sessions, key=lambda session: session.used):
+    for session in sorted(_all(), key=lambda session: session.used):
         if session is not own and session.messages:
             turns = f"{session.turns} turn{'' if session.turns == 1 else 's'}"
             state = f"{session.status}{_doing(session)}"
@@ -392,16 +390,19 @@ def _python(target: Target, *, code: str, timeout: float, cancel: threading.Even
 def _history(target: Target, *, id: str | None = None, search: str | None = None, turns: int = 3) -> ToolResult:
     from .. import _store
 
-    session: Any = None
     if id is None:
-        running = [each for each in _running() if each is not target.session]
-        session = running[0] if running else _store.last()
-        id = next((row["id"] for row in _store.sessions()), None) if session is None else session.id
-        if id is None:
+        running = [session.id for session in _running() if session is not target.session]
+        if running:
+            id = running[0]
+        elif (last := _store.last()) is not None:
+            id = last.id
+        elif rows := _store.sessions():
+            id = rows[0]["id"]
+        else:
             return ToolResult.of("Nothing is recorded here yet.")
     elif not _store.ID.fullmatch(id):
         raise ConfigError("A session's id is letters and numbers.")
-    session = _store.live.get(id) if session is None else session
+    session = _store.live.get(id)
     if session is None:
         stored = _store.read(_store.find(id))
         messages, starts, id = stored.messages, stored.starts, stored.header["id"]
@@ -567,11 +568,7 @@ class _Failure(Exception):
 
 def dispatch(message: dict[str, Any], target: Any) -> dict[str, Any] | None:
     """Answer one JSON-RPC message, of the 2026-07-28 protocol or an older one. A notification has no answer.
-
-    Args:
-        message: The message.
-        target: What the tools work on: `tools`, by name, and `call(name, arguments, id)`.
-    """
+    `target` has the `tools`, by name, and `call(name, arguments, id)`."""
     method, id = message.get("method"), message.get("id")
     if id is None or not isinstance(method, str):
         return None
@@ -923,18 +920,18 @@ def serve(
         raise ConfigError("The label is one line of text.")
     names = [tools] if isinstance(tools, str) else tools if tools is None else list(tools)
     running = _handle if _handle and not _handle.stopped and _handle.pid == os.getpid() else None
+    if stop:
+        if running:
+            running.stop()
+        return None
     replaced: ServerHandle | None = None
-    if running and not stop:  # what this call leaves out stays as it is, above all the mode
+    if running:  # what this call leaves out stays as it is, above all the mode
         old = (running.target.session.ns, list(running.target.tools), running.mode, running.port, running.label)
         ns = old[0] if ns is None else ns
         names, mode = old[1] if names is None else names, mode or running.mode
         label = running.label if label is None else label
         if ns is not old[0] or (names, mode, port or running.port, label) != old[1:]:
             replaced, running = running, None
-    if stop:
-        if running:
-            running.stop()
-        return None
     if running is None:
         from .._workspace import caller_frame, of_frame
 

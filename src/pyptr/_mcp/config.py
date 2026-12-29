@@ -10,7 +10,7 @@ import os
 import re
 import sys
 import warnings
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from .. import _config, _lane
-from .._errors import ConfigError, McpError, PermissionDenied
+from .._errors import ConfigError, McpError
 from .._redact import is_secret_name, redact
 
 EXPOSURES = ("python", "direct", "deferred", "hidden")
@@ -372,7 +372,7 @@ def mcp_add(
     Examples:
         >>> pyptr.mcp_add("files", "npx", ["-y", "@modelcontextprotocol/server-filesystem", "."])
     """
-    _refuse_agent("pyptr.mcp_add()")
+    _config.refuse_agent("pyptr.mcp_add()")
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
         raise ConfigError("The name of an MCP server is 1 to 64 letters, digits, _ or -.")
     if (command is None) == (url is None):
@@ -388,12 +388,7 @@ def mcp_add(
     _refuse_secrets(entry)
     entry |= {"exposure": exposure, "timeout": timeout}
     path = _own_file(scope)
-
-    def change(servers: dict[str, Any]) -> None:
-        servers[name] = entry
-
-    _update(path, scope, change)
-    _forget(name)
+    _update(path, scope, name, entry)
     spec = _spec(name, entry, _Source("pyptr", scope, path))
     return replace(spec, startable=scope == "user" or _config.trusted())
 
@@ -415,22 +410,13 @@ def mcp_remove(name: str, scope: str = "user") -> bool:
         >>> pyptr.mcp_remove("files")
         True
     """
-    _refuse_agent("pyptr.mcp_remove()")
+    _config.refuse_agent("pyptr.mcp_remove()")
     path = _own_file(scope)
     servers = _config.read_object(path).get("mcpServers")
     if not isinstance(servers, dict) or name not in servers:
         return False
-    _update(path, scope, lambda servers: servers.pop(name, None))
-    _forget(name)
+    _update(path, scope, name, None)
     return True
-
-
-def _refuse_agent(what: str) -> None:
-    if _lane.in_agent():
-        raise PermissionDenied(
-            f"Code that the model runs cannot use {what}: it changes pyptr's configuration.",
-            hint="Ask the user to run it.",
-        )
 
 
 def _refuse_secrets(entry: Mapping[str, Any]) -> None:
@@ -470,39 +456,33 @@ def _own_file(scope: str) -> Path:
     return root / ".pyptr" / "mcp.json"
 
 
-def _update(path: Path, scope: str, change: Callable[[dict[str, Any]], Any]) -> None:
-    """Change the servers of one of pyptr's files and leave the rest of it as it is."""
+def _update(path: Path, scope: str, name: str, entry: dict[str, Any] | None) -> None:
+    """Set a server in one of pyptr's files, or take it out, and close its connection."""
+    from .client import forget
 
     def edit(value: dict[str, Any]) -> None:
         servers = value.setdefault("mcpServers", {})
         if not isinstance(servers, dict):
             raise ConfigError(f'"mcpServers" in {path} is not an object.')
-        change(servers)
+        if entry is None:
+            servers.pop(name, None)
+        else:
+            servers[name] = entry
 
-    if scope == "user":
-        _config.update_object(path, edit)
-        return
-    trusted = _config.trusted()
-    _config.project_dir(create=True)
-    _config.update_object(path, edit, private=False)
+    private = scope == "user"
+    trusted = private or _config.trusted()
+    if not private:
+        _config.project_dir(create=True)
+    _config.update_object(path, edit, private=private)
+    forget(name)
     if not trusted:
-        warnings.warn("Saved in .pyptr/mcp.json. It is used once you trust this project: pyptr.trust()", stacklevel=4)
-    elif _config.trust_state()[1] == [".pyptr/mcp.json"]:  # nothing but this change ended the trust
+        warnings.warn("Saved in .pyptr/mcp.json. It is used once you trust this project: pyptr.trust()", stacklevel=3)
+    elif not private and _config.trust_state()[1] == [".pyptr/mcp.json"]:  # nothing but this change ended the trust
         _config.trust()
 
 
-def _forget(name: str) -> None:
-    from .client import forget
-
-    forget(name)
-
-
 def current(name: str) -> ServerSpec:
-    """A usable server by name.
-
-    Raises:
-        McpError: There is none, or it cannot be used; the message says what to do.
-    """
+    """A usable server by name. McpError when there is none or it cannot be used: the message says what to do."""
     spec = load().get(name)
     if spec is None:
         raise McpError(f"No MCP server named {name} is configured.")
