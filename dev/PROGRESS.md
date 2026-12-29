@@ -70,31 +70,39 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | Docs site, guides, examples, user and agent cheat sheets, README, llms.txt | scaffold D1, cheat sheet D2, figures D3 built, hardened, pushed; guides and reference pages after M1 |
 | CI (GitHub Actions: test matrix, lint, docs deploy), release notes | `ci.yml` green on Ubuntu 3.12 to 3.15 and macOS 3.13 (commit b911631); docs deploy and release notes last |
 
-## Now running and next steps (written 07:50 PST, 29 Dec; replace this section at each milestone)
+## Now running and next steps (written 09:25 PST, 29 Dec; replace this section at each milestone)
 
-origin/main is `3ccd46f`: `158a90a` (parity, kernel joins, integration, live-test patches, docs, suite isolation),
-`0e1f9d6` (documentation rulings applied), `3ccd46f` (fix: an unreadable plugin folder stops nothing on Python 3.12;
-threads that print take turns). CI on `3ccd46f` was started at 07:45; a background watcher reports it. The Python 3.12
-job was red before this fix; all six jobs must be green now. If not: fix in the worktree again.
+origin/main is `f1d02f5`, the simplification and speed pass (eleven lanes O1 to O11, each with a tester; the source is
+about 750 lines shorter, 60 defects fixed on the way; the goal of a fifth fewer lines was NOT reached: every tester
+says what is left to cut is features, which is the maintainer's choice). Before it: `9ee1cb4` (first commit with all
+six CI jobs green), `3ccd46f` (Python 3.12 fix), `0e1f9d6` (documentation rulings), `158a90a` (integration).
 
-THE MAIN CHECKOUT IS ONE COMMIT BEHIND origin/main (the fix was made in the git worktree `<scratchpad>/fix312`,
-branch `fix312`, and pushed from there). Do not commit on local main until the simplification pass has ended. Then:
-`git add -A` (check for scratch files), clean-copy check, commit, `git fetch && git rebase origin/main` (the tree is
-clean by then; resolve `src/pyptr/_plugins.py`, `src/pyptr/_console/chat.py` and their two test files by hand if the
-lanes touched the same lines: keep BOTH the fix and the simplification), rerun the tests of those files, then the
-whole suite on Python 3.12 AND 3.13 in a clean copy, push, watch CI. Afterwards `git worktree remove
-<scratchpad>/fix312` and `git branch -D fix312`. This file itself is modified in the working tree and not committed.
+Checks of `f1d02f5` before the push, on clean copies, one process each: Python 3.13 and 3.12 both 5,263 passed; four
+interrupt tests failed in both only because the runs were started as shell background jobs (`&`), where Ctrl-C signals
+are ignored; all four pass in the foreground on both versions. One teardown error under load in
+`tests/test_app.py::test_a_shiny_app_is_looked_at_in_a_browser` (passes when run again). ruff, format and mypy clean.
+CI on `f1d02f5` was started at 09:15; a background watcher reports it. If red: fix, verify in a clean copy on 3.12
+and 3.13 (IN THE FOREGROUND), push, watch again.
 
-Running: `wf_bb362d93-a19`, the simplification and speed pass in the main checkout, lanes O1 to O11 (spec
-`dev/units/optimize.json`), each with a tester who defends behaviour. At 07:15 three lanes were in their tester stage.
-Note: lane O4 killed the suite runs of O1, O6, O10 and O11 once by a process-name pattern; those runs are neither
-passes nor failures. Future briefs must say: stop processes by id only, never by name pattern.
+Running, both from commit `f1d02f5`, both read-only for the repository:
 
-For the fix round (besides what the reports already hold): `dev/reports/fix312.json` lists 25 places where a pathlib
-probe can raise on a path that cannot be read (the first, `_auth.py` `_project_key`, stops peter() when the project's
-.pyptr is closed); `tests/test_public.py::test_import_loads_nothing_heavy_and_is_quick` has a 50 ms CPU limit that a
-busy machine misses (measure on CI before changing); `dev/reports/suite-isolation.json` (two library items; a
-shuffled-order run is owed; the review's test lens reads the conftest restore mechanism).
+1. `wf_d6f742b9-6b7` the hands-on round: lanes H1 to H8 of `dev/units/hands-on.json` (terminal chat in tmux, Python
+   prompts, JupyterLab, Notebook 7, Positron and VS Code, first run, MCP clients, real data-science objects), each
+   engineer in a clean copy under `<scratchpad>/hands/<lane>`, then a reviewer who tries to refute the claims from the
+   pictures and checks every patch. Patches are files under `<scratchpad>/hands/<lane>/patches/` (the reviewer's
+   corrected ones under `<lane>-review/patches/`); copy what the fix round needs before the scratch folder is cleared.
+2. `wf_dcd93c40-4d3` the comprehensive review: 22 reviewers (8 areas for correctness; provider wire formats in two
+   lanes; gate escapes; secrets, trust and MCP; user state and undo; API design; simplicity; platforms and Python
+   versions; packaging and CI; docs against code in two lanes; test quality, with a shuffled and a reversed run of the
+   suite; parity; privacy; performance), each finding checked by an independent engineer, then a critic who names
+   gaps and a second round. Its result is per finding: verdict (confirmed, refuted, unclear), severity, fix.
+
+When both have ended: save the results under `dev/reports/` (`review.json`, `hands-on.json`; scrub paths), then ONE
+fix round by file ownership (the O-lane groups of `dev/units/optimize.json`), each lane given: the confirmed review
+findings for its files, the verified hands-on patches, and the open items of the ledger (`python3 dev/needs.py`;
+`dev/reports/fix312.json`, `docs-rulings.json`, `docs-apply.json`, `suite-isolation.json`; concerns in
+`harden-O*.json`), then one integrator. Rules for every brief from now on: stop processes by PID only, never by name
+pattern; run test suites in the foreground.
 
 After that, in order (specs are written and staged; each step starts from the commit of the step before):
 
