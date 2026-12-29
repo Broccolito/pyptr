@@ -44,8 +44,8 @@ Optional extras: `pyptr[jupyter]` for work in notebooks, `pyptr[app]` for apps o
 
 Choose one of the following routes before running the examples.
 
-**API key.** Name a provider. pyptr asks for the key, hidden while you type, checks it with the
-provider and saves the default model:
+**API key.** Name a provider. pyptr asks for your consent and for the key, hidden while you type, has the
+provider check the key, and saves it with the default model:
 
 ```python no-run
 import pyptr
@@ -53,16 +53,11 @@ import pyptr
 pyptr.setup("anthropic")
 ```
 
-**Existing CLI login.** Install and sign in to Claude Code or Codex outside Python, then open the chat:
+**Existing CLI login.** Install and sign in to Claude Code or Codex outside Python, then name it:
 
 ```python no-run
-from pyptr import peter
-
-peter()
+pyptr.setup("claude-code")  # or "codex"
 ```
-
-With no default model set, the chat opens the setup, which lists the CLI logins beside the other
-routes. Enter `/exit` to return to Python.
 
 **Local Ollama model.** Start Ollama and install a chat model that supports tool calls, then name it:
 
@@ -73,9 +68,12 @@ pyptr.setup("ollama/qwen3:1.7b")
 pyptr does not install Ollama or download models. A workflow remains local only when every model and
 tool it uses is local.
 
-The first use of a remote provider asks for your consent, because prompts, project instructions,
-descriptions and previews of your objects, and tool output go to it. For unattended runs, give consent
-beforehand from the shell:
+`pyptr.setup()` without a name shows the list of providers. If you skip the setup, `peter()` takes the
+first route it finds: a key for Anthropic, OpenAI or Google, then an installed Claude Code or Codex.
+
+pyptr asks for your consent before the first use of a remote provider, because prompts, project
+instructions, descriptions and previews of your objects, and tool output go to it. For unattended runs,
+give consent beforehand from the shell:
 
 ```bash
 pyptr setup anthropic --key ~/keys/anthropic.txt --ack
@@ -101,6 +99,8 @@ fit
 ```
 
 The second call adds a turn to the same conversation and reuses `fit`. `session | "..."` does the same.
+Without a prompt, `peter()` opens a chat on the same objects; `/exit` returns to Python.
+
 The returned objects have different roles:
 
 | Object | What it contains |
@@ -114,10 +114,11 @@ Agent code runs in your Python process. Python computes on the full objects, whi
 size-limited descriptions, previews and tool output that may include data values.
 
 In the default `auto` mode, agent code runs without asking, except critical actions (such as deleting
-files outside the project or changing pyptr's own configuration) and reads of registered secrets, which
-ask for approval. `manual` asks before every change and `yolo` asks even less; choose one with
-`pyptr.config(mode="manual", scope="user")` or `/mode` in the chat. The check is advisory and is not a
-sandbox; see [Security and privacy](https://broccolito.github.io/pyptr/guide/security/).
+files outside the project) and reads of files and variables that hold secrets, which ask for approval.
+`manual` asks before every change and `yolo` asks even less; choose one with
+`pyptr.config(mode="manual", scope="user")` or `/mode` in the chat. Agent code can never change pyptr's
+own configuration. The check is advisory and is not a sandbox; see
+[Security and privacy](https://broccolito.github.io/pyptr/guide/security/).
 
 ## Record and replay an analysis
 
@@ -131,16 +132,17 @@ session("Summarize the residuals in fit.")
 ```
 
 The record is a plain file that you review, version and share like any other notebook. In a new Python
-session, replay the recorded code:
+session, load the data and replay the recorded code:
 
 ```python no-run
+cars = pd.read_csv("cars.csv")
 pyptr.replay("analysis.ipynb")
 ```
 
 Replay makes no model call. It executes the recorded Python code, including its side effects, and
-requires that code's input data, files and packages. `live=True` asks the model again, and
-`pyptr.export("analysis.ipynb", "analysis.py")` writes a plain script. See
-[Record, replay and export](https://broccolito.github.io/pyptr/guide/replay/).
+requires that code's input files and packages, and the objects that you made yourself, such as `cars`.
+`live=True` asks the model again, and `pyptr.export("analysis.ipynb", "analysis.py")` writes a plain
+script. See [Record, replay and export](https://broccolito.github.io/pyptr/guide/replay/).
 
 ## Return typed decisions
 
@@ -170,8 +172,9 @@ calibration.
 `pyptr.tailor()` builds a harness, which you call exactly like `peter()`, with fixed arguments, your own
 hard rules and coaching (a note, skills, a review). `pyptr.coach()` improves the coaching by running
 your task in separate Python processes and keeps a change only when the new run passes pyptr's checks
-and your `check`. Rules and coaching never loosen permission checks. A `pyptr.coach()` call runs your
-task several times and takes minutes.
+and your `check`. When a harness without coaching already passes a yes-or-no check, there is nothing to
+improve, and it stays as it is. Rules and coaching never loosen permission checks. A `pyptr.coach()` call
+runs your task several times and takes minutes.
 
 ```python no-run
 auto_peter = pyptr.tailor(peter, mode="auto")
@@ -185,12 +188,13 @@ slope_peter("Regress mpg on hp in cars; store the slope as b.", cars)
 ```
 
 The result is a harness too, so `pyptr.coach(..., harness=slope_peter)` coaches it again on your next
-task: recursive self-improvement, limited to the coaching. A harness saves to one readable file. See
-[Harnesses and coaching](https://broccolito.github.io/pyptr/guide/harnesses/).
+task: recursive self-improvement, limited to the coaching. `slope_peter.save("slope.yaml")` writes the
+harness to one readable file. See [Harnesses and coaching](https://broccolito.github.io/pyptr/guide/harnesses/).
 
 ## Work from Claude Code, Codex or Biorouter
 
-Serve your session, and Claude Code, Codex or Biorouter work in it through pyptr, on the same objects:
+Serve your session, and Claude Code, Codex or Biorouter work in it through pyptr, on the same objects,
+while your prompt or notebook is idle:
 
 ```python no-run
 pyptr.serve()
@@ -205,9 +209,9 @@ codex plugin marketplace add Broccolito/pyptr && codex plugin add pyptr@pyptr
 biorouter extension install pyptr.brxt
 ```
 
-Every call passes your permission settings, and pyptr records the code that runs. With
-`mode="manual"` the other agent can only read. See
-[MCP](https://broccolito.github.io/pyptr/guide/mcp/).
+Every call passes your permission settings, and pyptr records the code that runs. What would need your
+approval is refused, so with `pyptr.serve(mode="manual")` the other agent can read your objects and add
+new ones, but not change them. See [MCP](https://broccolito.github.io/pyptr/guide/mcp/).
 
 ## Learn more
 
@@ -235,8 +239,9 @@ System 1 and System 2, names for software roles that imply nothing about human c
 ## License and acknowledgments
 
 pyptr is licensed under the Apache License 2.0. Third-party notices are in
-[NOTICE](https://github.com/Broccolito/pyptr/blob/main/NOTICE). It is the Python counterpart of the R
-package [gptr](https://github.com/Broccolito/gptr).
+[NOTICE](https://github.com/Broccolito/pyptr/blob/main/NOTICE) and
+[COPYRIGHTS](https://github.com/Broccolito/pyptr/blob/main/src/pyptr/data/COPYRIGHTS). pyptr is the Python
+counterpart of the R package [gptr](https://github.com/Broccolito/gptr).
 
 pyptr was inspired by Mario Zechner's 'pi' coding agent. The tool descriptions, edit guidelines and
 prompt-template grammar are derived from 'pi', the model catalog from models.dev and the secret patterns

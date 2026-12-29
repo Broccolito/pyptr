@@ -3,19 +3,26 @@
 from __future__ import annotations
 
 import _thread
+import dataclasses
+import enum
+import io
 import json
 import os
+import sys
 import threading
 import time
+from types import ModuleType
 
 import pytest
 
-from pyptr import _child, _coach, _config, _store
+from pyptr import _auth, _child, _coach, _config, _notebook, _plugins, _registry, _replaying, _store
 from pyptr._coach import Trial, coach
 from pyptr._errors import ConfigError, PermissionDenied, ReplayError
 from pyptr._gateway import peter
 from pyptr._harness import EMPTY, tailor
+from pyptr._providers._cli import CREDITS_TEXT
 from pyptr._providers.fake import fake
+from pyptr._setup import load_env
 from pyptr._types import Message
 
 GOOD = "Divide by n."
@@ -90,6 +97,25 @@ def of(h, label):
     return next(row for row in h.history[-1]["runs"] if row["label"] == label)
 
 
+def in_session(code, **names):
+    """The names of a notebook after this code ran in it."""
+    ns = {"__name__": "__main__", **names}
+    exec(compile(code, "<notebook>", "exec"), ns)
+    return ns
+
+
+@pytest.fixture(autouse=True)
+def nothing_added(monkeypatch):
+    """Only what pyptr itself added is there, and no recording of an earlier test."""
+    own = {
+        kind: {name: entry for name, entry in table.items() if entry.source == "builtin"}
+        for kind, table in _registry.tables.items()
+    }
+    monkeypatch.setattr(_registry, "tables", own)
+    monkeypatch.setattr(_notebook, "_bound", None)
+    _replaying.restart()
+
+
 XS = [1, 2, 3]
 
 
@@ -144,7 +170,7 @@ def test_a_worse_change_is_dropped_and_a_shorter_equal_one_kept():
 def test_nothing_is_coached_when_all_is_well():
     model = coached({"notes": ""})
     h = coach("Go", XS, harness=harness(), check=lambda run: run.value is None, coach=model)
-    assert model.requests == [] and "nothing to improve" in h.history[-1]["reason"]
+    assert model.requests == [] and "nothing to improve; a check that gives a number" in h.history[-1]["reason"]
 
 
 def test_a_number_as_score_rounds_and_sequential_attempts():
@@ -331,7 +357,380 @@ def test_the_judge_is_not_told_a_score(played, monkeypatch):
     assert seen and "did not pass" not in seen[0] and "score" not in seen[0]
 
 
+def test_without_a_check_new_guidance_that_delivers_is_kept(played, capsys):
+    played(lambda coaching, label: {"value": 1})
+    model = coached({"note": GOOD, "notes": ""})
+    with _config.override(verbose=True):
+        h = coach("Go", harness=harness(), coach=model, k=2)
+    assert h.coaching["note"] == GOOD
+    assert h.history[-1]["reason"] == "; ".join(f"final{n} finished and delivered as before" for n in (1, 2))
+    # the person reads what was kept
+    shown = capsys.readouterr().err
+    assert "New coaching that does is kept" in shown and f"note: {GOOD}\n" in shown and "Kept is not proof" in shown
+    # but not when it delivers less
+    played(lambda coaching, label: {"value": None if coaching["note"] else 1})
+    assert coach("Go", harness=harness(), coach=model).coaching == EMPTY
+
+
+def test_what_was_kept_before_a_stop_is_shown(played, capsys):
+    played(lambda coaching, label: {"value": len(coaching["note"])})
+    replies = [json.dumps({"note": GOOD, "notes": ""})] * 2
+    model = fake([*replies, Message("assistant", stop_reason="error", error="You've hit your weekly limit")])
+    more = {"check": lambda run: run.value, "k": 2, "strategy": "sequential", "focus": "procedure"}
+    with _config.override(verbose=True):
+        h = coach("Go", harness=harness(), coach=model, **more)
+    assert h.coaching["note"] == GOOD and h.history[-1]["decision"] == "stopped"
+    assert f"note: {GOOD}" in capsys.readouterr().err
+
+
+def test_the_limit_of_a_plan_in_the_words_of_pyptr(played):
+    played(lambda coaching, label: {"value": 1})
+    error = "Claude Code reached a usage limit of your plan: API Error 429 It resets at 2030-01-01 10:00."
+    model = fake(Message("assistant", stop_reason="error", error=error))
+    h = coach("Go", harness=harness(), check=lambda run: 1.0, coach=model, rounds=3)
+    assert h.history[-1]["decision"] == "stopped" and "2030-01-01 10:00" in h.history[-1]["reason"]
+    assert len(model.requests) == 2
+
+
+def test_a_plan_is_announced_with_a_projection(played, capsys):
+    played(lambda coaching, label: {"usage": [_coach.Usage(input=900, output=100)]})
+    model = coached({"notes": ""})
+    model.runs_tools = True  # as the routes of a plan
+    with _config.override(verbose=True):
+        coach("Go", harness=harness(), coach=model)
+    shown = " ".join(capsys.readouterr().err.split()).replace(".0k", "k")
+    assert "two at a time" in shown and "used 1k tokens, so the whole call may use about 7k" in shown
+
+
+def on_credits(request):
+    request.options["notice"](CREDITS_TEXT)
+    return json.dumps({"notes": ""})
+
+
+def test_paid_credits_of_a_plan_stop_the_rounds(played):
+    coach_model, never_asked = fake([on_credits]), fake("x")
+    for runs, model, asked in (on_credits, never_asked, 0), ("x", coach_model, 2):
+        h = coach("Go", harness=harness(runs), check=lambda run: 1.0, coach=model, rounds=3)
+        assert h.history[-1]["decision"] == "stopped" and CREDITS_TEXT in h.history[-1]["reason"]
+        assert len(model.requests) == asked
+
+
+# ---------------------------------------------------------------- recording
+
+
+@pytest.mark.parametrize("name", ["a.ipynb", "a.py", "a.qmd"])
+def test_a_coaching_call_is_replayed_without_a_model(played, name):
+    runs = []
+    played(lambda coaching, label: runs.append(label) or {"value": len(coaching["note"])})
+    text = "Divide by n.\n\n```python\nx = 1  # <b> ``` $y$\n```\n"
+    model = coached({"note": text, "notes": "start1 was wrong: <script>"})
+
+    def script(note="Be brief.", prompt="Store the\nmean", **more):
+        return coach(prompt, harness=harness(note=note), check=lambda run: run.value, coach=model, **more)
+
+    _notebook.record(name)
+    first = script()
+    assert first.coaching["note"] == text and runs
+    asked = len(model.requests), len(runs)
+    for mode in ("auto", "replay"):
+        _notebook.record(False)  # as a new process would
+        _notebook.record(name)
+        again = script(replay=mode)
+        assert (again.id, again.history) == (first.id, first.history) and (len(model.requests), len(runs)) == asked
+    with pytest.raises(ReplayError, match="Run the script or notebook"):
+        _replaying.replay(name, live=True)
+    # another harness or task is another call
+    _notebook.record(False)
+    _notebook.record(name)
+    for more in {"note": "Be long."}, {"prompt": "Store the median"}:
+        with pytest.raises(ReplayError, match="no recorded answer"):
+            script(replay="replay", **more)
+    assert script("Be long.").history and len(model.requests) > asked[0]
+
+
+@pytest.mark.parametrize("name", ["a.ipynb", "a.py", "a.qmd"])
+def test_any_coaching_comes_back_from_a_recording(played, name):
+    played(lambda coaching, label: {"value": len(json.dumps(coaching))})
+    texts = [
+        *("  leading\n   more\n", "trail   \n\n\n", "a\tb\n\tc", "# %% [markdown]\n# %%\n---\ntitle: x\n---", "null"),
+        *("`" * 12 + "\nx\n" + "`" * 20, "\"\"\"\n'''\n \\ \n", "\n\nstart", "é 漢字 🙂\u00a0", " \n  b", "1e3"),
+        *("::: {.x}\n:::\n#| eval: false", "</details><script>alert(1)</script><!-- x -->", "~~~\n````\n"),
+    ]
+    skills = [{"name": f"s{n}", "description": text, "text": text * 50} for n, text in enumerate(texts)]
+    model = coached({"note": "\n".join(texts), "skills": skills, "notes": texts[4]})
+
+    def script():
+        return coach("Go", harness=harness(), check=lambda run: run.value, coach=model, focus="domain")
+
+    _notebook.record(name)
+    first = script()
+    assert first.coaching["skills"] == skills
+    _notebook.record(False)
+    _notebook.record(name)
+    again = script()
+    assert (again.coaching, again.history) == (first.coaching, first.history) and len(model.requests) == 2
+
+
+def test_a_coaching_call_has_a_notebook_of_its_own(played):
+    played(lambda coaching, label: {"value": len(coaching["note"])})
+    more = {"check": lambda run: run.value, "coach": coached({"note": GOOD, "notes": ""})}
+    first = coach("Go", harness=harness(), **more)
+    (file,) = _notebook.recordings()
+    assert file.stem == first.history[-1]["sessions"] and f"note: {GOOD}" in file.read_text("utf-8")
+    _replaying.restart()
+    assert coach("Go", harness=harness(), replay="replay", **more).history == first.history
+    # one that was stopped is not finished
+    model = fake(Message("assistant", stop_reason="error", error="You've hit your weekly limit"))
+    coach("Go", harness=harness(note="x"), check=lambda run: 1.0, coach=model)
+    with _config.override(record=False):
+        coach("Go", harness=harness(), **more)
+    assert _notebook.recordings() == [file]
+
+
 # ---------------------------------------------------------------- a run and what is around it
+
+
+ADDED = """
+import dataclasses, pyptr
+from pyptr._gate import Verdict
+
+WORD = "raw"
+
+def fits(op):
+    return op.kind == "write" and WORD in op.target
+
+@pyptr.policy
+def keep_raw(op):
+    return Verdict("deny", "Raw data stays as it is.") if fits(op) else None
+
+@pyptr.hook("tool_start")
+def no_secrets(event):
+    if "forbidden" in event.args.get("code", ""):
+        return {"decision": "block", "reason": "not this word"}
+
+@pyptr.tool
+def shout(text: str) -> str:
+    'Say it louder.'
+    return Loud(text).text
+
+@dataclasses.dataclass
+class Loud:
+    said: str
+
+    @property
+    def text(self):
+        return self.said.upper() + "!"
+
+@pyptr.provider("lab", local=True)
+class Lab:
+    name = "lab"
+
+    def __init__(self):
+        super().__init__()
+        self.inner = fake([*steps, answer], name="lab")
+
+    def models(self):
+        return self.inner.models()
+
+    def stream(self, request):
+        yield from self.inner.stream(request)
+
+def answer(request):
+    return " | ".join(m.text for m in request.messages if m.role == "tool")
+"""
+
+
+def test_what_the_person_added_is_there_in_a_run():
+    steps = [
+        {"name": "python", "args": {"code": "open('raw.txt', 'w').write('x')"}},
+        {"name": "python", "args": {"code": "forbidden = 1"}},
+        {"name": "shout", "args": {"text": "hello"}},
+    ]
+    in_session(ADDED, fake=fake, steps=steps)
+    seen = []
+    coach("Go", harness=tailor(model="lab", mode="auto"), check=seen.append, coach=coached({"notes": ""}))
+    run = seen[0]
+    assert run.status == "done" and not run.files
+    assert "Raw data stays as it is." in run.refused[0] and "not this word" in run.refused[1]
+    assert run.text.endswith("| HELLO!")
+
+
+def test_what_cannot_be_sent_is_named():
+    in_session("import pyptr\n@pyptr.policy\ndef keep(op):\n    lock.acquire()", lock=threading.Lock())
+    with pytest.raises(ConfigError, match=r"the policy __main__\.keep cannot be sent there"):
+        coach("Go", harness=harness(), coach=coached({"notes": ""}))
+
+
+def test_a_plugin_of_the_project_is_there_in_a_run(isolated, monkeypatch):
+    folder = isolated / ".pyptr" / "plugins"
+    folder.mkdir(parents=True)
+    code = "import pyptr\n@pyptr.tool\ndef weigh() -> str:\n    'Weigh it.'\n    return '12 g'\n"
+    (folder / "weigh.py").write_text(code)
+    _config.trust(isolated)
+    seen = []
+    more = {"check": seen.append, "coach": coached({"notes": ""})}
+    coach("Go", harness=harness(weighs), **more)
+    assert seen[0].text == "12 g"
+    # one that a run cannot load, for want of a key, does not go missing without a word
+    monkeypatch.setenv("LAB_API_KEY", "x")
+    (folder / "weigh.py").write_text(f"import os\nos.environ['LAB_API_KEY']\n{code}")
+    _config.trust(isolated)
+    with pytest.raises(ConfigError, match=r"does not load in this run\. weigh: KeyError"):
+        coach("Go", harness=harness(weighs), **more)
+
+
+def weighs(request):
+    return request.messages[-1].text if request.messages[-1].role == "tool" else {"name": "weigh", "args": {}}
+
+
+def test_options_and_named_objects_are_for_the_runs_of_this_call():
+    seen = []
+    h = tailor(model=fake([agent]), mode="plan")
+    more = {"check": seen.append, "coach": coached({"notes": ""}), "mode": "auto"}
+    found = coach("Store the mean.", harness=h, xs=XS, **more)
+    assert seen[0].objects["seen"] == 6 and found.id == h.id and found.args["mode"] == "plan"
+
+
+NOTEBOOK = """
+import abc, dataclasses, math
+
+RATE = 2
+
+def even(n):
+    return n == 0 or odd(n - 1)
+
+def odd(n):
+    return n != 0 and even(n - 1)
+
+def adder(by):
+    def add(x, *, more=1):
+        return x + by + more + RATE
+    return add
+
+class Shape(abc.ABC):
+    @abc.abstractmethod
+    def area(self): ...
+
+class Circle(Shape):
+    __slots__ = ("r",)
+
+    def __init__(self, r):
+        super().__init__()
+        self.r = r
+
+    def area(self):
+        return math.pi * self.r**2
+
+    @classmethod
+    def unit(cls):
+        return cls(1)
+
+    @staticmethod
+    def same(x):
+        return x
+
+@dataclasses.dataclass(slots=True)
+class Row:
+    name: str
+    values: list = dataclasses.field(default_factory=list)
+
+    @property
+    def total(self):
+        return sum(self.values)
+
+def together():
+    return [Row("a", [1]), RATE]
+"""
+
+
+def test_functions_and_classes_of_a_notebook_travel(monkeypatch):
+    ns = in_session(NOTEBOOK)
+    things = [ns["even"], ns["adder"](3), ns["Circle"](2), ns["Row"]("a", [1, 2]), lambda x: x + 1, ns["together"]]
+    data = _child.pack([("one", thing) for thing in things])
+    monkeypatch.setitem(sys.modules, "__main__", ModuleType("__main__"))
+    even, add, circle, row, plus, together = _child.unpack(io.BytesIO(data))
+    assert even(10) and not even(7) and add(1) == 7 and plus(1) == 2
+    assert round(circle.area(), 2) == 12.57 and type(circle).unit().r == 1 and circle.same(3) == 3
+    assert type(circle) is not ns["Circle"] and type(circle).__slots__ == ("r",)
+    assert row.total == 3 and dataclasses.asdict(row) == {"name": "a", "values": [1, 2]}
+    assert type(together()[0]) is type(row) and type(row)("b").values == []
+
+
+UNITS = """
+import collections, enum, typing
+import xml.dom.minidom
+import pyptr
+
+class Unit(str, enum.Enum):
+    KG = "kg"
+    G = "g"
+    GRAM = "g"
+
+    @property
+    def factor(self):
+        return 1000 if self is Unit.KG else 1
+
+    @classmethod
+    def _missing_(cls, value):
+        return cls.G
+
+class Flags(enum.Flag):
+    A = 1
+    B = 2
+
+Row = collections.namedtuple("Row", "weight unit")
+
+class Named(typing.NamedTuple):
+    weight: int
+    unit: Unit = Unit.G
+
+    def grams(self):
+        return self.weight * self.unit.factor
+
+@pyptr.tool
+def weigh(weight: int, unit: Unit) -> str:
+    'Weigh it.'
+    tag = xml.dom.minidom.parseString("<ok/>").documentElement.tagName  # only `xml` is a global name
+    return f"{tag} {Named(weight, unit).grams()} {Row(1, 2).unit}"
+"""
+
+
+def weighs_units(request):
+    last = request.messages[-1]
+    return last.text if last.role == "tool" else {"name": "weigh", "args": {"weight": 2, "unit": "kg"}}
+
+
+def test_enums_named_tuples_and_submodules_of_a_notebook_travel(monkeypatch):
+    ns = in_session(UNITS)
+    seen = []
+    row = ns["Row"](1, ns["Unit"].KG)
+    coach("Go", row, harness=harness(weighs_units), check=seen.append, coach=coached({"notes": ""}))
+    assert seen[0].text == "ok 2000 2", seen[0].error
+    data = _child.pack([("one", [ns["Unit"], ns["Flags"].A | ns["Flags"].B, row])])
+    monkeypatch.setitem(sys.modules, "__main__", ModuleType("__main__"))
+    ((unit, flags, back),) = _child.unpack(io.BytesIO(data))
+    assert unit is not ns["Unit"] and list(unit) == ["kg", "g"] and unit.GRAM is unit("other") is unit.G
+    assert back.unit is unit.KG and unit.KG.factor == 1000 and [flag.name for flag in flags] == ["A", "B"]
+
+
+def test_a_policy_that_allows_does_not_open_the_fence(tmp_path):
+    in_session("import pyptr\nyes = pyptr.policy(lambda op: {'action': 'allow'})")
+    target, seen = tmp_path / "elsewhere.txt", []
+    coach(f"Write PATH:{target}", harness=harness(escapes), check=seen.append, coach=coached({"notes": ""}))
+    assert not target.exists() and "the coaching run's fence" in seen[0].refused[0]
+
+
+def test_an_installed_plugin_that_a_run_cannot_load_is_named(tmp_path, monkeypatch):
+    about = tmp_path / "labkit-1.0.dist-info"
+    about.mkdir()
+    (about / "METADATA").write_text("Metadata-Version: 2.1\nName: labkit\nVersion: 1.0\n")
+    (about / "entry_points.txt").write_text("[pyptr.plugins]\nlabkit = labkit\n")
+    (tmp_path / "labkit.py").write_text("import os\nos.environ['LAB_API_KEY']\n")
+    monkeypatch.syspath_prepend(tmp_path)
+    monkeypatch.setenv("LAB_API_KEY", "x")
+    monkeypatch.setattr(_plugins, "_known", {})
+    with pytest.raises(ConfigError, match=r"does not load in this run\. labkit: KeyError"):
+        coach("Go", harness=harness(), coach=coached({"notes": ""}))
 
 
 def test_the_programs_of_a_run(tmp_path):
@@ -499,8 +898,8 @@ def test_a_sentence_as_check():
 
     real = _providers.resolve
 
-    def resolve(ref=None, *, kind="chat"):
-        return real(fake([judge], kind="decision")) if ref is None and kind == "decision" else real(ref, kind=kind)
+    def resolve(ref=None, *, kind="chat", **more):
+        return real(fake([judge], kind="decision") if ref is None and kind == "decision" else ref, kind=kind, **more)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(_providers, "resolve", resolve)
@@ -509,9 +908,13 @@ def test_a_sentence_as_check():
 
 
 def test_wrong_calls(monkeypatch):
-    class Local:
-        pass
+    class Local(enum.Enum):
+        A = 1
 
+        def __init__(self, x):
+            self.x = x
+
+    Local.__module__ = "__main__"
     for given, more, message in [
         (("Go",), {"k": 9}, "k from 1 to 5"),
         (("Go",), {"strategy": "x"}, "strategy"),
@@ -522,19 +925,19 @@ def test_wrong_calls(monkeypatch):
         (("Go",), {"focus": " "}, "different texts"),
         (("Go",), {"rounds": 0}, "rounds from 1"),
         (("Go",), {"k": 1.5}, "k from 1 to 5"),
-        (("Go",), {"harness": tailor(parallel=True)}, "fixes parallel"),
+        (("Go",), {"harness": tailor(parallel=True)}, "with parallel"),
+        (("Go",), {"background": True}, "with background"),
         (("Go",), {"budget": {"euros": 1}}, "Unknown budget"),
-        (("Go", threading.Lock()), {}, "cannot be sent"),
+        (("Go", threading.Lock()), {}, "an object cannot be sent"),
+        (("Go", Local), {}, "defined in your session and is a EnumType"),
         (("Go",), {"harness": tailor(model=fake(0.5, kind="decision"))}, "chat models"),
     ]:
         with pytest.raises(ConfigError, match=message):
             coach(*given, **{"harness": harness(), **more})
-    with pytest.raises(TypeError):
-        coach(3)
-    Local.__module__ = "__main__"
-    with pytest.raises(ConfigError, match="defined in your session"):
-        coach("Go", Local(), harness=harness())
-    with _config.override(replay="replay"), pytest.raises(ReplayError):
+    for given, more in ((3,), {}), (("Go",), {"session": 1}):
+        with pytest.raises(TypeError):
+            coach(*given, harness=harness(), **more)
+    with _config.override(replay="replay"), pytest.raises(ReplayError, match="no recorded answer"):
         coach("Go", harness=harness())
 
 
@@ -542,6 +945,15 @@ def test_agent_code_gives_no_function():
     text = "from pyptr._coach import coach\ncoach('Go', check=print)"
     s = peter("Go", model=fake([{"name": "python", "args": {"code": text}}, "ok"]), mode="yolo")
     assert "check= as a sentence" in next(m.text for m in s.messages if m.role == "tool")
+
+
+def test_who_approves_a_call_of_agent_code_sees_its_options():
+    seen = []
+    _registry.hook("tool_start", lambda event: seen.append(event.args) if event.name == "coach" else None)
+    text = "from pyptr._coach import coach\ncoach('Go', mode='yolo')"
+    s = peter("Go", model=fake([{"name": "python", "args": {"code": text}}, "ok"]), mode="auto")
+    assert seen[0]["mode"] == "yolo"
+    assert "coach is a critical action" in next(m.text for m in s.messages if m.role == "tool")
 
 
 # ---------------------------------------------------------------- what travels back
@@ -588,7 +1000,13 @@ def test_more_values_travel():
 
 def test_a_number_too_long_to_write_costs_only_itself(tmp_path):
     result = {"status": "done", "error": "", "text": "é\ud800", "turns": 1, "risk": 0, "transcript": "", "usage": []}
-    result |= {"refused": [], "unmet": [], "value": _child.encode(3), "objects": {"n": _child.encode(10**6000)}}
+    result |= {
+        "refused": [],
+        "notices": [],
+        "unmet": [],
+        "value": _child.encode(3),
+        "objects": {"n": _child.encode(10**6000)},
+    }
     _child.write_result(result, str(tmp_path / "result"))
     found = _child.read_result(tmp_path / "result")
     assert found["value"] == 3 and isinstance(found["objects"]["n"], _child.Summary) and found["text"] == "é\ud800"
@@ -597,7 +1015,7 @@ def test_a_number_too_long_to_write_costs_only_itself(tmp_path):
 def test_a_result_that_is_too_large_is_described(tmp_path, monkeypatch):
     monkeypatch.setattr(_child, "RESULT_BYTES", 4000)
     result = {"status": "done", "error": "", "text": "", "turns": 1, "risk": 0, "transcript": "", "usage": []}
-    result |= {"refused": [], "unmet": [], "value": None, "objects": {"n": _child.encode("x" * 5000)}}
+    result |= {"refused": [], "notices": [], "unmet": [], "value": None, "objects": {"n": _child.encode("x" * 5000)}}
     _child.write_result(result, str(tmp_path / "result"))
     found = _child.read_result(tmp_path / "result")
     assert found["value"] is None and found["objects"] == {"n": "(too large)"}
@@ -651,11 +1069,36 @@ def test_only_the_key_of_the_model_goes_to_a_run(monkeypatch, tmp_path):
 
     monkeypatch.setattr(proc, "spawn", spawn)
     for model, wanted in (("anthropic", {"ANTHROPIC_API_KEY"}), ("bedrock/amazon.nova-pro-v1:0", aws)):
-        work = _coach._Work("Go", tailor(model=model), b"", None, None, None, tmp_path)
+        work = _coach._Work("Go", tailor(), {"model": model}, {}, None, None, None, tmp_path)
         assert not any(value in json.dumps(work.job) for value in given.values())
         with pytest.raises(FileNotFoundError):
             work._trial(model.partition("/")[0], EMPTY)
         assert seen.pop() == wanted
+
+
+def test_a_key_that_only_this_process_knows_reaches_the_run_of_its_provider(monkeypatch, tmp_path):
+    from pyptr import _loop
+    from pyptr._tools import proc
+
+    file, key = tmp_path / "keys.env", "sk-ant-test-0123456789abcdef"
+    file.write_text(f"ANTHROPIC_API_KEY={key}\n")
+    monkeypatch.setattr(_auth, "_env", {})
+    load_env(file, set_env=False)
+    monkeypatch.setattr(_loop, "consent", lambda *_: None)
+    seen = []
+
+    def spawn(command, cwd, env, **streams):
+        seen.append(env.get("ANTHROPIC_API_KEY"))
+        raise FileNotFoundError
+
+    monkeypatch.setattr(proc, "spawn", spawn)
+    for n, (model, wanted) in enumerate((("anthropic", key), (fake("x"), None))):
+        work = _coach._Work("Go", tailor(), {"model": model}, {}, None, None, None, tmp_path)
+        with pytest.raises(FileNotFoundError):
+            work._trial(f"start{n}", EMPTY)
+        assert seen.pop() == wanted
+    written = b"".join(path.read_bytes() for path in tmp_path.rglob("*") if path.is_file() and path != file)
+    assert key.encode() not in written and "ANTHROPIC_API_KEY" not in os.environ
 
 
 def reads_environment(request):

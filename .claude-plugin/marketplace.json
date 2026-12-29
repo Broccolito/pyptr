@@ -1,0 +1,14 @@
+{
+  "name": "pyptr",
+  "owner": {
+    "name": "Wanjun Gu"
+  },
+  "description": "pyptr, a coding agent inside your Python session, and its plugin for other agents.",
+  "plugins": [
+    {
+      "name": "pyptr",
+      "source": "./plugins/pyptr",
+      "description": "Work in the user's live Python session."
+    }
+  ]
+}

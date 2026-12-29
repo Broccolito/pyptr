@@ -42,6 +42,21 @@ _CLI = {
     "codex": (["login", "--help"], "status", ["login", "status"], "codex login"),
 }
 _CLI_WAIT = 15.0  # seconds for one answer of a CLI
+PROJECT_TEXT = """\
+<!-- pyptr reads this file as instructions for this project, once you trust it. Keep it short. -->
+
+## Data
+
+- Where the main data sets are, how to load them and how large they are.
+
+## Conventions
+
+- Coding style, preferred packages, naming rules, units.
+
+## Do not
+
+- What the agent must never do in this project.
+"""
 _BEDROCK = "https://bedrock-runtime.{}.amazonaws.com"
 
 
@@ -164,7 +179,9 @@ def setup(
     Args:
         what: A provider (`"openai"`), a model to use by default (`"openai/gpt-6.2-sol"`, `"sonnet"`), a System 1
             model (`"jev"`, `"ollama/clef-flash"`, `"emulate:anthropic/claude-haiku-5-5"`), or, together with
-            `url`, a name for a server of your own. None shows a list.
+            `url`, a name for a server of your own. `"mcp:<server>"` signs in to an MCP server, and `"project"`
+            makes `.pyptr/` in this project, with a file for instructions and folders for skills and agents. None
+            shows a list.
         key: The path of a file that holds the key, or the key itself, which then stays in your shell or Python
             history.
         url: The address of the provider, without user, password and query, or the AWS region.
@@ -241,6 +258,17 @@ def _setup(
         by_agent = False  # the person has chosen
     if redact(what) != what:
         raise SetupError("That is a key, not a provider.", hint="Run pyptr.setup() to choose the provider.")
+    if what == "project" or what.startswith("mcp:"):
+        if key is not None or url is not None:
+            raise ConfigError(f'pyptr.setup("{what}") takes no key= and no url=.')
+        if what != "project" and not ask.can_prompt:
+            raise NobodyToAsk(f"{what} needs a person to sign in.", hint="Run it in an interactive Python session.")
+        if by_agent and not (ask.can_prompt and ask.confirm(f"The agent wants to set up {what!r}. Go on?")):
+            raise Dismissed("cancelled")
+        if what == "project":
+            return SetupResult(True, _project(ask))
+        name = _login_mcp(what, "auto", scope, None, ask)
+        return SetupResult(True, f"Stored the credential for {name} in {_auth.storage(name)}.", name)
     emulate = what.startswith("emulate:")
     name, model = _names(what.removeprefix("emulate:"))
     if url is not None:
@@ -278,6 +306,28 @@ def _setup(
     place = "session" if scope == "session" else "user"
     chosen, line = _default_model(rec, model, emulate, place, ask)
     return SetupResult(True, "\n".join(filter(None, [*lines, line])), name, chosen)
+
+
+def _project(ask: Ask) -> str:
+    """Make what a person may fill in of `.pyptr/`, and offer to trust the project. Existing files stay as they are."""
+    folder = _config.project_dir(create=True)
+    if folder is None:
+        raise ConfigError("The home directory is not a project.", hint="Start Python in the folder of your project.")
+    for name in ("skills", "agents"):
+        (folder / name).mkdir(exist_ok=True)
+    file, ignored = folder / "PETER.md", folder / ".gitignore"
+    if not file.exists():
+        _config.write_file(file, PROJECT_TEXT)
+    rules = ignored.read_text("utf-8")
+    if rules in ("*\n", "*\n" + _config.CACHE_RULES):  # what a person writes can go into Git, sessions cannot
+        ours = "*\n!.gitignore\n!PETER.md\n!skills/\n!skills/**\n!agents/\n!agents/**\n"
+        _config.write_file(ignored, ours + rules[2:])
+    lines = [f"{folder} is ready. Tell the model about your project in {file.name}."]
+    question = "Trust this project: use its instructions, settings, skills, agents, plugins and MCP servers?"
+    if ask.can_prompt and _config.trust_state()[0] is not True and ask.confirm(question):
+        _config.trust()
+        lines.append("The project is trusted.")
+    return "\n".join(lines)
 
 
 def _pick(ask: Ask, url: str | None) -> tuple[str, str | None]:
@@ -358,8 +408,7 @@ def _current_key(rec: ProviderRecord) -> tuple[str | None, str]:
 
 
 def _has_key(rec: ProviderRecord) -> bool:
-    pair = rec.extra.get("env_pair", ())
-    return bool(_current_key(rec)[0] or (pair and all(map(os.environ.get, pair))))
+    return bool(_current_key(rec)[0] or _auth.key_pair(rec))
 
 
 def _ask_key(rec: ProviderRecord, needs: Sequence[str], ask: Ask) -> str | None:
@@ -438,18 +487,11 @@ def _check(rec: ProviderRecord, key: str, source: str) -> str:
 
     if rec.api == "custom":  # only its own code knows how it is asked
         return ""
-    base, path = rec.base_url or "", "/models"
-    headers = {rec.extra.get("auth_header", "authorization"): key if rec.extra.get("auth_header") else f"Bearer {key}"}
-    if rec.api == "anthropic":
-        path, headers = "/v1/models?limit=1", {"x-api-key": key, "anthropic-version": "2023-06-01"}
-    elif rec.api == "google":
-        path, headers = "/models?pageSize=1", {"x-goog-api-key": key}
-    elif rec.api == "bedrock":
-        base, path = base.replace("//bedrock-runtime.", "//bedrock."), "/foundation-models"
-    elif rec.name.startswith("openrouter"):
-        path = "/key"  # its model list is public
+    url, headers = _providers.listing_request(rec, key)
+    if rec.name.startswith("openrouter"):
+        url = f"{rec.base_url}/key"  # its model list is public
     try:
-        _http.send("GET", base + path, headers={**rec.extra.get("headers", {}), **headers}, timeout=15)
+        _http.send("GET", url, headers=headers, timeout=15)
     except ProviderError as error:
         # Google and xAI answer 400 to a wrong key
         if error.status in (401, 403) or (error.status == 400 and "api key" in error.message.lower()):
@@ -457,6 +499,15 @@ def _check(rec: ProviderRecord, key: str, source: str) -> str:
             raise SetupError(f"{rec.label} refused {what}", hint=error.message) from None
         return f"The key could not be checked: {error.message}"
     return ""
+
+
+def checked(rec: ProviderRecord) -> tuple[bool, str]:
+    """Whether a provider that is set up takes its key, or its CLI is signed in, and what says so."""
+    if "command" in rec.extra:
+        return _signed_in(rec)
+    source = _providers.status(rec)[1]
+    key = _providers.key_for(rec.name)
+    return True, (_check(rec, key, source) if key else "") or source
 
 
 # ---------------------------------------------------------------- Claude Code and Codex
@@ -704,7 +755,9 @@ def _review(url: str, key: str, scope: str, ask: Ask) -> None:
 
 
 def logout(provider: str) -> bool:
-    """Remove the stored credential of a provider or, as `"mcp:<server>"`, of an MCP server.
+    """Remove the stored credential of a provider, and the consent to send data to it.
+
+    `"mcp:<server>"` stands for an MCP server.
 
     A key in an environment variable stays: pyptr did not put it there.
 
@@ -721,7 +774,10 @@ def logout(provider: str) -> bool:
     """
     _auth.refuse_agent("pyptr.logout()")
     if not provider.startswith("mcp:"):
-        return _auth.remove(_names(provider)[0])
+        name = _names(provider)[0]
+        if _config.consent(name):
+            _config.set_consent(name, False)
+        return _auth.remove(name)
     from ._mcp.client import forget
 
     removed = _auth.remove(provider)

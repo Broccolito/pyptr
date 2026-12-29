@@ -1,0 +1,91 @@
+{
+ "unit": "suite-isolation",
+ "needs_from_others": [
+  "_providers/_http.py: Library defect, not fixed: a request that is cancelled before the server sends headers leaves its thread and connection open until the server answers or first_byte_timeout (600 s) is over. _Reader.stop() in src/pyptr/_providers/_http.py has no socket to shut down before the response exists. The caller gets control back at once. I saw no small fix, because httpx2 gives the socket only with the response.",
+  "Possible library defect, not fixed: _path_glob() in src/pyptr/_gate.py is cached by (glob, root), but with root None it reads the working directory. I checked the function: after os.chdir() the glob data/** still points to the old folder. By reading the code, this concerns permission rules used outside a project, such as in the home directory. I did not try it with a whole session.",
+  "State does not reset function caches or the itertools counters that make names unique. Caches depend on their arguments, apart from _path_glob above and _catalog._data, which test_providers.py clears itself.",
+  "Some test files still have their own clean-up fixtures (for example test_plugins.py, test_skills.py, test_team.py). Parts of them are now redundant. I left them alone."
+ ],
+ "root_causes": [
+  {
+   "state": "_registry.tables (tools count_rows, dilution, outliers, cells_per_ml, fold_change and others) and _providers.registered (lab)",
+   "left_by": "The examples of the documentation pages that tests/test_docs.py runs in the test process",
+   "seen_by": "test_docs (extending.md, models.md), 5 tests in test_plugins.py, 6 tests in test_tools.py. The extra section in tokens.md is a notice that an earlier page left; I did not trace which page or variable. It is gone with the same fix.",
+   "kind": "test_isolation"
+  },
+  {
+   "state": "_plugins.chosen and _plugins._known: the skill plate-qc of a plugin that an example loaded",
+   "left_by": "docs/guide/skills-plugins.md, run by tests/test_docs.py",
+   "seen_by": "tests/test_replaying.py::test_a_team_of_prepared_sessions_replays. Its scripted model looks for the word Check in the whole request. The skill's description says 'Check wells', so member a got the answer meant for b. Replay itself was right. A loaded plugin stays for the whole process by contract (load() in C11), so a user does not see a wrong replay.",
+   "kind": "test_isolation"
+  },
+  {
+   "state": "_mcp.client._pool: an open connection named panel",
+   "left_by": "A documentation page with an MCP example",
+   "seen_by": "tests/test_mcp_client.py::test_stdio[options0-asked0-2026-07-28]. The pool is shared by the process on purpose and is closed at exit. The suite now closes it after each test.",
+   "kind": "test_isolation"
+  },
+  {
+   "state": "sys.ps1 = 'In : '",
+   "left_by": "IPython sets it when a test makes an InteractiveShell, and does not remove it. The tests that make one in this process are in test_gate.py and test_replaying.py.",
+   "seen_by": "tests/test_workspace.py::test_user_ran_at_the_python_prompt. mark() keeps no counter: it takes a process with sys.ps1 for a prompt and reads the history. A new session has nothing to reset. pyptr does not set sys.ps1.",
+   "kind": "test_isolation"
+  },
+  {
+   "state": "A pyptr-http reader thread and its connection, alive for up to 10 minutes (first_byte_timeout is 600 s)",
+   "left_by": "tests/test_http.py::test_cancel_takes_effect_while_the_server_is_silent[]. The request is cancelled before the headers arrive, and the test server never hung up.",
+   "seen_by": "tests/test_console_chat.py::test_the_chat_leaves_nothing_behind, once, in my first reversed run. The suite part is fixed. The library part is not: see left.",
+   "kind": "library_defect"
+  }
+ ],
+ "changes": [
+  {
+   "file": "tests/conftest.py",
+   "what": "New class State. It imports all pyptr modules, walks what they hold (names, dicts, lists, sets, weak dicts, context variables, the tables inside `typed` functions, attributes of pyptr objects), and also records os.environ and sys.ps1. The autouse fixture `restored` puts all of it back after every test, around `isolated`. Nothing is listed by name except KEPT: six entries that Python itself holds on to or that a running thread counts down."
+  },
+  {
+   "file": "tests/conftest.py",
+   "what": "New close_all(), called at the end of `isolated`. It closes MCP connections, background jobs, served apps, the served session, the HTTP client and the temporary sessions folder. It waits up to 30 s for pyptr- threads and fails the test if one does not end. The old single resets of _config._session and _notebook._bound are gone, because State covers them."
+  },
+  {
+   "file": "tests/test_http.py",
+   "what": "In test_cancel_takes_effect_while_the_server_is_silent the test server now hangs up when the test is over. The assertions are unchanged."
+  },
+  {
+   "file": "tests/test_isolation.py",
+   "what": "New, 2 tests. One leaves a tool, describer, provider, setting, session, plugin folder, context variable, environment variable and sys.ps1, and checks that all are taken back. One checks that the main registries and pools are found by the walk."
+  }
+ ],
+ "runs": [
+  {
+   "command": "uv run pytest -q -p no:cacheprovider -o addopts=\"\" --timeout 900  (final code, alphabetical order, one process)",
+   "passed": 5178,
+   "failed": 0,
+   "seconds": 512.8,
+   "failures": []
+  },
+  {
+   "command": "uv run pytest -q -p no:cacheprovider -o addopts=\"\" --timeout 900 $(ls -r tests/test_*.py)  (final code, reverse order, one process)",
+   "passed": 5178,
+   "failed": 0,
+   "seconds": 837.84,
+   "failures": []
+  },
+  {
+   "command": "Reverse order, earlier version of conftest.py without the wait for threads",
+   "passed": 5177,
+   "failed": 1,
+   "seconds": 505.08,
+   "failures": [
+    "tests/test_console_chat.py::test_the_chat_leaves_nothing_behind"
+   ]
+  }
+ ],
+ "left": [
+  "Library defect, not fixed: a request that is cancelled before the server sends headers leaves its thread and connection open until the server answers or first_byte_timeout (600 s) is over. _Reader.stop() in src/pyptr/_providers/_http.py has no socket to shut down before the response exists. The caller gets control back at once. I saw no small fix, because httpx2 gives the socket only with the response.",
+  "Possible library defect, not fixed: _path_glob() in src/pyptr/_gate.py is cached by (glob, root), but with root None it reads the working directory. I checked the function: after os.chdir() the glob data/** still points to the old folder. By reading the code, this concerns permission rules used outside a project, such as in the home directory. I did not try it with a whole session.",
+  "State does not reset function caches or the itertools counters that make names unique. Caches depend on their arguments, apart from _path_glob above and _catalog._data, which test_providers.py clears itself.",
+  "Some test files still have their own clean-up fixtures (for example test_plugins.py, test_skills.py, test_team.py). Parts of them are now redundant. I left them alone."
+ ],
+ "notes": "All 17 failures were test isolation. No file under src was changed. The suite has 5178 tests now: 5176 and the 2 new ones. ruff check, ruff format --check and mypy pass. Only alphabetical and reverse file order were run in full, not random orders. The run times vary with the load of the machine. One more full run was started with nohup and &, which makes the process ignore Ctrl-C. Only Ctrl-C tests failed or hung in it, so I stopped it and do not count it. A reversed run between the two versions also passed (5178), but took 1047 s because of the thread that is now fixed. Nothing was committed or staged, and no test process of mine is still running."
+}

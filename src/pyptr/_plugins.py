@@ -11,6 +11,7 @@ import threading
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 from . import _config, _registry, _skills
@@ -25,8 +26,10 @@ if TYPE_CHECKING:
 API = (1, 0)  # what `"pyptr": {"api": ">= 1.0, < 2"}` in a manifest is compared with
 FAILED_TEXT = 'The plugin "{}" is not used: {}'
 MARKET_TEXT = "it is a marketplace of plugins; name the folder of one of them"
-EMPTY_TEXT = "it has no skills, agents, prompts or extensions"
+EMPTY_TEXT = "it has no skills, agents, prompts, extensions or MCP servers"
+TAKEN_TEXT = "The plugin {} brings something that you have already, and yours is kept: {}."
 _KINDS = ("skills", "agents", "prompts")
+_MANIFESTS = ("plugin.json", ".claude-plugin/plugin.json")
 
 
 @dataclass
@@ -36,6 +39,8 @@ class _Plugin:
     entry: Any = None  # the entry point of an installed package
     version: str | None = None
     folders: list[tuple[str, Path, str]] = field(default_factory=list)  # kind, path, prefix of the names
+    servers: list[tuple[Path, dict[str, Any]]] = field(default_factory=list)  # MCP servers by name, and their file
+    stamp: list[Any] = field(default_factory=list)  # of the files that count
     notes: list[str] = field(default_factory=list)  # what is left out
     error: str | None = None
     loaded: bool = False
@@ -48,7 +53,7 @@ class _Plugin:
 
 
 _known: dict[Path | str, _Plugin] = {}  # by folder or entry point, for the whole process
-_given: list[Path] = []  # folders that a call or a setting named
+chosen: list[Path] = []  # folders that a call or a setting named
 _news: list[str] = []  # for the person, with the next run
 _told: set[str] = set()
 _lock = threading.RLock()
@@ -57,7 +62,7 @@ _lock = threading.RLock()
 # ---------------------------------------------------------------- what is there
 
 
-def _all() -> list[_Plugin]:
+def known() -> list[_Plugin]:
     """The plugins that can be found, without running any of their code. The first of a name hides the others."""
     root = _config.project_root()
     trusted = root is not None and _config.trusted(root)
@@ -74,7 +79,7 @@ def _all() -> list[_Plugin]:
         for top, source in (root and root / ".pyptr", "project"), (_config.home(), "user"):
             for folder in _below(top / "plugins") if top else ():
                 add(folder, source)
-        for folder in _given:
+        for folder in chosen:
             add(folder, "project" if root and folder.is_relative_to(root) else "user")
         found += _packages()
         off = {name[1:] for name in _config.get("plugins") if name.startswith("-")}
@@ -91,9 +96,10 @@ def _all() -> list[_Plugin]:
 
 
 def _below(top: Path) -> list[Path]:
-    """The folders in a folder by name; none when it cannot be read."""
+    """The folders and Python files in a folder by name; none when it cannot be read."""
     try:
-        return [x.resolve() for x in sorted(top.iterdir()) if x.is_dir() and not x.name.startswith(".")]
+        found = [x.resolve() for x in sorted(top.iterdir()) if x.name[0] not in "._"]
+        return [x for x in found if x.is_dir() or x.suffix == ".py"]
     except (OSError, RuntimeError):
         return []
 
@@ -112,20 +118,15 @@ def _packages() -> list[_Plugin]:
 
 def _read(folder: Path) -> _Plugin:
     """What a folder says about itself. It never raises: a manifest that cannot be used is the plugin's error."""
-    plugin = _Plugin(folder.name, folder)
-    files = [folder / "plugin.json", folder / ".claude-plugin/plugin.json"]
-    file = next((file for file in files if file.is_file()), None)
+    plugin = _Plugin(folder.stem if os.path.isfile(folder) else folder.name, folder, stamp=_stamp(folder))
+    file = next((folder / name for name in _MANIFESTS if os.path.isfile(folder / name)), None)
     meta: Any = {}
     if file:
-        try:
-            meta = json.loads(file.read_text("utf-8-sig"))
-        except (OSError, ValueError, RecursionError) as error:
-            plugin.error = f"{file.name} cannot be read: {error}"
+        meta, problem = _json(file, folder)
+        if problem:
+            plugin.error = problem
             return plugin
-        if not isinstance(meta, dict):
-            plugin.error = f"{file.name} is not a JSON object"
-            return plugin
-    elif (folder / ".claude-plugin/marketplace.json").is_file():
+    elif os.path.isfile(folder / ".claude-plugin/marketplace.json"):
         plugin.error = MARKET_TEXT
         return plugin
     name, version, ours = meta.get("name"), meta.get("version"), meta.get("pyptr")
@@ -145,13 +146,44 @@ def _read(folder: Path) -> _Plugin:
                 plugin.folders.append(("prompts", path, f"{plugin.name}:"))
             else:
                 plugin.folders.append((kind, path, ""))
-    if "hooks" in meta or (folder / "hooks").exists():
+    if "hooks" in meta or os.path.exists(folder / "hooks"):
         plugin.notes.append("its hooks are not used; pyptr.hook() in extensions/*.py adds hooks")
-    if "mcpServers" in meta or (folder / ".mcp.json").exists():
-        plugin.notes.append("its MCP servers are not added; pyptr.mcp_add() adds one")
-    if not plugin.folders and not _extensions(plugin):
+    named = meta.get("mcpServers")
+    if isinstance(named, dict):
+        plugin.servers.append((file or folder, named))
+    for path in dict.fromkeys(
+        _paths(folder, [".mcp.json", *(named if isinstance(named, list) else [named])], plugin.notes)
+    ):
+        found, problem = _json(path, folder)
+        servers = found.get("mcpServers", found)
+        if problem or not servers or not isinstance(servers, dict):
+            plugin.notes.append(f"its MCP servers are not added: {problem or path.name + ' lists none'}")
+        else:
+            plugin.servers.append((path, servers))
+    if not plugin.folders and not plugin.servers and not _extensions(plugin):
         plugin.error = EMPTY_TEXT
     return plugin
+
+
+def _json(file: Path, folder: Path) -> tuple[dict[str, Any], str]:
+    """The object in a file of a plugin, whose folder it may name, and what is wrong with it."""
+    here = json.dumps(str(folder))[1:-1]
+    try:
+        found = json.loads(re.sub(r"\$\{(CLAUDE|PYPTR)_PLUGIN_ROOT\}", lambda _: here, file.read_text("utf-8-sig")))
+    except (OSError, ValueError, RecursionError) as error:
+        return {}, f"{file.name} cannot be read: {error}"
+    return (found, "") if isinstance(found, dict) else ({}, f"{file.name} is not a JSON object")
+
+
+def _stamp(folder: Path) -> list[Any]:
+    """What changes with the code, the manifest and the folders of a plugin."""
+    out: list[Any] = [kind for kind in (*_KINDS, "commands") if os.path.exists(folder / kind)]
+    for file in (*(folder / name for name in (*_MANIFESTS, ".mcp.json")), *_code(folder)):
+        try:
+            out.append((file, file.stat().st_mtime_ns, file.stat().st_size))
+        except OSError:
+            continue
+    return out
 
 
 def _fits(wanted: str) -> bool:
@@ -178,16 +210,35 @@ def _paths(folder: Path, value: Any, notes: list[str]) -> Iterator[Path]:
 
 
 def _extensions(plugin: _Plugin) -> list[Path]:
-    return sorted((plugin.path / "extensions").glob("*.py")) if plugin.path else []
+    return _code(plugin.path) if plugin.path else []
+
+
+def _code(path: Path) -> list[Path]:
+    return [path] if os.path.isfile(path) else sorted((path / "extensions").glob("*.py"))
+
+
+def _used() -> list[_Plugin]:
+    return [plugin for plugin in known() if not plugin.error and not plugin.blocked]
+
+
+def mcp_servers() -> list[tuple[str, str, Path, dict[str, Any]]]:
+    """The MCP servers of the plugins in use: plugin, "project" or "user", file, and its entries by server name.
+
+    An entry is one of `mcpServers` in Claude's format, with the folder of the plugin filled in.
+    """
+    return [
+        (plugin.name, "project" if plugin.source == "project" else "user", file, servers)
+        for plugin in _used()
+        for file, servers in plugin.servers
+    ]
 
 
 def folders(kind: str) -> Iterator[_skills.Place]:
     """Where plugins keep their "skills", "agents" or "prompts"."""
-    for plugin in _all():
-        if not plugin.error and not plugin.blocked:
-            for of, path, prefix in plugin.folders:
-                if of == kind:
-                    yield _skills.Place(path, f"plugin:{plugin.name}", prefix=prefix)
+    for plugin in _used():
+        for of, path, prefix in plugin.folders:
+            if of == kind:
+                yield _skills.Place(path, f"plugin:{plugin.name}", prefix=prefix)
 
 
 # ---------------------------------------------------------------- loading
@@ -213,31 +264,49 @@ def prepare(session: Session) -> list[str]:
 def load(wanted: Iterable[str] = ()) -> None:
     """Load what is not loaded yet, for the whole process: plugins that are found, those of the setting, and `wanted`.
 
-    Code of the model loads none.
+    A plugin whose code or manifest changed is taken back first and loaded again; one that is hidden or not trusted any
+    more is only taken back. Code of the model loads none.
     """
     if in_agent():
-        loaded = [plugin for plugin in _all() if plugin.loaded]
+        loaded = [plugin for plugin in known() if plugin.loaded]
         for text in wanted:  # nothing is remembered of what it asks for: the next session would load it
             if not any(text in (plugin.name, str(plugin.path)) for plugin in loaded):
                 raise PermissionDenied(f"Code that the model runs cannot load the plugin {text}.")
         return
     with _lock:
+        for plugin in [plugin for plugin in _known.values() if plugin.path and not plugin.entry]:
+            if plugin.path and plugin.stamp != _stamp(plugin.path):
+                _forget(plugin)
         for text in _config.get("plugins"):
             if not text.startswith("-"):
                 try:
                     _named(text, _config.project_root())
                 except PyptrError as error:
                     _tell(FAILED_TEXT.format(text, error))
-        for plugin in _all():
+        for plugin in known():
+            if plugin.loaded and plugin.blocked:
+                _forget(plugin)
+        for plugin in known():
             if not plugin.blocked:
                 _load(plugin)
         for text in wanted:
             plugin = _named(text)
             if plugin.error:  # it may have been repaired; if not, that is said again
-                _told.discard(FAILED_TEXT.format(plugin.name, plugin.error))
-                _known.pop(plugin.path or "", None)
+                _forget(plugin)
                 plugin = _named(text)
             _load(plugin)
+
+
+def _forget(plugin: _Plugin) -> None:
+    """Take back what a plugin added, so that it is read again."""
+    _told.discard(FAILED_TEXT.format(plugin.name, plugin.error))
+    if plugin.path in _known:
+        del _known[plugin.path]
+    if plugin.loaded:
+        _registry.drop(lambda _, entry: entry.source == f"plugin:{plugin.name}")
+        plugin.loaded = False
+    for file in _extensions(plugin):
+        sys.modules.pop(_module(file, plugin.name), None)
 
 
 def _named(text: str, base: Path | None = None) -> _Plugin:
@@ -245,23 +314,23 @@ def _named(text: str, base: Path | None = None) -> _Plugin:
     if re.search(r"[/\\]|^[.~]", text):
         try:
             folder = Path(base or "", os.path.expanduser(text)).resolve()
-            there = folder.is_dir()
+            there = folder.is_dir() or (folder.suffix == ".py" and folder.is_file())
         except (OSError, ValueError, RuntimeError):  # it is no path
             there = False
         if not there:
-            raise ConfigError(f"There is no folder {text}.")
+            raise ConfigError(f"There is no folder or Python file {text}.")
     else:
-        for plugin in _all():
+        for plugin in known():
             if plugin.name == text and plugin.blocked in ("", "off"):
                 return plugin
         if not (folder_ := _installed(text)):
-            untrusted = any(plugin.name == text for plugin in _all())
-            hint = _skills.UNTRUSTED_TEXT if untrusted else _skills.near(text, [plugin.name for plugin in _all()])
+            untrusted = any(plugin.name == text for plugin in known())
+            hint = _skills.UNTRUSTED_TEXT if untrusted else _skills.near(text, [plugin.name for plugin in known()])
             raise ConfigError(f'There is no plugin "{text}".', hint=hint)
         folder = folder_
-    if folder not in _given:
-        _given.append(folder)
-    plugin = next(plugin for plugin in _all() if plugin.path == folder)
+    if folder not in chosen:
+        chosen.append(folder)
+    plugin = next(plugin for plugin in known() if plugin.path == folder)
     if plugin.blocked == "untrusted":
         raise ConfigError(f"The plugin {text} is in a project that is not trusted.", hint=_skills.UNTRUSTED_TEXT)
     return plugin
@@ -282,15 +351,15 @@ def _installed(name: str) -> Path | None:
 
 def _load(plugin: _Plugin) -> None:
     """Run the code of a plugin. When it fails, nothing that it added stays, and the person is told."""
-    from . import _providers, _team
+    from . import _providers
 
     if plugin.loaded:
         return
-    before, agents, modules = dict(_providers._registered), _team._defined, set(sys.modules)
+    before = dict(_providers.registered)
     try:
         if plugin.error:
             raise ConfigError(plugin.error)
-        with _registry.loading(f"plugin:{plugin.name}"):
+        with _registry.loading(f"plugin:{plugin.name}") as taken:
             if plugin.entry:
                 made = plugin.entry.load()
                 if callable(made):
@@ -303,30 +372,30 @@ def _load(plugin: _Plugin) -> None:
             for file in _extensions(plugin) if not plugin.entry else ():
                 _run_file(file, plugin.name)
         plugin.loaded = True
+        if taken:
+            _tell(TAKEN_TEXT.format(plugin.name, ", ".join(taken)))
     except BaseException as error:
-        _providers._registered.clear()
-        _providers._registered.update(before)
-        _team._defined = agents
-        for name in set(sys.modules) - modules:
-            if name.startswith("pyptr_plugin_"):
-                del sys.modules[name]
+        _providers.registered.clear()
+        _providers.registered.update(before)
+        for file in _extensions(plugin):
+            sys.modules.pop(_module(file, plugin.name), None)
         if not isinstance(error, Exception | SystemExit):  # Ctrl-C
             raise
-        known = isinstance(error, PyptrError)
-        plugin.error = redact(str(error) if known else f"{type(error).__name__}: {error}")
+        ours = isinstance(error, PyptrError)
+        plugin.error = redact(str(error) if ours else f"{type(error).__name__}: {error}")
         _tell(FAILED_TEXT.format(plugin.name, plugin.error))
 
 
-def _run_file(file: Path, name: str) -> None:
-    """Import one extension under a name of its own."""
-    from importlib.util import module_from_spec, spec_from_file_location
+def _module(file: Path, name: str) -> str:
+    return re.sub(r"\W", "_", f"pyptr_plugin_{name}_{file.stem}")
 
-    module_name = re.sub(r"\W", "_", f"pyptr_plugin_{name}_{file.stem}")
-    spec = spec_from_file_location(module_name, file)
-    assert spec and spec.loader
-    module = module_from_spec(spec)
-    sys.modules[module_name] = module
-    spec.loader.exec_module(module)
+
+def _run_file(file: Path, name: str) -> None:
+    """Run one extension as a module. No bytecode file is used: it can be old, and trust does not cover it."""
+    module = ModuleType(_module(file, name))
+    module.__file__ = str(file)
+    sys.modules[module.__name__] = module
+    exec(compile(file.read_bytes(), str(file), "exec", dont_inherit=True), vars(module))
 
 
 def _tell(text: str) -> None:
@@ -340,8 +409,9 @@ def plugins() -> Listing:
     """List the plugins: installed packages, and folders in `.pyptr/plugins` and `~/.pyptr/plugins`.
 
     A plugin is a folder with any of `skills/`, `agents/`, `prompts/` and `extensions/*.py` (code that calls
-    `pyptr.tool`, `pyptr.command` and so on), and an optional `plugin.json` with its name and version; or a package
-    with an entry point in the group `pyptr.plugins`. Plugins load when the first session starts. Those of a project
+    `pyptr.tool`, `pyptr.command` and so on), a `.mcp.json` with MCP servers, and an optional `plugin.json` with its
+    name and version; or a single Python file with such code; or a package with an entry point in the group
+    `pyptr.plugins`. Plugins load when the first session starts, and again after their code changed. Those of a project
     load only when it is trusted. The setting `plugins` names more folders, and `-name` turns one off.
 
     Returns:
@@ -359,17 +429,20 @@ def plugins() -> Listing:
         added.setdefault(row["source"], []).append(f"{row['kind']} {row['name']}")
     for kind, rows in ("skill", _skills.skills()), ("agent", _team.agents()):
         for row in rows:
-            added.setdefault(row["source"], []).append(f"{kind} {row['name']}")
+            if row["path"]:
+                added.setdefault(row["source"], []).append(f"{kind} {row['name']}")
     for template in _skills.templates().values():
         added.setdefault(template.source, []).append(f"/{template.name}")
     found = Listing()
     notes = []
-    for plugin in _all():
+    for plugin in known():
         about = {"name": plugin.name, "version": plugin.version, "source": plugin.source, "state": plugin.state}
-        registered = ", ".join(added.get(f"plugin:{plugin.name}", ())) if plugin.state in ("found", "loaded") else ""
+        brought = added.get(f"plugin:{plugin.name}", [])
+        brought += [f"MCP server {name}" for _, servers in plugin.servers for name in servers]
+        registered = ", ".join(brought) if plugin.state in ("found", "loaded") else ""
         path = None if plugin.path is None else str(plugin.path)
         found.append({**about, "registered": registered, "error": plugin.error, "path": path})
         notes += [f"{plugin.name}: {note}." for note in dict.fromkeys(plugin.notes)]
-    untrusted = [_skills.UNTRUSTED_TEXT] if any(plugin.blocked == "untrusted" for plugin in _all()) else []
+    untrusted = [_skills.UNTRUSTED_TEXT] if any(plugin.blocked == "untrusted" for plugin in known()) else []
     found.footer = "\n".join([*untrusted, *notes])
     return found

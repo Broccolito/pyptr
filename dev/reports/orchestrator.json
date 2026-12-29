@@ -1,0 +1,8 @@
+{
+ "unit": "orchestrator",
+ "parity_lines": [
+  "The guide to typed decisions is empty | done | docs/guide/system-one.md was written by lane G3 and checked by running its examples",
+  "Guides are headings without text | done | lanes G1 to G9 wrote every guide and reference page; a checker ran each page",
+  "The plugin install lines in the README cannot work yet | left | the pyptr command and the marketplace files exist and validate locally; the install lines work once the package is on PyPI, which is the maintainer's step"
+ ]
+}

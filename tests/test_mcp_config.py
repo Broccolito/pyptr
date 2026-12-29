@@ -148,6 +148,26 @@ def test_a_project_needs_trust(isolated):
     assert current("team").command == "team"
 
 
+def test_servers_of_plugins(isolated):
+    lab = _config.home() / "plugins/lab"
+    script = {"command": "${CLAUDE_PLUGIN_ROOT}/serve", "args": ["--db", "${DB}"], "env": {"K": "${K}"}}
+    put(lab / ".mcp.json", servers(db=script, mine={"command": "x"}, same={"command": "y"}, odd=[1]))
+    put(_config.home() / "mcp.json", servers(mine={"command": "own"}, same={"command": "y"}))
+    put(Path.home() / ".cursor/mcp.json", servers(db={"command": "cursor"}))
+    put(".pyptr/plugins/bio/.claude-plugin/plugin.json", {"name": "bio", "mcpServers": servers()["mcpServers"]})
+    put(".pyptr/plugins/bio/.mcp.json", {"genes": {"url": "http://localhost/mcp"}})
+    found = load()
+    assert list(found) == ["mine", "same", "db", "lab_mine", "cursor_db"]
+    assert found["db"].command == f"{lab.resolve()}/serve" and found["db"].args == ("--db", "${DB}")
+    assert found["db"].source == "plugin:lab" and found["db"].problem is None and not found["db"].trusted
+    assert found["mine"].command == "own" and found["same"].also_in == ("plugin:lab",)
+    assert "db: tools not listed yet" in _mcp.catalog() and "cursor" not in _mcp.catalog()
+    _config.trust()
+    assert load()["genes"].source == "plugin:bio" and "plugin:bio" in repr(_mcp.mcp())
+    with _config.override(plugins=["-lab"]):
+        assert list(load()) == ["mine", "same", "genes", "db"]
+
+
 def test_what_cannot_be_used():
     entries = {
         "off": {"enabled": False},

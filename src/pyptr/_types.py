@@ -293,6 +293,7 @@ class Event:
 EVENTS = (
     "session_start",  # reason: new | resume | fork | child | replay
     "run_start",
+    "input",  # text, kind: prompt | steer | follow_up | extension: before the model gets it; a hook may change or block it
     "turn_start",
     "request",  # provider, model, tokens_est
     "text",  # delta
@@ -301,9 +302,11 @@ EVENTS = (
     "usage",  # usage: Usage
     "retry",  # attempt, delay, reason
     "tool_start",  # id, name, args, preview
+    "permission_request",  # tool, summary, reason, detail, level, rule; a hook may answer it
     "tool_output",  # id, text (streamed while the tool runs)
     "tool_end",  # id, name, result: ToolResult, elapsed, refused
     "turn_end",
+    "decision",  # question, ref, kind, cached, inputs, missing, answers of a System 1 call
     "queue",  # op: add | take | drop, kind: steer | follow_up, text
     "notice",  # text, level: info | warn
     "compact",  # tokens_before, tokens_after, summary

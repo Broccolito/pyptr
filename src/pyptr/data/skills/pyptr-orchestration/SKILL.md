@@ -1,6 +1,6 @@
 ---
 name: pyptr-orchestration
-description: "Write workflows of several agents with pyptr: sub-agents as peter() calls, teams with agents=, one agent per element with parallel=, pyptr.parallel(), and System 1 decisions inside if, for and while."
+description: "Write workflows of several agents with pyptr: sub-agents as peter() calls, teams with agents=, one agent per element with parallel=, pyptr.parallel(), System 1 decisions inside if, for and while, and harnesses for tasks that come back."
 license: Apache-2.0
 disable-model-invocation: true
 ---
@@ -59,6 +59,18 @@ trials = [text for text, yes in zip(abstracts, keep) if yes]
 ```
 
 Give all items in one call: decisions run in batches and come back with probabilities (`keep.prob`). Look at the uncertain ones before you ask a larger model. `agents=` and `parallel=` do not go with decisions.
+
+## Harnesses: suggest them to the person
+
+A harness is called exactly like `peter()`, so any step above can use one. When the person repeats one kind of task, suggest one of these:
+
+```python
+h = pyptr.tailor(mode="auto", note="Report effect sizes with 95% intervals.")  # fixed arguments, rules and guidance
+h = pyptr.coach("Fit the dose curve", df, harness=h, check=lambda run: "ec50" in run.objects)  # improve the guidance
+h.save("dose.yaml")  # pyptr.tailor("dose.yaml") loads it
+```
+
+`pyptr.coach()` runs the task several times in processes of its own, by default 4 runs and 3 requests to the coach model, which takes minutes and tokens. Both are the person's to run: from your code they need the person's approval.
 
 ## Limits and costs
 

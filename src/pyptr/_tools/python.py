@@ -7,27 +7,25 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
-from .. import _gate, _redact
+from .. import _config, _gate, _redact, _text
 from .._types import Changes, EvalResult, Text, ToolResult, to_json
 
 if TYPE_CHECKING:
     from .._loop import Run
 
-IMAGES = 3  # figures of one call that the model gets
 UNATTENDED_SECONDS = 3600.0  # after which code is stopped when nobody is there to do it
 _PAUSE = 0.05  # seconds between two pieces of streamed output
 
 
 def run(ctx: Run, *, code: str, record: bool = True, timeout: float | None = None) -> ToolResult:
     """Run code that the gate has passed. A Ctrl-C is raised again, with the ToolResult as its `result`."""
-    from .. import _evaluate
-    from . import RESULT_TOKENS
+    from .. import _compact, _evaluate
 
     session, guard = ctx.session, ctx.guard
     plan = guard.mode == "plan"
     ns = dict(session.ns) if plan else session.ns  # what a plan assigns is thrown away
-    asked = timeout if timeout and 0 < timeout < math.inf else session.settings.get("timeout")
-    limit = asked or (None if ctx.ui.can_ask else UNATTENDED_SECONDS)
+    asked = [x for x in (timeout, session.settings.get("timeout")) if x and 0 < x < math.inf]
+    limit = min(asked, default=None if ctx.ui.can_ask else UNATTENDED_SECONDS)  # the model cannot raise the person's
     loop = getattr(ctx, "loop", None)  # of a caller that awaits
     stream = _Stream(ctx)
     interrupt: KeyboardInterrupt | None = None
@@ -42,12 +40,19 @@ def run(ctx: Run, *, code: str, record: bool = True, timeout: float | None = Non
         result.changes = Changes()
     lost = [] if plan else session.checkpoints.after(ns, spawned=guard.spawned)
     stream.close()
+    append(ctx, code, result, record=record)
 
-    text = _evaluate.result_text(result, budget=RESULT_TOKENS)
+    budget, most = _config.get("result.tokens"), _config.get("result.images")
+    if _text.tokens(result.output) > budget // 2 and _compact.context_tokens(ctx) > _compact.limit(ctx.model) / 2:
+        budget //= 2
+    text = _evaluate.result_text(result, budget=budget)
     notes = [note for note in guard.notes if note not in text]
-    shown = result.images[:IMAGES] if ctx.model.images else []
+    shown = result.images[: min(most, len(result.images))] if ctx.model.images else []  # it may be infinite
     if left := len(result.images) - len(shown):
-        why = f"at most {IMAGES} per call" if ctx.model.images else "this model does not take images"
+        why = "the setting result.images is 0" if ctx.model.images else "this model does not take images"
+        if ctx.model.images and most:
+            session.state["figures"] = result.images  # for peter.plot(number)
+            why = f"at most {most} per call. peter.plot({most + 1}) shows figure {most + 1}"
         notes.append(f"[{left} of {len(result.images)} figures not attached: {why}.]")
     answer = ToolResult(
         [Text("\n".join([text, *notes, *lost])), *shown],
@@ -55,7 +60,6 @@ def run(ctx: Run, *, code: str, record: bool = True, timeout: float | None = Non
         value=result,
         details={"status": result.status, "changes": result.changes},
     )
-    append(ctx, code, result, record=record)
     if interrupt:
         interrupt.result = answer  # type: ignore[attr-defined]
         raise interrupt
@@ -71,6 +75,7 @@ def append(ctx: Run, code: str, result: EvalResult, *, record: bool = True) -> N
             "call": ctx.call_id,
             "code": code,
             "status": result.status,
+            "done": result.n_done,  # statements, so that a replay keeps those before a stop
             "output": result.output,
             "outputs": result.outputs,
             "images": len(result.images),

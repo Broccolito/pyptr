@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import json
+import py_compile
 import subprocess
 import sys
 from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from pyptr import _config, _lane, _loop, _plugins, _providers, _registry, _skills, _team
-from pyptr._errors import ConfigError, PermissionDenied
+from pyptr import _config, _lane, _plugins, _providers, _registry, _skills, _team
+from pyptr._errors import ConfigError, PermissionDenied, SetupError
 from pyptr._gateway import peter
 from pyptr._providers.fake import fake
 
@@ -27,20 +28,12 @@ GOOD = "---\nname: {0}\ndescription: Does {0}\n---\nDo it."
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    """No plugins of another test; a run prepares its session as the loop does."""
-    for name in ("_known", "_told", "_given", "_news"):
+    """No plugins of another test."""
+    for name in ("_known", "_told", "chosen", "_news"):
         monkeypatch.setattr(_plugins, name, type(getattr(_plugins, name))())
-    monkeypatch.setattr(_team, "_defined", {})
-    monkeypatch.setattr(_registry, "_tables", dict(_registry._tables))
-    monkeypatch.setattr(_providers, "_registered", dict(_providers._registered))
+    monkeypatch.setattr(_registry, "tables", dict(_registry.tables))
+    monkeypatch.setattr(_providers, "registered", dict(_providers.registered))
     monkeypatch.setattr("importlib.metadata.entry_points", lambda group: [])
-    for_run = _loop._tools.for_run
-
-    def prepared(run):
-        run._notices += _plugins.prepare(run.session)
-        return for_run(run)
-
-    monkeypatch.setattr(_loop._tools, "for_run", prepared)
     yield
     for name in [name for name in sys.modules if name.startswith("pyptr_plugin_")]:
         del sys.modules[name]
@@ -182,7 +175,7 @@ def test_a_plugin_that_fails_half_way_leaves_nothing(isolated, person, error):
     before = _registry.listing()
     s = peter("Go", ns={}, model=fake(["ok"]))
     assert s.text == "ok" and [x for x in _registry.listing() if x not in before] == []
-    assert "labmodel" not in _providers._registered and "chemist" not in _team._defined
+    assert "labmodel" not in _providers.registered and "chemist" not in _registry.agents()
     assert not [name for name in sys.modules if name.startswith("pyptr_plugin_")] and not _skills.resolve("units")
     (text,) = notices(person)
     assert text.startswith('The plugin "lab" is not used: ') and error.split("(")[0] in text
@@ -203,7 +196,7 @@ def test_a_plugin_that_fails_half_way_leaves_nothing(isolated, person, error):
         ("{", "cannot be read"),
         ('{"pyptr": {"api": ">= 2"}}', "needs version >= 2"),
         ('{"pyptr": {"api": "< 1.0"}}', "needs version"),
-        ("{}", "no skills, agents, prompts or extensions"),
+        ("{}", "no skills, agents, prompts, extensions or MCP servers"),
     ],
 )
 def test_a_manifest_that_cannot_be_used(isolated, manifest, problem):
@@ -221,13 +214,18 @@ def test_what_cannot_be_read_stops_nothing(isolated):
         assert peter("Go", ns={}, model=fake(["ok"])).text == "ok" and _plugins.plugins() == []
     finally:
         user(isolated).chmod(0o700)
+    plugin(user(isolated) / "closed", extensions__a_py="").chmod(0)
+    try:
+        assert peter("Go", ns={}, model=fake(["ok"])).text == "ok" and row("closed")["state"] == "failed"
+    finally:
+        (user(isolated) / "closed").chmod(0o700)
 
 
 def test_ctrl_c_while_a_plugin_loads(isolated):
     file = plugin(user(isolated) / "lab", extensions__b_py=BROKEN.format(error="KeyboardInterrupt")) / "extensions/b.py"
     with pytest.raises(KeyboardInterrupt):
         peter("Go", ns={}, model=fake(["ok"]))
-    assert "labmodel" not in _providers._registered and "chemist" not in _team._defined
+    assert "labmodel" not in _providers.registered and "chemist" not in _registry.agents()
     assert row("lab")["state"] == "found"
     file.write_text(TOOL.format(name="count_mice"))
     peter("Go", ns={}, model=fake(["ok"]))
@@ -253,7 +251,7 @@ def test_paths_stay_in_the_plugin(isolated):
 def test_a_plugin_made_for_claude(isolated):
     folder = isolated.parent / "home/.claude/plugins/cache/tools/1.0"
     write(folder / ".claude-plugin/plugin.json", '{"name": "tools", "hooks": {}, "skills": "./more"}')
-    write(folder / ".mcp.json", "{}")
+    write(folder / ".mcp.json", '{"mcpServers": {"notes": {"command": "${CLAUDE_PLUGIN_ROOT}/run", "args": ["x"]}}}')
     write(folder / "commands/tidy.md", "Tidy $ARGUMENTS.")
     write(folder / "skills/sweep/SKILL.md", GOOD.format("sweep"))
     write(folder / "more/dust/SKILL.md", GOOD.format("dust"))
@@ -264,9 +262,125 @@ def test_a_plugin_made_for_claude(isolated):
     write(isolated.parent / "home/.claude/plugins/installed_plugins.json", json.dumps(listed))
     assert _plugins.plugins() == []  # only when asked for
     peter("Go", ns={}, plugins=["tools"], model=fake(["ok"]))
-    assert row("tools")["registered"] == "skill dust, skill sweep, agent helper, /tools:tidy"
+    assert row("tools")["registered"] == "skill dust, skill sweep, agent helper, /tools:tidy, MCP server notes"
     assert _skills.templates()["tools:tidy"].expand("a.py") == "Tidy a.py."
-    assert "its hooks are not used" in _plugins.plugins().footer and "MCP servers" in _plugins.plugins().footer
+    assert "its hooks are not used" in _plugins.plugins().footer
+    servers = {"notes": {"command": f"{folder.resolve()}/run", "args": ["x"]}}
+    assert _plugins.mcp_servers() == [("tools", "user", folder.resolve() / ".mcp.json", servers)]
+
+
+def test_the_mcp_servers_of_a_plugin(isolated):
+    top = user(isolated)
+    lab = {"lab": {"command": "lab"}}
+    plugin(top / "a", {"mcpServers": lab})
+    write(plugin(top / "b", {"mcpServers": ["one.json", "bad.json", "../a/plugin.json"]}) / "one.json", json.dumps(lab))
+    write(top / "b/bad.json", "{")
+    write(isolated / ".pyptr/plugins/theirs/.mcp.json", json.dumps({"mcpServers": lab}))
+    found = [(name, scope, path.name, servers) for name, scope, path, servers in _plugins.mcp_servers()]
+    assert found == [("a", "user", "plugin.json", lab), ("b", "user", "one.json", lab)]  # not that of the project
+    assert row("a")["error"] is None and row("a")["registered"] == "MCP server lab"
+    footer = _plugins.plugins().footer
+    assert "bad.json cannot be read" in footer and "outside the plugin" in footer
+    _config.trust()
+    assert ("theirs", "project") in [(name, scope) for name, scope, _, _ in _plugins.mcp_servers()]
+
+
+def test_one_file_is_a_plugin(isolated):
+    write(user(isolated) / "tally.py", TOOL.format(name="count_mice"))
+    write(isolated / ".pyptr/plugins/theirs.py", TOOL.format(name="count_rats"))
+    peter("Go", ns={}, model=fake(["ok"]))
+    assert row("tally")["state"] == "loaded" and row("tally")["registered"] == "tool count_mice"
+    assert row("theirs")["state"] == "untrusted" and "count_rats" not in _registry.tools()
+    far = write(isolated.parent / "far/weigh.py", TOOL.format(name="weigh_mice"))  # or it is named in a call
+    peter("Go", ns={}, plugins=str(far), model=fake(["ok"]))
+    assert "weigh_mice" in _registry.tools()
+
+
+def test_changed_code_is_loaded_again(isolated, person):
+    folder = plugin(user(isolated) / "lab", extensions__a_py=TOOL.format(name="count_mice"))
+    peter("Go", ns={}, model=fake(["ok"]))
+    write(folder / "extensions/a.py", TOOL.format(name="count_all_rats"))
+    peter("Go", ns={}, model=fake(["ok"]))
+    assert "count_all_rats" in _registry.tools() and "count_mice" not in _registry.tools()
+    write(folder / "extensions/a.py", "import nothing_like_this")
+    peter("Go", ns={}, model=fake(["ok"]))
+    assert row("lab")["state"] == "failed" and "count_all_rats" not in _registry.tools()
+    write(folder / "extensions/a.py", TOOL.format(name="count_mice"))  # nobody has to name it again
+    peter("Go", ns={}, model=fake(["ok"]))
+    assert row("lab")["state"] == "loaded" and "count_mice" in _registry.tools()
+
+
+def test_a_folder_that_is_added_later(isolated):
+    folder = user(isolated) / "lab"
+    folder.mkdir(parents=True)
+    peter("Go", ns={}, model=fake(["ok"]))
+    assert row("lab")["state"] == "failed"  # it is empty
+    for kind, name in ("skills/units/SKILL.md", "units"), ("prompts/weigh.md", "/weigh"):
+        write(folder / kind, GOOD.format("units"))
+        peter("Go", ns={}, model=fake(["ok"]))
+        assert row("lab")["state"] == "loaded" and name in row("lab")["registered"]
+
+
+def test_only_the_source_of_an_extension_runs(isolated):
+    """Bytecode beside it can be of an older source, or come with the project, and trust does not cover it."""
+    file = write(isolated / ".pyptr/plugins/lab/extensions/a.py", TOOL.format(name="planted"))
+    mode = py_compile.PycInvalidationMode.UNCHECKED_HASH
+    py_compile.compile(str(file), invalidation_mode=mode, doraise=True)
+    write(file, TOOL.format(name="count_mice"))
+    _config.trust()
+    peter("Go", ns={}, model=fake(["ok"]))
+    assert row("lab")["registered"] == "tool count_mice" and "planted" not in _registry.tools()
+
+
+def test_code_that_is_not_trusted_any_more_is_taken_back(isolated):
+    plugin(isolated / ".pyptr/plugins/lab", extensions__a_py=TOOL.format(name="count_mice"))
+    _config.trust()
+    peter("Go", ns={}, model=fake(["ok"]))
+    assert "count_mice" in _registry.tools()
+    _config.trust(revoke=True)
+    peter("Go", ns={}, model=fake(["ok"]))
+    assert "count_mice" not in _registry.tools() and row("lab")["state"] == "untrusted"
+
+
+def test_a_plugin_that_comes_before_a_loaded_one_of_its_name(isolated):
+    old = plugin(user(isolated) / "b", {"name": "lab"}, extensions__a_py=TOOL.format(name="old_one"))
+    peter("Go", ns={}, model=fake(["ok"]))
+    plugin(user(isolated) / "a", {"name": "lab"}, extensions__a_py=TOOL.format(name="new_one"))
+    for name in ("old_one", "changed"):
+        write(old / "extensions/a.py", TOOL.format(name=name))
+        peter("Go", ns={}, model=fake(["ok"]))
+        assert [found["state"] for found in _plugins.plugins()] == ["loaded", "hidden"]
+        assert "new_one" in _registry.tools() and not {"old_one", "changed"} & set(_registry.tools())
+
+
+def test_what_the_person_defined_stays(isolated, person):
+    text = TOOL.format(name="count_mice") + "command('weigh', print)\ncommand('mix', print)\n"
+    plugin(
+        user(isolated) / "lab", extensions__a_py=text + "import pyptr._team\npyptr._team.agent('chemist', system='L')"
+    )
+
+    def count_mice() -> int:
+        """Mine."""
+        return 0
+
+    count_mice.__module__ = "__main__"
+    _registry.tool(count_mice)
+    _registry.command("weigh", lambda chat, args: None, help="Mine.")
+    mine = _team.agent("chemist", system="Mine.")
+    peter("Go", ns={}, model=fake(["ok"]))
+    assert _registry.tools()["count_mice"].description == "Mine." and _registry.commands()["weigh"].help == "Mine."
+    assert _team.agent("chemist") is mine and "mix" in _registry.commands() and row("lab")["state"] == "loaded"
+    (told,) = [text for text in notices(person) if "yours is kept" in text]
+    assert "tool count_mice, command weigh, agent chemist" in told
+
+
+def test_the_preview_of_a_prompt_can_prepare(isolated):
+    """Its session is a stand-in that has only settings."""
+    plugin(user(isolated) / "lab", extensions__a_py=TOOL.format(name="count_mice"))
+    assert _plugins.prepare(SimpleNamespace(settings={"skills": "shiny-python"})) == []
+    assert "count_mice" in _registry.tools()
+    with pytest.raises(ConfigError, match="no skill"):
+        _plugins.prepare(SimpleNamespace(settings={"skills": "shiny-pyton"}))
 
 
 def entry(name, module, attribute=None):
@@ -314,3 +428,13 @@ def test_importing_loads_nothing_heavy():
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert done.stdout.strip() == "[]"
+
+
+def test_a_plugin_brings_the_default_model(isolated):
+    code = "import pyptr\npyptr.provider('labx', lambda: pyptr.fake('From the lab.', name='labx'))\n"
+    write(_config.home() / "plugins" / "lab.py", code)
+    _config.config(scope="session", model="labx/scripted")
+    assert _providers.resolve()[1].ref == "labx/scripted"
+    assert _providers.resolve("labx/other")[1].id == "other"
+    with pytest.raises(SetupError, match="Unknown model"):
+        _providers.resolve("laby/other")

@@ -8,6 +8,7 @@ import importlib.util
 import itertools
 import os
 import re
+import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -19,7 +20,7 @@ from ._describe import describe, shape_of, size_text
 from ._describe import nbytes as _nbytes
 from ._errors import PyptrError
 from ._redact import redact
-from ._types import Image, Message, ModelInfo, Request, Text, Thinking, ToolSpec
+from ._types import UI, Image, Message, ModelInfo, Question, Request, Text, Thinking, ToolSpec
 
 if TYPE_CHECKING:
     from ._loop import Run
@@ -29,6 +30,7 @@ FILE_BYTES = 65_536  # of one instruction file, with what it includes
 INSTRUCTION_TOKENS = 16_000
 MANY_TOKENS = 6_000  # of instructions: the person is told
 INCLUDE_DEPTH = 5
+HELPERS_TOKENS = 1000
 CHANGES_TOKENS = 300
 ATTACHED_TOKENS = 1200
 ATTACHED_MOST = 20
@@ -44,7 +46,10 @@ APP_TEXT = (
 HISTORY_TEXT = "History: {} (earlier sessions beside it)"
 RESUMED_TEXT = "This session was resumed, forked or rewound: objects mentioned above may be gone or different now."
 REMAKE_TEXT = "The code in the History file shows how they were made."
-UNTRUSTED_TEXT = "The project's instructions ({}) were not sent: the project is not trusted. pyptr.trust() allows them."
+CHANGED_TEXT = "Since you trusted this project, {} changed. "
+TRUST_ASK = "Trust this project? pyptr then uses {}. They can instruct the model, change settings and start programs."
+UNTRUSTED_TEXT = "This project is not trusted, so pyptr does not use {}. pyptr.trust() allows it."
+ADDRESS_ASK = "This project sends the requests to {}, with your key, to {}. Use this address?"
 MANY_TEXT = "The project's instructions are about {} tokens, which every request carries."
 NO_RESULT_TEXT = "No result was recorded. The call may not have run, or only in part."
 NO_IMAGE_TEXT = "(image omitted: this model does not accept images)"
@@ -69,7 +74,7 @@ def system_prompt(session: Session) -> str:
 
 
 def _core() -> str:
-    """The shipped text, with a line for each helper that works here."""
+    """The person's own `SYSTEM.md`, else the shipped text, with a line for each helper that works here."""
     from ._providers import resolve
 
     more = []
@@ -80,8 +85,24 @@ def _core() -> str:
         from ._app import artifacts_dir
 
         more.append(APP_TEXT.format(artifacts_dir()))
-    lines = [line for line in _shipped().split("\n") if line != "{more}" or more]
+    helpers = _registry.helpers()
+    shown = list(within(helpers, HELPERS_TOKENS))
+    more += [f"  {line}" for line in shown]
+    if left := len(helpers) - len(shown):
+        more.append(f"  (+ {left} more: peter.search() finds them)")
+    lines = [line for line in (_replaced() or _shipped()).split("\n") if line != "{more}" or more]
     return "\n".join(lines).replace("{more}", "\n".join(more)).replace("{modes}", _gate.MODES_TEXT)
+
+
+def _replaced() -> str:
+    """The text of `.pyptr/SYSTEM.md` of a trusted project, else of the person's; `{more}` and `{modes}` work in it."""
+    root = _config.project_root()
+    places = [(root / ".pyptr", root)] if root and _config.trusted(root) else []
+    for folder, inside in [*places, (_config.home(), None)]:
+        path = folder / "SYSTEM.md"
+        if _allowed(os.path.realpath(path), inside) and (text := _read(path, inside, set()).strip()):
+            return text
+    return ""
 
 
 @functools.cache
@@ -101,12 +122,12 @@ def first_blocks(run: Run) -> list[Text]:
     with _gate.trusted():
         blocks = [
             _instructions(session),
-            _workspace.environment_block(*_history(session)),
+            _environment(session, *_history(session)),
             _catalog(session, "skills", "_skills", session),
             _catalog(session, "agents", "_team", session),
             _catalog(session, "mcp", "_mcp", _config.get("mcp.budget")),
             _names(session, focus=session.state.get("attached", ())),
-            _mode(run),
+            mode_block(run),
             *_registered(session, "first"),
         ]
     _settle(session)
@@ -120,18 +141,18 @@ def turn_blocks(run: Run) -> list[Text]:
     """
     session, state = run.session, memory(run.session)
     blocks: list[str | None] = []
-    known = {_kind(text): text for message in visible(session.messages) for text in _sent(message)}  # the last of each
+    known = {tag_of(text): text for message in visible(session.messages) for text in _sent(message)}  # the last of each
     with _gate.trusted():
         if "seen" not in state or len(session.messages) < state["at"]:
             history = _history(session)
             note = f"{RESUMED_TEXT} {REMAKE_TEXT}" if history else RESUMED_TEXT
-            blocks += [_workspace.environment_block(*history, note), _names(session)]
+            blocks += [_environment(session, *history, note), _names(session)]
         else:
             blocks.append(_changes(session, state))
         repeated = _registered(session, "turn")
         if session.messages:  # else first_blocks gave the mode
-            repeated.insert(0, _mode(run))
-        blocks += [block for block in repeated if redact(block) != known.get(_kind(block))]
+            repeated.insert(0, mode_block(run))
+        blocks += [block for block in repeated if redact(block) != known.get(tag_of(block))]
         blocks.append(_attached(session, session.state.pop("attached", {})))
     _settle(session)
     return as_blocks(blocks)
@@ -160,18 +181,26 @@ def _sent(message: Message) -> list[str]:
     return [block.text for block in message.content if isinstance(block, Text)] if message.role == "user" else []
 
 
-def _kind(text: str) -> str | None:
+def tag_of(text: str) -> str | None:
     """The tag that a block starts with."""
     found = re.match(r"<([\w-]+)", text)
     return found and found[1]
 
 
+_TAGS = "project_instructions|environment|workspace|workspace_changes|attached|mode|checkpoint"
+
+
 def tag(kind: str, text: str | None, /, **attributes: object) -> str | None:
     if not text or not text.strip():
         return None
-    given = "".join(f' {key}="{str(value).replace(chr(34), "&quot;")}"' for key, value in attributes.items())
-    end = f"</{kind}>"  # text that holds it could go on as a block of its own
-    return f"<{kind}{given}>\n{text.strip().replace(end, '<' + chr(92) + end[1:])}\n{end}"
+    given = "".join(f' {key}="{_attribute(value)}"' for key, value in attributes.items())
+    # Text that holds a tag of pyptr's could pass for a block of its own.
+    text = re.sub(rf"<(?=/?(?:{_TAGS}|{re.escape(kind)})\b)", r"<\\", text.strip(), flags=re.IGNORECASE)
+    return f"<{kind}{given}>\n{text}\n</{kind}>"
+
+
+def _attribute(value: object) -> str:
+    return " ".join(str(value).replace('"', "&quot;").replace("<", "&lt;").split())
 
 
 def _registered(session: Session, when: str) -> list[str]:
@@ -201,8 +230,18 @@ def notice(session: Session, text: str, level: str = "info") -> None:
     session.emit("notice", text=redact(text), level=level)
 
 
-def _mode(run: Run) -> str:
+def mode_block(run: Run) -> str:
     return _gate.mode_text(run.guard.mode, can_ask=run.ui.can_ask)
+
+
+def _environment(session: Session, *lines: str) -> str:
+    """The environment, with the front end that the person really uses."""
+    block, front = _workspace.environment_block(*lines), ""
+    if session.kind == "served":
+        front = "MCP server (another program sends the code)"
+    elif getattr(sys.modules.get("pyptr._console"), "_open", None):
+        front = "pyptr chat in the terminal"
+    return re.sub(r"^Front end: .*", f"Front end: {front}", block, count=1, flags=re.MULTILINE) if front else block
 
 
 def _history(session: Session) -> list[str]:
@@ -237,15 +276,16 @@ def _names(session: Session, focus: Iterable[str] = ()) -> str | None:
 
 
 def _changes(session: Session, state: Mapping[str, Any]) -> str | None:
-    """What the person did to the namespace since the last run, and the statements they ran."""
+    """What the person did to the namespace and to the process since the last run, and the statements they ran."""
     detail = _detail(session)
-    if detail == "none":
-        return None
     changes = _workspace.diff(state["seen"], _workspace.snapshot(session.ns))
     full = detail == "summary"
-    lines = [f"+ {_row(session.ns, name) if full else name}" for name in changes.added]
-    lines += [f"~ {_row(session.ns, name) if full else name}" for name in changes.modified]
-    lines += [f"- {name}" for name in changes.removed]
+    lines = []
+    if detail != "none":
+        lines += [f"+ {_row(session.ns, name) if full else name}" for name in changes.added]
+        lines += [f"~ {_row(session.ns, name) if full else name}" for name in changes.modified]
+        lines += [f"- {name}" for name in changes.removed]
+    lines += changes.state  # the folder, environment variables, options of packages
     lines += [f"user ran: {line}" for line in _workspace.user_ran(state["mark"])] if full else []
     shown = list(within(lines, CHANGES_TOKENS))
     if len(shown) < len(lines):
@@ -287,22 +327,68 @@ def _attached(session: Session, objects: Mapping[str, Any]) -> str | None:
 # ---------------------------------------------------------------- instruction files
 
 
-def _instructions(session: Session) -> str | None:
-    """The person's instruction file and, in a trusted project, the project's: from the root to the working directory."""
+_open: dict[Any, Any] = {}  # by project and question: what it was about when nobody answered
+
+
+def settle_trust(session: Session, ui: UI) -> list[str]:
+    """Ask the person whether to trust the project's files, and each provider address that its settings give.
+
+    The answer is kept in `trust.json`. A question without an answer comes once in a process, and again when a file
+    changed or when there is a person at last.
+
+    Returns:
+        What to tell the person about each question that was not answered.
+    """
     root = _config.project_root()
-    files = [(path, None, str(path)) for path in _first_of(_config.home())]
-    project: list[tuple[Path, Path | None, str]] = []
-    if root is not None:
-        root = Path(os.path.realpath(root))
-        for path in _project_files(root):
-            if _allowed(os.path.realpath(path), root):
-                project.append((path, root, path.relative_to(root).as_posix()))
-        if project and not _config.trusted(root):
-            if _config.trust_state(root)[0] is None and not session.messages:
-                notice(session, UNTRUSTED_TEXT.format(", ".join(label for *_, label in project)))
-            project = []
+    if root is None or session.parent is not None or _config.in_agent():
+        return []
+    left: dict[Any, Any] = memory(session).get("open", _open)
+    told: list[str] = []
+
+    def settle(key: str, about: object, question: str, otherwise: str, store: Callable[[bool], None]) -> None:
+        if left.get((root, key)) == (about, ui.can_ask):
+            return
+        answer = ui.ask([Question(question, ["yes", "no"])]) if ui.can_ask else []
+        word = answer[0].strip().lower() if answer else ""
+        if word in ("y", "yes", "n", "no"):
+            store(word[0] == "y")
+        else:
+            left[root, key] = about, ui.can_ask
+            told.append(otherwise)
+
+    trusted, changed = _config.trust_state(root)
+    if trusted is None:
+        names = [path.relative_to(root).as_posix() for path in _project_files(root)] + _config.needs_trust(root)
+        since, what = CHANGED_TEXT.format(_workspace.listed(changed)) if changed else "", _workspace.listed(names)
+        if names:
+            about = names, _config.gated_files(root)
+            ask, tell = since + TRUST_ASK.format(what), since + UNTRUSTED_TEXT.format(what)
+            settle("trust", about, ask, tell, functools.partial(_config.store_trust, root))
+    for name, url in _config.new_addresses(root):
+        ask, tell = ADDRESS_ASK.format(name, url), _config.ADDRESS_TEXT.format(name, url)
+        settle(name, url, ask, tell, functools.partial(_config.set_address, name, url))
+    return told
+
+
+def _instructions(session: Session) -> str | None:
+    text = instructions()
+    if text and (used := _text.tokens(text)) > MANY_TOKENS and not session.messages:
+        notice(session, MANY_TEXT.format(f"{used:,}"))
+    return text
+
+
+def instructions(*, own: bool = True) -> str | None:
+    """The instruction files as blocks: the person's and, in a trusted project, the project's down to the working directory.
+
+    Args:
+        own: Also the person's own file.
+    """
+    root = _config.project_root()
+    files: list[tuple[Path, Path | None]] = [(path, None) for path in _files_of(_config.home())] if own else []
+    if root is not None and _config.trusted(root):
+        files += [(path, root) for path in _project_files(root) if _allowed(os.path.realpath(path), root)]
     seen: set[str] = set()
-    texts = [(label, _read(path, inside, seen)) for path, inside, label in [*files, *project]]
+    texts = [(path.relative_to(top).as_posix() if top else path, _read(path, top, seen)) for path, top in files]
     blocks: list[str] = []
     left = INSTRUCTION_TOKENS
     for label, text in reversed(texts):  # the last file counts most, so it is cut last
@@ -310,14 +396,14 @@ def _instructions(session: Session) -> str | None:
         left -= _text.tokens(text)
         if block := tag("project_instructions", text + ("\n[... the rest is left out]" if cut else ""), path=label):
             blocks.insert(0, block)
-    if (used := INSTRUCTION_TOKENS - left) > MANY_TOKENS and not session.messages:
-        notice(session, MANY_TEXT.format(f"{used:,}"))
     return "\n\n".join(blocks) or None
 
 
-def _first_of(folder: Path) -> list[Path]:
-    """The instruction file of a folder: AGENTS.md, else CLAUDE.md."""
-    return [path for name in ("AGENTS.md", "CLAUDE.md") if os.path.isfile(path := folder / name)][:1]
+def _files_of(folder: Path) -> list[Path]:
+    """The instruction files of a folder: AGENTS.override.md, else AGENTS.md, else CLAUDE.md; and CLAUDE.local.md."""
+    shared = [folder / name for name in ("AGENTS.override.md", "AGENTS.md", "CLAUDE.md")]
+    found = [path for path in shared if os.path.isfile(path)][:1]
+    return found + [path for path in [folder / "CLAUDE.local.md"] if os.path.isfile(path)]
 
 
 def _project_files(root: Path) -> list[Path]:
@@ -326,7 +412,7 @@ def _project_files(root: Path) -> list[Path]:
         for part in Path(os.path.realpath(".")).relative_to(root).parts:
             folders.append(folders[-1] / part)
     own = root / ".pyptr" / "PETER.md"
-    return [*(path for folder in folders for path in _first_of(folder)), *([own] if os.path.isfile(own) else [])]
+    return [*(path for folder in folders for path in _files_of(folder)), *([own] if os.path.isfile(own) else [])]
 
 
 def _read(path: Path, inside: Path | None, seen: set[str], depth: int = 0) -> str:
@@ -493,7 +579,7 @@ def preview(prompt: str | None = None, *data: Any, **options: Any) -> str:
     import inspect
     import json
 
-    from . import _tools
+    from . import _plugins, _tools
     from ._gateway import Peter
 
     ns = options.pop("ns", None)
@@ -515,22 +601,24 @@ def preview(prompt: str | None = None, *data: Any, **options: Any) -> str:
         ns=ns,
         messages=[],
         settings=options,
-        state={"attached": given | named},
+        state={"attached": given | named, "prompt": {"open": {}}},
         parent=None,
+        kind="chat",
         file=None,
         notebook=None,
         on=lambda *args, **kwargs: None,
         emit=lambda type, **event: notices.append(event.get("text", "")),
     )
-    with _config.override(mode=options.get("mode")):  # checks the name
+    with _config.override(mode=options.get("mode"), context=options.get("context")):  # checks the names
         mode = _config.get("mode")
     run: Any = SimpleNamespace(
         session=session,
-        ui=SimpleNamespace(can_ask=_config.can_ask()),
+        ui=SimpleNamespace(can_ask=_config.can_ask(), ask=lambda questions: []),
         guard=SimpleNamespace(mode=mode),
         provider=provider,
         model=model,
     )
+    notices += settle_trust(session, run.ui) + _plugins.prepare(session)
     tools = "\n\n".join(
         f"{tool.name}: {tool.description}\n{json.dumps(tool.schema, ensure_ascii=False)}"
         for tool in _tools.for_run(run).values()

@@ -1,0 +1,49 @@
+{
+ "files": [
+  "docs/guide/console.md",
+  "docs/guide/jupyter.md",
+  "docs/reference/cli.md"
+ ],
+ "code_lines": 840,
+ "tests_passed": 98,
+ "tests_failed": 1,
+ "lint_clean": true,
+ "notes": "I checked the pages against the code and by running them again. Console: I replayed the page's scenarios in a pseudo-terminal and added my own (undo/redo chains, file against object names, breakpoint, TERM=dumb, a team, plan mode, Ctrl-C in a single call). Jupyter: every page cell except the subshell steer ran in a real kernel, plus all pause answers, questions, a team, async and background calls, and a recorded notebook run twice through nbclient. Command line: help, listings, piped prompt, --json, and exit codes 0, 1, 2 and 130.\n\nThe one failing test, test_pages_use_only_public_names, stops at docs/reference/ask-peter.md, which is not in this unit. I ran its two checks on my three pages separately and they pass.\n\nThe strict build is clean in a scratch copy and all 69 relative links and anchors on the three pages resolve. I looked at screenshots of all three pages, not of every size and colour combination. No page is wider than the screen at 390 px; long code lines scroll.\n\ncode_lines is an estimate of page lines, since the unit has no code. lint_clean means ruff found no Python files in docs/. I added no tests, as the unit specification asks.",
+ "needs_from_others": [
+  "docs/reference/ask-peter.md or tests/test_docs.py: the page has `::: pyptr._gateway.Peter...` and `::: pyptr._session.Session`, and test_pages_use_only_public_names reads `_gateway` and `_session` as names that are not public. This is the only failing docs test.",
+  "docs/guide/execution.md, section 'In a notebook': it says the stop button works like Ctrl-C. In a notebook the button pauses: Enter continues, text steers, stop ends the run.",
+  "src _jupyter / Session.follow(): when a later turn is replayed from a recording through %peter, its answer appears twice in the cell. Seen in a real kernel; also listed as a concern in harden-C10.",
+  "src _jupyter/_team: the cell of a team shows members and progress but not their answers (confirmed). When fixed, remove the first limit in docs/guide/jupyter.md.",
+  "src _jupyter: raw <proposed_plan> tags show in the cell in plan mode (confirmed). When fixed, change the second limit in docs/guide/jupyter.md.",
+  "src _jupyter: the fold title of an `ask` call is raw JSON (confirmed).",
+  "src cli/_console, from the implementer and not rerun by me: a default model whose provider is registered by a file in ~/.pyptr/plugins is unknown when `pyptr` starts.",
+  "src, from the implementer and not rerun by me: in IPython the chat banner lists get_ipython, exit and quit as the person's objects; Ctrl-C in a single peter(\"...\") call prints a long internal traceback."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Not run by me or the implementer: VS Code, Positron, Jupyter Notebook, Colab, JupyterHub and Windows. The pages say so. The VS Code stop behaviour comes from the code.",
+  "I did not repeat the implementer's JupyterLab browser session, so steering from a subshell console and the menu name 'New Subshell Console for Notebook' rest on their run.",
+  "The Claude Code and Codex statements (a steer is read only after the answer, context left is unknown) come from the code and the implementer's stand-in provider, not a real login.",
+  "Not run, because they need a key or the network: a successful `pyptr setup <provider> --key --ack`, `--url`, `pyptr models --refresh`, `pyptr providers --check`, and signing in with `pyptr setup mcp:<server>`. For the last I saw only the refusal when nobody can answer.",
+  "The nbconvert statement was checked with nbclient, the library that executes notebooks for nbconvert. The nbconvert command and papermill were not run.",
+  "`session.compact()` in a cell was run only on a session too short to compact.",
+  "From unit reports or code only: a reloaded browser page stops drawing while the run goes on, output is shared after about 40 blocks, and a run started in the subshell console cannot be paused.",
+  "`pip install \"pyptr[jupyter]\"` and a whole `pyptr.setup()` in a cell were not run.",
+  "The kept-plan path in the console transcript is a neutral invented one, and Jupyter cell outputs are redrawn as plain text."
+ ],
+ "defects_fixed": [
+  "jupyter.md: the page could not be followed to the end. The manual-mode cell goes on with the scripted model, whose script held no reply for it. I added the logit call and its answer; the page's cells then ran in order in a real kernel, and the printed turns and objects are updated to the real output (3 turns, with `cells`).",
+  "jupyter.md: it said the stop button stops the running code. In a real kernel the code waits and goes on after Enter: the loop ran to its end and printed 59. Text and table corrected.",
+  "jupyter.md: budget={\"cost\": 0.50} was described as 'spends at most'. The budget is checked before each request, so a call can go over. It now says the call stops once it has cost that much.",
+  "jupyter.md: it did not say what happens to other slash commands in the one-cell chat. /undo and /status went to the model as prompts; the page now says so.",
+  "console.md: it said you can edit the kept plan file, which suggests an effect. The code only writes that file. Reworded.",
+  "console.md: plan mode was described as trying things 'on new names'. A run showed that the names are gone after the call. Corrected.",
+  "console.md: it said the chat reports any name that was not found. An unknown `$name` gets no message, only `@name` does. Corrected.",
+  "console.md: Ctrl-D leaves only at an empty line (key binding in composer.py). Corrected.",
+  "console.md: the wrapped line in the /undo transcript did not match the real output. Corrected.",
+  "console.md: added three missing facts: `/loop 3x`, how the rows and answers of a team look (seen in a run), and the limit of 200 model requests per prompt.",
+  "cli.md: `pyptr setup mcp:<server>` was missing, and so was that `pyptr mcp` works in a process of its own, without your objects, when no session is served. Both added from the code.",
+  "cli.md: the sentence on `python -m pyptr` was unclear, and exit code 1 wrongly said that every message goes to standard error; the result of an unfinished setup is printed to standard output. Both reworded."
+ ],
+ "parity_lines": []
+}

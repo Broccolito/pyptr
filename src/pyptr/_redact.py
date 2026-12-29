@@ -6,17 +6,24 @@ import base64
 import json
 import os
 import re
+import sys
 import threading
+import warnings
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 from ._errors import ConfigError
 
 MIN_CHARS = 8  # shorter values would hit ordinary words
 HOLD_MAX = 4096
+LATE_TEXT = (
+    "The value of {0} is already in session {1}: its model has seen it, and it may be in the recording. Replace that "
+    "key, and run pyptr.scrub(write=True) to clean the files."
+)
 
 _SECRET_NAME = re.compile(
     r"API_?KEY|ACCESS_?KEY|SECRET|TOKEN(?!IZ)|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|PRIVATE_?KEY|COOKIE|(^|_)PAT$|(^|_)KEY$",
@@ -134,9 +141,16 @@ def register_secret(name: str, value: str) -> None:
     if len(value) < MIN_CHARS or value in _known:
         return
     marker = re.sub(r"[^A-Za-z0-9_.:-]", "_", name)
+    spellings = _spellings(value)
     with _lock:
         _known[value] = marker
-        _forms = dict.fromkeys(_spellings(value), marker) | _forms
+        _forms = dict.fromkeys(spellings, marker) | _forms
+    store = sys.modules.get("pyptr._store")
+    for session in list(store.live.values()) if store else ():
+        blocks = [block for message in list(session.messages) for block in message.content]
+        said = [str(getattr(block, "text", "") or getattr(block, "args", "")) for block in blocks]
+        if any(form in text for text in said for form in spellings):
+            warnings.warn(LATE_TEXT.format(marker, session.id), stacklevel=2)
 
 
 def _spellings(value: str) -> set[str]:
@@ -195,26 +209,36 @@ def _replace(text: str, found: Counter[str] | None = None) -> str:
     return text
 
 
-def redact(text: str) -> str:
-    """Take secrets out of a text.
+def redact[T](x: T) -> T:
+    """Take secrets out of a text, or out of all texts in lists, tuples and dicts.
 
     Known values (registered ones and those of secret-looking environment variables, also URL-, JSON- or
     base64-encoded) and strings that look like keys become `[secret:NAME]`.
 
     Args:
-        text: Any text.
+        x: A text, or a container of texts. Other values stay as they are.
 
     Returns:
-        The text without the secrets.
+        The same without the secrets; a container is copied.
 
     Examples:
         >>> redact("Authorization: Bearer abcdef0123456789abcdef")
         'Authorization: Bearer [secret:auth-header]'
     """
-    if not text:
-        return text
+    if isinstance(x, str) and not x:
+        return x
     _scan_environment()
-    return _replace(text)
+    return _each(x)
+
+
+def _each(x: Any) -> Any:
+    if isinstance(x, str):
+        return _replace(x)
+    if isinstance(x, dict):
+        return {_each(key): _each(value) for key, value in x.items()}
+    if isinstance(x, tuple) and hasattr(x, "_fields"):
+        return type(x)(*map(_each, x))
+    return next((kind(map(_each, x)) for kind in (list, tuple, set, frozenset) if isinstance(x, kind)), x)
 
 
 # Before a value, the words that make it a secret: "Bearer ", "API_KEY = ".
@@ -304,12 +328,12 @@ def _start_of(form: str, text: str) -> int:
 # ---------------------------------------------------------------- files and child processes
 
 
-def scrub(path: str | Path, *, write: bool = False) -> list[str]:
+def scrub(path: str | Path | None = None, *, write: bool = False) -> list[str]:
     """Find secrets that reached a file, such as a session recorded before a key was known.
 
     Args:
-        path: A file, or a folder to search. `.git`, binary files and the files where keys belong (`.env`,
-            `auth.json`) are left alone.
+        path: A file, or a folder to search. The default is what pyptr keeps for this project: sessions, caches,
+            artifacts and plans. `.git`, binary files and the files where keys belong (`.env`, `auth.json`) are left alone.
         write: Replace what was found by `[secret:NAME]`. The default only reports.
 
     Returns:
@@ -321,13 +345,25 @@ def scrub(path: str | Path, *, write: bool = False) -> list[str]:
     Examples:
         >>> scrub(".pyptr/sessions", write=True)
         ['.pyptr/sessions/20260102T090000_ab12.jsonl: OPENAI_API_KEY (2)']
-    """
-    from ._config import write_file
 
+        As a check before a commit, which fails when something is found:
+
+        >>> sys.exit("\\n".join(pyptr.scrub()) or None)
+    """
+    from . import _auth
+    from ._config import project_dir, sessions_dir, write_file
+
+    if path is None:
+        kept = (
+            [folder / name for name in ("sessions", "cache", "artifacts", "plans")] if (folder := project_dir()) else []
+        )
+        places = dict.fromkeys([*kept, sessions_dir(create=False)])
+        return [line for place in places if place.exists() for line in scrub(place, write=write)]
     top = Path(path).expanduser()
     if not top.exists():
         raise ConfigError(f"{top} does not exist.")
     _scan_environment()
+    _auth.known()
     lines = []
     for file in [top] if top.is_file() else sorted(top.rglob("*")):
         inside = file.relative_to(top).parts

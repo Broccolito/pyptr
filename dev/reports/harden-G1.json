@@ -1,0 +1,38 @@
+{
+ "files": [
+  "README.md",
+  "docs/guide/getting-started.md",
+  "docs/guide/why-peter.md"
+ ],
+ "code_lines": 0,
+ "tests_passed": 98,
+ "tests_failed": 1,
+ "lint_clean": true,
+ "notes": "I checked the pages by running them. No tests were added, as the brief says.\n\nRun in isolated homes with scripted models:\n- README: analysis, record, replay, export, decision and coach examples. Coach kept a real revision (0 to 1).\n- Getting started: every runnable block, in a terminal and in a Jupyter kernel, including `%peter`, `%%peter` and an approval answered with `n <text>`.\n- Terminal: `setup()`, the approval question, chat, `!`, `@assay`, steering with Enter, Ctrl-C, `/exit`. The transcripts match.\n- CLI: `pyptr setup anthropic --key <file> --ack` against a loopback server; `pyptr` from a shell.\n- `pyptr.serve()` with a client through `pyptr mcp`, in manual and auto.\n- Rewind, fork isolation, modes, home-folder sessions, default route order, trust.\n\nBoth pages match their gptr articles in content; I added the one point missing from Getting started (project trust). docs/index.md and why-peter.md needed no change from me.\n\nThe strict build passes and links resolve. No page overflows at 1280 or 390 px. I looked at each page in two of the four size and scheme combinations; both figures complete when scrolled into view.\n\nThe counts are for the whole test_docs.py. The one failure is in docs/reference/ask-peter.md, another unit's page that was being edited at the time. ruff and mypy had nothing to check: the unit has no Python.",
+ "defects_fixed": [
+  "README and getting-started said the fallback without a default model is a Claude Code or Codex login that is ready. _providers._status counts either as ready when the command is found, signed in or not (a signed-out stand-in was still chosen). They now say 'an installed Claude Code or Codex'.",
+  "README said a harness stays as it is whenever a yes-or-no check passes at the start. _coach._perfect does this only when the harness has no coaching yet, so the text was wrong for coaching a coached harness again. Corrected.",
+  "README said that with serve(mode=\"manual\") the other agent can read but not change objects. Through the real bridge, `cars['z']=1` was refused but `new=cars.mpg*2` ran and added a name to the session. It now says the agent can also add new objects.",
+  "getting-started: the chat transcript showed an objects line that the page's own flow does not produce. Replaced with the line seen when running the page: 'assay, fit_code, model, task, session, unknown (+ 9 more)'.",
+  "getting-started left out project trust, which the gptr article has. Added one sentence on pyptr.trust(), checked by running: PETER.md and a project skill reach the model only after trust.",
+  "README linked only NOTICE for third-party notices, while the MIT notices it speaks of are in src/pyptr/data/COPYRIGHTS. Both are now linked."
+ ],
+ "needs_from_others": [
+  "Owner of docs/reference/ask-peter.md: test_pages_use_only_public_names fails there because its text matches `pyptr._gateway` and `pyptr._session`, probably from ::: lines. Either the page or the test pattern must change.",
+  "C5 (_setup.Terminal.choose): the whole provider list is passed as the prompt of input(). In the default Python 3.13 prompt I saw the list twice; the implementer saw it garbled with libedit. Print the list, and pass only the last line to input().",
+  "C5/A4: setup() and providers() mark Claude Code and Codex as ready when they are only installed. 'installed' would be the true word.",
+  "D1 (docs/assets/brand.css): one rule that hides img[src$='.svg#dark'] in the light scheme would replace the <style> line that several pages carry."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Not run: any real provider, Jev, Ollama inference, or a signed-in Claude Code or Codex. The key check ran only against a loopback server or a stub.",
+  "Not run: pip install pyptr, the git+https install, the three plugin install lines, and a release with pyptr.brxt. The status note covers this until release.",
+  "'Takes minutes' for coach() is not measured with a real model.",
+  "test_docs.py gave different failures from run to run (harnesses.md, extension.md, extending.md, tokens.md, ask-peter.md) while other units were editing. tokens.md failed once and passed in the last two runs; I did not look into it. Run the file again after integration.",
+  "The home page includes the whole README, so it is long rather than short. test_docs.py requires several of those sections there, so I left it.",
+  "The home figures are CSS backgrounds without alternative text; that is in brand.css, outside this unit.",
+  "The transcripts name anthropic/claude-sonnet-5-6, and no test notices when the default model changes.",
+  "'Tested on Linux and macOS, not on Windows' rests on dev/INTEGRATION.md; I ran everything on macOS only."
+ ],
+ "parity_lines": []
+}

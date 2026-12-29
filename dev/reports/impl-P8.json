@@ -1,0 +1,57 @@
+{
+ "files": [
+  "src/pyptr/_coach.py",
+  "src/pyptr/_child.py",
+  "src/pyptr/data/skills/pyptr-orchestration/SKILL.md",
+  "tests/test_coach.py",
+  "tests/test_harness.py"
+ ],
+ "code_lines": 1563,
+ "tests_passed": 158,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Runs now get the person's tools, hooks, policies, providers, prompts and named agents. Functions, lambdas and classes of the notebook go by value, through a small pickler in _child.py. Project plugins are loaded again in the run. What cannot be sent, or a plugin that does not load there, ends coach() with an error naming it.\n\nDoes not travel: commands, Enum classes and classes with other metaclasses, open connections. MCP servers added only in the session were not looked at.\n\nA coaching call is recorded as one turn: prompt coach(\"...\"), answer a YAML block with coaching and history, plus the harness id that P4's lookup matches. Replay reads it back without a model. Stopped calls and calls from agent code are not recorded.\n\nWithout check=, the first change that finished and delivered as before is kept, and later ones only if shorter. A yes/no check that every start passes still ends early, and says why.\n\nPaid-credit notices of a plan (P3's CREDITS_TEXT) stop the rounds like a limit does.\n\nKeys come from P3's _auth.child_keys, called when a run starts; coach never stores them.\n\nLint and mypy are clean on my files, and importing them loads no heavy module. _harness.py was not changed.",
+ "needs_from_others": [
+  "K1, src/pyptr/_gateway.py, _Call._replayed (lines 387-392): pass the options as the third argument, _replaying.lookup(prompt, frame_key, options), where options holds 'harness' and 'system' of the call (P4's signature: lookup(prompt, frame_key, options: Mapping[str, Any] | None = None)). Without it any recorded turn with the same prompt fits, so a changed harness still gets the old answer.",
+  "P3, src/pyptr/_auth.py, child_keys(provider: str) -> dict[str, str]: also return the key when it comes from the .env of the trusted project (_project_key). A run works in an empty folder and cannot find that file, and today the `here` test returns {}. A provider without variable names (rec.env empty) with a session-only key also gives {}.",
+  "P3, src/pyptr/_providers/_cli.py, Turn.tell(): it gives each text once per process. If the person already saw CREDITS_TEXT in an earlier call, a later coach() whose coach model runs in this process is not told and does not stop. Call request.options['notice'] each time, and keep 'once' for warnings.warn.",
+  "P3, src/pyptr/_providers/_cli.py, LIMIT (optional): also match 'reached a usage limit of your plan', the text of pyptr's own error, so that _coach.USED_UP_TEXT can go.",
+  "K1, src/pyptr/_loop.py, Run.__init__: call _plugins.prepare(session), as already listed for K1. Coaching runs do not wait for it: _child.trial() loads the plugins itself.",
+  "Docs owner, README.md and docs/reference/harnesses.md: say that without check= new coaching is kept when its run finished and delivered as before, that coach() is recorded and replayed, and that it takes options of peter() and objects by name."
+ ],
+ "contract_changes": [
+  "coach(*objects_and_prompt: Any, harness: Any = peter, check: Callable[[Trial], Any] | str | None = None, coach: Any = None, k: int = 1, strategy: str = 'parallel', focus: str | Sequence[str] = _FOCUS, rounds: int = 1, budget: Mapping[str, float] | None = None, keep: str | Sequence[str] | None = None, **named_data: Any) -> Harness  (new: **named_data)",
+  "_child.pack(things: Iterable[tuple[str, Any]]) -> bytes  (new)",
+  "_child.unpack(file: IO[bytes]) -> Iterator[Any]  (new)",
+  "_child.trial(job: Mapping[str, Any], args: dict[str, Any], objects: dict[str, Any], added: Iterable[tuple[Any, ...]]) -> dict[str, Any]  (new: added; the result has a new list 'notices', and the job a new list 'plugins')"
+ ],
+ "concerns": [
+  "The unit went from 1,394 to 1,563 code lines, against a budget of 1,000. About 100 of the new lines send notebook functions and classes to the runs, about 50 record and replay. I found nothing to remove that would not cost a feature.",
+  "Item 1 is not closed for the person until K1 passes the options to lookup(). My test covers only that the harness id is stable across processes and changes with arguments, rules and coaching.",
+  "When a plan limit or paid credits are noticed during the last runs of a round, that round is dropped and earlier rounds stay.",
+  "The 'too large' and notice paths trust list lengths from the run only up to the existing limits; the result is still JSON that is never unpickled.",
+  "Functions of the notebook go with the values of the global names they use. A key held in such a value is written to the private temporary folder of the call, as an object passed to coach() already was.",
+  "test_ctrl_c_stops_the_runs_and_returns_the_best times out when pytest is started as a shell background job with &. I think that is because such jobs ignore SIGINT; it passed 7 of 7 times alone in the foreground and in the final full run.",
+  "The tests were run on Python 3.13 only. The class pickling leaves out names that 3.13 adds to a class body; 3.14 may add more."
+ ],
+ "defects_fixed": [
+  "replay= fixed in a harness was passed on to the coaching runs; the runs now always work live.",
+  "The message for a perfect start did not say why nothing was tried; it now names a check that gives a number.",
+  "After a stop in a round that had already kept something, the kept coaching was not mentioned; it is now shown.",
+  "The record folder of a coaching call is named by UTC time first, so recordings stay in order of time.",
+  "test_a_sentence_as_check: its stand-in for _providers.resolve takes the new ready= argument of another lane."
+ ],
+ "parity_lines": [
+  "A changed harness gets the old recorded answer | needs K1 | P4 stores and compares the harness id; _gateway must pass the options to _replaying.lookup(). My side: a test that the id is the same in the next process and differs after any change",
+  "Coaching calls cannot be replayed | done | the call is one recorded turn, and replay returns the same harness and history without a model (.ipynb, .py, .qmd)",
+  "A coaching call cannot be recorded or replayed | done | same as above; also a notebook of its own; replay(live=True) says to run the script instead",
+  "Coaching without check= never keeps new guidance | done | the first change whose run finished and delivered as before is kept, and the person is told so at the start",
+  "A plan limit can go unnoticed during coaching | done | pyptr's own limit message and the paid-credits notice now stop the rounds, in the runs and in the coach model; one remaining case needs P3 (notice once per process)",
+  "Kept coaching is not shown | done | the new coaching is printed in full with a line to read it before relying on it, also after a stop",
+  "coach() takes no per-call options and no named objects | done | **named_data: objects by name, and options of peter() for the runs of this call only",
+  "Plan use and token projection are not shown before coaching | done | a line on the shared 5-hour and weekly limits, and a token projection after the starting runs; the current plan use is left out because pyptr has no source for it",
+  "Policies, hooks, tools and providers registered in the session do not reach coaching runs | done | they are sent to each run, also prompts, named agents and project plugins; what cannot be sent is an error that names it; commands do not travel",
+  "A key kept only in this Python session does not reach coaching runs | done | through P3's _auth.child_keys(provider), only for the provider of the runs; a key in the project's .env needs P3",
+  "A harness with a function, class or lambda from the notebook cannot be coached | done | sent by value; Enum classes and other metaclasses are refused with a clear message"
+ ]
+}

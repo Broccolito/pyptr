@@ -1,0 +1,53 @@
+{
+ "files": [
+  "docs/guide/execution.md",
+  "docs/guide/security.md",
+  "docs/reference/agent-code.md",
+  "SECURITY.md"
+ ],
+ "code_lines": 855,
+ "tests_passed": 98,
+ "tests_failed": 1,
+ "lint_clean": true,
+ "notes": "I checked the pages against the gate, undo, config, prompt and evaluator code and by running, then corrected three of the four files. SECURITY.md needed no change.\n\nThe one failing test is test_pages_use_only_public_names. It stops at docs/reference/ask-peter.md, another unit's page. All tests of my pages pass.\n\nI ran about 55 actions in all five modes with a scripted approver. The mode table's verdicts were right. I reran the harmless actions after _gate.py changed at 02:55, with the same result.\n\nThe auto-mode classifier blocked one of my scripts, which contained real deletes, moves and a kill. I did not run it. I judged deletes, moves and pushes with pyptr's check functions instead, which execute nothing. Earlier, scripted deletes with a declined approval had already run in a throwaway folder.\n\nThe strict site build passed in a scratch copy. Afterwards I changed a few sentences in security.md; the test suite, which builds the site and checks links, passed with them. I took screenshots of the three site pages at desktop and 390 px. I looked at nine of the 30, light and dark across the pages, not every section in both schemes. The late edits were not photographed.\n\nThe pages contain no code to lint, so lint_clean means not applicable. code_lines counts non-blank lines. I added no tests, as the brief asks.",
+ "needs_from_others": [
+  "Owner of _gate.py, important: a deny rule does not protect against deleting or moving a folder above it. With deny write(data/raw/**), check_command allows `rm -r data` and `mv data data2` even in yolo, and a delete of `data` is allowed too. A delete or move should match a deny or ask rule whose fixed part lies below its target. The page now tells people to add write(./data).",
+  "Owner of _undo.py: rewind() raises FileNotFoundError in _shown() (os.getcwd()) when the rewind itself removes the working folder, for example after agent code that made a folder and changed into it.",
+  "Owner of _undo.py or _gate.py: after agent code calls `peter.sh(...)`, the rewind report says 'object peter: not restored (it may have changed; Peter: its content cannot be copied)'. It is noise in every such report.",
+  "Owner of _undo.py: with a call chain near the depth limit, _leave() printed 'Exception ignored ... RecursionError' to the person's terminal.",
+  "Owner of _gate.py: a refusal in a thread shows the model a long traceback through _gate.py frames.",
+  "Owner of _gate.py (already reported by the writer): code that reads outside the project in manual mode asks twice when the first answer is no.",
+  "Owner of tests/test_docs.py: ignore lines that start with `:::` in test_pages_use_only_public_names. It now fails on ask-peter.md (`::: pyptr._gateway`, `pyptr._session`). Then agent-code.md can drop its `src.` prefix.",
+  "Owner of docs/assets/brand.css: move the inline rule that hides `.svg#dark` images in the light scheme into the stylesheet.",
+  "Maintainer: switch on private vulnerability reporting in the GitHub repository settings; SECURITY.md depends on it.",
+  "The writer's docstring requests for _tools/proc.py, _tools/search.py and _registry.policy still stand."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Not run by me, read in code or other reports only: consent and `pyptr setup ... --ack`, login with scope=\"keyring\", hidden key entry in peter.setup(), a call to a real MCP server, peter.app(), all notebook statements (input box, stop button, nbconvert), and the Codex and Claude Code statement.",
+  "Not run: undo of torch tensors, the 20-turn and 1 GB limits, the 5,000-file limit, the 30-day clean-up, the one-hour unattended limit, HDF5 writes, and the refusal inside a forked process. My fork check was in the blocked script; the unit reports say it was tested.",
+  "Shell routes listed as unseen (grep -r, tar, xargs, awk, ssh, F=.env; cat $F, python -c) were judged with check_command, not executed.",
+  "What shutil.rmtree('data') does under deny write(data/raw/**) was not run. The verdicts suggest it starts and is stopped at the first covered file, so files outside the rule may already be gone. The page speaks only about commands.",
+  "The depth at which a long method chain is refused depends on the caller's stack: 121 calls passed and 122 were refused in my runs. The page says about 100 or more may be refused.",
+  "auto mode does not ask before `git push --force`, `pip install` or `rm -r` of a data folder in the project. This is the policy as coded, and the page now says so; the maintainer may want to confirm it.",
+  "Other engineers were still changing _loop.py, _prompt.py, _undo.py and _gate.py while I worked. The pages match the tree as of about 03:05 on 29 December.",
+  "The SECURITY.md link on the security page is dead until the file is pushed to main."
+ ],
+ "defects_fixed": [
+  "security.md claimed that a deny rule on data/raw/** also covers deletion of a folder above. False: check_command allows `rm -r data` and `mv data data2`. The page now states the limit and the extra rule write(./data), which I checked refuses both.",
+  "security.md said project rules count only once the project is trusted. Deny and ask rules count at once: a deny rule saved in an untrusted project refused the read, and only the allow rule appeared after trust.",
+  "security.md said 'The chat asks once' about trust. Any run with somebody to answer asks. A change to AGENTS.md does not end trust (run: still trusted), while a change to .env does. Both are now stated.",
+  "security.md said nobody can answer in a script. A script started in a terminal does ask, checked through a pseudo-terminal. Corrected.",
+  "security.md said the check stops a model that pushes a branch, but auto allows `git push`. Removed. The page now says that auto does not ask before a push, a package install or deleting a data folder, and shows the ask rule.",
+  "The protected files row was wrong: .kube and .docker are not protected from deletion, while .codex, .claude and .netrc are. The row for pyptr's own files said always refused, but reading its settings runs in auto; only changes and reading stored keys are refused.",
+  "The row on files that configure left out mcp.json, SYSTEM.md and .env in .pyptr, which ask as well.",
+  "The rule on connecting after a secret was too broad. It holds for the same call and for later code that uses a name assigned there; a later call without that name connected without a question.",
+  "The long-chain limit said about 150; 122 calls were already refused. Now about 100.",
+  "'Show a secret: refused' was too broad. Printing the variable directly is refused; print(k) after k = os.environ[...] runs and is redacted. Reworded in the table and in the redaction section.",
+  "Added to security.md, each checked: reading installed packages and system folders is free in every mode, allow rules in plan open only reading, MCP tools are refused in plan, prompt_secrets=\"ask\" sends nothing without a person, sessions in the home folder are temporary, and the plan is in session.plan.",
+  "execution.md: the output limit was misstated as the first 40% and last 60% of the output, which are shares of the budget. The first request also carries skills, agents and MCP tools. context=\"none\" leaves the rest of the request. The options reported are those of pandas, NumPy and matplotlib. session.status was missing.",
+  "execution.md: added two points from the gptr article, random state (a sub-agent moves it, team and parallel members do not, both run) and memory use.",
+  "agent-code.md: said that pip always means that of the running Python. In an environment without pip it is not found or is another one. Also stated that a person's own calls have no question and no undo, and linked the undo limits."
+ ],
+ "parity_lines": []
+}

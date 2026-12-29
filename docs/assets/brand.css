@@ -79,15 +79,59 @@
   color: var(--muted);
 }
 
+/* The copy button lies on the code: it shows while the mouse or the focus is in the block, never on a touch screen. */
+.md-typeset .md-code__nav {
+  background-color: var(--cream);
+}
+
+.md-typeset pre:not(:hover, :focus-within) > .md-code__nav {
+  opacity: 0;
+}
+
+@media (hover: none) {
+  .md-typeset .md-code__nav {
+    display: none;
+  }
+}
+
 .md-typeset .mark {
   float: right;
-  width: 6rem;
+  width: 5rem;
+  margin-bottom: -1rem; /* so that the first line of text below it keeps its full width */
+}
+
+/* A figure in both schemes: figure.svg#only-light, then figure.svg#dark. */
+[data-md-color-scheme="default"] img[src$="#dark"] {
+  display: none;
 }
 
 /* Keywords in bold, so that they differ from strings in the same blue. */
 .highlight :is(.k, .kc, .kd, .kn, .kr, .kt, .ow) {
   color: var(--accent);
   font-weight: 600;
+}
+
+/* A block shows 90 characters in the text column. */
+.md-typeset pre > code {
+  padding-inline: 1em;
+  font-size: 0.82em;
+}
+
+@media (max-width: 44.984375em) {
+  /* On a phone a block runs from edge to edge; its code starts where the text does. */
+  .md-typeset pre > code {
+    padding-inline: 0.8rem;
+  }
+
+  .md-typeset table:not([class]) :is(th, td) {
+    min-width: 0;
+    padding-inline: 0.6em;
+  }
+}
+
+/* The labels of the reference, such as "property": the theme fades them below WCAG AA. */
+.md-typeset .doc-label {
+  opacity: 1;
 }
 
 /* Short inline code stays on one line (dev/docs.py marks it). */

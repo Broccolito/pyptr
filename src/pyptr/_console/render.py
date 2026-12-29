@@ -7,10 +7,11 @@ import json
 import os
 import re
 import tempfile
+import threading
 import time
 from collections import deque
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -21,7 +22,7 @@ from .. import _config, _gate, _loop, _store, _text
 from .._redact import redact
 from .._tools.output import clean as printed
 from .._types import Answer, Approval, EvalResult, Event, Image, Question, ToolResult, Usage
-from .._ui import _as_person
+from .._ui import as_person
 from .._usage import Ledger
 from .grammar import approval, choices, elapsed
 from .markdown import BLUE, DIM, GOLD, RED, WIDTH, MarkdownStream, clean, code, render
@@ -35,6 +36,7 @@ ERROR_ROWS = 6
 KEPT = 20  # calls that can be shown in full
 _TRIES = 5
 _FILES = re.compile(r"\A--- .*\n\+\+\+ .*\n")  # the head of a unified diff
+_OF_MEMBERS = "tool_start", "tool_end", "usage", "retry", "notice"  # shown while a team works; text waits for the end
 
 
 @dataclass
@@ -50,6 +52,7 @@ class Call:
     refused: bool = False
     declined: bool = False  # by the person
     images: list[str] = field(default_factory=list)  # where they were saved
+    by: str = ""  # the member of a team that made it
 
     @property
     def code(self) -> list[str]:
@@ -62,7 +65,8 @@ class Call:
 
 def head(call: Call) -> Text:
     """One row that says what a call does."""
-    row = Text.assemble(("▎ ", GOLD), (_name(call.name), "bold"), "  ", no_wrap=True)
+    by = f"{call.by}  " if call.by else ""
+    row = Text.assemble(("▎ ", GOLD), by, (_name(call.name), "bold"), "  ", no_wrap=True)
     if lines := call.code:
         first = next((line for line in lines if line.strip()), "")
         return row.append_text(code(first)).append(_more(len(lines) - 1, "line"), DIM)
@@ -75,6 +79,11 @@ def head(call: Call) -> Text:
 def _cut(row: Text, width: int, less: int) -> None:
     """Keep a row on one line of the terminal, with room for `less` more columns."""
     row.truncate(max(20, min(width, WIDTH + 2) - less), overflow="ellipsis")
+
+
+def _named(member: str) -> str:
+    """The name of a member on one row. It can be a label from the data."""
+    return " ".join(clean(member).split())
 
 
 def _name(name: str) -> str:
@@ -119,14 +128,14 @@ def _outcome(value: EvalResult | None, diff: str, details: dict[str, Any]) -> st
         return "stopped"
     if value:
         kinds = (("+", value.changes.added), ("~", value.changes.modified), ("-", value.changes.removed))
-        return clean("  ".join(f"{mark} {_some(names)}" for mark, names in kinds if names))
+        return clean("  ".join(f"{mark} {some(names)}" for mark, names in kinds if names))
     if diff:
         first = [line[:1] for line in diff.split("\n")]
         return f"+{first.count('+')} -{first.count('-')}"
     return f"{details['bytes']:,} bytes" if "bytes" in details else ""
 
 
-def _some(names: Sequence[str], most: int = 4) -> str:
+def some(names: Sequence[str], most: int = 4) -> str:
     return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
 
 
@@ -200,11 +209,22 @@ def context_left(session: Session) -> float | None:
     from .._compact import limit
 
     route = session.route if isinstance(session.route, tuple) else None
-    used = next((m.usage.total for m in reversed(session.messages) if m.usage), None)
+    last = next((m for m in reversed(session.messages) if m.usage or m.meta.get("kind") == "summary"), None)
+    used = last.usage.total if last and last.usage else None  # not what was used before a compaction
     if route is None or used is None or not route[1].context_window or getattr(route[0], "runs_tools", False):
         return None
     most = limit(route[1])
     return max(0.0, 1 - used / most)
+
+
+def _by(event: Event) -> str:
+    """Whose event it is, when it comes from a member of a team."""
+    return f"sub-agent {event.data['member']}: " if event.data.get("member") else ""
+
+
+def _everything() -> bool:
+    """Whether the person wants to see calls in full and the model's reasoning."""
+    return bool(_config.get("verbose") == "all")
 
 
 def save_images(session: Session, images: Iterable[Image]) -> list[str]:
@@ -240,13 +260,29 @@ class Renderer:
         self.kind = ""  # of the block that was written last
         self.ended = False  # a run settled, and its status was shown
         self._blank = False  # the last row is a blank one
-        self._open: dict[str, Call] = {}
+        self._open: dict[tuple[str, str], Call] = {}  # by member and id
         self._stream: MarkdownStream | None = None
         self._due = 0.0  # when the row in progress may be drawn again
+        self._thought = ""  # the line of reasoning in progress
+        self._said: dict[str, str] = {}  # the last text of each member of a team
+        self._lock = threading.RLock()  # the output of a call comes from a thread of its own
 
     def emit(self, event: Event) -> None:
-        if show := getattr(self, f"_on_{event.type}", None):
-            show(event)
+        kind, member = event.type, event.data.get("member")
+        with self._lock:
+            if member and kind == "message":
+                self._said[member] = event.data["message"].text.strip() or self._said.get(member, "")
+            elif member and kind == "run_end":
+                self._answer_of(member)
+            elif (not member or kind in _OF_MEMBERS) and (show := getattr(self, f"_on_{kind}", None)):
+                show(event)
+
+    def _answer_of(self, member: str) -> None:
+        """What a member of a team said last, in one block under its name."""
+        if text := self._said.pop(member, ""):
+            stream = MarkdownStream(self.term.width)
+            name = render(Text(f"sub-agent {_named(member)}", f"bold {BLUE}"), self.term.width())
+            self._put(f"answer of {member}", name + stream.feed(redact(text)) + stream.finish())
 
     def say(self, text: Any, style: str = "", *, kind: str = "notice") -> None:
         """Write rows of plain text, dim unless a style is given."""
@@ -273,6 +309,7 @@ class Renderer:
 
     def _on_run_start(self, event: Event) -> None:
         self._open.clear()
+        self._said.clear()
         self.ended, self.term.spent = False, ""
         self._doing("thinking")
 
@@ -285,11 +322,31 @@ class Renderer:
             if not (delta := delta.lstrip("\r\n")):
                 return
             self._stream = MarkdownStream(self.term.width)
+        self._end_thought()
         self.term.state = "responding"
         start, rows = time.monotonic(), self._stream.feed(delta)
         if rows or start >= self._due:  # a long line takes long to draw: at most a fifth of the time goes into it
             self._put("text", rows, self._stream.live)
             self._due = 5 * time.monotonic() - 4 * start
+
+    def _on_thinking(self, event: Event) -> None:
+        if not _everything():
+            return
+        if self._stream:  # a model may think between two texts
+            self._put("text", self._stream.finish())
+        start = time.monotonic()
+        *rows, self._thought = (self._thought + event.data["delta"]).split("\n")
+        if rows or start >= self._due:
+            self._put("thinking", "".join(map(self._dim, rows)), self._dim(self._thought).rstrip("\n"))
+            self._due = 5 * time.monotonic() - 4 * start
+
+    def _end_thought(self) -> None:
+        thought, self._thought = self._thought, ""
+        if thought:
+            self._put("thinking", self._dim(thought))
+
+    def _dim(self, line: str) -> str:
+        return render(Text(clean(line), DIM), self.term.width(), 4)
 
     def _on_message(self, event: Event) -> None:
         message = event.data["message"]
@@ -298,7 +355,8 @@ class Renderer:
         self._close(cut=message.stop_reason in ("aborted", "error", "length"))
 
     def _close(self, *, cut: bool = False) -> None:
-        """End the answer that is being written; a stopped one keeps the line it was in."""
+        """End the text that is being written; a stopped answer keeps the line it was in."""
+        self._end_thought()
         stream, self._stream = self._stream, None
         if stream:
             self._put("text", stream.finish() + render(Text("…", DIM)) * cut)
@@ -309,13 +367,17 @@ class Renderer:
         if "/" in event.data["id"]:  # made by the code of another call
             return
         self._close()
-        data = event.data
-        call = self._open[data["id"]] = Call(data["name"], dict(data["args"]), data["preview"])
-        self.term.state = _name(call.name)
-        self._show(call)
+        data, member = event.data, event.data.get("member", "")
+        by = _named(member)
+        call = self._open[member, data["id"]] = Call(data["name"], dict(data["args"]), data["preview"], by=by)
+        self.term.state = f"{by} {_name(call.name)}".lstrip()
+        if by:  # one row in progress cannot show several calls
+            self.term.write()
+        else:
+            self._show(call)
 
     def _on_tool_output(self, event: Event) -> None:
-        if call := self._open.get(event.data["id"]):
+        if call := self._open.get(("", event.data["id"])):
             call.output = (call.output + event.data["text"])[-100_000:]
             self._show(call)
 
@@ -333,7 +395,7 @@ class Renderer:
 
     def _on_tool_end(self, event: Event) -> None:
         data = event.data
-        call = self._open.pop(data["id"], None)
+        call = self._open.pop((data.get("member", ""), data["id"]), None)
         if call:
             call.result, call.seconds, call.refused = data["result"], data["elapsed"], data["refused"]
             images = [block for block in call.result.content if isinstance(block, Image)]
@@ -344,7 +406,7 @@ class Renderer:
                 call.images = save_images(session, images)
             self.calls.append(call)
             self.term.drain()  # what C code printed goes before the row
-            self._put("call", call_rows(call, self.term.width()))
+            self._put("call", call_rows(call, self.term.width(), whole=_everything()))
             self._doing("thinking")
         self._stop_if_wanted(event)
 
@@ -366,7 +428,7 @@ class Renderer:
         """End the run after a Ctrl-C that the code caught."""
         session = _store.live.get(event.session)
         if stop := self.term.interrupted and session is not None:
-            session.cancel()
+            session.root.cancel()  # the team, when it is a member
         return stop
 
     def _on_queue(self, event: Event) -> None:
@@ -380,17 +442,20 @@ class Renderer:
 
     def _on_usage(self, event: Event) -> None:
         session = _store.live.get(event.session)
-        if session is not None and session._run:
-            self.term.spent = spent(session._run.rows)
+        if session is not None and session.root._run:
+            self.term.spent = spent(session.root._run.rows)
 
     def _on_retry(self, event: Event) -> None:
         after = f" in {event.data['delay']:.1f} s" if event.data["delay"] else ""
         self._close(cut=True)
-        self.say(f"retrying{after} ({' '.join(str(event.data['reason']).split())[:200]})")
+        self.say(f"{_by(event)}retrying{after} ({' '.join(str(event.data['reason']).split())[:200]})")
         self._doing("retrying")
 
     def _on_notice(self, event: Event) -> None:
-        self.say(event.data["text"], "default" if event.data["level"] == "warn" else "")
+        text, by = event.data["text"], _by(event)
+        if not text.startswith(by[:-2]):  # a team that speaks of its member names it
+            text = by + text
+        self.say(text, "default" if event.data["level"] == "warn" else "")
 
     def _on_compact(self, event: Event) -> None:
         before, after = (_text.count(event.data[key]) for key in ("tokens_before", "tokens_after"))
@@ -409,9 +474,12 @@ class Renderer:
 
     def approve(self, request: Approval) -> Answer:
         run = _loop.current_run()
-        child = None if run is None or run.session.parent is None else run.session
-        who = "" if child is None else f"sub-agent {child.name or child.id}: "
-        return _as_person(lambda: self._approve(request, who))
+        who, child = "", None if run is None else run.session
+        if child is not None and child.parent is not None:
+            team = getattr(child.parent, "members", {})
+            who = f"sub-agent {next((n for n, x in team.items() if x is child), child.name or child.id)}: "
+            request = replace(request, summary=request.summary.removeprefix(who))
+        return as_person(lambda: self._approve(request, who))
 
     def _approve(self, request: Approval, who: str) -> Answer:
         same = (call for call in reversed(self._open.values()) if call.name == request.tool and not who)
@@ -483,7 +551,7 @@ class Renderer:
         return text
 
     def ask(self, questions: list[Question]) -> list[str]:
-        return _as_person(lambda: [self._ask(question) for question in questions])
+        return as_person(lambda: [self._ask(question) for question in questions])
 
     def _ask(self, question: Question) -> str:
         width, options = self.term.width(), [clean(option) for option in question.options]
@@ -500,4 +568,4 @@ class Renderer:
 
     def secret(self, question: str) -> str | None:
         """An answer that is not shown while it is typed. `setup()` asks for keys with it."""
-        return _as_person(lambda: self.term.ask(render(Text(f"? {clean(question)}", "bold"), self.term.width()), True))
+        return as_person(lambda: self.term.ask(render(Text(f"? {clean(question)}", "bold"), self.term.width()), True))

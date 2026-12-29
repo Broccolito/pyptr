@@ -1,0 +1,34 @@
+{
+ "files": [
+  "docs/guide/system-one.md",
+  "docs/guide/tokens.md",
+  "docs/reference/results.md"
+ ],
+ "code_lines": 1255,
+ "tests_passed": 96,
+ "tests_failed": 3,
+ "lint_clean": true,
+ "notes": "Wrote the three pages in full. Their 30 runnable blocks (19, 9, 2) pass, and so do all 8 tests in tests/test_docs.py selected for these pages. The 3 failures in the full run are in other units' pages: docs/guide/extending.md, docs/guide/harnesses.md and docs/reference/extension.md. The strict site build of the final text reports no issues. ruff and mypy do not apply to Markdown; the python blocks are ruff-formatted at 88 columns.\n\nI took headless Chrome screenshots at 1280 and 390 px, light and dark, and looked at a sample covering each page, not every slice. As a result I wrapped long code, replaced a table unreadable on a phone, and removed a stray `preview` signature.\n\nChoices:\n- system-one.md adds \"Three uses in research\" and \"Check the answers against hand labels\" (threshold chosen on one half, reported on the other, then a calibration table). \"Jev, local Clef and emulation\" became \"Choose a decision model\".\n- tokens.md adds \"What each turn adds\" and \"Tool output\".\n- The accuracy numbers come from a scripted model, and the page says so.\n- The figure appears as a light and a dark image with a one-line inline style, as in getting-started.md. It animates only once scrolled into view.\n- Token sizes are dated, illustrative estimates.",
+ "needs_from_others": [
+  "src/pyptr/_errors.py, BudgetExceeded has no docstring. Exact text: \"\"\"The run reached a limit of `budget=`. `kind` is `tokens`, `cost` or `turns`, `limit` the limit and `used` what was used.\"\"\" The page carries this sentence now; remove it there once the docstring exists.",
+  "src/pyptr/_errors.py, NoAnswerError. Exact text: \"\"\"A decision model gave no usable answer and the value was used as if it had. With `uncertain=\"stop\"`, `answers` holds all the answers and `index` the position of the first without one.\"\"\"",
+  "zensical.toml: set docstring_options = { returns_multiple_items = false } globally for mkdocstrings. Otherwise a \"Returns:\" text of several lines becomes several table rows. I set it per object for `prob` and `risk` only.",
+  "docs/assets/brand.css: add [data-md-color-scheme=\"default\"] img[src$=\".svg#dark\"] { display: none }. Then the inline <style> lines in system-one.md, getting-started.md and teams.md can go.",
+  "src/pyptr/_system1.py, Cache: if cache_commit=True is set after the cache's salt file exists and only decision calls follow, .pyptr/.gitignore stays `*`, so Git does not take the answers. Suggested fix: call _config.project_dir(create=True) in Cache._put as well as in _salt. The guide says to set it before the first question.",
+  "Owners of docs/guide/extending.md, docs/guide/harnesses.md and docs/reference/extension.md: these pages fail tests/test_docs.py in my last run (`peter.cpm` not listed in the reference; coach() cannot send the provider `cloud` to another process; a python block with `pyptr.registry(*, remove=None)` is not valid syntax)."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Nothing ran against a live Jev, Clef, OpenRouter, Vercel, Anthropic or OpenAI. The `python no-run` examples were run as equivalents, against the fake provider or a stubbed decision request. pyptr.setup(\"jev\") and pyptr.setup(\"ollama/clef-flash\") were not run.",
+  "model=\"emulate:haiku\" was run only as far as the missing-key error. Emulation itself was tested with a fake chat model.",
+  "Provider prompt caching is described from pyptr's adapter code and general knowledge, not from observed hits: the cache marks for Anthropic and Bedrock, the OpenAI session key, the minimum size, and expiry after minutes to an hour. \"A tenth of the input price or less\" comes from the catalogue rows I looked at.",
+  "Jev at 0.042 USD per million input tokens is from the shipped catalogue. 400 tokens per abstract is my assumption, so 0.17 USD for 10,000 abstracts is arithmetic, not a measurement.",
+  "The confidence figures 0.85 (Jev) and 0.64 (Clef) come from pyptr's own formula, not from the services.",
+  "Taken from source or earlier reports, not run: outputs get half the space once the context is half used; a failed summary leaves the conversation as it was; requests in flight at Ctrl-C have unknown cost; a batch stops after 20 failures in a row; Claude Code and Codex logins are not compacted; a single overlong message is not summarised; Clef needs Ollama 0.35.1.",
+  "These statements are general judgement, not tested: a crowded context makes answers worse, models work better before the window is nearly full, and the order of the tips under \"Reduce context\".",
+  "Behaviour users may not expect, stated in the guide: a table over 50 rows inside a dict is sent as a description without a warning, and a missing cell is sent as null and still answered.",
+  "At 390 px, tables with four columns scroll sideways, as they do in the theme elsewhere."
+ ],
+ "defects_fixed": [],
+ "parity_lines": []
+}

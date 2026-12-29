@@ -35,7 +35,7 @@ text{fill:var(--ink);font:500 8px "IBM Plex Mono",ui-monospace,"SF Mono",Menlo,C
 <path class="ln a2" pathLength="1" d="M204 80H133" marker-end="url(#h)"/>
 <text class="n a2" x="168" y="75" text-anchor="middle">tool call</text>
 <rect class="dot" x="128" y="72" width="2" height="16"/>
-<text class="n" x="129" y="98" text-anchor="middle">permission gate</text>
+<text class="n" x="129" y="98" text-anchor="middle">permission check</text>
 <path class="ln a3" pathLength="1" d="M125 80H42" marker-end="url(#h)"/>
 <text class="n a3" x="84" y="75" text-anchor="middle">Python code</text>
 <g class="a3"><rect class="ln" x="32.5" y="84.5" width="7" height="14"/><text x="27" y="95" text-anchor="end">fit</text></g>

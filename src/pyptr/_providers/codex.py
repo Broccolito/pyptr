@@ -35,8 +35,8 @@ CODEX = Cli(
     keep=("CODEX_HOME",),
     billing=re.compile(r"(OPENAI_API_KEY|CODEX_API_KEY|CODEX_ACCESS_TOKEN|OPENAI_BASE_URL)$"),
     notice="The codex route uses your own Codex CLI and its active authentication. A signed-in status can include "
-    "an API-key login and does not establish subscription billing. Check your CLI account and billing. Each turn "
-    "adds about 19-38K input tokens of Codex's own instructions.",
+    "an API-key login and does not establish subscription billing. Check your CLI account and billing. Codex "
+    "adds its own instructions to each turn (about 6-9K input tokens), and the AGENTS.md of your Codex folder.",
 )
 # everything Codex can do by itself
 OFF = (
@@ -108,6 +108,7 @@ class CodexTurn(Turn):
                 "--json",
                 "--ignore-user-config",
                 "--skip-git-repo-check",
+                *(() if self.request.session_id else ("--ephemeral",)),  # nothing will resume it
                 *(("-m", model) if model else ()),
                 *(word for feature in OFF.split() for word in ("--disable", feature)),
                 *(word for key, value in settings.items() for word in ("-c", f"{key}={toml(value)}")),

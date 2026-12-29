@@ -1,0 +1,74 @@
+{
+ "files": [
+  "src/pyptr/_describe.py",
+  "src/pyptr/_workspace.py",
+  "src/pyptr/_evaluate.py",
+  "tests/test_describe.py",
+  "tests/test_workspace.py",
+  "tests/test_evaluate.py"
+ ],
+ "code_lines": 1689,
+ "tests_passed": 184,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "The items of the list are closed in the three files, except parts that lie in other lanes and the check for broken installs.\n\nChoices where the contract was silent:\n- Sizes: one walk over at most 10,000 parts, each counted once. An estimate is an `About` (an int subclass), and `size_text` prints \"about\". A class instance with a field of unknown size has no size.\n- In-place edits: arrays and pandas columns up to 1 MB are checksummed whole, larger ones sampled. Polars columns are hashed up to 100,000 rows, then sampled. torch's own change counter is used. Lists and dicts compare the ids of up to 1,000 items.\n- Settings: folder, environment variable names (never values), and options of numpy, pandas and matplotlib.\n- Connections and AnnData views: no query is sent and no matrix is copied. The text says how to list the tables.\n- New names show class and shape, except plain values and functions.\n- `evaluate(timeout=\"a\")`, a negative number or NaN raises ValueError before anything runs.\n\nSpeed on this loaded machine: an evaluation of one line went from about 50 to 80-190 microseconds. Signing a frame of 100,000 rows and 5 columns takes about 0.17 ms (pandas) or 0.5 ms (polars), twice per call.\n\nThe package version cache was already in place (M1), so I left it.",
+ "needs_from_others": [
+  "K2 `_prompt._changes(session, state)`: after the `- name` lines add `lines += changes.state`. `diff()` now returns ready lines such as `Working directory changed: a -> b`, so the model learns that the person moved the folder or set options between prompts. Without this, only changes made by agent code are told.",
+  "K2 `_config.DEFAULTS`: add `\"result.image_side\": 1568`, plus `result.tokens` (4000) and `result.images` (3) for K3. `_evaluate._png()` already reads `result.image_side` once the key exists. Then the `in _config.DEFAULTS` test there can go.",
+  "K3 `_tools/python.py run()`: read `result.tokens` and `result.images` from `_config` in place of RESULT_TOKENS and IMAGES, and halve the text budget when the context is more than half full (gptr `eval_budget()`).",
+  "K1 `_session.configure()`: refuse a `timeout=` that is not a positive number and a `returns=` that is not a type, before the run starts. Until then a wrong timeout reaches `evaluate()`, which raises ValueError and runs nothing; I did not test how the tool call reports that.",
+  "P2 `_undo`: nothing is required. `nbytes()` now returns `_describe.About` for an estimate, so a note could say \"about\" with `isinstance(size, About)`.",
+  "Contract owner, `_types.py`: if the integrator prefers one record, move the fields `kinds` and `state` of `_workspace.Difference` into `Changes`.",
+  "D: docs for the limits. One value changed deep inside an array or column of more than 1 MB by a helper function can be missed. Options set in the same call that first imports the package are not reported."
+ ],
+ "contract_changes": [
+  "_describe.nbytes(obj: Any, *, most: int = 10_000) -> int | None (new keyword; an estimate is an instance of the new class _describe.About(int))",
+  "_describe.size_text(n: int | None) -> str (same signature; prints \"about \" for an About)",
+  "_describe.sample(x: Any, most: int = 100, start: float = 0) -> list[Any] (was the private _some)",
+  "_describe.parts_of(x: Any) -> dict[str, Any] (new; tables and matrices of an AnnData object)",
+  "_describe.PLAIN, _describe.CODE (new tuples of classes)",
+  "_workspace.diff(before: Snapshot, after: Snapshot) -> Difference (Difference is a subclass of Changes with kinds: dict[str, str] and state: list[str]; it is true when only a setting changed, so such a call is recorded; both fields go into the `changes` of the `code` entry when not empty)",
+  "_workspace.Snapshot has a second field: state: dict[str, dict[str, Any]]",
+  "_workspace.kind_of(x: Any) -> str (new)",
+  "_workspace.listed(names: Iterable[str], most: int = 12) -> str (new; was _evaluate._some)",
+  "_workspace.user_ran(since) also reads the history of the plain Python prompt (same signature)",
+  "_evaluate.evaluate(...) raises ValueError for a timeout that is not a number of seconds (same signature; the contract says it raises only KeyboardInterrupt)"
+ ],
+ "concerns": [
+  "Size: 1,689 code lines against 1,434 before (budget 1,100). The growth is the signatures, the settings and the new describers.",
+  "scipy, anndata, statsmodels, torch, xarray and sqlalchemy are not installed here. The sparse, AnnData and statsmodels describers ran only on stand-ins, the sqlalchemy describer and the torch signature were not run at all. The sparse ones rely on the base classes scipy.sparray and scipy.spmatrix.",
+  "The pandas signature reads x._mgr.blocks and private fields of extension arrays, as _undo does. If pandas changes them, it falls back to the shape.",
+  "describe() of a LazyFrame calls collect_schema(). For a scan of a remote file that can mean one request for its header.",
+  "Options set in the same call that first imports the package are not reported, because there is no earlier state to compare with.",
+  "A Ctrl-C just before the code starts now goes to the handler in force. Under asyncio.run() that handler cancels the task and does not raise, so the code of a direct evaluate() call runs to its end (seen in a probe). From reading the code, a press during the code goes to the same handler.",
+  "xarray objects are still compared by shape only, so an edit of their values in place is not noticed.",
+  "In the plain prompt with PYTHON_BASIC_REPL=1 the history keeps lines, so statements of several lines are not listed.",
+  "Three tests of tests/test_undo.py failed once while P2 was editing _undo.py. The file passes now (143 of 143).",
+  "In a wider run of 22 test files the only failure was tests/test_cheatsheet.py::test_the_printed_sheet_fits, a 120 s timeout. INTEGRATION.md already lists that test as slow under load. I did not run it again.",
+  "Tests ran on Python 3.13 on macOS only."
+ ],
+ "defects_fixed": [
+  "A stop press just before a call's code starts now reaches the handler of the front end, so in Jupyter the person can press Enter and the code goes on (request of C10). Before, the code was always stopped. Tested with a stand-in handler, not in a kernel.",
+  "A value of type _types.Image as the last expression printed all of its bytes as text. It is now shown as a picture with the text <Image image/png> (request of C7).",
+  "Edits in the middle of a list and new values under existing dict keys, made through a helper function or at a prompt, were not noticed.",
+  "Changes made by functions to an AnnData object (a new obs column, a new layer, new values in X) are noticed. Tested on a stand-in."
+ ],
+ "parity_lines": [
+  "Object sizes can be wrong by a factor of 100 and are not marked as estimates | done | one walk over at most 10,000 parts, each counted once; 9,999 small arrays and one of 80 MB give 80 MB in either order; an estimate is printed as \"about\"",
+  "AnnData size leaves out layers, embeddings and pairwise matrices | done | X, raw, obs, var, layers, obsm, varm, obsp, varp and uns are counted; a view is not measured, which would copy it (stand-in only)",
+  "Changes of working directory, environment variables and options are not reported | done | lines after the names in the result, and such a call is always recorded; between prompts it needs K2 to print changes.state",
+  "No describer for sparse matrices | done | shape in the workspace list; values stored, share of the cells and their range in describe() (stand-in only)",
+  "Lazy tables, datasets and database connections are described by their methods | done | columns and types of LazyFrame, pyarrow datasets and readers, DuckDB relations, with rows not counted; connections name the query that lists the tables",
+  "No describer for fitted statistical models | done | statsmodels results: formula, n, R2, AIC, coefficients (stand-in only)",
+  "Session objects are described by internal fields | done | the one-line repr, the start of the answer, the names of its objects",
+  "Result limits and image size cannot be set by the person | needs K2, K3 | the figure size reads the setting result.image_side as soon as K2 adds it; token and image limits lie in _tools",
+  "New objects are named without class or shape | done | [Names added: fit (DataFrame 8 x 1)]; plain values and functions stay bare",
+  "Environment block does not name missing or broken packages, or a worker limit | done | a line \"Not installed (ask before you install one)\" and \"use at most n workers\"; broken installs are left out: finding them means checking the requirements of each package",
+  "The person's own statements are not reported at the plain Python prompt | done | user_ran() reads the history of the prompt (tried in the 3.13 prompt and the basic one)",
+  "Nested dicts are described only two levels deep | done | up to four levels, the deepest that fit the budget",
+  "In-place changes of values in data frames and arrays are not noticed, and such code can be left out of the recording | done | checksums of content up to 1 MB per array or column, samples above that; the test runs a helper function with record=False and an edit between two prompts on the fake provider",
+  "A row claimed parity but does not hold: What the person changed between prompts | done | the same signatures give the \"~ df\" line in the next prompt",
+  "/env, /tools and /checkpoints are missing | needs P7 | nothing is missing in P1; P7's /env is already in _console/commands.py",
+  "A wrong timeout= or returns= is accepted, and a bad timeout switches the limit off | needs K1 | evaluate() refuses a bad timeout before any code runs; the check when the call is made, and that of returns=, belong to _session.configure()"
+ ]
+}

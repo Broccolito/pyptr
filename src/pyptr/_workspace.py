@@ -8,15 +8,18 @@ import ctypes
 import functools
 import os
 import sys
-from collections import Counter
+import zlib
+from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from types import BuiltinFunctionType, FrameType, FunctionType, ModuleType
 from typing import Any
 
-from ._describe import nbytes, shape_of, size_text
+from . import _config
+from ._describe import CODE, PLAIN, fields_of, nbytes, parts_of, sample, shape_of, size_text
 from ._redact import redact
 from ._text import tokens
+from ._typed import typed
 from ._types import Changes
 
 _MISSING: Any = object()
@@ -163,37 +166,128 @@ def _used_names(values: Iterable[Any], ns: Mapping[str, Any]) -> set[str]:
 
 @dataclass(slots=True)
 class Snapshot:
-    """The names of a namespace, each with id, type name and a cheap signature. Holds no object."""
+    """The names of a namespace, each with id, type name and a cheap signature, and the settings of the process."""
 
     rows: dict[str, tuple[int, str, Any]] = field(default_factory=dict)
+    state: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class Difference(Changes):
+    """What changed between two snapshots."""
+
+    kinds: dict[str, str] = field(default_factory=dict)  # of names added: "ndarray 10 x 3"
+    state: list[str] = field(default_factory=list)  # one line each: folder, environment variables, options
+
+    def __bool__(self) -> bool:
+        return Changes.__bool__(self) or bool(self.state)
 
 
 def snapshot(ns: Mapping[str, Any]) -> Snapshot:
-    """Take a snapshot of the public names that are not modules. It computes nothing on the data."""
+    """Take a snapshot of the public names that are not modules. Of a large object it reads a few thousand values."""
     rows: dict[str, tuple[int, str, Any]] = {}
-    kinds: dict[type, tuple[str, Callable[[Any], Any] | None]] = {}
+    kinds: dict[type, tuple[str, Callable[[Any], Any]]] = {}
     for name, x in _public(ns):
         cls = type(x)
         kind, sign = "", None
         try:
             if cls not in kinds:
-                kinds[cls] = cls.__name__, _signature(cls)
+                kinds[cls] = cls.__name__, _signature.find(cls)
             kind, how = kinds[cls]
-            sign = how(x) if how else None
+            sign = how(x)
         except Exception:  # an object may refuse anything
-            pass
+            with contextlib.suppress(Exception):
+                sign = shape_of(x)
         rows[name] = id(x), kind, sign
-    return Snapshot(rows)
+    return Snapshot(rows, _state())
 
 
-def diff(before: Snapshot, after: Snapshot) -> Changes:
-    """The names added, changed (rebound, or the same object with another signature) and removed."""
+def diff(before: Snapshot, after: Snapshot) -> Difference:
+    """The names added, changed (rebound, or the same object with another signature) and removed, and the settings."""
     old, new = before.rows, after.rows
-    return Changes(
+    return Difference(
         added=[name for name in new if name not in old],
         modified=[name for name, row in new.items() if name in old and old[name] != row],
         removed=[name for name in old if name not in new],
+        state=list(_state_changes(before.state, after.state)),
     )
+
+
+def kind_of(x: Any) -> str:
+    """ "DataFrame 10 x 3", or "" for a plain value or a function, which the code shows."""
+    try:
+        return "" if isinstance(x, (*PLAIN, *CODE)) else f"{type(x).__name__} {shape_of(x)}".rstrip()
+    except Exception:
+        return ""
+
+
+def _state() -> dict[str, dict[str, Any]]:
+    """The settings of the process that code can change: the folder, environment variables, options of packages."""
+    variables = getattr(os.environ, "_data", os.environ)  # not decoded, which takes longer than the rest
+    state: dict[str, dict[str, Any]] = {"folder": {"": _folder()}}
+    state["environment"] = {name: hash(value) for name, value in list(variables.items())}
+    for package, options in _OPTIONS.items():
+        if module := sys.modules.get(package):
+            with contextlib.suppress(Exception):  # another version of the package
+                state[package] = options(module)
+    return state
+
+
+def _folder() -> str:
+    try:
+        return _config.working_dir()
+    except OSError:
+        return "(deleted)"
+
+
+def _flat(options: Mapping[str, Any], prefix: str = "") -> dict[str, Any]:
+    found: dict[str, Any] = {}
+    for name, value in options.items():
+        found |= _flat(value, f"{prefix}{name}.") if isinstance(value, dict) else {prefix + name: value}
+    return found
+
+
+_OPTIONS: dict[str, Callable[[Any], dict[str, Any]]] = {
+    "numpy": lambda numpy: numpy.get_printoptions() | numpy.geterr(),
+    "pandas": lambda pandas: _flat(object.__getattribute__(pandas.options, "d")),
+    # not dict(...), which would load a backend
+    "matplotlib": lambda module: {k: v for k, v in dict.items(module.rcParams) if not k.startswith("backend")},
+}
+
+
+def _state_changes(before: Mapping[str, Any], after: Mapping[str, Any]) -> Iterator[str]:
+    options = []
+    for part in filter(after.__contains__, before):
+        old, new = before[part], after[part]
+        if not _differ(old, new):
+            continue
+        names = sorted(n for n in old.keys() | new.keys() if _differ(old.get(n, _MISSING), new.get(n, _MISSING)))
+        if part == "folder":
+            yield f"Working directory changed: {_line(old[''])} -> {_line(new[''])}"
+        elif part == "environment":
+            yield f"Environment variables changed: {listed(_line(os.fsdecode(name)) for name in names)}"
+        else:
+            options += [f"{part} {name}" for name in names]
+    if options:
+        yield f"Options changed: {listed(options)}"
+
+
+def _differ(a: Any, b: Any) -> bool:
+    try:
+        return a is not b and bool(a != b)
+    except Exception:  # an array has no truth value
+        return True
+
+
+def _line(text: str) -> str:
+    """A path or name without secrets, on one line, that can be encoded: `a\\nb`."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in redact(text))
+
+
+def listed(names: Iterable[str], most: int = 12) -> str:
+    """ "a, b, c and 5 more"."""
+    names = list(names)
+    return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
 
 
 def add_assigned(changes: Changes, before: Snapshot, body: Iterable[ast.stmt]) -> None:
@@ -241,26 +335,91 @@ def _public(ns: Mapping[str, Any]) -> Iterator[tuple[str, Any]]:
         yield name, x
 
 
-def _signature(cls: type) -> Callable[[Any], Any] | None:
-    """How to see that an object of this class changed in place, or None. Must be cheap and free of side effects."""
-    if issubclass(cls, bool | int | float | complex | range):
-        return hash  # an id can be used again by another number
-    if issubclass(cls, str | bytes):
-        return lambda x: (len(x), hash(x) if len(x) < 10_000 else (x[:50], x[-50:]))
-    if issubclass(cls, list):
-        return lambda x: (len(x), id(x[0]), id(x[-1])) if x else 0
-    if issubclass(cls, type | FunctionType | BuiltinFunctionType):
-        return None
-    if shape_of.find(cls) is not shape_of.__wrapped__:
-        return shape_of
-    if hasattr(cls, "__dict__") and cls.__module__ != "builtins":
-        return _fields
-    return None
+# ---------------------------------------------------------------- signatures
+
+_WHOLE = 1_000_000  # bytes of an array that are read in full; of a larger one, some values
 
 
-def _fields(x: Any) -> Any:
-    fields = object.__getattribute__(x, "__dict__")
+@typed
+def _signature(x: Any) -> Any:
+    """What shows that an object changed in place, or None. Cheap, and it holds no reference.
+
+    One value changed in the middle of an array or a column of more than a megabyte can be missed.
+    """
+    if shape_of.find(type(x)) is not shape_of.__wrapped__:
+        return shape_of(x)
+    fields = fields_of(x) or {}
     return tuple(map(id, fields.values())) if len(fields) <= 100 else len(fields)
+
+
+_signature.register(bool, int, float, complex, range)(hash)  # an id can be used again by another number
+_signature.register(type, FunctionType, BuiltinFunctionType, "pyptr.Session")(lambda x: None)  # it changes by itself
+
+
+@_signature.register(str, bytes)
+def _(x: Any) -> Any:
+    return len(x), hash(x) if len(x) < 10_000 else (x[:50], x[-50:])
+
+
+@_signature.register(list, set, deque, dict)
+def _(x: Any) -> Any:
+    items = [*sample(dict.keys(x), 1000), *sample(dict.values(x), 1000)] if isinstance(x, dict) else sample(x, 1000)
+    return len(x), hash(tuple(map(id, items)))
+
+
+@_signature.register("numpy.ndarray")
+def _array(x: Any) -> Any:
+    if x.nbytes <= _WHOLE:
+        return x.shape, x.dtype, zlib.crc32(x.tobytes())  # of an array of objects, their addresses
+    parts = x.flat[:1000], x.flat[:: x.size // 1000 + 1], x.flat[-1000:]
+    return x.shape, x.dtype, *(zlib.crc32(part.tobytes()) for part in parts)
+
+
+@_signature.register("pandas.DataFrame", "pandas.Series")
+def _(x: Any) -> Any:
+    """By column: pandas may join the blocks that hold them when it only reads. Of a wide table, some columns."""
+    step = x.size // max(1, len(x)) // 100 + 1
+    found = {}
+    for block in x._mgr.blocks:
+        where, values = block.mgr_locs.as_array, block.values
+        for i in (where % step == 0).nonzero()[0]:
+            found[int(where[i])] = (
+                _column(values[i]) if getattr(values, "ndim", 1) == 2 else (id(values), _column(values))
+            )
+    return x.shape, tuple(map(id, x._mgr.axes)), sorted(found.items())
+
+
+def _column(x: Any) -> Any:
+    """Of an array of pandas, those that hold its content."""
+    arrays = [x] if hasattr(x, "tobytes") else [getattr(x, n, None) for n in ("_ndarray", "_data", "_mask")]
+    found = [_array(a) for a in arrays if hasattr(a, "flat")]
+    numpy: Any = sys.modules["numpy"]
+    for chunk in getattr(getattr(x, "_pa_array", None), "chunks", ()):
+        found.append((chunk.offset, len(chunk)))
+        found += [_array(numpy.frombuffer(b, "u1")) for b in chunk.buffers() if b]
+    return found
+
+
+@_signature.register("polars.DataFrame", "polars.Series")
+def _(x: Any) -> Any:
+    columns = sample(x.get_columns() if hasattr(x, "get_columns") else [x])
+    some = [(c.name, c.dtype, c.gather_every(c.estimated_size() // _WHOLE + 1)) for c in columns]
+    return x.shape, [(name, dtype, zlib.crc32(part.hash().to_numpy())) for name, dtype, part in some]
+
+
+@_signature.register("torch.Tensor")
+def _(x: Any) -> Any:
+    return shape_of(x), x._version  # torch counts the changes
+
+
+@_signature.register("scipy.sparray", "scipy.spmatrix")
+def _(x: Any) -> Any:
+    return x.shape, [_array(a) for a in vars(x).values() if hasattr(a, "flat")]
+
+
+@_signature.register("anndata.AnnData")
+def _(x: Any) -> Any:
+    return x.shape, [(name, _signature(part)) for name, part in parts_of(x).items()]
 
 
 # ---------------------------------------------------------------- what the model is told
@@ -278,7 +437,8 @@ def workspace_block(ns: Mapping[str, Any], *, budget: int = 600, focus: Iterable
     total = len(objects)
     code = (type, FunctionType, BuiltinFunctionType)
     first = [name for name in dict.fromkeys(focus) if name in objects]
-    sizes = {name: nbytes(x) for name, x in objects.items() if not issubclass(type(x), code)}
+    most = max(100, 20_000 // max(1, total))  # parts of each that are measured
+    sizes = {name: nbytes(x, most=most) for name, x in objects.items() if not issubclass(type(x), code)}
     rest = sorted(sizes.keys() - set(first), key=lambda name: (-(sizes[name] or 0), name))
     rows = []
     for name in (first + rest)[: max(_ROWS, len(first))]:
@@ -315,20 +475,19 @@ def environment_block(*lines: str) -> str:
     import platform
     import time
 
-    try:
-        folder = os.getcwd()
-    except OSError:
-        folder = "(deleted)"
     free = "" if getattr(sys, "_is_gil_enabled", lambda: True)() else ", free-threaded"
     memory = _memory()
-    machine = f"{os.cpu_count()} cores" + (f"; {memory} memory" if memory else "")
-    packages = ", ".join(_installed()) or "none of the usual data packages"
+    cores = os.cpu_count() or 1
+    machine = f"{cores} cores (use at most {max(1, cores - 1)} workers)" + (f"; {memory} memory" if memory else "")
+    installed = _installed()
+    absent = [package for package in _PACKAGES.split() if package not in installed]
     body = [
         f"Date: {time.strftime('%Y-%m-%d')}",
-        f"Working directory: {folder}",
+        f"Working directory: {_line(_folder())}",
         f"Front end: {_front_end()}",
         f"Python {platform.python_version()}{free} on {platform.platform(terse=True)} {platform.machine()}; {machine}",
-        f"Installed: {packages}",
+        f"Installed: {', '.join(installed.values()) or 'none of the usual data packages'}",
+        *([f"Not installed (ask before you install one): {', '.join(absent)}"] if absent else []),
         *lines,
     ]
     return "<environment>\n" + "\n".join(body) + "\n</environment>"
@@ -348,14 +507,15 @@ def _front_end() -> str:
     return "Jupyter kernel" if hasattr(shell, "kernel") else "IPython terminal"
 
 
-def _installed() -> Iterator[str]:
-    """Data packages with their versions. None is imported to find out."""
+def _installed() -> dict[str, str]:
+    """Data packages with their versions, by name. None is imported to find out."""
     folders = [folder for folder in sys.path if os.path.isdir(folder)]
-    known = _versions(tuple((folder, os.stat(folder).st_mtime_ns) for folder in folders))
+    found, known = {}, _versions(tuple((folder, os.stat(folder).st_mtime_ns) for folder in folders))
     for package in _PACKAGES.split():
         loaded = sys.modules.get(_IMPORTS.get(package, package))
         if version := getattr(loaded, "__version__", None) or known.get(package):
-            yield f"{package} {version}{' (imported)' if loaded else ''}"
+            found[package] = f"{package} {version}{' (imported)' if loaded else ''}"
+    return found
 
 
 @functools.lru_cache(maxsize=1)
@@ -383,7 +543,8 @@ def mark() -> int:
 def user_ran(since: Any) -> list[str]:
     """The statements the person ran since a mark, one line each and without secrets, except those that call `peter`.
 
-    Only IPython and Jupyter keep a history; elsewhere the list is empty. A statement that failed is listed too.
+    From the history of IPython, Jupyter or the Python prompt; a script has none. A statement that failed is listed
+    too. The plain prompt of older versions keeps lines: of a statement of several lines, nothing is listed.
     """
     cells = _cells()
     ran: list[str] = []
@@ -398,10 +559,17 @@ def user_ran(since: Any) -> list[str]:
                 if number == len(cells) - 1:  # this cell runs now: what follows has not run
                     break
                 continue
+            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Name | ast.Constant):
+                continue  # only a look, or an answer to a question
             line = " ".join(redact(ast.get_source_segment(cell, node) or "").split())  # before a cut hides a key
             ran.append(line if len(line) <= 120 else line[:117] + "...")
     return ran[-_RAN:]
 
 
 def _cells() -> list[str]:
-    return getattr(getattr(_shell(), "history_manager", None), "input_hist_parsed", [])
+    if _shell() or not hasattr(sys, "ps1"):
+        return getattr(getattr(_shell(), "history_manager", None), "input_hist_parsed", [])
+    for name in ("_pyrepl.readline", "readline"):  # the prompt of 3.13 and later, and the one before
+        if (history := sys.modules.get(name)) and (n := history.get_current_history_length()):
+            return [history.get_history_item(i) or "" for i in range(1, n + 1)]
+    return []

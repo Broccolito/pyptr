@@ -13,8 +13,8 @@ from typing import Literal
 import pytest
 
 from pyptr import _config, _store
-from pyptr._errors import ConfigError, MaxTurns, NobodyToAsk, PyptrError, ReplayError
-from pyptr._gateway import _OPTIONS, Peter, peter
+from pyptr._errors import ConfigError, MaxTurns, NobodyToAsk, PyptrError, ReplayError, SetupError
+from pyptr._gateway import OPTIONS, Peter, peter, typed
 from pyptr._providers.fake import fake
 from pyptr._session import Session
 from pyptr._types import Image, Message, Tool
@@ -132,6 +132,16 @@ def test_unpacked_arguments_are_found_by_identity():
     assert attached(model) == ["xs", "ys"]
 
 
+def test_a_given_namespace_names_its_objects():
+    def ask(*data, **options):  # its frame knows the object only as one of `data`
+        return peter("Go", *data, model=fake("ok"), **options)
+
+    readings = [1, 2]
+    ns = {"numbers": readings}
+    ask(readings, ns=ns)
+    assert ns.keys() == {"numbers", "peter"}
+
+
 def test_without_source():
     ns = {"peter": peter, "xs": [1], "n": 3, "model": fake("ok")}
     exec("peter('Go', xs, n, model=model)", ns)
@@ -206,7 +216,7 @@ def test_options_match_the_signature():
     import inspect
 
     parameters = inspect.signature(Peter.__call__).parameters.values()
-    assert {p.name for p in parameters if p.kind is p.KEYWORD_ONLY} == set(_OPTIONS)
+    assert {p.name for p in parameters if p.kind is p.KEYWORD_ONLY} == set(OPTIONS)
 
 
 def test_a_session_as_the_first_argument():
@@ -312,11 +322,94 @@ def test_a_decision_by_model_code_is_paid_by_its_session():
     assert s.ns["yes"] is True and len(s.usage.rows) == 3 and not s.children, s.messages[2].text
 
 
+def test_model_code_may_use_a_model_whose_key_is_stored(monkeypatch):
+    from pyptr import _auth, _providers
+
+    for name in ("typesafe", "anthropic"):
+        _auth.store(name, {"type": "api_key", "key": f"{name}-test-0123456789"})
+        _config.set_consent(name)
+    models = {"typesafe": fake(0.9, name="typesafe", kind="decision"), "anthropic": fake("Hi.", name="anthropic")}
+    monkeypatch.setattr(_providers, "_provider", lambda rec, model: models[rec.name])
+    for line in ("found = bool(peter('Is it?', 'x', model='jev'))", "found = peter('Say hi', model='sonnet').text"):
+        s = peter("Go", ns=(ns := {"peter": peter}), model=fake([code(line), "ok"]))
+        assert ns.get("found") in (True, "Hi."), s.messages[2].text
+
+
+def test_a_rewind_does_not_name_peter():
+    jev = fake(0.9, kind="decision")
+    model = fake([code("y = bool(peter('Is it?', 'x', model=jev))"), "ok"])
+    s = peter("Go", ns={"jev": jev, "peter": peter}, model=model)
+    report = str(s.rewind())
+    assert "object y: removed" in report and "object peter" not in report
+
+
 def test_a_decision_with_its_own_budget():
     jev = fake(0.9, kind="decision")
     ask = "yes = bool(peter('Is it?', 'x', model=jev, budget={'turns': 1}))"  # the requests of the run are not its own
     s = peter("Go", ns={"jev": jev}, model=fake([code(ask), "ok"]))
     assert s.ns.get("yes") is True, s.messages[2].text
+
+
+def test_a_decision_refuses_what_only_an_agent_does():
+    jev = fake(0.9, kind="decision")
+    given = {"agents": "x", "parallel": 2, "background": True, "run": False, "until": len, "tools": ["read"]}
+    for name, x in {**given, "mode": "plan", "thinking": "high", "timeout": 1, "system": "x", "max_turns": 2}.items():
+        with pytest.raises(ConfigError, match=f"^{name}= does not go with a System 1 question"):
+            peter("Is it?", "x", model=jev, **{name: x})
+    with pytest.raises(ConfigError, match=r"^mode=, max_turns= do not go"):
+        peter("Is it?", "x", returns=bool, mode="plan", max_turns=2)
+    assert not jev.requests and peter("Is it?", "x", model=jev, quiet=True, run=True, background=False)
+
+
+def test_the_names_of_inputs_of_a_decision():
+    jev = fake(0.9, kind="decision")
+    for name in ("judge", "level", "choice", "image", "names", "content", "skill", "tool", "agent", "name", "context"):
+        assert peter("Is it?", model=jev, **{name: f"the {name}"})
+        assert f"the {name}" in str(jev.requests[-1])
+    peter("Is it?", "the text", context="the context", model=jev)
+    assert "the text" in str(jev.requests[-1]) and "the context" in str(jev.requests[-1])
+    for name, near in {"thresold": "threshold", "choises": "choices", "labels": "levels"}.items():
+        with pytest.raises(TypeError, match=f"Did you mean '{near}'.*pass a dict"):
+            peter("Is it?", "x", model=jev, **{name: 1})
+    assert peter("Is it?", {"labels": "x"}, model=jev)
+    with pytest.raises(TypeError, match=r"Did you mean 'tools'.*without a name"):
+        peter("Go", tool=1, model=fake("ok"))
+
+
+def test_a_session_and_other_inputs_are_judged_together():
+    jev = fake(0.9, kind="decision")
+    s = peter("Go", ns={}, model=fake("the answer"))
+    peter(s, "Does it agree?", "the reference", model=jev)
+    assert "the answer" in str(jev.requests[-1]) and "the reference" in str(jev.requests[-1])
+
+
+def test_images_of_a_decision():
+    jev = fake(0.9, kind="decision")
+    with pytest.raises(ConfigError, match="images"):  # this model takes none, and the call says so
+        peter("Is it?", "x", model=jev, images=[PNG])
+
+
+def test_kept_answers_are_looked_for_before_a_key_and_consent(monkeypatch, person):
+    from pyptr import _loop, _providers
+
+    jev, asked, real = fake(0.9, kind="decision", name="faraway"), [], _providers.resolve
+    info = jev.models()[0]
+    info.local = False
+    jev.models = lambda: [info]
+    monkeypatch.setattr(_loop, "consent", lambda provider, model, ui: asked.append(model.ref))
+
+    def without_a_key(ref=None, *, kind="chat", ready=True):
+        if ready:
+            raise SetupError("No key.")
+        return real(ref, kind=kind, ready=ready)
+
+    with pytest.raises(SetupError, match="not been allowed"):  # by the stand-in, which only notes the question
+        peter("Is it?", "x", model=jev)
+    assert asked == [info.ref]
+    monkeypatch.setattr(_providers, "resolve", without_a_key)
+    with pytest.raises(ReplayError, match="not in the cache"):
+        peter("Is it?", "x", model=jev, replay="replay")
+    assert len(asked) == 1
 
 
 def test_a_decision_needs_consent(monkeypatch):
@@ -379,8 +472,21 @@ def test_loops(monkeypatch):
     assert isinstance(s, Session) and s.mode == "plan" and not s._queue and not model.requests
     peter("/goal All tests pass", ns={}, model=model)
     assert calls.pop()[:3] == ("goal", "All tests pass", None)
+    peter(f"/loop {len(calls)} more", ns={}, model=model)
+    assert calls.pop()[:2] == ("loop", "0 more")
+    typed("/goal\nAll tests pass", ns={}, model=model)
+    assert calls.pop()[:2] == ("goal", "All tests pass")
     text = "/goal All tests pass"
-    assert peter(text, ns={}, model=model).text == "ok" and not calls  # only as it stands in the code
+    with pytest.warns(UserWarning, match="/goal starts no rounds here") as told:
+        assert peter(text, ns={}, model=model).text == "ok" and not calls  # only as it stands in the code
+        assert peter(f"{text}", ns={}, model=model).text == "ok" and not calls
+    assert {warning.filename for warning in told} == {__file__}
+
+
+def test_the_rounds_of_a_loop_can_be_set():
+    model = fake(lambda request: "Not yet.")
+    s = peter("Improve it", ns={}, model=model, until=lambda s: False, budget={"runs": 2})
+    assert s.turns == 2 and len(model.requests) == 2
 
 
 @pytest.fixture
@@ -388,7 +494,7 @@ def recording(monkeypatch):
     """A recording that has the code for some prompts. Gives the dict of them, and what was looked up."""
     recorded, seen = {}, []
 
-    def lookup(prompt, key):
+    def lookup(prompt, key, options):
         seen.append((prompt, key, _config.get("replay")))
         return prompt if prompt in recorded else None
 
@@ -396,7 +502,8 @@ def recording(monkeypatch):
         exec(recorded[prompt], ns)
         return peter(prompt, ns=ns, model=fake([code("pass"), f"replayed {prompt}"]), replay="live")
 
-    monkeypatch.setitem(sys.modules, "pyptr._replaying", types.SimpleNamespace(lookup=lookup, play=play))
+    module = types.SimpleNamespace(lookup=lookup, play=play, model_of_replay=lambda: None)
+    monkeypatch.setitem(sys.modules, "pyptr._replaying", module)
     return recorded, seen
 
 
@@ -424,6 +531,57 @@ def test_replay_of_a_whole_conversation(recording):
     assert (s.turns, s.text, s.status, len(s.messages)) == (2, "replayed Then", "done", 8) and not model.requests
     s("And this", model=model)
     assert s.turns == 3 and s.text == "live" and "replayed First" in [m.text for m in model.requests[0].messages]
+
+
+def test_the_options_of_a_replayed_call_count(isolated, capsys, monkeypatch):
+    from pyptr import record
+
+    record("work.ipynb")
+    first, other = fake([code("x = 1"), "One."]), fake(["Two."])
+    peter("Make x", ns={}, model=first)
+    record("work.ipynb")  # counts from the start again
+    monkeypatch.setattr(_config, "can_ask", lambda: True)
+    s = peter("Make x", ns={}, model=other, name="fit", mode="manual", quiet=True)
+    assert (s.text, s.name, s.mode, s.ns["x"]) == ("One.", "fit", "manual", 1) and not other.requests
+    assert capsys.readouterr().out == ""
+    s("Go on", mode="edits")
+    assert other.requests and s.turns == 2 and s.mode == "edits"
+    record("work.ipynb")
+    with pytest.raises(ConfigError, match="mode"):
+        peter("Make x", ns={}, model=other, mode="plam")
+
+
+def test_teams_are_answered_from_a_recording():
+    from pyptr import record
+
+    model = fake(lambda request: "Done." if request.messages[-1].role == "tool" else code("peter.ret(2 * item)"))
+    for _ in range(2):
+        record("work.ipynb")
+        team = peter("Double it", [1, 2], parallel=2, model=model, ns={})
+        alone = peter("Say", agents={"role": "explorer"}, model=model, ns={"item": 1})
+        assert [s.value for s in team.members.values()] == [2, 4] and alone.status == "done"
+    assert len(model.requests) == 6
+    record("work.ipynb")
+    team = peter("Double it", [1, 2], parallel=2, model=model, ns={}, replay="replay")
+    assert team.status == "done" and len(model.requests) == 6
+
+
+def test_a_replay_says_which_model_the_calls_get(monkeypatch):
+    from pyptr import _replaying
+
+    mine = fake("mine")
+    monkeypatch.setattr(_replaying, "model_of_replay", lambda: mine)
+    assert peter("Go", ns={}, model="opus").text == "mine"
+
+
+def test_the_chat_in_a_cell(monkeypatch):
+    from pyptr import _jupyter
+
+    monkeypatch.setattr(_config, "can_ask", lambda: True)
+    monkeypatch.setattr(_jupyter, "ui", lambda session: "a front end")
+    monkeypatch.setattr(_jupyter, "chat", lambda session: ("chat", session))
+    session = peter("a", ns={}, model=fake("ok"), quiet=True)
+    assert peter(session=session) == ("chat", session)
 
 
 def test_the_chat(monkeypatch):

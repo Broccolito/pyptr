@@ -13,14 +13,15 @@ persist between calls and belong to the user.
 1. **Find the session.** Every result begins with the session it came from. When it says that the process is pyptr's
    own, it has none of the user's objects: give the user the line it names and wait until they have run it. When several
    sessions are listed, ask which one to use and pass its number as `session`. Never mix objects of two sessions.
-2. **Look first.** Call `inspect` without names for a list of the objects, then with names for their type, size and
-   columns. Never print a whole large object, and never print records of single people unless the user asks for them.
+2. **Look first.** Call `inspect` without arguments for a list of the objects, then with names for their type, size and
+   columns, or with code that only reads, such as `df.groupby("g").size()`. Use `python` only for the rest. Never print
+   a whole large object, and never print records of single people unless the user asks for them.
 3. **Never reload.** Do not read a file again whose data is in memory, and do not run Python in a shell for this work: a
    new process has none of the objects. If something is not in the session, say so and ask.
 4. **Change in place, and little.** Keep the names of objects, columns and arguments. Before you overwrite data, say
    what will change; keep a copy of what cannot be made again.
-5. **Fix errors at the cause.** Reproduce the error on a small slice, fix it, then run the user's own call again. When
-   only the user can decide, ask one precise question.
+5. **Fix errors at the cause.** `status` shows the last error at the user's prompt. Reproduce it on a small slice, fix
+   it, then run the user's own call again. When only the user can decide, ask one precise question.
 6. **Verify.** Check each change with `inspect` or an assertion, and report the names that pyptr says have changed.
 7. **Refusals.** The user's permission settings decide. Tell the user once what the refusal says they can do. Do not
    reword the code to get around it.

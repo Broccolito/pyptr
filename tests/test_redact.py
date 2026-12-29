@@ -5,13 +5,17 @@ import json
 import os
 import random
 import string
+import subprocess
+import sys
 import threading
 import time
+import warnings
+from collections import defaultdict, namedtuple
 from urllib.parse import quote
 
 import pytest
 
-from pyptr import _redact
+from pyptr import _config, _redact
 from pyptr._errors import ConfigError
 from pyptr._redact import Redactor, child_env, is_secret_name, redact, register_secret, scrub
 
@@ -62,6 +66,46 @@ def test_known_value_and_its_spellings():
         assert "[secret:LAB]" in clean, text
         assert "s3cr3t" not in clean and clean.startswith("before ") and clean.endswith(" after")
         assert redact(clean) == clean
+
+
+def test_texts_inside_containers():
+    register_secret("LAB", SECRET)
+    pair = namedtuple("pair", "a b")
+    given = {"a": [SECRET, 1, None], SECRET: (SECRET, {"x"}), "pair": pair(SECRET, 2.5), "left": defaultdict(list)}
+    mark = "[secret:LAB]"
+    assert redact(given) == {"a": [mark, 1, None], mark: (mark, {"x"}), "pair": pair(mark, 2.5), "left": {}}
+    assert given["a"][0] == SECRET and redact(5) == 5 and redact("") == "" and redact(None) is None
+
+
+def test_a_key_that_a_session_has_seen_already(monkeypatch):
+    import pyptr
+    from pyptr import peter
+
+    session = peter("Use late-key-0123456789 there", model=pyptr.fake("ok"), ns={})
+    with pytest.warns(UserWarning, match="Replace that key") as caught:
+        monkeypatch.setenv("NEW_API_KEY", "late-key-0123456789")
+        redact("x")
+    text = str(caught[0].message)
+    assert "NEW_API_KEY" in text and session.id in text and "late-key" not in text
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        redact("x")
+        register_secret("OTHER", "never-said-0123456789")
+    assert "NEW_API_KEY" in "".join(scrub())
+
+
+def test_many_threads_register_and_redact():
+    values = [f"thread-secret-{i:06d}" for i in range(60)]
+    left = []
+
+    def work(i):
+        register_secret(f"T{i}", values[i])
+        left.append(redact({"a": [values[i]] * 20})["a"])
+
+    threads = [threading.Thread(target=work, args=(i,)) for i in range(60)]
+    [thread.start() for thread in threads]
+    [thread.join() for thread in threads]
+    assert len(left) == 60 and "thread-secret" not in str(left) + redact(" ".join(values))
 
 
 def test_short_values_are_not_registered():
@@ -266,6 +310,23 @@ def test_scrub_reports_then_writes(isolated):
         scrub(folder / "none")
 
 
+def test_scrub_without_a_path_looks_at_what_pyptr_keeps(isolated, monkeypatch):
+    assert scrub() == [] and not (isolated / ".pyptr").exists()
+    register_secret("LAB", SECRET)
+    (isolated / "mine.txt").write_text(SECRET)
+    note = isolated / ".pyptr" / "cache" / "a.txt"
+    note.parent.mkdir(parents=True)
+    note.write_text(SECRET)
+    assert [line.rpartition("/")[2] for line in scrub()] == ["a.txt: LAB (1)"]
+    scrub(write=True)
+    assert note.read_text() == "[secret:LAB]" and (isolated / "mine.txt").read_text() == SECRET
+    servers = isolated / ".pyptr" / "mcp.json"  # the person's own file: cleaned, it would not work any more
+    servers.write_text(SECRET)
+    assert scrub(write=True) == [] and servers.read_text() == SECRET
+    monkeypatch.chdir(isolated.parent / "home")
+    assert scrub() == []
+
+
 @pytest.mark.skipif(os.name == "nt", reason="needs symlinks")
 def test_scrub_of_links(isolated):
     register_secret("LAB", SECRET)
@@ -310,3 +371,12 @@ def test_child_environment(monkeypatch):
     assert env["HTTPS_PROXY"] == "http://me:pr0xypass@proxy:80"
     env = child_env({"TERM": "xterm", "NEW": "1"}, keep=["OPENAI_API_KEY"])
     assert env["OPENAI_API_KEY"] == "abcdef-123456" and env["TERM"] == "xterm" and env["NEW"] == "1"
+
+
+def test_scrub_knows_the_stored_keys_that_were_not_used(isolated):
+    code = "import sys, pyptr\nprint(pyptr.scrub('note.txt'))"
+    record = {"lab": {"type": "api_key", "key": "zq-9f8e7d6c5b4a3928"}}
+    _config.write_file(_config.home() / "auth.json", json.dumps(record), private=True)
+    (isolated / "note.txt").write_text("The key is zq-9f8e7d6c5b4a3928.")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "['note.txt: lab_key (1)']"

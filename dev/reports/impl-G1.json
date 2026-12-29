@@ -1,0 +1,39 @@
+{
+ "files": [
+  "README.md",
+  "docs/guide/getting-started.md",
+  "docs/guide/why-peter.md"
+ ],
+ "code_lines": 0,
+ "tests_passed": 96,
+ "tests_failed": 3,
+ "lint_clean": true,
+ "notes": "Getting started is one protein-assay story: install, setup, first call, objects, follow-up and fork, decision, refused approval, record, replay, chat, notebook, limits. Every unmarked `python` block runs in tests/test_docs.py. Terminal transcripts come from real pty runs (some trimmed or renamed); setup, approval and replay were also run in a Jupyter kernel.\n\nREADME corrections:\n- Skipping setup uses the first ready route instead of opening the setup list.\n- Changing pyptr's own configuration is refused, not asked about.\n- Replay in a new session needs `cars` loaded first.\n- A yes-or-no check that passes at the start leaves nothing to coach.\n- Serving works while the prompt is idle; what needs approval is refused.\n\nWhy Peter got the point-agents figure. docs/index.md is unchanged: it includes the README, which keeps the status note and both Peters.\n\nTests: the counts are for the whole test_docs.py; the three failures are in other units' pages (guide/extending.md, guide/harnesses.md, reference/extension.md). The 11 tests selected for my pages and the general checks pass. The strict build succeeded on the final text; one attempt minutes earlier failed while others were editing, cause not identified. Pages were viewed in headless Chrome at 1280 and 390 px, light and dark; not every combination by eye. There is no Python in this unit, so ruff and mypy had nothing to check.",
+ "needs_from_others": [
+  "C5 (_setup.Terminal.choose/text): the whole provider list is passed as the prompt of input(). With libedit (seen in IPython and the basic REPL at 100 columns; the default 3.13 REPL is fine) a space and carriage return is inserted every 100 characters, so the list is garbled ('AI6 x' for '6  xAI'). Print all but the last line and pass only the last line to input().",
+  "D1 (docs/assets/brand.css): add one rule that hides img[src$='.svg#dark'] in the light scheme. My two pages, replay.md and system-one.md each carry their own <style> line for this, configuration.md uses another method, and docs/examples/lab-harness.md uses '#dark#only-dark', which probably does not trigger the figure's :target colours (not tested).",
+  "G7 (docs/guide/extending.md): test_pages_use_only_public_names fails on `peter.cpm`, which is in no reference list.",
+  "G5 and G7: in the full test run docs/guide/harnesses.md fails because coach() cannot send a registered provider named 'cloud' to its processes. It looks left over from another page's example, probably extending.md; that example should remove it at its end.",
+  "G7 (docs/reference/extension.md): a python block holds `pyptr.registry(*, remove=None)`, which is not valid Python, so its test fails."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Not run: any real provider, Jev or local-model inference. Key checks were stubbed, and the Claude Code setup used a stand-in `claude` program.",
+  "Not run: `pip install pyptr`, the git+https install, and the three plugin install lines. For the plugins I only checked that the subcommands exist in the installed claude, codex and biorouter programs and that the marketplace names match the repository files. No release with pyptr.brxt was looked for.",
+  "pyptr.serve() was started and stopped, but no other agent connected. The statements about the idle prompt, recording and mode=\"manual\" rest on its docstring and the permission policy text.",
+  "The coach example ran with a scripted model whose first run passed, so no revision being kept was seen. 'Takes minutes' for a real model is not measured.",
+  "pyptr.setup(\"ollama/qwen3:1.7b\") was not run with that model installed; only the message for a missing model was seen.",
+  "Steering with Enter, stopping with Ctrl-C and refusing with `n <text>` are described from the interface texts and reports; I did not try them. `%%peter` as a cell magic was not run either (`%peter` was).",
+  "'Tested on Linux and macOS, not yet on Windows' comes from ci.yml and the integration ledger.",
+  "The setup transcript names anthropic/claude-sonnet-5-6 and the chat transcript names pyptr 0.1.0. The version is checked by a test only where 'pyptr' precedes it, and no test notices when the default model changes.",
+  "The home page still includes the whole README body, so it is long rather than short. tests/test_docs.py requires several of those sections there, so I left the structure.",
+  "The four home figures are CSS backgrounds without alternative text; that is in brand.css, outside my files.",
+  "In full-page screenshots the animated figures appear unfinished. Scrolled into view, both figures on my pages complete; I checked one at desktop width and one at 390 px, in light."
+ ],
+ "defects_fixed": [
+  "README: wrong statement that peter() without a default model opens the setup list",
+  "README: wrong statement that changing pyptr's own configuration asks for approval",
+  "README: the replay example in a new session failed with NameError because the data was not loaded"
+ ],
+ "parity_lines": []
+}

@@ -17,14 +17,15 @@ import typing
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, suppress
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import _describe, _gate, _lane, _redact, _registry, _text, _workspace
+from .. import _config, _describe, _gate, _lane, _redact, _registry, _text, _workspace
 from .._errors import PermissionDenied, PyptrError
 from .._types import Image, Question, Tool, ToolResult
 from . import _permit, active_run, files, gated, output, proc, read_file, saved
-from .search import _Lines, find, grep, ls
+from .search import Lines, find, grep, ls
 
 if TYPE_CHECKING:
     from .._loop import Run
@@ -33,6 +34,27 @@ SHEET = Path(__file__).parents[1] / "data" / "agent.md"  # what `peter.help()` s
 NO_FIGURE_TEXT = (
     "There is no open figure. Figures made in an earlier call are closed: show one by its name, or draw it again."
 )
+DATA_TEXT = """Data: what leaves this computer and is sent to a provider.
+
+pyptr itself reports nothing to anyone.
+A chat model gets your prompt and the conversation, the project's instruction files, the date, platform, working directory and packages, the names, types, sizes and some values of the objects in the session, what the code prints, the parts of files that are read, and figures. Whole objects are not sent, but whatever is printed is.
+A System 1 model gets each input itself, such as the whole text or row.
+An MCP server or a web service gets what the code sends it.
+
+pyptr.prompt("...", x) shows what a call would send, without sending it. context="names" or context="none" says less about the objects. Known secrets are replaced by [secret:NAME]; a copy that code changed, such as a reversed one, is not recognised. A provider is used only after you agreed to it once. A model in Ollama keeps all of it on this computer, unless the provider's local_only was turned off.
+
+Sessions are kept in .pyptr/sessions with the output that was printed, in plain text. record=False turns that off."""
+SECURITY_TEXT = """Security: what the permission check does and does not cover. In this order:
+
+{policy}
+
+It prevents accidents and is not a sandbox. It does not see what compiled code does, such as a library that writes HDF5 or Parquet, nor what another program does once it runs, a second Python included. Run work you do not trust in a container.
+
+pyptr.permissions() shows and changes the rules, pyptr.risk(code) judges a piece of code, session.rewind() takes back changes to objects and files."""
+SETTINGS_TEXT = """Settings: those in force and where each comes from. A person changes one with pyptr.config(name=value), for good with scope="user" or scope="project"; a group takes a dict, as in undo={{"turns": 5}}.
+
+{settings}"""
+_TOPICS = {"data": DATA_TEXT, "security": SECURITY_TEXT, "settings": SETTINGS_TEXT}  # of `help`
 
 
 # ---------------------------------------------------------------- results
@@ -67,7 +89,7 @@ def _file_result(result: ToolResult) -> FileResult:
     return FileResult(result.content, value=result.value, details=result.details)
 
 
-class Found(_Lines):
+class Found(Lines):
     """What `search` found: a list of calls, best first, each with one sentence."""
 
     empty = "Nothing found."
@@ -170,18 +192,21 @@ def plot(figure: Any = None, path: str | os.PathLike[str] | None = None) -> Any:
     """The current matplotlib figure, to look at. As the last line of the code it is shown as an image.
 
     Args:
-        figure: Another figure, or something drawn on one, such as axes.
-        path: Also save it to this file.
+        figure: Another figure, or something drawn on one, such as axes. A number is a figure of the last call that
+            made more than were attached: 4 is its fourth.
+        path: Also save it to this file. One given by number is kept as a PNG or JPEG image and saved as that.
 
     Returns:
-        The figure.
+        The figure. For a number its image, or None outside a run.
 
     Raises:
-        PyptrError: There is no open figure.
+        PyptrError: There is no open figure, or none with that number, or its image does not fit the file name.
 
     Examples:
         >>> peter.plot(path="figures/volcano.png")
     """
+    if isinstance(figure, numbers.Integral):
+        return _stored(int(figure), path)
     if figure is None:
         pyplot = sys.modules.get("matplotlib.pyplot")
         if pyplot is None or not pyplot.get_fignums():
@@ -191,6 +216,26 @@ def plot(figure: Any = None, path: str | os.PathLike[str] | None = None) -> Any:
     if path is not None:
         figure.savefig(files.resolve(path), bbox_inches="tight")
     return figure
+
+
+def _stored(number: int, path: str | os.PathLike[str] | None) -> Image | None:
+    run = active_run()
+    if run is None:
+        return None
+    images = run.session.state.get("figures", [])
+    if not 0 < number <= len(images):
+        many = f"The last call with figures left out made {len(images)}." if images else "No figure was left out."
+        raise PyptrError(f"There is no stored figure {number}. {many}")
+    image = images[number - 1]
+    if path is not None:
+        ending = Path(path).suffix.lower().replace("jpg", "jpeg")
+        if ending != (wanted := image.media_type.replace("image/", ".")):
+            raise PyptrError(f"Figure {number} is kept as an image: save it as {wanted}, or draw it again.")
+        files.resolve(path).write_bytes(image.data)
+    return image
+
+
+replayed: ContextVar[list[Any] | None] = ContextVar("pyptr_replayed", default=None)  # what replayed code gives back
 
 
 def ret(value: Any) -> Any:
@@ -210,11 +255,15 @@ def ret(value: Any) -> Any:
     """
     run = active_run()
     if run is None:
+        if (kept := replayed.get()) is not None:
+            kept.append(value)
         return value
     wanted = run.session.settings.get("returns")
     if wanted is not None and (problem := _mismatch(value, wanted, "the value")):
+        run.session.state["unmet"] = problem  # for the notice of a run that ends without a value
         raise TypeError(f"peter.ret(): the caller asked for {_name_of(wanted)}, but {problem}.")
     run.session.value = value
+    run.session.state.pop("unmet", None)
     name = next((name for name, x in list(run.session.ns.items()) if x is value and name[0] != "_"), None)
     run.session.append({"type": "value", "name": name, "class": type(value).__name__})
     shape = _describe.shape_of(value)
@@ -252,7 +301,8 @@ def _mismatch(x: Any, hint: Any, what: str) -> str:
         return ""
     with suppress(TypeError):  # such as Any and most protocols
         if not isinstance(x, _NUMBERS.get(cls, cls)):
-            return f"{what} is of type {type(x).__name__}"
+            same = ", a new class with the same name" if type(x).__name__ == cls.__name__ else ""
+            return f"{what} is of type {type(x).__name__}{same}"
     if isinstance(x, dict) and len(args) == 2:
         pairs = ((f"{what}[{k!r}]", k, v) for k, v in x.items())
         return next(
@@ -414,7 +464,7 @@ def setup(what: str | None = None) -> Any:
     run = active_run()
     if run is None or not run.ui.can_ask:
         return _setup.setup(what)
-    ask = _Ask(run.ui)
+    ask = AskThrough(run.ui)
     with _gate.trusted():
         if not ask.confirm(f"The agent wants to set up {_redact.redact(what or 'a provider')}. Go on?"):
             raise PermissionDenied("The user does not want to set this up now.")
@@ -422,7 +472,7 @@ def setup(what: str | None = None) -> Any:
             return _setup.setup(what, ask=ask)
 
 
-class _Ask:
+class AskThrough:
     """The questions of `setup()` through the front end of a run."""
 
     def __init__(self, ui: Any) -> None:
@@ -499,6 +549,8 @@ def _entries() -> Iterator[tuple[str, str]]:
     from .._mcp.config import load
     from .._session import attempt
 
+    for name, text in _TOPICS.items():
+        yield f'peter.help("{name}")', text.partition("\n")[0]
     peter = Members()
     for name in dir(peter):
         yield _entry(f"peter.{name}", getattr(peter, name))
@@ -529,8 +581,8 @@ def help(name: str | None = None) -> str:
     """How to use a function of `peter` or pyptr, a tool, a skill or an MCP tool.
 
     Args:
-        name: `"sql"`, `"pyptr.setup"`, `"skill:<name>/SKILL.md"` or `"<server>/<tool>"`. Without it, an overview of
-            all that `peter` can do.
+        name: `"sql"`, `"pyptr.setup"`, `"skill:<name>/SKILL.md"` or `"<server>/<tool>"`; `"security"`, `"data"` (what
+            is sent to a provider) or `"settings"`. Without it, an overview of all that `peter` can do.
 
     Raises:
         LookupError: There is nothing of that name.
@@ -540,6 +592,9 @@ def help(name: str | None = None) -> str:
     """
     if name in (None, "peter", "pyptr"):
         return Page(SHEET.read_text(encoding="utf-8"))
+    if name in _TOPICS:
+        policy = "\n".join(f"- {line}" for line in _gate.POLICY_TEXT)
+        return Page(_TOPICS[name].format(policy=policy, settings=_config.config()))
     if name.startswith("skill:"):
         return Page(read(name))
     short = re.sub(r"^(peter|pyptr)\.", "", name.removesuffix("()"))

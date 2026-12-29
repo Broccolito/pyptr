@@ -1,0 +1,36 @@
+{
+ "files": [
+  "docs/guide/console.md",
+  "docs/guide/jupyter.md",
+  "docs/reference/cli.md"
+ ],
+ "code_lines": 831,
+ "tests_passed": 97,
+ "tests_failed": 2,
+ "lint_clean": true,
+ "notes": "All three pages are written in full. The two failures in tests/test_docs.py come from pages I do not own: guide/extending.md uses the unlisted name `peter.cpm`, and an example in guide/harnesses.md raises ConfigError. All tests specific to my pages pass.\n\nThe strict build is clean in a scratch copy, and every relative link and anchor on my pages resolves. I took screenshots at 1280 and 390 px, light and dark, and looked at a sample covering all three pages. Long code lines scroll sideways on a phone.\n\nConsole transcripts come from a pseudo-terminal on the fake provider. The kept-plan path is replaced by a neutral one. Two short blocks (the corrected reading, the completion list) are condensed from what I ran. The Jupyter examples ran in a real ipykernel 7.4, and approvals, stop, steering and the subshell console also in JupyterLab 4.7; cell outputs are redrawn as plain text. CLI output comes from the real command, with a scripted model behind the piped prompts.\n\nAdded beyond the stubs: opening the chat, undo, stop and leave, the terminal without an input line, pause/steer/stop in a cell, exit codes and `--json`. cli.md has no `:::` blocks, because the commands have no public docstrings. No figures were assigned to these pages.",
+ "needs_from_others": [
+  "docs/guide/extending.md (or a reference page): `peter.cpm` is used but not listed as \"- `peter.cpm`: ...\" in any reference page, so test_pages_use_only_public_names fails.",
+  "docs/guide/harnesses.md: its example raises ConfigError (\"coach() runs in other processes, and the provider cloud cannot be sent there: cannot pickle '_thread.lock' object\").",
+  "src cli/_console: a default model whose provider is registered by a file in ~/.pyptr/plugins is unknown when `pyptr` starts, in the chat and in a pipe (\"Unknown model\", exit 1), because plugins load only with the first session.",
+  "src _jupyter/_team: the cell of a team shows members and progress but not their answers. When fixed, remove the first limit in docs/guide/jupyter.md.",
+  "src _jupyter: in plan mode the raw <proposed_plan> tags show in the cell. When fixed, change the second limit in docs/guide/jupyter.md.",
+  "src _jupyter: the fold title of an `ask` call is raw JSON.",
+  "src _console: in IPython the banner lists get_ipython, exit and quit as the person's objects.",
+  "src: Ctrl-C in a single peter(\"...\") call prints a long internal traceback before KeyboardInterrupt."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Not run: VS Code, Positron, Jupyter Notebook, Colab, JupyterHub and Windows. The pages say so. That the first stop press in VS Code ends the run is read from the code and tests.",
+  "Not run: a real Claude Code or Codex login. That a steer is read only after the answer was seen with a stand-in provider that runs its own tools; that the context left is unknown there comes from the code and that stand-in.",
+  "Not run, because they need a key or the network: a successful `pyptr setup <provider> --key --ack`, `--url`, `pyptr models --refresh`, `pyptr providers --check`, and setting a default model from the shell. Described from --help and the code.",
+  "`pyptr.setup()` was not run as a whole in a cell; only the hidden key prompt was, in a real kernel.",
+  "`jupyter nbconvert --execute` and papermill were not run; the refusal was seen in a real kernel with a client that allows no input.",
+  "Not run: `pip install \"pyptr[jupyter]\"`; the content of the extra is read from pyproject.toml.",
+  "Taken from unit reports or code: a reloaded browser page stops drawing while the run goes on, a run started in the subshell console cannot be paused, output is shared after about 40 blocks, and compiled code stops late.",
+  "`session.compact()` was not run from a notebook cell; `/compact` was run in the console.",
+  "Sibling pages are still being edited. The anchors I link to in replay, tokens, execution, security, configuration, models, teams, mcp, extending, setup and sessions resolved at my last build, but a renamed heading there would break them."
+ ],
+ "defects_fixed": [],
+ "parity_lines": []
+}

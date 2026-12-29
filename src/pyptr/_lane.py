@@ -29,41 +29,80 @@ class Turns:
         self._locks = [lock]
 
     def acquire(self) -> threading.RLock:
-        while not (lock := self._locks[-1]).acquire(timeout=_POLL):  # without a timeout, Windows ignores Ctrl-C
-            pass
-        return lock
+        while True:
+            lock = self._locks[-1]
+            if lock.acquire(timeout=_POLL):  # without a timeout, Windows ignores Ctrl-C
+                if lock is self._locks[-1]:
+                    return lock
+                lock.release()  # it changed meanwhile
 
     @contextmanager
     def use(self) -> Iterator[None]:
         """Agent code that starts inside the block waits for this."""
-        token = _turns.set(self)
+        token = turns.set(self)
         try:
             yield
         finally:
-            _turns.reset(token)
+            turns.reset(token)
 
     @contextmanager
-    def inside(self) -> Iterator[None]:
-        """The agent code around this block waits for the session with these turns, which goes on inside its call."""
-        lock = _turns.get()._locks[-1]
+    def inside(self) -> Iterator[Callable[[], bool]]:
+        """The agent code around this block waits for the session with these turns, which goes on inside its call.
+
+        Gives a function that says whether none of the session's code runs in that call: true before the call goes on.
+        """
+        lock = turns.get()._locks[-1]
+
+        def idle() -> bool:
+            if free := lock.acquire(blocking=False):
+                lock.release()
+            return free
+
         self._locks.append(lock)
         try:
-            yield
-            with lock:  # the code that runs now ends first
-                pass
+            yield idle
         finally:
             self._locks.remove(lock)
 
 
-_agent: contextvars.ContextVar[bool] = contextvars.ContextVar("pyptr_agent", default=False)
-_turns: contextvars.ContextVar[Turns] = contextvars.ContextVar("pyptr_turns", default=Turns(EXEC_LOCK))  # noqa: B039
+class Mark[T]:
+    """A context variable that holds for the thread too, when code there runs in a context made empty.
+
+    Shiny does that to all but the first run of an app's code, and code of the model could.
+    """
+
+    def __init__(self, name: str, default: T) -> None:
+        self._var: contextvars.ContextVar[T] = contextvars.ContextVar(name)
+        self._default, self._threads = default, dict[int, T]()
+        self._here = threading.get_ident  # kept: the gate asks also while Python shuts down
+
+    def get(self) -> T:
+        return self._var.get(self._threads.get(self._here(), self._default))
+
+    @contextmanager
+    def use(self, value: T) -> Iterator[None]:
+        thread = self._here()
+        token, before = self._var.set(value), self._threads.get(thread, self._default)
+        self._threads[thread] = value
+        try:
+            yield
+        finally:
+            self._var.reset(token)
+            if before is self._default:
+                self._threads.pop(thread, None)
+            else:
+                self._threads[thread] = before
+
+
+_agent = Mark("pyptr_agent", False)
+turns: contextvars.ContextVar[Turns] = contextvars.ContextVar("pyptr_turns", default=Turns(EXEC_LOCK))  # noqa: B039
 _running: contextvars.ContextVar[Lane | None] = contextvars.ContextVar("pyptr_lane", default=None)
 
 
 def in_agent() -> bool:
     """True while agent code is running in this context: on this thread, or on a thread that agent code started.
 
-    The mark is a context variable. The evaluator starts the threads of agent code in a copy of the starter's
+    The evaluator starts the threads of agent code in a copy of the starter's
     context, so they carry it; a thread started any other way begins unmarked.
     """
     return _agent.get()
@@ -72,17 +111,14 @@ def in_agent() -> bool:
 @contextmanager
 def marked(agent: bool) -> Iterator[None]:
     """Mark what runs in the block as agent code, or as not."""
-    token = _agent.set(agent)
-    try:
+    with _agent.use(agent):
         yield
-    finally:
-        _agent.reset(token)
 
 
 @contextmanager
 def agent_code() -> Iterator[None]:
     """Hold the lane and mark this thread as running agent code."""
-    lock = _turns.get().acquire()
+    lock = turns.get().acquire()
     try:
         with marked(True), Turns(threading.RLock()).use():
             yield
@@ -107,16 +143,16 @@ class _Call:
         self.value: Any = None
         self.error: BaseException | None = None
 
-    def run(self) -> bool:
-        """Run it for the caller. True when a person interrupted it."""
+    def run(self) -> KeyboardInterrupt | None:
+        """Run it for the caller. Returns the interrupt when a person pressed Ctrl-C in it."""
         try:
             self.value = self.context.run(self._unmarked)
         except BaseException as exc:
             self.error = exc
-            return isinstance(exc, KeyboardInterrupt)
+            return exc if isinstance(exc, KeyboardInterrupt) else None
         finally:
             self.done.set()
-        return False
+        return None
 
     def _unmarked(self) -> Any:
         with marked(False):
@@ -183,8 +219,8 @@ class Lane:
                     call = self._calls.get(timeout=_POLL)
                 except queue.Empty:
                     continue
-                if not call.done.is_set() and call.run():
-                    raise KeyboardInterrupt
+                if not call.done.is_set() and (stop := call.run()):
+                    raise stop
         except BaseException:
             self._closed = True
             with self._lock:

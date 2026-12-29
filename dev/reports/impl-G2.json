@@ -1,0 +1,36 @@
+{
+ "files": [
+  "docs/guide/models.md",
+  "docs/guide/configuration.md",
+  "docs/reference/setup.md",
+  "docs/reference/discovery.md"
+ ],
+ "code_lines": 766,
+ "tests_passed": 96,
+ "tests_failed": 3,
+ "lint_clean": true,
+ "notes": "All four pages are written in full; code_lines counts their non-blank Markdown lines. The eight per-page tests for them pass.\n\ntests/test_docs.py is not green. The last full run listed 3 failures: test_pages_use_only_public_names, and the example tests of harnesses.md and extension.md (other units' pages). The first currently stops at extending.md, but it would also fail on my two reference pages, because their `:::` lines need private paths. See needs_from_others.\n\nThe strict build of today's tree fails on two missing anchors that extending.md expects in skills-plugins.md. With the committed extending.md it builds cleanly, so my links and anchors resolve.\n\nI ran `no-run` examples through equivalents: scripted models, or setup() against a loopback server. Exceptions are under concerns.\n\nI viewed screenshots of the pages in Chrome at 1280 and 390 px, light and dark: not every section, and dark only near the top. No page overflowed sideways. I fixed long code lines and split \"Returns\" rows.\n\nChoices:\n- models.md gained sections for naming, the model list, own servers, providers in code, thinking, images, caching, costs and limits.\n- configuration.md has a small style rule that shows the dark figure, because brand.css has none.\n- ruff and mypy have nothing to check in Markdown.",
+ "needs_from_others": [
+  "Owner of tests/test_docs.py: test_pages_use_only_public_names rejects the `::: pyptr._module.name` lines that every reference page needs; `::: pyptr.setup` cannot be collected. In that test, replace `text = path.read_text()` with `text = re.sub(r\"^::: .*$\", \"\", path.read_text(), flags=re.M)`. I applied the same filter to my four pages and found no private or unlisted names.",
+  "Owner of docs/assets/brand.css: add a general rule for figures in the dark scheme. Each page now needs its own, as in configuration.md: `[data-md-color-scheme=\"slate\"] img[src$=\"settings-layers.svg\"] { content: url(\"figures/settings-layers.svg#dark\"); }`, one per article figure. Then delete the <style> block in docs/guide/configuration.md.",
+  "Owner of zensical.toml: add `docstring_options = { returns_multiple_items = false }` to the mkdocstrings python options. Without it a Returns text of two lines is shown as two table rows. My pages set it entry by entry, and those lines can then go.",
+  "G7: docs/guide/extending.md links to skills-plugins.md#project-instructions and #prompt-templates, which did not exist when I built. Strict mode stops the whole site on them.",
+  "Owner of src/pyptr/_registry.py, docstring of provider(), `**meta`: replace the text with \"`env` (names of key variables), `base_url`, `local` (the models that `models()` returns must also say `local=True`, else pyptr asks for consent).\" Or make `local=True` on the provider count for its models.",
+  "Owner of src/pyptr/_gateway.py, docstring of Peter.__call__, `thinking`: replace with \"off, minimal, low, medium, high, xhigh or max. A level the model does not have becomes the nearest one.\"",
+  "Owner of src/pyptr/_redact.py, docstring of scrub(): the examples call `scrub(...)` in one place and `pyptr.scrub()` in the other; write `pyptr.scrub(\".pyptr/sessions\", write=True)` in the first."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "No live provider was called. Statements about hosted services come from the code, the unit reports and the offline tests: free key checks, prompt caching, Azure and Bedrock behavior, retries, thinking levels on Bedrock, and OpenRouter sign-in through the browser.",
+  "Claude Code and Codex: I did not start either command. Billing, their own tools being off, answers in whole pieces, Codex's extra instruction tokens and budget checks after each turn come from the code and reports.",
+  "Ollama, LM Studio, llama.cpp and vLLM: I ran no local model. The Ollama statements (capabilities read from the server, refusal of cloud models, silent cutting of long prompts) are from code and reports. The vLLM setup was run against a loopback server.",
+  "Not run, only read in code: the keyring scope, `pyptr.models(refresh=True)`, the notice for a model that is not in the list, the choice of a nearby thinking level, PYPTR_PROJECT_ROOT, and the trust question at the first prompt. Of the settings, I tried only some; the other meanings come from _config.py and the places that read them.",
+  "Default models and short names on the models page match the catalogue of 2026-12-29 and will age. No test compares that table with providers.json.",
+  "The settings tables name every key of DEFAULTS as of today (checked by script; permissions.ask and .deny are written short). _config.py has uncommitted changes, so a later change of a default needs an edit here. No test guards the default values.",
+  "A provider registered with `local=True` still asks for consent when its models do not say `local=True`. This errs on the safe side, but it surprised me. The guide sets both.",
+  "On a phone the settings and provider tables scroll sideways, because three or four columns with code do not fit.",
+  "Figures replay their drawing animation at page load, so for about five seconds settings-layers.svg is incomplete. The caption carries the content meanwhile."
+ ],
+ "defects_fixed": [],
+ "parity_lines": []
+}

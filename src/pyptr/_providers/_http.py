@@ -463,7 +463,9 @@ def _unreachable(error: Exception, url: str, headers: Mapping[str, str]) -> Prov
 
 
 def _silent(where: str) -> ProviderError:
-    return ProviderError(f"{where.rpartition('@')[2]} went silent: no data within the time limit.")
+    return ProviderError(
+        f"{where.rpartition('@')[2]} went silent: no data within the time limit (settings first_byte_timeout and idle_timeout)."
+    )
 
 
 def _prepare(headers: Mapping[str, str] | None, json: Any) -> tuple[dict[str, str], bytes | None]:

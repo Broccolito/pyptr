@@ -15,9 +15,10 @@ from datetime import UTC, datetime
 
 import pytest
 
-from pyptr import _config, _providers
+import pyptr
+from pyptr import _auth, _config, _providers
 from pyptr._errors import ProviderError, SetupError
-from pyptr._providers import bedrock
+from pyptr._providers import anthropic, bedrock
 from pyptr._redact import redact
 from pyptr._types import Delta, Image, Message, Request, Text, Thinking, ToolCall, to_json
 from test_anthropic import HELLO, PNG, RUN, hanging, reply, web  # noqa: F401  (web is a fixture)
@@ -131,6 +132,48 @@ def test_the_signatures_aws_publishes(method, url, headers, service, names, sign
         "authorization": f"AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/{service}/aws4_request, "
         f"SignedHeaders={names}, Signature={signature}",
     }
+
+
+def test_a_gateway_under_ones_own_name_thinks_and_caches(web, aws):  # noqa: F811
+    web.replies = [reply(TEXT + ended())]
+    model = "lab-opus"  # an id of the gateway's own, whose maker has to be said
+    own = {"id": model, "owner": "anthropic", "levels": ["low", "high"]}
+    gateway = {"api": "bedrock", "base_url": web.url, "region": "eu-west-1", "models": [own]}
+    for id in (model, "us.anthropic.claude-sonnet-5-5"):
+        with _config.override(providers={"gateway": gateway}):
+            made = _providers.resolve(f"gateway/{id}:high")
+            message = run(made)[1]
+        body = web.body()
+        assert (message.provider, message.model) == ("gateway", id)
+        assert body["additionalModelRequestFields"]["output_config"] == {"effort": "high"}
+        assert ("cachePoint" in body["system"][-1]) == (id != model)  # a model without cache prices is not cached
+
+
+def test_the_silence_a_person_allows_ends_the_request(web, aws):  # noqa: F811
+    release = threading.Event()
+    web.replies = [hanging(START, release)]
+    with _config.override(first_byte_timeout=0.3):
+        last = run(aws(HAIKU))[1]
+    release.set()
+    assert last.stop_reason == "error" and "went silent" in last.error
+
+
+def test_a_loaded_key_pair_signs_without_the_environment(web, aws, monkeypatch, tmp_path):  # noqa: F811
+    """`load_env(set_env=False)`: a pair of the file is used whole, also beside half a pair in the environment."""
+    monkeypatch.setattr(_auth, "_env", {})
+    monkeypatch.delenv("AWS_SECRET_ACCESS_KEY")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "token-of-another-pair")
+    with pytest.raises(SetupError, match="No key for Amazon Bedrock"):
+        aws(HAIKU)
+    file = tmp_path / "lab.env"
+    file.write_text(f"LAB_ID=AKIDLOADED\nLAB_SECRET={SECRET}\n")
+    names = {"AWS_ACCESS_KEY_ID": "LAB_ID", "AWS_SECRET_ACCESS_KEY": "LAB_SECRET"}
+    pyptr.load_env(file, aliases=names, set_env=False)
+    web.replies = [reply(TEXT + ended())]
+    assert run(aws(HAIKU))[1].text == "Hello — ça"
+    headers = web.seen[0][1]
+    assert "Credential=AKIDLOADED/" in headers["authorization"] and "x-amz-security-token" not in headers
+    assert _auth.child_keys("bedrock") == {"AWS_ACCESS_KEY_ID": "AKIDLOADED", "AWS_SECRET_ACCESS_KEY": SECRET}
 
 
 def test_a_key_pair_signs_what_is_sent(web, aws, monkeypatch):  # noqa: F811
@@ -593,3 +636,16 @@ def test_a_large_reply_takes_linear_time():
     before = time.process_time()
     assert sum(1 for _ in bedrock.frames([data])) == 40_000
     assert time.process_time() - before < 10
+
+
+def test_a_conversation_that_was_changed_goes_on_without_its_thinking(web, aws, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(anthropic, "_changed", set())
+    why = "messages.1.content.0: Invalid `signature`. The block is bound to a different conversation."
+    web.replies = [reply({"message": why}, 400), reply(TEXT + ended())]
+    made = aws("bedrock/us.anthropic.claude-sonnet-5-5")
+    thought = Message("assistant", [Thinking("Hm.", "sig"), Text("One.")], provider="bedrock", model=made[1].id)
+    talk = [Message("user", [Text("Hi")]), thought, Message("user", [Text("Go on")])]
+    assert run(made, *talk, session_id="s")[1].stop_reason == "stop"
+    run(made, *talk, session_id="s")  # and is not refused again
+    kinds = [[kind for part in web.body(n)["messages"][1]["content"] for kind in part] for n in range(3)]
+    assert kinds == [["reasoningContent", "text"], ["text"], ["text"]]

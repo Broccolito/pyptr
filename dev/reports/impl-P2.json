@@ -1,0 +1,69 @@
+{
+ "files": [
+  "src/pyptr/_gate.py",
+  "src/pyptr/_undo.py",
+  "src/pyptr/data/readonly.txt",
+  "tests/test_gate.py",
+  "tests/test_undo.py"
+ ],
+ "code_lines": 2730,
+ "tests_passed": 1543,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Size grew: _gate.py 1,788 to 1,825 code lines, _undo.py 765 to 905 (kept files; force, preview and confirm). check_code() now uses the same policy order as every other operation, and check_tool/check_command share one tail; I did not measure the lines saved separately.\n\nChoices where the contract was silent:\n- Policies are now asked about python code as a whole: kind \"tool\", target \"python\", detail the code.\n- A hook's or policy's yes never covers what every mode asks about. A hook can also answer with nobody there.\n- A secret variable needs a rule that names it. Connecting after using it is still asked about.\n- Kept undo files stay 30 days. Copies above undo.capture_max go when the session ends.\n- Files of an earlier process outside the project, or that configure tools, are restored only after a yes.\n- A file refused that way leaves the undo history, as conflicts already do.\n- Code that reads a secret file against a deny rule is refused before it runs, not midway. I changed one existing test for that.\n\nA full suite run before my last small edits had six failures in test_harness, test_mcp_client, test_tools and test_workspace; those four files passed when rerun together. test_coach's test_a_plugin_of_the_project_is_there_in_a_run fails with the original _gate.py and _undo.py too.",
+ "needs_from_others": [
+  "K1, src/pyptr/_session.py: where the session's Store is opened, call `self.checkpoints.keep(store.path.parent / \"undo\" / self.id)` once, before the first call. It continues the ids and fills `checkpoints.places`. Until then undo of files still ends with the session. `Places` can drop its own `position`, `places` and `before()`; Checkpoints has them now.",
+  "K1, src/pyptr/_loop.py, Guard(...) near line 138: pass `emit=session.emit`, so that hooks can answer approvals.",
+  "K2, src/pyptr/_types.py: add \"permission_request\" to EVENTS (data: tool, summary, reason, detail, level, rule; a hook answers {\"decision\": \"allow\"} or {\"decision\": \"block\", \"reason\": ...}).",
+  "K1, src/pyptr/_session.py, Session.rewind(): pass force=, preview= and confirm= to checkpoints.rewind(ns, to, force=, preview=, confirm=). confirm(path) -> bool should ask the person when one is there. Rewind by turn, conversation only or objects only, and Session.redo() are K1's.",
+  "K1, src/pyptr/_session.py, Session.rewind(): it calls checkpoints.rewind() under _gate.trusted(). The new question is raised inside Checkpoints.rewind()/redo() through _tools.gated(\"rewind\", level=4); I tested it on Checkpoints, not through Session.rewind(). Please add a test with another session.",
+  "P7, src/pyptr/_console/commands.py lines 200 and 232: pass confirm= to checkpoints.rewind() and redo(), so that the chat asks about files outside the project. Without it, outside files that an earlier process changed are not restored.",
+  "P5/K2, src/pyptr/_registry.py, policy() docstring: the example should return {\"action\": \"deny\", \"reason\": \"Raw data stays as it is.\"}, and name op.kind, op.target and op.detail. It uses Verdict, which is not public.",
+  "D, README and docs: correct the sentence that a client can only read in manual mode (it can create names); show python(secret:NAME), the policy dict, and risk(...).rows.",
+  "P7: /retry in the chat. Nothing is needed from the gate or undo."
+ ],
+ "contract_changes": [
+  "def risk(code: str, *, kind: str = \"python\", ns: Mapping[str, Any] | None = None) -> Risk   # ns: default the caller's objects",
+  "Risk: field `rows: list[Row]` replaces `reasons: list[str]`; `reasons` is now a read-only property with the same texts",
+  "class Guard: new field `emit: Callable[..., list[dict[str, Any]]] | None = None`, before `notes`",
+  "policy(fn): fn(op: Op) -> dict | Verdict | None, where dict is {\"action\": \"allow\"|\"ask\"|\"deny\", \"reason\": str}; raising PermissionDenied denies with its message",
+  "Checkpoints.keep(self, folder: Path) -> None",
+  "Checkpoints.position: int and Checkpoints.places: dict[int, int]",
+  "Checkpoints.rewind(self, ns: dict[str, Any], to: int | None = None, *, force: bool = False, preview: bool = False, confirm: Callable[[str], bool] | None = None) -> RewindReport",
+  "Checkpoints.redo(self, ns: dict[str, Any], *, confirm: Callable[[str], bool] | None = None) -> RewindReport",
+  "New permission rule: python(secret:NAME[, NAME])",
+  "New event: permission_request (tool, summary, reason, detail, level, rule)"
+ ],
+ "concerns": [
+  "Both files are further over budget: 2,730 code lines together, against 2,553 when I started. A real cut would have to come from the command reader or the Reading class, which the secret-file coverage tables pin down; I did not try it.",
+  "The two thread mechanisms (the Thread.start patch in _evaluate.py and _gate_thread) are both still there. _app uses the gate without the evaluator, so removing one needs both owners.",
+  "Setting an environment variable from agent code now looks through the provider table: 0.5 to 1.2 ms each on this loaded machine.",
+  "If the provider settings are broken, every environment change by agent code asks, because the gate cannot tell which names count.",
+  "In manual mode, reading .pyptr/skills or .pyptr/prompts by path now asks, as for plugins. From reading the code, skill:<name>/<path> should stay free; I did not test that.",
+  "Not run on Windows or Linux, and the hook and keep() wiring was tested with stand-ins only, not through a full session."
+ ],
+ "defects_fixed": [
+  "Undo of a new folder that compiled code filled (as peter.sql COPY with PARTITION_BY does) reported \"Directory not empty\". Tested with a stand-in for the writer, not with DuckDB.",
+  "check_tool() wrote out all arguments for every call, and failed when an object's repr failed. It now does so only when a policy exists, and tolerates failures.",
+  "peter.ret, peter.plot, peter.compact and peter.sql were not on the read-only list, so plan and manual mode stopped code that used them."
+ ],
+ "parity_lines": [
+  "Object sizes can be wrong by a factor of 100 and are not marked as estimates | done | P1's new nbytes is in the tree and undo uses it; a test shows undo.memory counts an unevenly filled list correctly",
+  "A policy cannot be written with public names | done | a policy returns a plain dict or raises PermissionDenied; needs P5/K2 for the docstring example",
+  "Events that let a hook change the input or answer a permission request are absent | needs K1, K2 | the gate emits permission_request through Guard.emit; they add the event name, pass emit, and own the input event",
+  "No rule can pre-approve a named secret variable | done | python(secret:NAME), also offered for an 'always' answer",
+  "Model code can change provider keys, region and CLI folders without a question | done | every mode but yolo asks, for names from the provider table, registered providers and the CLIs",
+  "Undo of files does not survive the end of the session | needs K1 | Checkpoints.keep(folder) is built and tested across two processes; one call in _session.py turns it on",
+  "No hook can answer an approval, and a policy cannot approve python code in manual mode | needs K1, K2 | the policy part is done; the hook part works with a stand-in and needs the same wiring as permission_request",
+  "Agent code can rewind another session without a question | done | Checkpoints.rewind() and redo() ask at level 4 from agent code and are refused with nobody there; K1 to test through Session.rewind()",
+  "The approval does not say that a change cannot be undone | done | the reason names each object and why, when manual or edits mode asks about code",
+  "Edits mode writes AGENTS.md and CLAUDE.md without asking | done | instruction files ask in edits mode; .pyptr/skills and .pyptr/prompts are protected like plugins and agents",
+  "risk() cannot use the live objects and gives text only | done | ns= with the caller's objects as default, and Risk.rows",
+  "Undo restores files outside the project without asking | needs K1, P7 | confirm= is built and tested; they pass the question",
+  "A row claimed parity but does not hold: Model code cannot change settings, rules, trust, consent, hooks or credentials | done | changes to provider variables through os.environ, putenv, update and del now ask",
+  "No conversation-only or workspace-only rewind, preview, force or full redo from code | needs K1 | force and preview are in Checkpoints; the conversation part and Session.redo() are K1's",
+  "README says a client can only read in manual mode, but it can create names | needs D | correct the README sentence",
+  "No /retry | needs P7 | nothing in the gate or undo",
+  "Fresh-process test of the first use of tempfile inside agent code | done | a new Python process runs mkdtemp and TemporaryFile under the gate, with no hang and no refusal"
+ ]
+}

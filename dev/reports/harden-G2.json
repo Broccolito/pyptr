@@ -1,0 +1,45 @@
+{
+ "files": [
+  "docs/guide/models.md",
+  "docs/guide/configuration.md",
+  "docs/reference/setup.md",
+  "docs/reference/discovery.md"
+ ],
+ "code_lines": 788,
+ "tests_passed": 98,
+ "tests_failed": 1,
+ "lint_clean": true,
+ "notes": "Checked the four pages against the code, by running them with loopback servers and scripted providers, and against gptr's articles. Corrected models.md, configuration.md and setup.md; discovery.md needed no change. A script compared every settings default and the provider tables (key variables, default models, local addresses) with the code: all agree.\n\nThe strict build of a scratch copy reports no issues. After that build no page changed. I viewed all four pages in headless Chrome at 1280 and 390 px. Light and dark were both seen, but not for every page at every width, and not every long page to its end. The settings figure is animated and is complete in its final state in both colours.\n\nTests: 98 pass and 1 fails in tests/test_docs.py. All tests of the four pages pass. The failure, test_pages_use_only_public_names, stopped at extending.md (`peter.cpm`) in the run I inspected. The test stops at the first problem, so I ran the same name check on my four pages separately with `:::` lines left out: clean. The harnesses.md example failed in two full runs and passed in the last one a moment later; I did not find out why.\n\ncode_lines counts non-blank Markdown lines. Markdown has no ruff or mypy check, so lint_clean says nothing more.",
+ "defects_fixed": [
+  "configuration.md, Consent: said that `context` decides what a request contains. A run with context=\"none\" still sent the prompt, project instructions, working folder and installed packages. It now says `context` covers objects only, and names what is sent anyway.",
+  "configuration.md and setup.md, scrub(): said keys stored with setup() are known. In a fresh process scrub() returned [] for such a key, and found it after pyptr.providers(). Both pages now say to call providers() first.",
+  "setup.md: said agent code can list providers. With a stored key, providers() in agent code was refused in auto and yolo because it reads auth.json. Providers removed from that sentence.",
+  "models.md, Codex overhead: 'tens of thousands of tokens' contradicts dev/reports/live-codex.json (a small request is 6.7K to 8.9K input tokens in all). Now 'several thousand'.",
+  "models.md, CLI routes and budgets: with a scripted provider that runs its own tools, budget turns=3 let all 12 steps run, while max_turns=3 stopped it. The page now says budgets are checked only after the whole answer and recommends max_turns=. It also says Codex reports no cost.",
+  "models.md, Limits: said usage is unknown only for turns stopped or ended by a tool. A run showed session totals of None for any such turn that uses a tool. Corrected.",
+  "models.md, CLI routes, missing facts added: Claude Code adds the account's email address, Codex adds the global AGENTS.md, both keep the conversation in their own folders, Codex may be signed in with an API key, and which model is used without a name. Sources: live reports and code.",
+  "models.md, Local models: 'keeps prompts on your computer' now says that web services and MCP servers called by the agent's code still get what is sent to them.",
+  "configuration.md: small_model also judges a sentence given as until= (_loops.py); the `edits` mode means the write and edit tools, not Python code that writes files; allow rules saved in project settings count only while the project is trusted.",
+  "models.md, smaller omissions: AWS_SESSION_TOKEN for temporary Bedrock credentials, GIF and WebP images, a router cannot choose Claude Code or Codex (ConfigError seen), browser sign-in for OpenRouter within setup(), VLLM_API_KEY, `images: True` for own servers, and a link to the decision providers.",
+  "models.md, last limit: now says which real chat models have been tried (Claude Code, Codex, OpenAI and Bedrock models behind a gateway)."
+ ],
+ "needs_from_others": [
+  "src/pyptr/_loop.py: session usage is None in every field for a Claude Code or Codex turn that calls a tool, because step messages carry no usage. dev/reports/live-codex.json holds a patch (`_settled`) that is not in the tree. When it is applied, change the matching bullet under Limits in models.md.",
+  "Credentials and permission check: with a key in auth.json, agent code that calls peter(..., model=\"provider/model\") or pyptr.providers() is refused with 'it reads pyptr's stored credentials', also in auto; providers() was refused in yolo too. A nested peter() without model= works. This probably breaks nested calls and routing for everyone who used setup(). pyptr's own read of auth.json should be exempt.",
+  "src/pyptr/_redact.py scrub(): read stored keys from auth.json itself; otherwise a stored key is missed in a fresh process with no warning. Its example `scrub(...)` should also read `pyptr.scrub(...)`.",
+  "src/pyptr/_providers/codex.py line 39: the notice says 'about 19-38K input tokens of Codex's own instructions', which contradicts live-codex.json (6.7K to 8.9K in all, mostly cached).",
+  "Azure: AZURE_OPENAI_DEPLOYMENT_NAME_MAP is applied only by the chat adapter; with api=\"openai-responses\" the model name was sent unmapped.",
+  "tests/test_docs.py: test_pages_use_only_public_names should skip `:::` lines, whose paths are private by design. The owner of extending.md should check `peter.cpm`, which is not listed in the reference.",
+  "Owner of harnesses.md: the coach() example failed in two full runs ('provider cloud cannot be sent there: cannot pickle _thread.lock') and passed in a third. Please confirm it is fixed and not order-dependent.",
+  "From the implementer and still open as far as I know, not rechecked at the end: zensical.toml `returns_multiple_items = false`, the docstring of provider() for **meta, and the docstring of peter() for `thinking`."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Not verified by running, only by code or gptr: real key checks at the hosted providers, models.dev refresh, `pyptr.models(\"openai\", refresh=True)`, OpenRouter browser sign-in, and the keyring scope.",
+  "Not run by me, taken from the project's live reports: everything said about the behaviour of the Claude Code and Codex commands (email address in context, global AGENTS.md, own token overhead, own conversation folders, Codex answers in whole pieces, cost estimate of Claude Code). These programs change often.",
+  "Not run: real Azure and Bedrock accounts, Ollama, LM Studio, llama.cpp and vLLM. The Azure, Bedrock and vLLM setup paths ran only against a loopback server. The Ollama statement about cutting long prompts without an error, and the num_ctx advice, come from outside knowledge.",
+  "live-versa-openai.json reports that some GPT models refuse a thinking level together with tools on a chat-completions endpoint. models.md does not mention it, because whether Azure deployments are affected was not tested.",
+  "models.md names current models and defaults (for example gpt-6.2-sol, claude-sonnet-5-6, gemini-4-hydrogen). They match the shipped catalogue today and must be changed with it.",
+  "Agent code being refused when it names a model of a provider with a stored key is not described on these pages, because it looks like a defect. If it is intended, models.md needs a sentence about it."
+ ]
+}

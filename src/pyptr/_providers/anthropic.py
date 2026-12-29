@@ -9,7 +9,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from .. import _config
@@ -40,6 +40,12 @@ SCHEMA_TEXT = (
     "with no other text and no code fence: "
 )
 
+# Thinking is bound to what came before it. When that changed (a tool was added, the start was summed up) newer models
+# refuse the request, unless they are told to leave out that thinking.
+CHANGED = "bound to a different conversation"
+BINDING = "thinking-binding-controls-2026-08-01"
+
+_changed: set[tuple[str, str]] = set()  # session and model of the requests that say so from the start
 _tails: dict[str, tuple[float, bool]] = {}  # session id to its last request and whether its cache entries last an hour
 
 
@@ -58,13 +64,19 @@ class Anthropic:
 
     def stream(self, request: Request) -> Iterator[Delta | Message]:
         hour = _lasts_an_hour(request.session_id)
-        yield from respond(request, lambda reply: self._events(reply, hour))
+        yield from respond(request, lambda reply, changed: self._events(reply, hour, changed))
 
-    def _events(self, reply: Reply, hour: bool) -> Iterator[Delta]:
+    def _events(self, reply: Reply, hour: bool, changed: bool) -> Iterator[Delta]:
         request = reply.request
         url = (self.record.base_url or "").removesuffix("/v1") + "/v1/messages"
         body = self._body(request, hour)
+        if drops := changed and body.get("thinking", {}).get("type") == "adaptive":
+            body["thinking"]["block_binding"] = {"prefix_mismatch_behavior": "drop_block"}
+        elif changed:  # only a request that thinks may ask for this
+            body = self._body(without_thinking(request), hour)
         headers = self._headers(body.get("thinking"))
+        if drops:
+            headers["anthropic-beta"] = ",".join(filter(None, (headers.get("anthropic-beta"), BINDING)))
         for _, data in _http.stream_sse("POST", url, headers=headers, json=body, cancel=request.cancel):
             event = json.loads(data)
             kind = event.get("type")
@@ -77,9 +89,9 @@ class Anthropic:
                     reply.parts[event["index"]].done = True
             elif kind == "message_start":
                 reply.id = event["message"].get("id")
-                _count(reply, event["message"].get("usage"))
+                take_usage(reply, event["message"].get("usage"))
             elif kind == "message_delta":
-                _count(reply, event.get("usage"))
+                take_usage(reply, event.get("usage"))
                 reply.stop = event["delta"].get("stop_reason") or reply.stop
                 reply.why = (event["delta"].get("stop_details") or {}).get("explanation")
             elif kind == "message_stop":
@@ -127,7 +139,7 @@ class Anthropic:
         if request.system:
             body["system"] = [{"type": "text", "text": request.system} | ({"cache_control": HOUR} if cached else {})]
         instruction = None if native or request.schema is None else schema_text(request.schema)
-        messages = _messages(request, instruction, bool(facts.get("caps", {}).get("mid_system")))
+        messages = _messages(request, instruction, bool(facts.get("mid_system")))
         opening = messages[0]["content"] if messages else []
         if cached and len(opening) > 1 and opening[0]["type"] == "text":  # the project's block, before the prompt
             opening[0]["cache_control"] = HOUR
@@ -227,7 +239,7 @@ def block_delta(reply: Reply, event: dict[str, Any]) -> Iterator[Delta]:
         )
 
 
-def _count(reply: Reply, usage: Any) -> None:
+def take_usage(reply: Reply, usage: Any) -> None:
     written = usage.get("cache_creation") if isinstance(usage, dict) else None
     if isinstance(written, dict):
         lives: list[Any] = [written.get(f"ephemeral_{life}_input_tokens") for life in ("5m", "1h")]
@@ -354,14 +366,34 @@ class Reply:
         return _http.failed(self.request, error, self.blocks(whole=False), usage=usage)
 
 
-def respond(request: Request, events: Callable[[Reply], Iterator[Delta]]) -> Iterator[Delta | Message]:
-    """Run one request: the deltas, then the message. `events` makes one attempt and fills its Reply."""
+def without_thinking(request: Request) -> Request:
+    """The request with a history that holds no thinking."""
+    kept = [replace(m, content=[b for b in m.content if not isinstance(b, Thinking)]) for m in request.messages]
+    return replace(request, messages=kept)
+
+
+def respond(request: Request, events: Callable[[Reply, bool], Iterator[Delta]]) -> Iterator[Delta | Message]:
+    """Run one request: the deltas, then the message.
+
+    `events` makes one attempt and fills its Reply. It is told whether to leave out thinking that the history no
+    longer fits; an attempt that is refused for such thinking is made again without it.
+    """
     reply = Reply(request)
+    session = request.session_id, request.model.id
+
+    def tried() -> Iterator[Delta]:
+        try:
+            yield from events(reply, session in _changed)
+        except ProviderError as error:
+            if CHANGED not in str(error) or session in _changed:
+                raise
+            _changed.add(session)
+            yield from events(reply, True)
 
     def attempt() -> Iterator[Delta]:
         nonlocal reply
         reply = Reply(request)
-        for delta in events(reply):
+        for delta in tried():
             yield delta
             if request.cancel.is_set():
                 break

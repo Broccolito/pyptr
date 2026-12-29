@@ -1,0 +1,68 @@
+{
+ "files": [
+  "src/pyptr/_system1.py",
+  "src/pyptr/_providers/_catalog.py",
+  "src/pyptr/_providers/anthropic.py",
+  "src/pyptr/_providers/bedrock.py",
+  "tests/test_system1.py",
+  "tests/test_providers.py",
+  "tests/test_anthropic.py",
+  "tests/test_bedrock.py",
+  "tests/test_openai.py"
+ ],
+ "code_lines": 6605,
+ "tests_passed": 895,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "defects_fixed": [
+  "Facts declared for an own model stayed after the setting was gone, and merged with later declarations (_catalog._own was global). Evidence: levels ['low'] given in a per-call override for openai/gpt-6.2-sol were still in force after it. The facts now travel on the model (OwnModel); the global is gone.",
+  "A model declared with levels: [] crashed with IndexError when a thinking level was asked for. It now counts as a model that takes no level.",
+  "Wrong declared values (budget: 'x', prices holding text, context_window: '32k') were accepted and would have failed later, inside a run. They now give a ConfigError that names the field.",
+  "A refresh could give short names the wrong meaning. With a plain model gpt-6.2 listed, `gpt` fell back to gpt-6-sol. With a family missing at models.dev, `opus` became the nonexistent anthropic/claude-opus. Variants are now compared inside their family only, and a name without a match keeps its shipped meaning. The catalogue rebuilt from the downloaded api.json is identical to the shipped one.",
+  "Two refreshes at the same time in one process failed with FileNotFoundError, because the temporary file was named by process id only. The file is now written with _config.write_file, as ~/.pyptr/cache/models.json (plain JSON).",
+  "A list refreshed by one pyptr version hid the reviewed facts and short names of a later version until that shipped a newer date. It is now used only when both are the same.",
+  "Converting the models.dev list took 0.6 s because of one regular expression per pair of models. It takes about 2 ms now.",
+  "The new `decision` event counted a label called 'none' as a missing answer and merged labels that differ only in case ('Some' and 'some').",
+  "An image given with images= was hashed again for every input. It is now hashed once per call.",
+  "Anthropic: after the 'bound to a different conversation' refusal, a request with thinking off was resent unchanged and refused again. The documentation says the drop_block setting is itself refused with thinking off, so the old thinking is now left out of the request.",
+  "Bedrock had no recovery from the same refusal, which the documentation also lists for Bedrock, so a changed conversation stayed unusable. The request is now sent again without its old thinking. The rule lives once, in anthropic.respond().",
+  "A lookup during a refresh could pair an old id index with new data. Ids and rows are now swapped together, and a threaded test covers it."
+ ],
+ "contract_changes": [
+  "As in the implementer's report, with these differences:",
+  "_catalog.OwnModel(ModelInfo) with the field facts: dict[str, Any]  (new; replaces the global _catalog._own). _catalog.declared() and _catalog.lent() return it when there are facts to carry",
+  "_providers.anthropic.respond(request: Request, events: Callable[[Reply, bool], Iterator[Delta]]) -> Iterator[Delta | Message]  (events is also told whether to leave out thinking that no longer fits)",
+  "_providers.anthropic.without_thinking(request: Request) -> Request  (new, shared with bedrock.py)",
+  "The refreshed catalogue is ~/.pyptr/cache/models.json, not models.json.gz",
+  "The `decision` event: `answers` counts labels as written and no longer has a key for missing answers; `missing` holds that number"
+ ],
+ "needs_from_others": [
+  "K1 src/pyptr/_gateway.py _Call.is_question(): call _providers.resolve(model, ready=False)[1], so that a cached decision needs no key.",
+  "K1 src/pyptr/_gateway.py _Call.asking(): drop the up-front resolve and consent; also yield images=_images(options.get('images') or ()) and allow=(lambda provider, model: _loop.consent(provider, model, ui)) if ui.can_ask else None. Until then images= on a decision call is still dropped at the peter() level.",
+  "K1 src/pyptr/_loop.py _route(): append a notice when _catalog.level() replaces or drops the wanted thinking level.",
+  "K1 cli.py: pyptr setup <what> [--url] [--key] --ack; pyptr models --refresh; pyptr providers --check.",
+  "Contract owner, _types.py EVENTS: add \"decision\". Checked: pyptr.hook('decision') is still refused with ConfigError.",
+  "K1 or K2 (_store/_session) and P4: write the decision event into the session file and the document, if a trace there is wanted.",
+  "K1 with the contract owner: an 'input' event before a prompt is sent, whose answer can change or block it.",
+  "K2 _redact.register_secret(): warn when a new secret already occurs in a live session.",
+  "K2 _config.py: accept and document env, api and region in providers.<name>, and levels, effort, budget, structured, owner and prices in its models rows.",
+  "P7 _console/commands.py /model: list pyptr.models('claude-code') and pyptr.models('codex') when those are ready.",
+  "P8 _coach.py: test the notices of a trial with _cli.LIMIT.",
+  "D: document pyptr.prob(x, 'confidence' or 'probs'), images in decision calls, {\"table\": df}, answers.to_pandas() as a filter, models(refresh=True), providers(check=True), setup('project') and setup('mcp:<server>')."
+ ],
+ "concerns": [
+  "No live model call was made. The Anthropic recovery (beta thinking-binding-controls-2026-08-01, drop_block, the text it matches) agrees with the current platform documentation. The Bedrock recovery follows the documented removal by hand, but the wording of the error on Bedrock is not confirmed.",
+  "On Bedrock, a changed conversation also loses the thinking of later turns for the rest of the process, because all thinking is left out.",
+  "Two gaps stay visible to users until K1 changes _gateway.py: a full cache hit through peter(..., model='jev') still needs a key, and images= on a decision call is still ignored there. decide() itself handles both.",
+  "xAI reasoning_effort and the LM Studio listing were tested only against local stand-ins.",
+  "tests/test_coach.py::test_wrong_calls failed once while _coach.py, _child.py and the test file were being edited by P8 (changed within the same minutes). It passed when run again.",
+  "The unit is over its size budget: 6605 lines that are neither blank nor comments, docstrings included. The two Reply accumulators (anthropic.py, openai.py) are still not merged."
+ ],
+ "parity_lines": [
+  "I confirm the implementer's parity lines, except for these three, which I changed:",
+  "No way to refresh the model list | done | pyptr.models(refresh=True) is now also safe with parallel calls, a renamed family and a later pyptr version",
+  "Thinking levels, token budget, maker and tiered prices of an own model cannot be declared | done | the facts end with the setting, and wrong values are named",
+  "Decisions leave no trace in the session file, the events or the document | needs K1 or K2 and the contract owner | the decision event is emitted with correct counts; EVENTS, the session file and the document are in other files"
+ ],
+ "notes": "I read the contract, the work list and the implementer's diff, then probed the new code with small scripts and added 16 test cases to the unit's files. The unit's 13 test files pass (895 tests), and ruff and mypy are clean. I also ran the registry, gateway, loop, session, compaction, coach, team, replay and MCP client tests; the only failure is the one named under concerns.\n\nMost defects were in the new catalogue code: declared facts that outlived their setting, short names that could change meaning after a refresh, and a race between two refreshes. In System 1 only the event counts and the repeated hashing of images needed a change. Cached answers without a key, consent or network, refusal of images by models that cannot see them, and probabilities of Series all held up inside decide().\n\nI checked the thinking-binding recovery against Anthropic's documentation (read-only lookup) and extended it to requests with thinking off and to Bedrock.\n\nWhere the contract is silent I chose: a short name whose family is no longer listed keeps its shipped meaning; a refreshed list from another pyptr version is ignored until the next refresh; levels: [] means the model takes no thinking level.\n\n_auth.py, _setup.py, openai.py, _cli.py and claude_code.py needed no change. I checked setup('project') with Git: PETER.md and skills are tracked, sessions and settings are not."
+}

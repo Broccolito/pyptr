@@ -285,6 +285,111 @@ def test_packages_that_are_not_installed():
     assert describe(ds) == "Dataset 4, 64 B: t 4\n  coord t (t) int64\n  v (t) int64"
 
 
+def test_anndata_counts_every_matrix():
+    np, pd = pytest.importorskip("numpy"), pytest.importorskip("pandas")
+    parts = {
+        "shape": (1000, 100),
+        "X": np.zeros((1000, 100)),
+        "obs": pd.DataFrame(index=range(1000)),
+        "var": pd.DataFrame(index=range(100)),
+        "layers": {"counts": np.zeros((1000, 1000))},
+        "obsm": {"X_umap": np.zeros((1000, 2))},
+        "obsp": {"distances": np.zeros((1000, 1000))},
+        "varm": {},
+        "uns": {},
+    }
+    assert 16_816_000 <= nbytes(fake("anndata.AnnData", **parts)) < 16_830_000
+    never = property(lambda self: pytest.fail("a view would copy its matrix"))
+    view = fake("anndata.AnnData", **parts | {"X": never, "is_view": True})
+    assert describe(view).startswith("AnnData 1,000 x 100: 1,000 observations, 100 variables, a view\n  obs: ")
+
+
+def test_sparse_matrices():
+    np = pytest.importorskip("numpy")
+    base = type("spmatrix", (), {"__module__": "scipy.sparse._matrix"})
+    x = type(
+        "csr_matrix", (base,), {"__module__": "scipy.sparse._csr", "nnz": 200, "shape": (1000, 20), "dtype": "float64"}
+    )()
+    x.data, x.indices, x.indptr = np.ones(200), np.zeros(200, "int32"), np.zeros(1001, "int32")
+    assert shape_of(x) == "1,000 x 20" and 1600 + 800 + 4004 <= nbytes(x) < 7000
+    assert re.fullmatch(
+        r"csr_matrix 1,000 x 20, 6\.\d KB, float64, 200 values stored \(1% of the cells\)\n  stored: 1 to 1, median 1",
+        describe(x),
+    )
+
+
+def test_tables_on_disk_show_their_columns(tmp_path):
+    pa, ds = pytest.importorskip("pyarrow"), pytest.importorskip("pyarrow.dataset")
+    pl, duckdb = pytest.importorskip("polars"), pytest.importorskip("duckdb")
+    file = tmp_path / "t.parquet"
+    pl.DataFrame({"age": [1, 2], "name": ["x", "y"]}).write_parquet(file)
+    dataset, table = ds.dataset(file), pa.table({"age": [1]})
+    assert describe(dataset).startswith("FileSystemDataset: 2 columns, rows not counted\ncolumns: age int64, name ")
+    assert describe(pl.scan_parquet(file)) == (
+        "LazyFrame: 2 columns, rows not counted\ncolumns: age Int64, name String"
+    )
+    assert "columns: age int64" in describe(table.to_reader())
+    con = duckdb.connect()
+    con.execute("create table t as select 1 as age")
+    assert describe(con.table("t")) == "DuckDBPyRelation: 1 columns, rows not counted\ncolumns: age INTEGER"
+    con.execute("select 5")
+    assert describe(con).endswith("a database. Its tables are not listed here: SHOW ALL TABLES")
+    assert con.fetchall() == [(5,)]  # the person's query is still there
+
+
+def test_connections_say_how_to_list_the_tables():
+    import sqlite3
+
+    shown = describe(sqlite3.connect(":memory:"))
+    assert shown.startswith("sqlite3.Connection: a database.") and shown.endswith("FROM sqlite_master")
+
+
+def test_fitted_models():
+    np = pytest.importorskip("numpy")
+    fit = fake(
+        "statsmodels.base.wrapper.ResultsWrapper",
+        model=fake("statsmodels.OLS", formula="y ~ x", exog_names=["Intercept", "x"]),
+        params=np.array([0.51234, 2.0]),
+        nobs=50.0,
+        rsquared=np.float64(0.91),
+    )
+    assert describe(fit) == "OLS fit: y ~ x\n  n 50, R2 0.91\n  coefficients: Intercept 0.5123, x 2"
+
+
+def test_fitted_models_name_each_coefficient():
+    pd = pytest.importorskip("pandas")
+
+    def fit(params):
+        model = fake("statsmodels.SARIMAX", endog_names="y", exog_names=["x1"])
+        return describe(fake("statsmodels.base.wrapper.ResultsWrapper", model=model, params=params, nobs=9.0))
+
+    assert fit(pd.Series([1.0, 2.0], index=["x1", "sigma2"])) == (
+        "SARIMAX fit: y on x1\n  n 9\n  coefficients: x1 1, sigma2 2"
+    )
+    # one column for each outcome: no list of coefficients, rather than a wrong one
+    assert "coefficients" not in fit(pd.DataFrame({0: [0.1, 0.2], 1: [0.3, 0.4]}, index=["const", "x1"]))
+
+
+def test_a_session_is_described_by_what_it_did():
+    from pyptr import fake as provider
+    from pyptr import peter
+
+    session = peter("Say hello", ns={}, model=provider(["Hello there."]), quiet=True)
+    lines = describe(session).split("\n")
+    assert lines[0] == repr(session) and lines[1] == "  answer: 'Hello there.'"
+
+
+def test_deep_dicts():
+    assert describe({"a": {"b": {"c": {"d": 1}}}}).split("\n")[1:] == [
+        "  'a': dict of 1: 'b'",
+        "    'b': dict of 1: 'c'",
+        "      'c': dict of 1: 'd'",
+        "        'd': 1",
+    ]
+    config = {f"part {i}": {"x": {"y": {"z": i}}} for i in range(10)}  # the lower levels do not fit, so all parts show
+    assert "'part 9': " in describe(config) and "'z'" not in describe(config)
+
+
 def test_nothing_is_imported():
     code = (
         "import sys\nfrom pyptr import _describe, _evaluate, _workspace\n"
@@ -294,6 +399,48 @@ def test_nothing_is_imported():
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert done.stdout == "[]\n", done.stderr
+
+
+def test_sizes_of_uneven_containers():
+    np = pytest.importorskip("numpy")
+    small, large = [np.zeros(1) for _ in range(9999)], np.zeros(10_000_000)
+    for x in ([*small, large], [large, *small]):
+        assert 80_000_000 < nbytes(x) < 81_000_000 and not size_text(nbytes(x)).startswith("about")
+    assert 80_000_000 < nbytes({"a": large, "b": large, "c": [large]}) < 80_001_000  # counted once
+    rows = [{"id": i, "text": "x" * 500 + str(i), "tags": ["a", f"b{i}"]} for i in range(50_000)]
+    true = sum(
+        sys.getsizeof(o) for r in rows for o in (r, r["id"], r["text"], r["tags"], r["tags"][1])
+    ) + sys.getsizeof(rows)
+    assert 0.8 * true < nbytes(rows) < 1.2 * true and size_text(nbytes(rows)).startswith("about ")
+    assert nbytes([threading.Lock()]) and size_text(nbytes([threading.Lock()])).startswith("about ")
+    handle = Model()
+    handle.pointer = threading.Lock()
+    assert nbytes(handle) is None  # what is behind it is not known
+
+
+def test_an_object_that_holds_itself():
+    node = Model()
+    node.block, node.children = "x" * 1_000_000, [Model()]
+    node.children[0].parent = node
+    assert nbytes(node) < 1_002_000
+    loop = {}
+    loop["me"] = loop
+    assert nbytes(loop) < 1000 and describe(loop).startswith("dict of 1\n  'me': dict of 1: 'me'")
+
+
+def test_long_reprs_are_cut_without_showing_half_a_secret(monkeypatch):
+    monkeypatch.setenv("SERVICE_TOKEN", "hunter2-abcdef-123456789")
+
+    class Client:
+        def __init__(self, n):
+            self.n = n
+
+        def __repr__(self):
+            return f"Client({'a' * self.n} hunter2-abcdef-123456789 {'z' * 80})"
+
+    assert not any("hunter" in describe([Client(n)]) for n in range(60))
+    assert "hunter" not in describe([b"a" * 10 + b" hunter2-abcdef-123456789 " + b"z" * 80])
+    assert len(describe({"a": bytes(10_000_000)})) < 200
 
 
 def test_sizes():
@@ -309,6 +456,7 @@ def test_sizes():
     model = Model()
     model.data = block
     assert nbytes(model) > 1_000_000
+    assert size_text(_describe.About(15_400)) == "about 15 KB"
     texts = {0: "0 B", 999: "999 B", 1000: "1.0 KB", 15_400: "15 KB", 3_400_000: "3.4 MB", 2 * 10**15: "2000 TB"}
     assert {n: size_text(n) for n in texts} == texts and size_text(None) == ""
     assert shape_of([1, 2]) == "2" and shape_of(5) == "" and _describe.SAMPLE == 1000

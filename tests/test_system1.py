@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import copy
 import enum
+import hashlib
 import json
 import pickle
 import signal
@@ -22,6 +24,7 @@ import pandas as pd
 import polars as pl
 import pytest
 
+import pyptr
 from pyptr import _config, _providers
 from pyptr import _system1 as s1
 from pyptr._errors import (
@@ -32,8 +35,9 @@ from pyptr._errors import (
     ReplayError,
     SetupError,
 )
+from pyptr._providers import openai
 from pyptr._providers.fake import fake
-from pyptr._types import Message, ModelInfo, Request, Text, Usage
+from pyptr._types import Image, Message, ModelInfo, Request, Text, Usage
 from pyptr._usage import Ledger
 
 ANIMALS = ["dog", "cat", "other"]
@@ -53,8 +57,9 @@ def neighbours(monkeypatch):
 def ask(question, *data, model=None, session=None, named=None, **options):
     names = ("choices", "levels", "threshold", "min_confidence", "uncertain", "returns")
     given = {name: options.pop(name, None) for name in names}
+    more = {name: options.pop(name) for name in ("images", "allow") if name in options}
     assert not options
-    return s1.decide(question, data, named or {}, model=model, session=session, **given)
+    return s1.decide(question, data, named or {}, model=model, session=session, **given, **more)
 
 
 def by_text(chances, label="input"):
@@ -420,11 +425,11 @@ def test_hostile_text_goes_through(jev):
 
 def test_a_session_is_judged_by_its_status_and_answer(monkeypatch):
     class Session:
-        status, reason, text = "error", "HTTP 500", "x" * 3000
+        status, reason, text, value = "error", "HTTP 500", "x" * 3000, [1]
 
     monkeypatch.setitem(sys.modules, "pyptr._session", SimpleNamespace(Session=Session))
     text = s1._plain(Session())
-    assert text.startswith("Status: error (HTTP 500)\nAnswer: xxx") and len(text) == 2000
+    assert text.startswith("Status: error (HTTP 500)\nValue: list\nAnswer: xxx") and len(text) == 2000
 
 
 def test_too_many_inputs():
@@ -612,9 +617,21 @@ def test_equal_inputs_are_asked_once():
     session = Session()
     answers = ask("Is it?", list("aab"), model=model, session=session)
     assert len(model.requests) == 2 and answers == [1, 1, 1] and answers.meta["requests"] == 2
-    assert session.events == [
-        ("notice", {"text": "System 1 fake/scripted: 3 inputs to judge (2 requests).", "level": "info"})
-    ]
+    notice, decision = session.events
+    assert notice == (
+        "notice",
+        {"text": "System 1 fake/scripted: 3 inputs to judge (2 requests).", "level": "info"},
+    )
+    assert decision[0] == "decision"
+    assert decision[1] == {
+        "question": "Is it?",
+        "ref": "fake/scripted",
+        "kind": "noul",
+        "cached": 0,
+        "inputs": 3,
+        "missing": 0,
+        "answers": {"true": 3},
+    }
     assert len(session.usage.rows) == 2
 
 
@@ -884,6 +901,26 @@ def test_status_errors(jev):
     assert len(jev.seen) < 50  # the rest was not sent
 
 
+def test_an_unknown_model_ends_a_batch(jev):
+    detail = {"error_type": "api_usage_error", "message": "Unknown model: jev-99"}
+    jev.answer = lambda body: (400, {"detail": detail})  # as Jev answers, 2026-12
+    with pytest.raises(ProviderError, match=r'Unknown model: jev-99\n.*pyptr\.models\("typesafe"\)'):
+        ask("Is it?", [str(i) for i in range(200)], model="typesafe/jev-99")
+    assert len(jev.seen) < 50
+
+
+def test_a_long_input_is_told_as_such(jev):
+    jev.answer = lambda body: (400, {"detail": {"error_type": "max_tokens_exceeded"}})
+    with pytest.raises(ProviderError, match="too long for this model"):
+        ask("Is it?", "x" * 1000, model="jev")
+
+
+def test_the_time_limit_of_the_settings_counts(jev):
+    jev.answer = lambda body: threading.Event().wait(3) or (200, yes(0.9))
+    with _config.override(first_byte_timeout=0.2), pytest.raises(ProviderError, match="went silent"):
+        ask("Is it?", "x", model="jev")
+
+
 def test_only_failures_are_sent_again(jev):
     tries = {}
 
@@ -992,7 +1029,7 @@ def chat():
         return model
 
     yield make
-    _providers._registered.pop("fake", None)
+    _providers.registered.pop("fake", None)
 
 
 def test_emulation(chat):
@@ -1020,6 +1057,8 @@ def test_emulation(chat):
 def test_emulated_yes_no_and_scores(chat):
     chat('{"answers": {"answer": 0.8}}')
     assert ask("Is it?", "x", model="emulate:fake").prob == 0.8
+    chat('{"answers":{"answer":{"answer":0.97}}}')  # claude-haiku-5-5 through Claude Code, 2026-12
+    assert ask("Is it?", "x", model="emulate:fake").prob == 0.97
     chat('{"answers": {"answer": {"0": 0.2, "1": 0.8}}}')
     assert ask("How?", "x", model="emulate:fake", levels=["low", "high"]) == pytest.approx(0.8)
 
@@ -1082,9 +1121,17 @@ def test_a_second_call_is_free(jev):
     again = ask("Is it?", list("abc"), model="jev", session=session)
     assert len(jev.seen) == 3 and again == [1, 1, 1] and again[0].prob == first[0].prob
     assert again.meta["cached"] == [True, True, False] and again.meta["model"] == "jev-1.13.0"
-    assert len(session.usage.rows) == 1 and not session.events
+    assert len(session.usage.rows) == 1 and [kind for kind, _ in session.events] == ["decision"]
     free = ask("Is it?", "a", model="jev", threshold=0.99)
     assert not free and free.meta["usage"].cost == 0 and len(jev.seen) == 3
+
+
+def test_a_process_without_the_key_has_the_kept_answers(jev, monkeypatch):
+    ask("Is it?", "a", model="jev")
+    monkeypatch.delenv("TYPESAFE_API_KEY")
+    job = "from pyptr import peter\nprint(peter('Is it?', 'a', model='jev').prob)\npeter('Is it?', 'b', model='jev')"
+    done = subprocess.run([sys.executable, "-c", job], capture_output=True, text=True, timeout=120)
+    assert done.stdout == "0.94\n" and "SetupError" in done.stderr and len(jev.seen) == 1
 
 
 def test_what_makes_another_question(jev):
@@ -1193,3 +1240,179 @@ def test_no_warning_when_nothing_is_wrong(jev):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         ask("Is it?", pd.Series(list("ab")), model="jev")
+
+
+# ---------------------------------------------------------------- cached answers need nothing
+
+
+def refuse(*args):
+    raise AssertionError("asked for consent")
+
+
+def test_a_cached_answer_needs_no_key_consent_or_network(jev, monkeypatch):
+    allowed = []
+    ask("Is it?", list("ab"), model="jev", allow=lambda provider, model: allowed.append((provider.name, model.ref)))
+    assert allowed == [("typesafe", "typesafe/jev-latest")]  # once, before the first request
+    monkeypatch.delenv("TYPESAFE_API_KEY")
+    _config.set_consent("typesafe", False)
+    monkeypatch.setattr(s1._http, "client", refuse)
+    for replay in ("auto", "replay"):
+        with _config.override(replay=replay):
+            again = ask("Is it?", list("ab"), model="jev", allow=refuse)
+        assert again == [1, 1] and again.meta["cached"] == [True, True]
+    with pytest.raises(SetupError, match="No key for Jev"):
+        ask("Is it?", list("abc"), model="jev", allow=refuse)
+    with _config.override(replay="replay"), pytest.raises(ReplayError, match="1 of 3"):
+        ask("Is it?", list("abc"), model="jev")
+
+
+def test_cached_answers_of_a_local_model_that_does_not_run(clef):
+    clef.tags.append({"name": "own-clef:latest", "digest": "ccc"})
+    clef.answer = lambda body: (200, yes(0.94) | {"model": body["model"], "capabilities": ["decision"]})
+    for model in ("ollama/clef-flash", "ollama/own-clef"):  # the second is in no catalogue
+        assert ask("Is it?", "x", model=model).prob == 0.94
+    clef.shutdown()
+    clef.server_close()
+    s1._http._close()  # and the connections that are still open
+    openai._listings.clear()
+    for model in ("ollama/clef-flash", "ollama/own-clef"):
+        assert ask("Is it?", "x", model=model).prob == 0.94
+        with pytest.raises(SetupError, match="Ollama does not answer"):
+            ask("Is it?", "another", model=model)
+
+
+# ---------------------------------------------------------------- images
+
+PNG = Image(b"\x89PNG\r\n\x1a\nfirst")
+OTHER = Image(b"\xff\xd8\xffsecond", "image/jpeg")
+
+
+def test_images_are_judged_by_a_model_that_sees_them(clef):
+    clef.answer = lambda body: (200, yes(0.9 if len(body["images"]) == 1 else 0.1) | {"model": body["model"]})
+    answers = ask("Is it a cat?", [PNG, OTHER, PNG], model="ollama/clef-flash")
+    assert answers == [1, 1, 1] and answers.meta["requests"] == 2
+    sent = [request.body for request in clef.seen]
+    assert [base64.b64decode(body["images"][0]) for body in sent] == [PNG.data, OTHER.data]
+    assert sent[0]["state"] == {"input": "(attached image 1)"}
+    assert not ask("Same?", "a text", model="ollama/clef-flash", images=[PNG, OTHER])
+    assert clef.seen[-1].body["state"] == {"input": "a text"}
+    assert not ask("Same?", model="ollama/clef-flash", images=[PNG, OTHER])  # they are the input
+    assert ask("Is it a cat?", PNG, model="ollama/clef-flash").meta["cached"] == [True]
+
+
+@pytest.mark.parametrize("model", ["jev", "emulate:sonnet", fake(0.9, kind="decision")])
+def test_images_are_refused_by_a_model_that_does_not_see_them(jev, model):
+    for data, more in (((PNG,), {}), (("a text",), {"images": [PNG]})):
+        with pytest.raises(ConfigError, match="judges text and data, not images"):
+            ask("Is it a cat?", *data, model=model, **more)
+    assert not jev.seen
+
+
+def test_images_that_cannot_be_judged(clef):
+    with pytest.raises(ConfigError, match="PNG, JPEG or WebP"):
+        ask("Is it a cat?", Image(b"GIF89a", "image/gif"), model="ollama/clef-flash")
+    with pytest.raises(ConfigError, match="An image is an input of its own"):
+        ask("Is it a cat?", {"photo": PNG}, model="ollama/clef-flash")
+
+
+# ---------------------------------------------------------------- probabilities of tables
+
+
+@pytest.mark.parametrize("library", [pd, pl])
+def test_confidence_and_every_probability_of_a_series(library):
+    chances = {"dog": 0.7, "cat": 0.2, "other": 0.1}
+    texts = library.Series(["a", "b"])
+    answers = ask("Which?", texts, model=always(0.7, 0.2, 0.1), choices=ANIMALS)
+    table = pyptr.prob(answers, "probs")
+    assert list(table.columns) == ANIMALS and len(table) == 2
+    assert [table[name].to_list()[1] for name in ANIMALS] == list(chances.values())
+    assert pyptr.prob(answers, "confidence").to_list() == pytest.approx([0.55, 0.55])
+    assert pyptr.prob(answers).to_list() == [0.7, 0.7]
+    with pytest.raises(ConfigError, match="what= is prob, confidence or probs"):
+        pyptr.prob(answers, "all")
+
+
+def test_the_tables_of_probabilities_keep_the_index_and_missing_answers(jev):
+    jev.answer = lambda body: (400, {"error": "too long"}) if body["state"]["input"] == "b" else (200, yes(0.94))
+    texts = pd.Series(["a", "b", "a"], index=[7, 8, 9])
+    with pytest.warns(UserWarning, match="1 of 3"):
+        answers = ask("Is it?", texts, model="jev")
+    table = pyptr.prob(answers, "probs")
+    assert table.index.equals(texts.index) and list(table.columns) == [False, True]
+    assert table[True].isna().tolist() == [False, True, False]
+    kept = answers.attrs["pyptr"]
+    assert list(kept["errors"]) == ["1"] and "too long" in kept["errors"]["1"]
+    assert kept["cached"] == 0
+    json.dumps(kept)
+    one = ask("Is it?", "a", model="jev")
+    assert pyptr.prob(one, "probs") == {True: 0.94, False: 0.06}
+    assert pyptr.prob(one, "confidence") == one.confidence
+
+
+def test_a_table_is_judged_by_row_and_the_person_is_told_once():
+    table, model, session = pd.DataFrame({"x": [1, 2]}), fake(0.9, kind="decision"), Session()
+    ask("Is it?", table, model=model, session=session)
+    ask("Is it?", table, model=model, session=session)
+    said = [data["text"] for kind, data in session.events if kind == "notice" and "rows of the table" in data["text"]]
+    assert len(said) == 1 and 'peter("...", {"table": df})' in said[0]
+    assert ask("Is it?", {"table": table}, model=model)  # one answer
+    assert model.requests[-1]["state"] == {"input": {"table": [{"x": 1}, {"x": 2}]}}
+
+
+# ---------------------------------------------------------------- harder cases
+
+
+def test_the_event_counts_labels_as_they_are(jev):
+    session = Session()
+    labels = ["none", "Some", "some"]
+
+    def answer(body):
+        label = {"a": "none", "b": "Some", "c": "some"}.get(body["state"]["input"])
+        if label is None:
+            return 400, {"error": "too long"}
+        p = {name: float(name == label) for name in labels}
+        return 200, {"model": "jev", "answers": {"answer": {"type": "choice", "choice": label, "probabilities": p}}}
+
+    jev.answer = answer
+    with pytest.warns(UserWarning, match="1 of 5"):
+        ask("How many?", list("aabcd"), model="jev", choices=labels, session=session)
+    said = session.events[-1][1]
+    assert (said["answers"], said["missing"], said["inputs"]) == ({"none": 2, "Some": 1, "some": 1}, 1, 5)
+
+
+def test_an_image_that_goes_with_every_input_is_read_once(clef, monkeypatch):
+    clef.answer = lambda body: (200, yes(0.9) | {"model": body["model"]})
+    read = []
+    sha256 = hashlib.sha256
+    monkeypatch.setattr(s1.hashlib, "sha256", lambda data: read.append(data) or sha256(data))
+    answers = ask("Same?", ["a", "b", "c"], model="ollama/clef-flash", images=[PNG])
+    assert answers == [1, 1, 1] and read.count(PNG.data) == 1
+    assert all(len(request.body["images"]) == 1 for request in clef.seen if "images" in request.body)
+
+
+def test_images_with_names_series_and_order(clef):
+    clef.answer = lambda body: (200, yes(0.9) | {"model": body["model"]})
+    model = "ollama/clef-flash"
+    ask("Same?", "a text", named={"photo": PNG, "scan": OTHER}, model=model)
+    body = clef.seen[-1].body
+    assert body["state"] == {"input": "a text", "photo": "(attached image 1)", "scan": "(attached image 2)"}
+    assert [base64.b64decode(image) for image in body["images"]] == [PNG.data, OTHER.data]
+    # the same two the other way round are another question
+    assert ask("Same?", "a text", named={"photo": OTHER, "scan": PNG}, model=model).meta["cached"] == [False]
+    answers = ask("A cat?", pd.Series([PNG, OTHER], index=["x", "y"]), model=model)
+    assert list(answers.index) == ["x", "y"] and answers.tolist() == [True, True]
+    # a text that reads like the stand-in for an image is not taken for one
+    ask("A cat?", PNG, model=model)
+    assert ask("A cat?", "(attached image 1)", model=model).meta["cached"] == [False]
+
+
+def test_probabilities_of_scores_and_of_a_list():
+    levels = ["bad", "fair", "good"]
+    for library in (pd, pl):
+        answers = ask("How good?", library.Series(["a", "b"]), model=always(0.1, 0.2, 0.7), levels=levels)
+        table = pyptr.prob(answers, "probs")
+        assert list(table.columns) == levels and table["good"].to_list() == [0.7, 0.7]
+    many = ask("How good?", ["a", "b"], model=always(0.1, 0.2, 0.7), levels=levels)
+    assert pyptr.prob(many, "probs") == [dict(zip(levels, (0.1, 0.2, 0.7), strict=True))] * 2
+    empty = ask("How good?", pd.Series([], dtype=object), model=always(0.1, 0.2, 0.7), levels=levels)
+    assert pyptr.prob(empty, "probs").shape == (0, 3)

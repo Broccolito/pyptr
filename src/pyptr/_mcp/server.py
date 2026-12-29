@@ -29,8 +29,8 @@ from .. import _config, _lane
 from .._errors import ConfigError, PermissionDenied, PyptrError
 from .._redact import is_secret_name, redact, register_secret
 from .._text import middle
-from .._types import Image, Message, ModelInfo, Text, Tool, ToolCall, ToolResult
-from .client import LEGACY, META, MODERN, _client_info, _encoded
+from .._types import Image, Message, Text, Tool, ToolCall, ToolResult
+from .client import LEGACY, META, MODERN, client_info, encoded
 
 if TYPE_CHECKING:
     from .._session import Session
@@ -47,19 +47,20 @@ _ON_MAIN = ("inspect", "python")  # the others answer at once, whatever the sess
 
 INSTRUCTIONS = (
     "These tools work inside a Python session, with the user's data already loaded. Objects persist and belong to the "
-    "user. Look with inspect before computing, never reload data that is in memory, change objects in place under "
-    "their names, and print compact summaries instead of whole objects. Every result begins with the session it came "
-    "from: never mix objects of two sessions, and when several are listed, ask the user which one to use. The user's "
-    "permission settings decide every call: when one is refused, tell the user once what the refusal says they can do, "
-    "and do not reword the code to get around it. Do not run Python in a shell for this work: a new process does not "
-    "have the objects. Keep calls under four minutes, and do not run a call that timed out again before you have "
-    "checked what it did. Calls are recorded in the session's history and notebook. To set pyptr up for the user, call "
-    "setup_guide first."
+    "user. Look with inspect before computing, also with code that only reads such as df.describe(), never reload data "
+    "that is in memory, change objects in place under their names, and print compact summaries instead of whole "
+    "objects. Every result begins with the session it came from: never mix objects of two sessions, and when several "
+    "are listed, ask the user which one to use. The user's permission settings decide every call: when one is refused, "
+    "tell the user once what the refusal says they can do, and do not reword the code to get around it. Do not run "
+    "Python in a shell for this work: a new process does not have the objects. Keep calls under four minutes, and do "
+    "not run a call that timed out again before you have checked what it did. Calls are recorded in the session's "
+    "history and notebook. To set pyptr up for the user, call setup_guide first."
 )
 NOBODY_TEXT = (
     "Nobody can approve it while pyptr serves other agents. Tell the user: they can run it themselves, or allow it "
     'with pyptr.permissions(allow="...").'
 )
+READS_TEXT = "inspect runs only code that is known to read, as plan mode does; python runs the rest."
 LOOSER_TEXT = ' To allow changes in general, they can serve again with mode="auto".'
 STUCK_TEXT = (
     "The code did not stop at its time limit of {:g} s and still runs. Do not run it again; the user can stop it."
@@ -250,19 +251,19 @@ class Target:
 
     def call(self, name: str, arguments: Mapping[str, Any], id: Any = None) -> dict[str, Any]:
         """Run a tool and give the result as MCP has it. A failure is a result too."""
-        from .._tools import _arguments
+        from .._tools import checked_args
 
         tool, cancel = self.tools[name], threading.Event()
         limit = LIMIT
         try:
             try:
-                args = _arguments(tool, dict(arguments))
+                args = checked_args(tool, dict(arguments))
             except ValueError as error:
                 raise ConfigError(f"Invalid arguments for {name}: {error}.") from None
             if name not in _ON_MAIN:
                 result = tool.fn(self, **args)
             else:
-                if name == "python":
+                if "timeout" in tool.schema["properties"]:
                     given = args.get("timeout") or 0
                     limit = min(given, MOST) if given > 0 else LIMIT
                     args |= {"timeout": limit, "cancel": cancel}
@@ -318,14 +319,14 @@ def _doing(session: Session) -> str:
         for call in message.tool_calls:
             if call.id == id:
                 line = str(call.args.get("code") or call.args.get("path") or "").strip().partition("\n")[0]
-                return f" ({call.name}: {line[:80]})"
+                return f" ({call.name}: {redact(line)[:80]})"
     return ""
 
 
 def _status(target: Target) -> ToolResult:
     from .._store import live
 
-    info, own = _client_info(), target.session
+    info, own = client_info(), target.session
     sessions = [found for ref in live.valuerefs() if (found := ref()) is not None and found.parent is None]
     lines = [
         f"pyptr {info['version']}, Python {sys.version.split()[0]}, {target.front_end}; folder {_folder()}",
@@ -342,12 +343,22 @@ def _status(target: Target) -> ToolResult:
         lines[3] = "The user's agent has no session here."
     if own._run:
         lines.append(f"A call of an agent runs{_doing(own)}.")
+    if error := getattr(sys, "last_exc", None):  # Python and IPython keep it for debuggers
+        from .._app import explain
+
+        lines.append(f"The last error at the user's prompt:\n{middle(redact(explain(error)), 500)[0]}")
     return ToolResult.of("\n".join(lines))
 
 
-def _inspect(target: Target, *, names: list[str] | None = None) -> ToolResult:
+def _inspect(
+    target: Target, *, timeout: float, cancel: threading.Event, names: list[str] | None = None, code: str | None = None
+) -> ToolResult:
     from .. import _describe, _workspace
 
+    if code:
+        if names:
+            raise ConfigError("Give names or code, not both.")
+        return _python(target, code=code, timeout=timeout, cancel=cancel, reads=True)
     ns = target.session.ns
     if not names:
         return ToolResult.of(f"{_workspace.environment_block()}\n{_workspace.workspace_block(ns, budget=2000)}")
@@ -361,53 +372,17 @@ def _inspect(target: Target, *, names: list[str] | None = None) -> ToolResult:
     return ToolResult.of(middle(redact("\n\n".join(parts)), _RESULT)[0], is_error=len(missing) == len(names))
 
 
-class _NoModel:
-    """The provider of a run in which no model is asked."""
+def _python(target: Target, *, code: str, timeout: float, cancel: threading.Event, reads: bool = False) -> ToolResult:
+    """Run code as a call of the model in the target's session: gate, undo, recording and hooks are the same.
 
-    name = "mcp"
+    With `reads`, plan mode decides, whatever the session's mode is: only code that reads runs, on a copy of the names.
+    """
+    from .._loop import run_call
 
-
-_ROUTE: Any = (_NoModel(), ModelInfo("mcp", "client", images=True, local=True), None)
-
-
-def _python(target: Target, *, code: str, timeout: float, cancel: threading.Event) -> ToolResult:
-    """Run code as a call of the model in the target's session: gate, undo, recording and hooks are the same."""
-    from .. import _prompt, _store
-    from .._loop import Run
-    from .._session import is_answer
-    from .._ui import QuietUI
-
-    session = target.session
-    with _config.override(noninteractive_ask="deny", replay="off"):
-        route, session.route = session.route, _ROUTE
-        try:
-            run = Run(session, QuietUI())
-        finally:
-            session.route = route
-        run.cancel = cancel
-        session._run, session.status, session.reason = run, "running", None
-        try:
-            _store.remember(session)
-            session.open()
-            session.emit("run_start")
-            messages = session.messages
-            if not messages or is_answer(messages[-1]):  # what a later prompt to this session builds on
-                with run.active():
-                    blocks = [*(() if messages else _prompt.first_blocks(run)), *_prompt.turn_blocks(run)]
-                session._starts.append(len(messages))
-                run._add(Message("user", [*blocks, Text(SERVED_TEXT)], meta={"kind": "operator"}))
-            session.checkpoints.position = len(messages)
-            call = ToolCall(f"mcp_{secrets.token_hex(6)}", "python", {"code": code})
-            run._add(Message("assistant", [call], "mcp", "client", stop_reason="tool_use"))
-            timed = ToolCall(call.id, "python", {"code": code, "timeout": timeout})
-            try:
-                result = run._call(timed)
-            except KeyboardInterrupt as stop:  # the person pressed Ctrl-C: that ends this call and nothing else
-                found = getattr(stop, "result", None)
-                result = found if isinstance(found, ToolResult) else ToolResult.of("Interrupted.", is_error=True)
-            run._answer_call(call, result)
-        finally:
-            run._settle("done", None)
+    session, call = target.session, ToolCall(f"mcp_{secrets.token_hex(6)}", "python", {"code": code})
+    result = run_call(session, call, SERVED_TEXT, timeout=timeout, cancel=cancel, mode="plan" if reads else None)
+    if reads and result.is_error and "plan mode" in result.text:
+        result.content.append(Text(f"\n{READS_TEXT}"))
     if "no one can approve this action" in result.text:
         looser = LOOSER_TEXT if session.mode in ("manual", "edits") else ""
         result.content.append(Text(f"\n{NOBODY_TEXT}{looser}"))
@@ -428,7 +403,7 @@ def _history(target: Target, *, id: str | None = None, search: str | None = None
         raise ConfigError("A session's id is letters and numbers.")
     session = _store.live.get(id) if session is None else session
     if session is None:
-        stored = _store.read(_store._find(id))
+        stored = _store.read(_store.find(id))
         messages, starts, id = stored.messages, stored.starts, stored.header["id"]
     else:
         messages, starts = list(session.messages), list(session._starts)
@@ -496,6 +471,10 @@ def _schema(*required: str, **properties: Any) -> dict[str, Any]:
     return {"type": "object", "properties": properties, "required": list(required)}
 
 
+_TIMEOUT = {
+    "type": "number",
+    "description": f"Seconds after which the code is stopped, {LIMIT:g} by default and at most {MOST:g}.",
+}
 _ID = {
     "type": "string",
     "description": "The id of a session, from status. The default is the one that runs, or ran last.",
@@ -505,17 +484,24 @@ TOOLS = {
     for tool in (
         Tool(
             "status",
-            "What the Python session is and does: versions, folder, permission mode, default model, and the sessions of "
-            "the user's own agent with what each is running. Answers also while the session is busy.",
+            "What the Python session is and does: versions, folder, permission mode, default model, the sessions of "
+            "the user's own agent with what each is running, and the last error at the user's prompt. Answers also "
+            "while the session is busy.",
             _schema(),
             _status,
             readonly=True,
         ),
         Tool(
             "inspect",
-            "Describe objects in memory by name: type, size, columns and a preview. Without names, list all objects and "
-            "the installed packages. Changes nothing. Start here: the data is already loaded.",
-            _schema(names={"type": "array", "items": {"type": "string"}, "description": "Names of objects."}),
+            "Look without changing anything. Start here: the data is already loaded. Without arguments, list all "
+            "objects and the installed packages. With names, describe those objects: type, size, columns and a preview. "
+            "With code, run Python that only reads, such as df.groupby('g').size(): other code is refused before it "
+            "runs, and names that it assigns are not kept.",
+            _schema(
+                names={"type": "array", "items": {"type": "string"}, "description": "Names of objects."},
+                code={"type": "string", "description": "Python code that only reads, instead of names."},
+                timeout=_TIMEOUT,
+            ),
             _inspect,
             readonly=True,
         ),
@@ -528,10 +514,7 @@ TOOLS = {
             _schema(
                 "code",
                 code={"type": "string", "description": "Python code. May contain several statements."},
-                timeout={
-                    "type": "number",
-                    "description": f"Seconds after which the code is stopped, {LIMIT:g} by default and at most {MOST:g}.",
-                },
+                timeout=_TIMEOUT,
             ),
             _python,
         ),
@@ -600,7 +583,7 @@ def dispatch(message: dict[str, Any], target: Any) -> dict[str, Any] | None:
             raise _Failure(-32022, "Unsupported protocol version", supported=[MODERN], requested=version)
         result = _answer(method, params, target, id)
         if version:
-            result |= {"resultType": "complete", "_meta": {META + "serverInfo": _client_info()}}
+            result |= {"resultType": "complete", "_meta": {META + "serverInfo": client_info()}}
             if method != "tools/call":
                 result |= {"ttlMs": 0, "cacheScope": "private"}
         return {**reply, "result": result}
@@ -626,7 +609,7 @@ def _answer(method: str, params: dict[str, Any], target: Any, id: Any) -> dict[s
         case "initialize":
             wanted = params.get("protocolVersion")
             version = wanted if wanted in LEGACY else LEGACY[0]
-            return {"protocolVersion": version, "serverInfo": _client_info(), **about}
+            return {"protocolVersion": version, "serverInfo": client_info(), **about}
         case "server/discover":
             return {"supportedVersions": [MODERN], **about}
         case "ping":
@@ -715,7 +698,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(400, {"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": text}}, keep=True)
 
     def _send(self, status: int, body: Any, *headers: tuple[str, str], keep: bool = False) -> None:
-        data = b"" if body is None else _encoded(body)
+        data = b"" if body is None else encoded(body)
         self.send_response(status)
         for name, value in (("Content-Type", "application/json"), ("Content-Length", str(len(data))), *headers):
             self.send_header(name, value)
@@ -767,7 +750,7 @@ def _read(path: Path) -> dict[str, Any]:
         about = os.fstat(file.fileno())
         private = os.name == "nt" or (about.st_uid == os.geteuid() and not about.st_mode & 0o077)
         record = json.loads(file.read(65536)) if private and stat.S_ISREG(about.st_mode) else {}
-    texts = ("host", "started", "wd", "mode", "python_version", "pyptr_version", "front_end")
+    texts = ("host", "started", "wd", "label", "mode", "python_version", "pyptr_version", "front_end")
     if (
         not name
         or record["format"] != 1
@@ -802,8 +785,9 @@ def _alive(pid: int, port: int) -> bool:
 def listing(found: Iterable[Mapping[str, Any]], marked: int | None = None) -> str:
     """One line for each record."""
     rows = [
-        f"- session {each['pid']}: folder {each['wd']}, Python {each['python_version']}, {each['front_end']}, "
-        f"mode {each['mode']}, since {each['started']}" + (" (this one)" if each["pid"] == marked else "")
+        f"- session {each['pid']}: {each['label'] and each['label'] + ', '}folder {each['wd']}, "
+        f"Python {each['python_version']}, {each['front_end']}, mode {each['mode']}, since {each['started']}"
+        + (" (this one)" if each["pid"] == marked else "")
         for each in found
     ]
     return "\n".join(rows) or "(none)"
@@ -822,7 +806,7 @@ class ServerHandle:
         mode: The permission mode of the calls.
     """
 
-    def __init__(self, target: Target, port: int | None, undo: Callable[[], None]) -> None:
+    def __init__(self, target: Target, port: int | None, undo: Callable[[], None], label: str) -> None:
         from .._store import now
 
         try:
@@ -832,10 +816,9 @@ class ServerHandle:
         self.pid, self._undo, self.mode = os.getpid(), undo, target.session.mode
         self.port, self.token = self._server.server_port, self._server.token
         self.url = f"http://127.0.0.1:{self.port}/mcp"
-        self.target = target
+        self.target, self.label = target, label
         register_secret("PYPTR_MCP_TOKEN", self.token)
         self._record = _config.home() / "serve" / f"serve-{self.pid}.json"
-        folder = _folder()
         record = {
             "format": 1,
             "pid": self.pid,
@@ -844,12 +827,12 @@ class ServerHandle:
             "port": self.port,
             "token": self.token,
             "started": now(),
-            "wd": folder,
-            "label": Path(folder).name,
+            "wd": _folder(),
+            "label": label,
             "mode": self.mode,
             "tools": list(target.tools),
             "python_version": sys.version.split()[0],
-            "pyptr_version": _client_info()["version"],
+            "pyptr_version": client_info()["version"],
             "front_end": target.front_end,
         }
         threading.Thread(target=self._server.serve_forever, args=(0.1,), name="pyptr-serve", daemon=True).start()
@@ -901,6 +884,7 @@ def serve(
     stop: bool = False,
     mode: str | None = None,
     block: bool = False,
+    label: str | None = None,
 ) -> ServerHandle | None:
     """Let other agents on this computer work in this Python session, on the objects in memory.
 
@@ -916,6 +900,7 @@ def serve(
         stop: Stop the server.
         mode: plan, manual, edits or auto. The default is your configured mode.
         block: Serve until Ctrl-C, for a script. Without it a script answers only what needs no code to run.
+        label: A few words, such as "cohort study", by which you and the agents tell several sessions apart.
 
     Returns:
         The running server, with `url` and `stop()`. A second call returns the same one, or starts it again with the
@@ -934,14 +919,17 @@ def serve(
         raise PermissionDenied(MODEL_TEXT)
     if block and threading.current_thread() is not threading.main_thread():
         raise ConfigError("pyptr.serve(block=True) works only on the main thread.")
+    if label is not None and not label.isprintable():
+        raise ConfigError("The label is one line of text.")
     names = [tools] if isinstance(tools, str) else tools if tools is None else list(tools)
     running = _handle if _handle and not _handle.stopped and _handle.pid == os.getpid() else None
     replaced: ServerHandle | None = None
     if running and not stop:  # what this call leaves out stays as it is, above all the mode
-        old = (running.target.session.ns, list(running.target.tools), running.mode, running.port)
+        old = (running.target.session.ns, list(running.target.tools), running.mode, running.port, running.label)
         ns = old[0] if ns is None else ns
         names, mode = old[1] if names is None else names, mode or running.mode
-        if ns is not old[0] or (names, mode, port or running.port) != old[1:]:
+        label = running.label if label is None else label
+        if ns is not old[0] or (names, mode, port or running.port, label) != old[1:]:
             replaced, running = running, None
     if stop:
         if running:
@@ -951,12 +939,12 @@ def serve(
         from .._workspace import caller_frame, of_frame
 
         records()  # removes what dead processes left
-        target = Target(of_frame(caller_frame()) if ns is None else ns, tools=names, mode=mode)
+        target = Target(of_frame(caller_frame()) if ns is None else ns, tools=names, mode=mode, label=label or "")
         if replaced:
             replaced.stop()
         target.front_end, target.wake, undo = _connect()
         try:
-            running = _handle = ServerHandle(target, port, undo)
+            running = _handle = ServerHandle(target, port, undo, label or "")
         except BaseException:
             undo()
             raise

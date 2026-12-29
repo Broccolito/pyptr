@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import ast
 import contextvars
+import functools
+import hashlib
+import itertools
+import random
 import re
+import sys
 import threading
 import time
 from collections import abc, deque
@@ -13,9 +18,9 @@ from contextlib import suppress
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from types import CodeType, FunctionType, ModuleType
-from typing import TYPE_CHECKING, Any, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict, cast
 
-from . import _config, _gate, _gateway, _lane, _plugins, _providers, _registry, _skills, _text, _ui
+from . import _config, _gate, _gateway, _lane, _plugins, _providers, _registry, _replaying, _skills, _text, _ui
 from ._errors import Cancelled, ConfigError, PyptrError
 from ._loop import Run, current_run
 from ._redact import redact
@@ -48,7 +53,7 @@ UNTIL_TEXT = "until= does not go with agents= and parallel=."
 
 # What the members of a team take over from the call; `new_session()` gives them the model, the mode and the tools.
 _FOR_MEMBERS = ("returns", "max_turns", "system", "skills", "replay")
-_NOT_PARALLEL = {"session", "agents", "parallel", "until", "background", "run", "images", *_gateway._SYSTEM1}
+_NOT_PARALLEL = {"session", "agents", "parallel", "until", "background", "run", "images", *_gateway.SYSTEM1}
 
 
 # ---------------------------------------------------------------- definitions of agents
@@ -76,7 +81,6 @@ class Agent:
 
 
 _FIELDS = [field.name for field in fields(Agent)[1:]]
-_defined: dict[str, Agent] = {}  # by agent(name, ...); replaced, never changed
 
 _TOOLS = {
     **{name: name for name in ("read", "write", "edit", "python", "ask")},
@@ -86,6 +90,8 @@ _TOOLS = {
     "task": None,  # any agent whose code runs can start sub-agents
     "agent": None,
 }
+_NOT_FORBIDDEN = ("grep", "glob", "find", "ls", "task", "agent")  # python code can do these
+_TYPES = {"None": None, "Any": Any, **{kind.__name__: kind for kind in (str, int, float, bool, list, dict, tuple, set)}}
 _MODES = {
     **{mode: mode for mode in _gate.MODES},
     "default": "manual",
@@ -100,7 +106,8 @@ def agent(name: str | None = None, **definition: Any) -> Agent:
 
     An agent with a name can be used by that name until Python ends. To keep it, write a Markdown file:
     `.pyptr/agents/<name>.md` in a project or `~/.pyptr/agents/<name>.md`, with `name`, `description` and the other
-    fields between two lines `---`, and below them its instructions.
+    fields between two lines `---`, and below them its instructions. There, `returns` is a type of Python such as
+    `list[str]`, or lists the fields of a dict: `returns: {estimate: float, reason: str}`.
 
     Args:
         name: Its name. Without a definition, the agent of that name is returned.
@@ -119,7 +126,6 @@ def agent(name: str | None = None, **definition: Any) -> Agent:
         >>> stats = pyptr.agent("stats", model="opus", system="You check statistics.")
         >>> peter("Review analysis.py", agents=[stats, "reviewer"])
     """
-    global _defined
     if unknown := next((key for key in definition if key not in _FIELDS), None):
         raise TypeError(f"agent() has no field {unknown!r}. {_skills.near(unknown, _FIELDS)}")
     if name is not None and not definition:
@@ -131,7 +137,7 @@ def agent(name: str | None = None, **definition: Any) -> Agent:
         with _config.override(mode=mode):  # checks the name
             pass
     if name is not None and not _lane.in_agent():  # model code changes no agent for the person
-        _defined = {**_defined, name: made}
+        _registry.add_agent(name, made)
     return made
 
 
@@ -155,10 +161,28 @@ def _from_file(path: Path) -> tuple[Agent | None, str]:
     if (mode := page.word("mode", "permissionMode").lower()) and mode not in _MODES:  # it may have been a strict one
         return None, f"there is no mode {mode!r}"
     turns, model = page.word("max_turns", "maxTurns"), page.word("model")
-    tools = page.meta.get("tools") or None  # nothing after the colon: all
-    if isinstance(tools, str):  # the rule in `Bash(git log:*)` grants nothing here
-        tools = re.sub(r"\([^)]*\)", "", tools)
-    known, dropped = _known_tools(_skills.words(tools))
+    known, dropped = _known_tools(_tool_names(page.meta.get("tools")))
+    problems = [f"it goes without {', '.join(dropped)}, which pyptr does not have"] if dropped else []
+    if denied := _tool_names(page.meta.get("disallowedTools")):
+        if kept := [name for name in denied if name.lower() in _NOT_FORBIDDEN or name.startswith("mcp__")]:
+            problems.append(f"it cannot forbid {', '.join(kept)}")
+        without = _known_tools([name for name in denied if name not in kept])[0]
+        if without is None:  # all
+            known = []
+        elif known is None or (known and known[0].startswith("-")):
+            known = [*(known or ()), *(f"-{name}" for name in without)] or None
+        else:
+            known = [name for name in known if name not in without]
+    thinking: str | None = page.word("thinking", "effort").lower() or None
+    if thinking and thinking not in _providers._catalog.LEVELS:
+        problems.append(f"there is no thinking level {thinking!r}")
+        thinking = None
+    returns = page.meta.get("returns") or None
+    try:
+        returns = returns and _type(returns)
+    except (SyntaxError, ValueError, TypeError, RecursionError):
+        problems.append(f"returns: {returns} is no type such as list[str]")
+        returns = None
     made = Agent(
         name=name,
         description=" ".join(description.split()),
@@ -168,8 +192,40 @@ def _from_file(path: Path) -> tuple[Agent | None, str]:
         skills=_skills.words(page.meta.get("skills")),
         system=page.body or None,
         max_turns=int(turns) if re.fullmatch(r"[1-9]\d{0,5}", turns, re.ASCII) else None,
+        thinking=thinking,
+        returns=returns,
     )
-    return made, f"it goes without {', '.join(dropped)}, which pyptr does not have" if dropped else ""
+    return made, "; ".join(problems)
+
+
+def _tool_names(value: Any) -> list[str] | None:
+    """The tools that a file lists, or None. The rule in `Bash(git log:*)` counts for the whole tool."""
+    if isinstance(value, str):
+        value = re.sub(r"\([^)]*\)", "", value)
+    return _skills.words(value or None)  # nothing after the colon: as if it was not there
+
+
+def _type(written: Any) -> Any:
+    """The type that `list[str]`, `str | None` or a mapping of fields to types stands for."""
+    if isinstance(written, Mapping):
+        name = f"dict with {', '.join(f'{key}: {kind}' for key, kind in written.items())}"  # what the model is told
+        return TypedDict(name, {str(key): _type(kind) for key, kind in written.items()})  # type: ignore[operator]
+
+    def build(node: ast.expr) -> Any:
+        match node:
+            case ast.Name(name) if name in _TYPES:
+                return _TYPES[name]
+            case ast.Constant(None):
+                return None
+            case ast.BinOp(left, ast.BitOr(), right):
+                return build(left) | build(right)
+            case ast.Subscript(kind, ast.Tuple(parts)):
+                return build(kind)[tuple(build(part) for part in parts)]
+            case ast.Subscript(kind, part):
+                return build(kind)[build(part)]
+        raise ValueError
+
+    return build(ast.parse(str(written), mode="eval").body)
 
 
 def _known_tools(names: list[str] | None) -> tuple[list[str] | None, list[str]]:
@@ -194,9 +250,12 @@ def _known_tools(names: list[str] | None) -> tuple[list[str] | None, list[str]]:
 
 def _found() -> tuple[list[_Row], list[str]]:
     """The agents by name, and what is wrong with files. One of an untrusted project hides none."""
-    found = {(name, True): _Row(made, "session", None, True) for name, made in _defined.items()}
+    defined = [_Row(made, source, None, True) for made, source in _registry.agents().values()]
+    found = {(str(row.agent.name), True): row for row in defined if not row.source.startswith("plugin:")}
     problems = []
     for place in _skills.places("agents"):
+        if place.source == "builtin":  # the last one
+            found = {(str(row.agent.name), True): row for row in defined} | found
         for path in _skills.markdown(place, deep=True):
             made, problem = _from_file(path)
             if problem:
@@ -272,6 +331,19 @@ class Team(Session):
     """
 
     members: dict[str, Session]
+    chances: dict[str, _Chance]
+
+    def apart(self, name: str, fn: Callable[[], Any]) -> Any:
+        """Call `fn` with the random numbers of a member."""
+        return self.chances[name].run(fn)
+
+    def steer(self, text: str, *, follow_up: bool = False) -> None:
+        """Send a message to every member that works. A follow-up, and a message when none works, is for the team."""
+        working = [] if follow_up else [member for member in self.members.values() if member.status == "running"]
+        for member in working:
+            member.steer(text)
+        if not working:
+            super().steer(text, follow_up=follow_up)
 
     @property
     def text(self) -> str:
@@ -324,6 +396,89 @@ class _Voice:
     def ask(self, questions: list[Question]) -> list[str]:
         named = [replace(q, question=f"sub-agent {self.name}: {q.question}") for q in questions]
         return self.run.lane.call(lambda: self.run.ui.ask(named))
+
+
+class _Chance:
+    """The random numbers of one member, apart from those of the person and of the other members."""
+
+    def __init__(self, seed: int, ns: dict[str, Any]) -> None:
+        self.seed = seed
+        self.states: dict[str, Any] = {}
+        numpy = sys.modules.get("numpy.random")
+        for name, x in list(ns.items()):  # generators that the names stand for
+            own = _hash(seed, name)
+            if type(x) is random.Random:
+                ns[name] = random.Random(own)
+            elif numpy and type(x) is numpy.Generator:
+                ns[name] = numpy.Generator(type(x.bit_generator)(own))
+            elif numpy and type(x) is numpy.RandomState:
+                ns[name] = numpy.RandomState(own)
+
+    def run(self, fn: Callable[[], Any]) -> Any:
+        """Call it with the global random state of the member, and put that of the person back.
+
+        It holds the lane, so that code of other sessions does not run with this state.
+        """
+        lock = _lane.turns.get().acquire()
+        try:
+            return self._swapped(fn)
+        finally:
+            lock.release()
+
+    def _swapped(self, fn: Callable[[], Any]) -> Any:
+        before = {name: get() for name, (get, _, _) in _generators().items()}
+        for name, (_, put, seed) in _generators().items():
+            if name in self.states:
+                put(self.states[name])
+            else:
+                seed(self.seed)
+        try:
+            return fn()
+        finally:
+            for name, (get, put, _) in _generators().items():
+                self.states[name] = get()
+                if name in before:
+                    put(before[name])
+
+
+def _generators() -> dict[str, tuple[Callable[[], Any], Callable[[Any], None], Callable[[int], Any]]]:
+    """How to get, set and seed the global random state of Python and of the packages that are imported."""
+    found: dict[str, Any] = {"random": (random.getstate, random.setstate, random.seed)}
+    if numpy := sys.modules.get("numpy.random"):
+        get = functools.partial(numpy.get_state, legacy=False)
+        if get()["bit_generator"] == "MT19937":  # another one can be neither set nor seeded this way
+            found["numpy"] = get, numpy.set_state, numpy.seed
+    if torch := getattr(sys.modules.get("torch"), "default_generator", None):
+        found["torch"] = torch.get_state, torch.set_state, torch.manual_seed
+    return found
+
+
+def _hash(*parts: Any) -> int:
+    return int.from_bytes(hashlib.sha256(repr(parts).encode()).digest()[:4])
+
+
+_teams = itertools.count()
+
+
+def _chances(team: Team) -> dict[str, _Chance]:
+    """A stream for each member. A script that sets a seed first gets the same ones each time it runs."""
+    states = [str(get()) for get, _, _ in _generators().values()]
+    count = _teams if team.parent is None else team.parent.state.setdefault("teams", itertools.count())
+    start = _hash(next(count), *states)
+    return {name: _Chance(_hash(start, name), member.ns) for name, member in team.members.items()}
+
+
+class _Apart(_lane.Lane):
+    """The team's lane, for the calls of one member."""
+
+    def __init__(self, team: _lane.Lane, chance: _Chance) -> None:
+        self.team, self.chance = team, chance
+
+    def call(self, fn: Callable[[], Any]) -> Any:
+        return self.team.call(lambda: self.chance.run(fn))
+
+    def pump(self, done: Callable[[], bool]) -> None:
+        self.team.pump(done)
 
 
 class _Together(Run):
@@ -388,7 +543,7 @@ class _Together(Run):
             for member in members.values():
                 if member.error:
                     raise member.error
-        self._add(Message("user", [Text(_reports(members))], meta={"kind": "agent_report"}))
+        self._add(_reports(members))
         return "done"
 
     def _begin(self, name: str) -> threading.Thread | None:
@@ -397,7 +552,7 @@ class _Together(Run):
         self.begun[name] = time.monotonic()
         try:
             run = Run(member, _Voice(self, name))
-            run.lane = self.lane
+            run.lane = _Apart(self.lane, self.team.chances[name])
             events = run.events()
             next(events, None)  # its first message is made here, where no code changes the objects meanwhile
         except Exception as error:
@@ -458,22 +613,20 @@ class _Together(Run):
         """Pass on what the members did."""
         while self.heard:
             event = self.heard.popleft()
-            if isinstance(self.ui, _ui.PlainUI):  # lines of text cannot keep several answers apart
+            if type(self.ui) is _ui.PlainUI:  # lines of text cannot keep several answers apart
                 self.new.append(event)
             else:
                 self.show(event)
 
     def _settle(self, status: str, reason: str | None) -> None:
         members = self.team.members
-        bad = [(name, member.status) for name, member in members.items() if member.status != "done"]
+        bad = {name: member.status for name, member in members.items() if member.status != "done"}
         if bad and status != "aborted":
-            status = bad[0][1]
-            named = ", ".join(f"{name} ({ended})" for name, ended in bad)
-            reason = f"{len(bad)} of {len(members)} sub-agents did not finish: {named}"
+            status, reason = next(iter(bad.values())), _replaying.unfinished(bad, len(members))
         super()._settle(status, reason)
 
 
-def _reports(members: Mapping[str, Session]) -> str:
+def _reports(members: Mapping[str, Session]) -> Message:
     """What the members said, as data for the model that goes on."""
     from ._prompt import tag
 
@@ -482,7 +635,8 @@ def _reports(members: Mapping[str, Session]) -> str:
         ended = "" if member.status == "done" else f"(ended with status {member.status})\n"
         text = _text.middle(redact(member.text), min(REPORT_TOKENS, REPORTS_TOKENS // len(members)))[0]
         reports.append(tag("agent_report", f"{ended}{text or '(no report)'}", **{"from": name}))
-    return str(tag("agent_reports", "\n".join(map(str, reports))))
+    text = str(tag("agent_reports", "\n".join(map(str, reports))))
+    return Message("user", [Text(text)], meta={"kind": "agent_report"})
 
 
 # ---------------------------------------------------------------- shared objects
@@ -587,7 +741,7 @@ def run_team(
     if "until" in options:
         raise ConfigError(UNTIL_TEXT)
     _plugins.load(_skills.names(options.get("plugins")))  # they may bring the agent
-    ns, images = options.pop("ns"), _gateway._images(options.pop("images", ()))
+    ns, images = options.pop("ns"), _gateway.to_images(options.pop("images", ()))
     if parallel is None and isinstance(agents, str | Agent):
         return _alone(prompt, ns, data, _one(agents), options, images, background)
     if background:
@@ -611,20 +765,27 @@ def run_team(
 
 
 def parallel(
-    items: Mapping[str, str | Session] | Iterable[str | Session], *, max_active: int | None = None, **options: Any
+    items: Mapping[str, str | Session] | Iterable[str | Session],
+    *,
+    max_active: int | None = None,
+    on_error: str = "return",
+    **options: Any,
 ) -> Team:
     """Run different tasks at the same time, each by a sub-agent of its own.
 
     The requests to the models run together; the code of the sub-agents runs one call at a time, on the same live
-    objects. Each reads your names and keeps the names it assigns to itself.
+    objects. Each reads your names and keeps the names it assigns to itself. Its random numbers are its own: yours go
+    on as if it had not run, and a script that sets a seed first gives the same ones each time it runs.
 
     Args:
         items: Prompts, or sessions made with `peter(..., run=False)`: a list, or a dict that names them.
         max_active: How many work at a time. The setting `subagents.max_active` is the default and the most.
+        on_error: "return" gives the team also when some members did not finish; "stop" then raises the error of the
+            first one.
         **options: Those of `peter()`, for the prompts: `model`, `mode`, `tools`, `budget` (of all together) and so on.
 
     Returns:
-        The team. A member that failed does not stop the others: `team.status` and `team.reason` tell.
+        The team. A member that failed never stops the others: `team.status` and `team.reason` tell.
 
     Raises:
         ConfigError: There is nothing to run, or a session has run already.
@@ -634,9 +795,11 @@ def parallel(
         >>> team = pyptr.parallel({"plan": "Plan the analysis", "check": peter("Check df", df, run=False)})
         >>> team.members["plan"].text
     """
-    allowed = [name for name in _gateway._OPTIONS if name not in _NOT_PARALLEL]
+    allowed = [name for name in _gateway.OPTIONS if name not in _NOT_PARALLEL]
     if unknown := next((key for key in options if key not in allowed), None):
         raise TypeError(f"parallel() has no option {unknown!r}. {_skills.near(unknown, allowed)}")
+    if on_error not in ("return", "stop"):
+        raise ConfigError(f'on_error= is "return" or "stop", not "{on_error}".')
     if isinstance(items, str | Session):
         raise TypeError("pyptr.parallel() takes a list or a dict of prompts and sessions.")
     _plugins.load(_skills.names(options.get("plugins")))
@@ -667,7 +830,11 @@ def parallel(
         else:
             team.members[name] = new_session(ns=team.ns, parent=team, kind="child", **{**shared, "name": name})
             team.members[name].put(Input("prompt", item))
-    return _run(team, max_active, back)
+    _run(team, max_active, back)
+    for name, member in team.members.items() if on_error == "stop" else ():
+        if member.status != "done":  # one from a recording has no error
+            raise member.error or PyptrError(f"Sub-agent {name} ended with status {member.status}.", session=team)
+    return team
 
 
 def _new_team(
@@ -676,7 +843,7 @@ def _new_team(
     """A team without members, and a function that takes back what it put into the namespace."""
     run = current_run() if _lane.in_agent() else None
     for _ in range(tasks if run else 0):
-        _gateway._count(run, new=True)
+        _gateway.count_call(run, new=True)
     own = {key: value for key, value in options.items() if key not in ("returns", "max_turns", "skills")}
     session = new_session(ns=ns, parent=run.session if run else None, kind="team", **own)
     session.__class__ = Team  # `new_session()` has the rules of what a session takes over from its parent
@@ -699,7 +866,7 @@ def _home(ns: Mapping[str, Any]) -> CodeType | None:
 def _bind(session: Session, data: Mapping[str, Any]) -> Callable[[], None]:
     """Give a session its objects by name. Returns a function that takes the new names back."""
     ns = session.ns
-    bound = _gateway._bind(ns, data)
+    bound = _gateway.bind(ns, data)
     session.state["attached"] = {name: ns[name] for name in bound}
 
     def back() -> None:
@@ -718,11 +885,16 @@ def _run(team: Team, most: int | None, back: Callable[[], None]) -> Team:
     together = team.members.values() if len(team.members) > 1 else ()
     alone = [member.on("tool_start", _keep_shared(member), matcher="python") for member in together]
     try:
-        with _gateway._undone(team, back), _gate.trusted():
+        with _gateway.undone(team, back), _gate.trusted():
             for member in team.members.values():
                 _skills.pin(member)  # a wrong name is told before anything runs
-            for _ in _Together(team, min(most or limit, limit)).events():
-                pass
+            team.chances = _chances(team)
+            if _replaying.answered(team):
+                team.children = list(team.members.values())
+                team.messages.append(_reports(team.members))
+            else:
+                for _ in _Together(team, min(most or limit, limit)).events():
+                    pass
             team.check()
     finally:
         for off in alone:
@@ -742,7 +914,7 @@ def _alone(
     """One agent without a team: a session with the agent's options."""
     run = current_run() if _lane.in_agent() else None
     if run:
-        _gateway._count(run, new=True)
+        _gateway.count_call(run, new=True)
     chosen = {"name": made.name, **_merged(options, made)}
     base = options.get("mode") or _config.get("mode")
     chosen["mode"] = stricter(chosen.get("mode", base), base)
@@ -750,8 +922,9 @@ def _alone(
     session.home = None if run else _home(ns)
     back = _bind(session, data)
     session.put(Input("prompt", prompt, images))
-    with _gateway._undone(session, back):
-        return session.go(background=background)
+    with _gateway.undone(session, back):
+        _skills.pin(session)
+        return session if _replaying.answered(session) else session.go(background=background)
 
 
 def _adopt(team: Team, member: Session) -> None:
@@ -818,7 +991,7 @@ def _spread(
         )
     ((listed, elements),) = lists.items()
     others = {name: x for name, x in data.items() if name != listed}
-    name = _gateway._free("item", others, None)
+    name = _gateway.free_name("item", others, None)
     return [
         (
             key,

@@ -102,6 +102,8 @@ def parse(text: str) -> Page:
     head, body = "\n".join(lines[1:end]), "\n".join(lines[end + 1 :]).strip()
     if len(head) > HEAD_CHARS:
         return Page({}, body, "its front matter is over 16 KB")
+    if head.count("[") + head.count("{") > 500:  # nested ones take the parser half a minute
+        return Page({}, body, "its front matter is not valid YAML: too many brackets")
     import yaml
 
     # `description: Use it: always` is not YAML, but common

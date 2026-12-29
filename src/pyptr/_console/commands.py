@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import textwrap
+from collections import Counter
 from collections.abc import Callable, Mapping
+from contextlib import suppress
+from dataclasses import replace
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from .. import _config, _gate, _registry, _store, _text
-from .._errors import ConfigError
-from .._gateway import _part
+from .. import _config, _gate, _prompt, _registry, _store, _text
+from .._errors import ConfigError, PyptrError
+from .._gateway import part, peter
 from .._registry import Command
+from .._types import Block, Image, Message, Text, Tool, ToolCall, to_json
 from .._undo import RewindReport
 
 if TYPE_CHECKING:
@@ -20,7 +26,6 @@ if TYPE_CHECKING:
 _COMMANDS: dict[str, Command] = {}
 _ALIASES = {"exit": "quit", "q": "quit", "new": "clear", "cost": "usage"}
 _ITEMS = 10  # listed before an undo
-_ACTING = "python", "edit", "write"  # the tools whose calls can be undone
 _INPUT = {
     "text": "a prompt for the session",
     "!code": "run Python in the session; Peter sees it with the next prompt",
@@ -114,10 +119,16 @@ def _quit(chat: Chat, args: str) -> None:
 
 @_command("model", "Show the model, or change it: /model opus")
 def _model(chat: Chat, args: str) -> str:
-    from .._providers import resolve
+    from .._providers import models, resolve
 
     if not args:
-        return f"Model: {chat.model()}"
+        lines = [f"Model: {chat.model()}"]
+        with suppress(PyptrError):  # no model, or the program does not answer
+            route = chat.session.route
+            provider = (route if isinstance(route, tuple) else resolve(route))[0]
+            if getattr(provider, "runs_tools", False):  # Claude Code and Codex know their models
+                lines += ["", _table({model.ref: model.name for model in models(provider.name)})]
+        return "\n".join(lines)
     model = resolve(args)[1]
     if model.kind == "decision":
         raise ConfigError(f"{model.ref} answers one question about data and cannot chat. Name a chat model.")
@@ -164,44 +175,41 @@ def _setup(chat: Chat, args: str) -> None:
     chat.setup(args or None)
 
 
+@_command("tools", "The tools of the model, and the members of peter for its code")
+def _tools(chat: Chat, args: str) -> str:
+    return f"Tools: {', '.join(_tools_of(chat))}\nMembers of peter: {', '.join(dir(peter))}"
+
+
+def _tools_of(chat: Chat) -> dict[str, Tool]:
+    from .._tools import for_run
+
+    run: Any = SimpleNamespace(session=chat.session, ui=chat.renderer)
+    return for_run(run)
+
+
 # ---------------------------------------------------------------- undo
 
 
 def _prompt_of(session: Session, turn: int) -> str:
-    """The prompt of a turn, on one line. The blocks with context come before it."""
-    texts = [b.text for b in session.messages[session._starts[turn - 1]].content if hasattr(b, "text")]
-    return " ".join(texts[-1].split()) if texts else ""
+    """The prompt of a turn. The blocks with context come before it."""
+    return _last_text(session.messages[session._starts[turn - 1]])
 
 
-def _back(chat: Chat, turn: int, *, code: bool = True, talk: bool = True) -> RewindReport | None:
-    """Go back to before a turn. None when the person thinks better of it."""
+def _last_text(message: Message) -> str:
+    return next((block.text for block in reversed(message.content) if isinstance(block, Text)), "")
+
+
+def _back(chat: Chat, keep: int, *, code: bool = True, talk: bool = True) -> RewindReport | None:
+    """Keep this many turns and undo the later ones. None when nothing was undone."""
     session, places = chat.session, chat.session.checkpoints.places
     session.check_free()
-    messages, starts, before = list(session.messages), list(session._starts), dict(places)
-    cut = starts[turn - 1]
-    # With those whose undo copy was dropped: the report names them.
-    gone = messages[cut:]
-    calls = [id for id, place in places.items() if place > cut] if code else []
-    points = [point for point in session.checkpoints.list() if point["id"] in calls]
-    if lost := [item for point in points for item in point["lost"]]:
+    points = [point for point in session.checkpoints.list() if places[point["id"]] > session._starts[keep]]
+    if lost := [item for point in points if code for item in point["lost"]]:
         chat.print("\n".join(["Some items cannot be restored:", *(f"  {item}" for item in lost[:_ITEMS])]))
         if chat.ask("Undo the rest?", ["undo", "cancel"]) != "undo":
             return None
-    if talk:
-        report = session.rewind(min(calls)) if calls else RewindReport()
-        _store.cut_to(cut, session.messages, session._starts)
-        session.append({"type": "rewind", "to": None, "messages": cut, "restored": {}, "not_restored": {}})
-        session.status, session.reason, session.error = "idle", None, None
-        chat.undone.append((bool(report.checkpoints), gone, [start for start in starts if start >= cut], before))
-        if not code:  # these calls stay done: they belong to what is before the cut now
-            places.update({id: cut for id, place in places.items() if place > cut})
-    else:
-        with _gate.trusted():
-            report = session.checkpoints.rewind(session.ns, min(calls)) if calls else RewindReport()
-        chat.undone.append((bool(report.checkpoints), [], [], before))
-    if code and not calls and any(m.tool_name in _ACTING and not m.is_error for m in gone):
-        report.add("objects and files", why="an earlier process or session made these calls")
-    return report
+    report = session.rewind(keep, conversation=talk, workspace=code)
+    return report if talk or report.checkpoints or report.not_restored else None
 
 
 def _said(report: RewindReport) -> str:
@@ -213,28 +221,33 @@ def _undo(chat: Chat, args: str) -> str:
     turn = chat.session.turns
     if not turn:
         return "Nothing to undo."
-    prompt = _prompt_of(chat.session, turn)
-    report = _back(chat, turn)
+    prompt = " ".join(_prompt_of(chat.session, turn).split())
+    report = _back(chat, turn - 1)
     return "Nothing was undone." if report is None else f"{_said(report)}\nThe prompt was: {prompt}"
+
+
+@_command("retry", "Undo the last turn and send its prompt again")
+def _retry(chat: Chat, args: str) -> str | None:
+    session, turn = chat.session, chat.session.turns
+    if not turn:
+        return "There is no answer to retry."
+    asked = session.messages[session._starts[turn - 1]]
+    report = _back(chat, turn - 1)
+    if report is None:
+        return "Nothing was undone."
+    if report.not_restored:
+        chat.print(_said(report))
+    session.state["ran"] = session.state.get("told", {}).get(turn, []) + session.state.get("ran", [])
+    chat.prompt(_last_text(asked), [block for block in asked.content if isinstance(block, Image)])
+    return None
 
 
 @_command("redo", "Take back the last undo")
 def _redo(chat: Chat, args: str) -> str:
-    session = chat.session
-    session.check_free()
-    if not chat.undone:
+    chat.session.check_free()
+    if not chat.session._undone:
         return "Nothing to redo."
-    calls, messages, starts, places = chat.undone.pop()
-    session.checkpoints.places.update(places)
-    report = RewindReport()
-    if calls:
-        with _gate.trusted():
-            report = session.checkpoints.redo(session.ns)
-    session._starts += starts
-    for at, message in enumerate(messages, len(session.messages)):
-        turn = sum(start <= at for start in session._starts)
-        session.messages.append(message)
-        session.append({"type": "message", "turn": turn, "message": message, "copied": True})
+    report = chat.session.redo()
     return f"Done again, in part:\n{report}" if report.not_restored else "Done again."
 
 
@@ -248,7 +261,10 @@ def _rewind(chat: Chat, args: str) -> str:
             return f"Give the number of turns to keep, from 0 to {turns - 1}."
         kept, what = int(args), "both"
     else:
-        rows = [f"Keep turns 1 to {k}: {_text.middle(_prompt_of(session, k), 20)[0]}" for k in range(1, turns)]
+        rows = [
+            f"Keep turns 1 to {k}: {_text.middle(' '.join(_prompt_of(session, k).split()), 20)[0]}"
+            for k in range(1, turns)
+        ]
         options = ["Before turn 1", *rows]
         answer = chat.ask("Go back to which point?", options)
         if answer not in options:
@@ -257,20 +273,72 @@ def _rewind(chat: Chat, args: str) -> str:
         what = chat.ask("What goes back?", ["both", "conversation", "code", "never mind"])
         if what not in ("both", "conversation", "code"):
             return "Nothing was undone."
-    report = _back(chat, kept + 1, code=what != "conversation", talk=what != "code")
+    report = _back(chat, kept, code=what != "conversation", talk=what != "code")
     return "Nothing was undone." if report is None else _said(report)
+
+
+@_command("checkpoints", "The calls that can be undone, and what each changed")
+def _checkpoints(chat: Chat, args: str) -> str:
+    from .render import some
+
+    rows = {}
+    for point in chat.session.checkpoints.list():
+        lost = f" · cannot be restored: {some(point['lost'], _ITEMS)}" if point["lost"] else ""
+        changed = some([*point["objects"], *point["files"]], _ITEMS) or "nothing"
+        rows[f"{point['id']}  turn {point['turn']}"] = f"{changed}{lost}"
+    return f"{_table(rows)}\n\n/undo takes back the last turn, /rewind k those after turn k." if rows else "None yet."
 
 
 # ---------------------------------------------------------------- the session
 
 
-@_command("compact", "Summarise the older part of the conversation now")
+@_command("compact", "Summarise the older part of the conversation now; /compact <what to keep>")
 def _compact(chat: Chat, args: str) -> str | None:
     if not chat.session.messages:
         return "There is nothing to compact yet."
     chat.term.state = "compacting"
-    chat.session.compact()
+    chat.session.compact(*filter(None, [args]))
     return None
+
+
+@_command("context", "What fills the context: tokens by part")
+def _context(chat: Chat, args: str) -> str:
+    from .._compact import estimate
+    from .render import context_left
+
+    session = chat.session
+    if not session.messages:
+        return "No request yet."
+    specs = json.dumps([to_json(tool.spec) for tool in _tools_of(chat).values()], default=str)
+    sizes = Counter({"system prompt": _text.tokens(_prompt.system_prompt(session)), "tools": _text.tokens(specs)})
+    for message in _prompt.visible(session.messages):
+        for block in message.content:
+            sizes[_kind_of(block, message)] += estimate(replace(message, content=[block]))
+    rows = {name: f"{size:>9,}" for name, size in [*sizes.items(), ("total (est.)", sizes.total())]}
+    if (left := context_left(session)) is not None:
+        rows["context left"] = f"{left:>9.0%}"
+    elif isinstance(session.route, tuple) and getattr(session.route[0], "runs_tools", False):
+        rows["not counted"] = f"what {session.route[0].name} adds: it keeps the conversation itself"
+    return _table(rows)
+
+
+def _kind_of(block: Block, message: Message) -> str:
+    """The part of the context that a block belongs to."""
+    if isinstance(block, Image):
+        return "images"
+    if message.role != "user":
+        return "tool results" if message.role == "tool" else "tool calls" if isinstance(block, ToolCall) else "answers"
+    if isinstance(block, Text) and block.text != _last_text(message):  # a block that pyptr put before the prompt
+        return (_prompt.tag_of(block.text) or "other").replace("_", " ")
+    return "summary" if message.meta.get("kind") == "summary" else "prompts"
+
+
+@_command("env", "The objects of the session; /env fit for names with fit in them")
+def _env(chat: Chat, args: str) -> str:
+    from .._workspace import workspace_block
+
+    block = workspace_block({name: x for name, x in chat.session.ns.copy().items() if args in name}, budget=2000)
+    return "\n".join(block.split("\n")[1:-1])
 
 
 @_command("status", "The session, its model, mode and files")
@@ -298,7 +366,7 @@ def _usage(chat: Chat, args: str) -> str:
 
 
 def _spent(row: Mapping[str, Any]) -> str:
-    counts = ", ".join(f"{_text.count(row[key])} {key.replace('_', ' ')}" for key in _store._COUNTS[:-1])
+    counts = ", ".join(f"{_text.count(row[key])} {key.replace('_', ' ')}" for key in _store.COUNTS[:-1])
     n = row["requests"]
     return f"{n} request{'s' * (n != 1)} · tokens: {counts} · {_text.money(row['cost'])}"
 
@@ -368,19 +436,25 @@ def _mcp(chat: Chat, args: str) -> str:
     from .. import _mcp as servers
 
     if args == "serve":
-        serve = _part("_mcp.server", "serve", "Serving a session")
-        return f"{serve(ns=chat.session.ns)!r}\nThe chat goes on; served code runs while no answer does."
+        serve = part("_mcp.server", "serve", "Serving a session")
+        mode = "auto" if chat.session.mode == "yolo" else chat.session.mode  # nobody is asked there
+        return f"{serve(ns=chat.session.ns, mode=mode)!r}\nThe chat goes on; served code runs while no answer does."
     return repr(servers.mcp(args or None))
+
+
+@_command("plugins", "List the plugins and what became of them")
+def _plugins(chat: Chat, args: str) -> str:
+    return repr(part("_plugins", "plugins", "The list of plugins")())
 
 
 @_command("skills", "List the skills")
 def _skills(chat: Chat, args: str) -> str:
-    return _listed(_part("_skills", "skills", "The list of skills")())
+    return _listed(part("_skills", "skills", "The list of skills")())
 
 
 @_command("agents", "List the sub-agents that Peter can start")
 def _agents(chat: Chat, args: str) -> str:
-    return _listed(_part("_team", "agents", "The list of agents")())
+    return _listed(part("_team", "agents", "The list of agents")())
 
 
 def _listed(rows: Listing) -> str:
@@ -391,7 +465,7 @@ def _listed(rows: Listing) -> str:
 def _rounds(chat: Chat, kind: str, prompt: str) -> str | None:
     if not prompt:
         return f"Usage: /{kind} <{'condition' if kind == 'goal' else 'prompt'}>."
-    run_loop = _part("_loops", "run_loop", f"/{kind}")
+    run_loop = part("_loops", "run_loop", f"/{kind}")
     if chat.ready():
         options = {"max_turns": _config.get("max_turns_console"), **chat.first, "session": chat.session}
         run_loop(kind, prompt, until=None, options=options)
@@ -411,11 +485,11 @@ def _loop(chat: Chat, args: str) -> str | None:
 @_command("doc", "Show the recording, or record into a file: /doc work.ipynb")
 def _doc(chat: Chat, args: str) -> str:
     if args:
-        _part("_notebook", "record", "Recording into a file")(args)
+        part("_notebook", "record", "Recording into a file")(args)
         return f"Recording into {args}."
     return f"Notebook: {chat.session.notebook or 'none'}\nSession file: {chat.session.file or 'none'}"
 
 
 @_command("export", "Write the code that ran as a script: /export work.py")
 def _export(chat: Chat, args: str) -> str:
-    return f"Wrote {_part('_notebook', 'export', 'Exporting a script')(chat.session, args or None)}."
+    return f"Wrote {part('_notebook', 'export', 'Exporting a script')(chat.session, args or None)}."

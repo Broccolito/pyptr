@@ -1,0 +1,271 @@
+{
+ "lane": "reference-check",
+ "pages": [
+  "docs/reference/ask-peter.md",
+  "docs/reference/harnesses.md",
+  "docs/reference/setup.md",
+  "docs/reference/discovery.md",
+  "docs/reference/recording.md",
+  "docs/reference/sessions.md",
+  "docs/reference/results.md",
+  "docs/reference/agent-code.md",
+  "docs/reference/extension.md",
+  "docs/reference/cli.md"
+ ],
+ "shots": [
+  {
+   "path": "scratch/docs-visual/reference-check/shots/a/ask-peter-1440-light-first.png",
+   "shows": "Open: the signature under the heading peter starts with __call__(. First screen, 1440 px, light."
+  },
+  {
+   "path": "scratch/docs-visual/reference-check/shots/a/ask-peter-390-dark-01.png",
+   "shows": "Open: the parameter table on a phone, with a very narrow description column. 390 px, dark."
+  },
+  {
+   "path": "scratch/docs-visual/reference-check/prop/shots/p/ask-peter-390-dark-01.png",
+   "shows": "The same page with the shared changes I propose: lists instead of tables. Made in my own copy."
+  },
+  {
+   "path": "scratch/docs-visual/reference-check/prop/shots/p/agent-code-1440-light-01.png",
+   "shows": "The proposed shared changes at 1440 px, light."
+  },
+  {
+   "path": "scratch/docs-visual/reference-check/shots/final/agent-code-1440-light-01.png",
+   "shows": "Final state of the longest page, 1440 px, light. Open: examples such as sh([...]) and bg([...]) lack the peter. prefix."
+  },
+  {
+   "path": "scratch/docs-visual/reference-check/shots/final/extension-1440-dark-02.png",
+   "shows": "Final state: the policy example is shown, and the registry and describer signatures. 1440 px, dark."
+  },
+  {
+   "path": "scratch/docs-visual/reference-check/shots/final/extension-1440-light-03.png",
+   "shows": "Open: long router and fake examples run past the box, and the dataclass pills. 1440 px, light."
+  },
+  {
+   "path": "scratch/docs-visual/reference-check/shots/final/sessions-1440-dark-02.png",
+   "shows": "Final state: Session.on links to the event table of the guide. 1440 px, dark."
+  },
+  {
+   "path": "scratch/docs-visual/reference-check/shots/final/harnesses-1440-light-02.png",
+   "shows": "Open: the long tailor and coach examples run past the box. 1440 px, light."
+  },
+  {
+   "path": "scratch/docs-visual/reference-check/shots/final/cli-1440-dark-01.png",
+   "shows": "The command line page, 1440 px, dark. The one JSON line is wider than its box."
+  },
+  {
+   "path": "scratch/docs-visual/reference-check/shots/final/results-1440-dark-first.png",
+   "shows": "Typical page, first screen, 1440 px, dark."
+  },
+  {
+   "path": "scratch/docs-visual/reference-check/shots/final/setup-390-light-first.png",
+   "shows": "Typical page, first screen, 390 px, light."
+  }
+ ],
+ "fixed": [
+  {
+   "file": "docs/reference/extension.md",
+   "what": "The signature of describer said describer(cls); the code takes one or more classes. It is now pyptr.describer(*classes), and the text says what the classes may be, that the token number is passed only to a parameter named budget, and where an example is."
+  },
+  {
+   "file": "docs/reference/extension.md",
+   "what": "The example of policy was hidden by an option of the page. It is shown now, and a sentence that repeated the verdicts is gone."
+  },
+  {
+   "file": "docs/reference/sessions.md",
+   "what": "The list of event names under Session.on lacked input, permission_request and decision. It is replaced by a link to the event table of the guide."
+  },
+  {
+   "file": "docs/reference/agent-code.md",
+   "what": "A sentence used cmd before the parameter was introduced; it now says a command. pyptr.jobs() and pyptr.McpError are links. The links to tool, describe and setup lead to their sections."
+  },
+  {
+   "file": "docs/reference/harnesses.md",
+   "what": "The list line of Harness said What both return, without saying which two. It now names tailor() and coach()."
+  },
+  {
+   "file": "docs/reference/results.md",
+   "what": "misspelt is now misspelled, as in the guides. The link text Security is now the page title, Security and privacy."
+  },
+  {
+   "file": "docs/reference/discovery.md",
+   "what": "The link text Teams is now the page title, Teams and background work."
+  },
+  {
+   "file": "docs/reference/ask-peter.md",
+   "what": "The links to Decision and to the exceptions led to the top of a long page. They lead to the sections now."
+  },
+  {
+   "file": "docs/reference/cli.md",
+   "what": "The link on event leads to the section Messages and events."
+  },
+  {
+   "file": "docs/reference/recording.md",
+   "what": "The link on peter.app() leads to the section Apps and MCP servers."
+  }
+ ],
+ "open": [
+  {
+   "title": "Parameter tables are hard to read on a phone",
+   "where": "every reference page with a function",
+   "severity": "should",
+   "evidence": "At 390 px the description column is a few words wide, and wide tables scroll sideways and hide the default column. shots/a/ask-peter-390-dark-01.png. 154 boxes scroll sideways at 390 px over the 10 pages; with the proposed changes there were 91.",
+   "suggestion": "Set docstring_section_style = \"list\" in zensical.toml. I looked at it in a copy at both widths, and it reads well."
+  },
+  {
+   "title": "Signatures show an internal name",
+   "where": "ask-peter.md, agent-code.md, sessions.md, recording.md, harnesses.md",
+   "severity": "should",
+   "evidence": "Under the heading peter the signature starts with __call__(; under peter.sh with sh(; under cache.info with info(). shots/a/ask-peter-1440-light-first.png.",
+   "suggestion": "Add the replacement in finish() of dev/docs.py given under needs_from_others. It worked in my copy."
+  },
+  {
+   "title": "Docstring examples fail when copied",
+   "where": "agent-code.md (peter.sh, bg, jobs, grep, find, ls), results.md (describe, redact, risk), extension.md (preimage), setup.md (scrub)",
+   "severity": "should",
+   "evidence": "The examples call sh(...), grep(...), describe(...) and so on without peter. or pyptr. Other examples on the same pages have the prefix. The first report did not mention it.",
+   "suggestion": "Add the prefix in the docstrings."
+  },
+  {
+   "title": "peter.search does not find peter.grep for the words of its own list line",
+   "where": "src/pyptr/_tools (search); agent-code.md describes peter.grep as Search file contents",
+   "severity": "should",
+   "evidence": "Run today: peter.search(\"search file contents\") gives peter.write first, then two skills. peter.search(\"find text in files\") gives peter.find, then peter.search, then a skill. peter.grep is not among the first three in either.",
+   "suggestion": "Let peter.grep win for these words, for example by using them in the first line of its docstring."
+  },
+  {
+   "title": "Pills beside names",
+   "where": "extension.md, ask-peter.md, results.md, recording.md",
+   "severity": "should",
+   "evidence": "dataclass, property and writable stand in small rounded boxes beside headings. The design rules allow no badges. shots/final/extension-1440-light-03.png.",
+   "suggestion": "Set show_labels = false in zensical.toml."
+  },
+  {
+   "title": "No guide links to the reference pages Setup and Discovery",
+   "where": "docs/guide/",
+   "severity": "should",
+   "evidence": "A search of docs/ for reference/setup.md and reference/discovery.md finds nothing.",
+   "suggestion": "Add the links in the guides named under needs_from_others."
+  },
+  {
+   "title": "Headings of names use two fonts",
+   "where": "all reference pages except cli.md",
+   "severity": "nice",
+   "evidence": "peter.sh, Session.rewind, wait, registry, prompt, describer and Harness.save are sans; record, setup and tool are monospace. Both kinds occur on one page.",
+   "suggestion": "One CSS rule, given under needs_from_others."
+  },
+  {
+   "title": "Long docstring examples run past the box at 1440 px",
+   "where": "harnesses.md (tailor, coach), extension.md (router, fake), recording.md (turns, improve), sessions.md (parallel)",
+   "severity": "nice",
+   "evidence": "They are 12 to 164 px too wide and scroll inside their box.",
+   "suggestion": "Wrap them at about 88 characters in the docstrings."
+  },
+  {
+   "title": "The JSON line of pyptr --json is 244 px too wide",
+   "where": "cli.md",
+   "severity": "nice",
+   "evidence": "shots/final/cli-1440-dark-01.png. The program prints one line, so I left it."
+  },
+  {
+   "title": "The signature of registry on the page does not show that remove is keyword only",
+   "where": "extension.md",
+   "severity": "nice",
+   "evidence": "The code has registry(*, remove=None); the page says pyptr.registry(remove=None). I wrote the star, but the documentation test parses the block as a call and failed, so I put the old line back. The example uses remove= by name."
+  },
+  {
+   "title": "Some error names are not links",
+   "where": "ask-peter.md and recording.md (PyptrError), setup.md at login (McpError), agent-code.md at peter.setup (SetupError)",
+   "severity": "nice",
+   "evidence": "The same names are links in other tables on the pages."
+  },
+  {
+   "title": "British and American spelling mixed",
+   "where": "docstrings shown on ask-peter.md, agent-code.md, results.md, setup.md, discovery.md",
+   "severity": "nice",
+   "evidence": "Summarise, randomised, misspelt and catalogue in docstrings; Summarize and misspelled in the pages.",
+   "suggestion": "Use the American form. The examples pages have the same mix: screening.md randomised, live-data.md coloured."
+  },
+  {
+   "title": "Internal words in docstrings",
+   "where": "results.md (Denied: the gate, the evaluator), agent-code.md (app: This is peter.app.), extension.md (preimage, Event: type names are public), discovery.md (era in the mcp listing)",
+   "severity": "nice",
+   "evidence": "A reader of the reference does not know these words. The defaults _FOCUS and TIMEOUT also show as names; the pages explain those two in a sentence."
+  },
+  {
+   "title": "Two looks of code blocks on a phone",
+   "where": "all pages with both kinds of block",
+   "severity": "nice",
+   "evidence": "Blocks written in the page run to both screen edges; blocks from docstrings are inset with round corners. This comes from the theme."
+  }
+ ],
+ "needs_from_others": [
+  "site (zensical.toml): in the options of the Python handler of mkdocstrings add docstring_section_style = \"list\" and show_labels = false.",
+  "site (dev/docs.py, in finish(), before the last return re.sub(...)): add these lines:\n    # Under a heading of our own the signature starts with that name: peter(...), not __call__(...).\n    named = r'(class=\"doc doc-heading\">\\s*)([\\w.]+)(\\s*<a [^>]*>&para;</a></h3>\\s*<div [^>]*><pre><span></span><code><span class=\"nf\">)\\w+'\n    page = re.sub(named, r\"\\1\\2\\3\\2\", page)",
+  "site (docs/assets/brand.css): add\n/* A name in the reference is code, also under a heading of our own. */\n.md-typeset .doc-heading {\n  font-family: var(--md-code-font-family);\n}",
+  "guides (docs/guide/models.md and docs/guide/configuration.md): add a link to ../reference/setup.md.",
+  "guides (docs/guide/skills-plugins.md and docs/guide/mcp.md): add a link to ../reference/discovery.md.",
+  "examples (docs/examples/screening.md): randomised -> randomized, 7 places. docs/examples/live-data.md: coloured -> colored.",
+  "source (src/pyptr/_tools/proc.py): examples become >>> peter.sh([\"git\", \"status\", \"--short\"]), >>> job = peter.bg([\"python\", \"-m\", \"http.server\"]).wait(30, until=\"Serving\") and >>> peter.jobs(). Keep any doctest directive; the doctest names may need peter.",
+  "source (src/pyptr/_tools/search.py): examples of grep, find and ls get the prefix peter., so peter.grep(...), >>> peter.find(\"*.csv\", \"data\") and >>> peter.ls(\"data\").",
+  "source (src/pyptr/_describe.py): example becomes >>> pyptr.describe([3, 1, 2]).",
+  "source (src/pyptr/_gate.py): example becomes >>> print(pyptr.risk(\"shutil.rmtree('build')\")).",
+  "source (src/pyptr/_undo.py): example line becomes >>> restore = pyptr.preimage(x).",
+  "source (src/pyptr/_redact.py): examples become >>> pyptr.redact(\"Authorization: Bearer abcdef0123456789abcdef\") and >>> pyptr.scrub(\".pyptr/sessions\", write=True). Keep the doctest skip of the second.",
+  "source (src/pyptr/_tools, search): peter.search(\"search file contents\") and peter.search(\"find text in files\") have to give peter.grep first.",
+  "source (long examples; wrap at about 88 characters): _harness.py (tailor with rules=), _coach.py (coach with check=lambda), _registry.py (router: remove the comment \"# plan with one, work with the other\"), _providers/fake.py (the first pyptr.fake([...])), _replaying.py (turns), _loops.py (improve), _team.py (parallel).",
+  "source (src/pyptr/_gateway.py, examples of stream and aio): \"Summarise the data\" -> \"Summarize the data\".",
+  "source (src/pyptr/_tools/members.py, compact): \"Summarise the older part of the conversation now\" -> \"Summarize the older part of the conversation now\".",
+  "source (src/pyptr/_system1.py, example of prob): \"randomised\" -> \"randomized\".",
+  "source (src/pyptr/_gateway.py line 125): \"An option is misspelt.\" -> \"An option is misspelled.\" src/pyptr/_team.py line 123: \"A field is misspelt.\" -> \"A field is misspelled.\"",
+  "source (docstrings of providers and models): \"catalogue\" -> \"catalog\".",
+  "source (src/pyptr/_app.py line 149): remove \"This is `peter.app`.\" from the docstring of app.",
+  "source (src/pyptr/_errors.py, Denied): \"Raised inside agent code when an operation is refused. Not an Exception, so that agent code cannot swallow it by accident.\"",
+  "source (src/pyptr/_undo.py, preimage, first line): \"Keep the content of an object as it is now, so that undo can put it back.\""
+ ],
+ "numbers": "Fresh strict builds before and after my edits: No issues found. 10 pages at 1440 and 390 px, light and dark, 40 views, checked before and after. Before and after alike: page overflow 0, elements outside the window 0, contrast failures 0 (lowest measured before the edits: 5.18 light, 5.01 dark), missing pictures or alt texts 0, skipped heading levels 0, console errors 0, failed or external requests 0. Boxes that scroll sideways inside themselves at 1440 px: 8 before, 8 after. At 390 px: 153 before, 154 after (one more is the policy example); 91 in my copy with the proposed shared changes. Links over 39 built pages: 3,813 before, 3,818 after, 0 broken links or anchors, 0 repeated ids. 91 public names, each in exactly one list; 90 have exactly one heading, and cache is covered by cache.info, cache.prune and cache.clear. Documentation tests: 98 passed and 1 failed at my first run, because of a star I had added to the registry signature; after I took it back, 99 passed.",
+ "notes": "All items that the first engineer reported as fixed are right in the fresh pictures. I looked at every page in full at 1440 px in both schemes. At 390 px I looked at every page and at nearly all sheets, but most sheets in one scheme only; the script checked all of them in both. The full dark views at 1440 px were looked at in reduced size. The final pictures are in scratch/docs-visual/reference-check/shots/final/. The source changed while I worked, because another engineer edits it; the line numbers under needs_from_others may move. With a fake model I checked that stream and Session.on give the event input, that describer takes several classes, and that the policy example registers. I changed only files in docs/reference/. Nothing is committed, and no process of mine is running.",
+ "unit": "visual-reference",
+ "first_look_fixed": [
+  {
+   "file": "docs/reference/agent-code.md",
+   "what": "The blocks named src.pyptr... and so loaded a second copy of the package: errors and Artifact were not links. They now name pyptr..., and PyptrError, SetupError, ConfigError and Artifact link to their entries. The return value of peter.sql and peter.app was split in mid-sentence into two entries; it is one now."
+  },
+  {
+   "file": "docs/reference/ask-peter.md",
+   "what": "Two headings in a row were both 'Session'. The section is now 'The session' and keeps the anchor #session, so all links to it work. The introduction links to the guides Getting started and Typed decisions."
+  },
+  {
+   "file": "docs/reference/harnesses.md",
+   "what": "save showed only the word 'save' where its signature belongs. It is now its own entry, Harness.save, with arguments and return type."
+  },
+  {
+   "file": "docs/reference/recording.md",
+   "what": "Artifact.stop had the same fault and is now its own entry. The property running had an empty entry; one sentence says what it is (checked in _app.py). artifacts showed three signatures; the redundant third is gone."
+  },
+  {
+   "file": "docs/reference/discovery.md",
+   "what": "The signature of mcp_add shows the default as TIMEOUT. A sentence now says it is 60 seconds (TIMEOUT = 60.0 in _mcp/config.py)."
+  },
+  {
+   "file": "docs/reference/extension.md",
+   "what": "The signature of registry stood after its example, without explanation; it is now under the heading. Image, Message, Answer and Question now begin with a sentence that says what they are. The fields of Approval are explained, from the comments in _types.py. The Tool example is wrapped, because one line ran out of the box."
+  },
+  {
+   "file": "docs/reference/results.md",
+   "what": "prompt had no signature; it has one now. Two examples are wrapped, because a line ran out of the box at 1440 pixels."
+  },
+  {
+   "file": "docs/reference/sessions.md",
+   "what": "The introduction links to 'What can be undone' in the guide Execution model, for the limits of rewind()."
+  },
+  {
+   "file": "docs/reference/setup.md",
+   "what": "'models: List models.' now says 'List models, with their limits and prices.'"
+  },
+  {
+   "file": "docs/reference/{extension,results,agent-code}.md",
+   "what": "The headings written by hand (registry, describer, prompt, peter.mcp) have the class doc-heading, so they take the code font of the other names once the rule for brand.css below is in."
+  }
+ ]
+}

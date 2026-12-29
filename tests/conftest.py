@@ -3,10 +3,21 @@
 from __future__ import annotations
 
 import ast
+import contextlib
+import importlib
 import os
+import pkgutil
 import re
 import socket
+import sys
+import threading
+import time
+from collections import deque
+from collections.abc import Iterable, MutableMapping
+from contextvars import ContextVar
 from pathlib import Path
+from types import FunctionType, ModuleType
+from typing import Any
 
 import pytest
 
@@ -54,12 +65,126 @@ class Skipped:
             print(f"{len(self.examples)} of {of} examples skipped: not built yet ({sorted(self.names)}):\n{left}")
 
 
-@pytest.fixture(autouse=True)
-def isolated(tmp_path, monkeypatch):
-    """A temporary PYPTR_HOME and working directory, no settings of an earlier test, no keys, no network."""
-    from pyptr import _config
+KEPT = {  # what Python holds on to as well, or what a thread that outlives a test still counts down
+    "_gate._installed",  # an audit hook cannot be removed
+    "_mcp.client._hooked",  # nor can what runs after a fork
+    "_mcp.server._hooks",  # Python may be about to call one
+    "_evaluate._installs",
+    "_evaluate._patches",
+    "_evaluate._running",
+}
 
-    monkeypatch.setattr(_config, "_session", {})
+
+class State:
+    """What pyptr keeps for the life of the process, as it is now: everything its modules hold, found by looking.
+
+    A registered tool, a loaded plugin or a notice that was given stays until Python ends, which is right for a person
+    and wrong for the next test. Two things are left out: caches of functions, whose arguments say it all, and the
+    counters that make names unique.
+    """
+
+    def __init__(self, modules: Iterable[ModuleType]) -> None:
+        self.names: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        self.contents: dict[int, tuple[Any, list[Any]]] = {}  # of dicts, lists and sets, by their ids
+        self.variables: dict[ContextVar[Any], Any] = {}
+        self.environ = self._environ()
+        self.ps1 = getattr(sys, "ps1", None)  # IPython sets it, and it makes a script look like a prompt
+        for module in modules:
+            short = module.__name__.removeprefix("pyptr.")
+            held = {name: x for name, x in vars(module).items() if name[:2] != "__" and f"{short}.{name}" not in KEPT}
+            self.names.append((vars(module), held))
+            for value in held.values():
+                self._look(value)
+
+    def _look(self, x: Any) -> None:
+        if id(x) in self.contents:
+            return
+        if isinstance(x, ContextVar):
+            with contextlib.suppress(LookupError):
+                self.variables[x] = x.get()
+        elif isinstance(x, MutableMapping | list | set | deque):
+            self.contents[id(x)] = x, self._content(x)
+            for value in list(x.values()) if isinstance(x, MutableMapping) else x:
+                self._look(value)
+        elif isinstance(x, FunctionType):  # the table of `typed` is in one
+            for cell in x.__closure__ or ():
+                with contextlib.suppress(ValueError):  # it is empty
+                    self._look(cell.cell_contents)
+            self._look(vars(x))
+        elif type(x).__module__.partition(".")[0] == "pyptr" and hasattr(x, "__dict__"):
+            self._look(vars(x))
+
+    @staticmethod
+    def _environ() -> dict[str, str]:
+        return {name: value for name, value in os.environ.items() if name != "PYTEST_CURRENT_TEST"}
+
+    @staticmethod
+    def _content(x: Any) -> list[Any]:
+        return [part for pair in x.items() for part in pair] if isinstance(x, MutableMapping) else list(x)
+
+    def restore(self) -> None:
+        """Put it back. Modules keep the names they got since: those are other modules, and public names."""
+        for names, before in self.names:
+            names.update({name: x for name, x in before.items() if names.get(name, names) is not x})
+        for x, before in self.contents.values():
+            now = self._content(x)
+            if len(now) == len(before) and all(a is b for a, b in zip(now, before, strict=True)):
+                continue
+            x.clear()
+            if isinstance(x, MutableMapping):
+                x.update(zip(before[::2], before[1::2], strict=True))
+            else:
+                (x.update if isinstance(x, set) else x.extend)(before)
+        for variable, value in self.variables.items():
+            if variable.get() is not value:
+                variable.set(value)
+        for name in self._environ().keys() - self.environ.keys():
+            del os.environ[name]
+        os.environ.update(self.environ)
+        if self.ps1 is None and hasattr(sys, "ps1"):
+            del sys.ps1
+
+
+@pytest.fixture(scope="session")
+def pristine():
+    """The state of pyptr before the first test, with all its modules imported: none can bring state in later."""
+    found = [
+        info.name for info in pkgutil.walk_packages(pyptr.__path__, "pyptr.") if not info.name.endswith("__main__")
+    ]
+    return State([pyptr, *map(importlib.import_module, found)])
+
+
+@pytest.fixture(autouse=True)
+def restored(pristine):
+    """After each test pyptr is as in a new process. This goes around `isolated`, so patches are off by then."""
+    yield
+    pristine.restore()
+
+
+def close_all() -> None:
+    """Close what a test left open: connections, programs, served apps and sessions, threads, the temporary folder."""
+    from pyptr import _app, _config, _mcp
+    from pyptr._mcp import server
+    from pyptr._providers import _http
+    from pyptr._tools import proc
+
+    _mcp.close_all()
+    proc.stop_all()
+    _app._stop_all()
+    if server._handle:
+        server._handle.stop()
+    end, left = time.monotonic() + 30, [t for t in threading.enumerate() if t.name.startswith("pyptr-")]
+    for thread in left:  # before the client is closed: one that still reads from it would never wake
+        thread.join(max(0, end - time.monotonic()))
+    assert not [thread for thread in left if thread.is_alive()], "the test left a thread that does not end"
+    _http._close()
+    if _config._temporary:
+        _config._temporary.cleanup()
+
+
+@pytest.fixture(autouse=True)
+def isolated(restored, tmp_path, monkeypatch):
+    """A temporary PYPTR_HOME and working directory, no keys, no network."""
     home = tmp_path / "home"
     project = tmp_path / "project"
     home.mkdir()
@@ -81,7 +206,8 @@ def isolated(tmp_path, monkeypatch):
         return real_connect(self, address)
 
     monkeypatch.setattr(socket.socket, "connect", connect)
-    return project
+    yield project
+    close_all()
 
 
 class Person:

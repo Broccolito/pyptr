@@ -13,10 +13,9 @@ DARK = {"ink": "#efede7", "s1": "#e0b04a", "s2": "#6a9bd0"}
 MARK_W, MARK_H, WORD_W = 189, 140, 526
 
 
-def mark(c, ink_class=""):
-    ink = f'class="{ink_class}" ' if ink_class else ""
+def mark(c):
     return (
-        f'<polyline {ink}points="20,20 72,70 20,120" fill="none" stroke="{c["ink"]}" stroke-width="26" '
+        f'<polyline points="20,20 72,70 20,120" fill="none" stroke="{c["ink"]}" stroke-width="26" '
         f'stroke-linecap="square" stroke-linejoin="miter"/>'
         f'<rect x="99" y="70" width="16" height="50" fill="{c["s1"]}"/>'
         f'<rect x="127" y="20" width="60" height="100" fill="{c["s2"]}"/>'
@@ -47,10 +46,13 @@ def main():
         "logo-dark.svg": svg(MARK_W, MARK_H, mark(DARK), "pyptr logo"),
         "logo-wordmark.svg": svg(WORD_W, 144, mark(LIGHT) + word(LIGHT), "pyptr"),
         "logo-wordmark-dark.svg": svg(WORD_W, 144, mark(DARK) + word(DARK), "pyptr"),
-        "favicon.svg": svg(
-            208, 208,
+        "favicon.svg": svg(  # the mark on a grid of 16 pixels, so that the bars stay sharp in a browser tab
+            16, 16,
             "<style>@media (prefers-color-scheme: dark){.ink{stroke:#efede7}}</style>"
-            f'<g transform="translate(9.5,34)">{mark(LIGHT, "ink")}</g>',
+            f'<polyline class="ink" points="1.6,3.8 5.5,8 1.6,12.2" fill="none" stroke="{LIGHT["ink"]}" '
+            'stroke-width="2.2" stroke-linecap="square"/>'
+            f'<rect x="8" y="8" width="2" height="4" fill="{LIGHT["s1"]}"/>'
+            f'<rect x="11" y="4" width="5" height="8" fill="{LIGHT["s2"]}"/>',
             "pyptr",
         ),
     }

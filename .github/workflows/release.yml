@@ -1,0 +1,69 @@
+# A version tag builds the wheel, the sdist, the Biorouter extension pyptr.brxt and SHA256SUMS and attaches them to the
+# GitHub release of that tag. A tag that was moved to a fix replaces them. Before a new tag: set the version in
+# pyproject.toml, src/pyptr/__init__.py and CITATION.cff, run `uv lock` and `uv run dev/plugins.py`, and commit.
+#
+# PyPI is a separate step that never starts by itself: run this workflow by hand (Actions, release, Run workflow) with
+# the tag. It publishes the files of that GitHub release, byte for byte. The maintainer sets it up once:
+# 1. on GitHub, Settings, Environments: an environment `pypi` with a required reviewer;
+# 2. on pypi.org, a trusted publisher for the project pyptr: owner Broccolito, repository pyptr, workflow release.yml,
+#    environment pypi. No token is stored anywhere.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The released tag to publish on PyPI, such as v0.1.0
+        required: true
+concurrency:
+  group: release
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+jobs:
+  github:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v6
+      - name: The tag, the package and the plugins have one version
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(uv version --short)"
+          uv run --no-project dev/plugins.py --check
+      - run: uv sync --locked
+      - run: uv run pytest
+      - run: uv build
+      - name: Build the extension and the checksums
+        run: uv run --no-project dev/plugins.py
+      - name: The wheel starts the MCP server in a clean environment
+        run: |
+          echo '{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}' |
+            uvx --from dist/*.whl pyptr mcp | grep setup_guide
+      - name: Attach the files
+        run: |
+          gh release view "$GITHUB_REF_NAME" ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "pyptr ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+  pypi:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: astral-sh/setup-uv@v6
+      - env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release download "$TAG" --dir dist
+          (cd dist && sha256sum --check SHA256SUMS)
+          uv publish --trusted-publishing always dist/*.whl dist/*.tar.gz

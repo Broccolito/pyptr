@@ -6,7 +6,7 @@ import pytest
 
 import pyptr
 from pyptr import _config, _loops, _notebook, _providers, _redact, _registry, _replaying
-from pyptr._errors import BudgetExceeded, ConfigError, ProviderError, ReplayError
+from pyptr._errors import BudgetExceeded, ConfigError, PermissionDenied, ProviderError, ReplayError
 from pyptr._gateway import peter
 from pyptr._providers.fake import fake
 from pyptr._session import Session
@@ -24,7 +24,7 @@ def fresh(monkeypatch):
 def heard(monkeypatch):
     """The notices of all sessions."""
     texts = []
-    monkeypatch.setitem(_registry._tables, "hook", dict(_registry._tables["hook"]))
+    monkeypatch.setitem(_registry.tables, "hook", dict(_registry.tables["hook"]))
     _registry.hook("notice", lambda event: texts.append(event.text))
     return texts
 
@@ -79,8 +79,7 @@ def test_until_a_function_of_the_session_is_true():
 def test_until_stops_after_five_rounds_or_the_runs_of_the_budget():
     session = peter("Count", ns={"x": 0}, model=scripted(rounds(9)), until=lambda s: False)
     assert session.turns == 5
-    options = {"session": session, "budget": {"runs": 2}}
-    assert _loops.run_loop("until", "Count", until=lambda s: False, options=options).turns == 7
+    assert session("Count", until=lambda s: False, budget={"runs": 2}).turns == 7
 
 
 @pytest.fixture
@@ -292,3 +291,231 @@ def test_rounds_without_a_recorded_verdict():
     _notebook.record("a.ipynb")
     model = scripted([], [verdict("met")])
     assert peter("/goal x", ns={"x": 0}, model=model).turns == 1 and len(model.requests) == 1
+
+
+def test_until_a_comparison_is_read_by_code():
+    """`x >= 2` is no question for a judge: the value itself is looked at, and the next round is told it."""
+    model = scripted(rounds(9))
+    session = peter("Count", ns={"x": 0}, model=model, until="x >= 2")
+    assert session.ns["x"] == 2 and session.turns == 2 and judged(model) == []
+    assert "does not hold yet: x >= 2 (x = 1). Go on" in prompts(session)[1]
+    model = scripted(["No.", "No."])
+    options = {"session": Session({}, model=model), "budget": {"runs": 2}}
+    unknown = _loops.run_loop("until", "Go", until="auc > 0.5", options=options)
+    assert "auc is not known: NameError" in prompts(unknown)[1]
+
+
+def test_until_a_comparison_that_holds_already_asks_no_model(heard):
+    model = scripted([])
+    session = peter("Count", ns={"x": 7}, model=model, until="x > 6")
+    assert session.turns == 0 and model.requests == [] and "holds already, so no model was asked" in heard[-1]
+
+
+def test_model_code_gets_no_comparison_that_runs_unchecked():
+    """The text would be evaluated without a permission check, so in model code it is a sentence for the judge."""
+    from pyptr import _lane
+
+    assert _loops._rule("x > 1") is not None
+    with _lane.agent_code():
+        assert _loops._rule("x > 1") is None
+
+
+# ---------------------------------------------------------------- improve()
+
+
+def write(path, text):
+    return {"name": "write", "args": {"path": str(path), "content": text}}
+
+
+def versions(path, *texts):
+    """The work of rounds that each write the next version of a file."""
+    return [item for text in texts for item in (write(path, text), "Changed.")]
+
+
+@pytest.fixture
+def document(tmp_path):
+    path = tmp_path / "doc.py"
+    path.write_text("from pyptr import peter\n\nauc = 0.5\npeter('Not in the loop')\nprint('auc is', auc)\n")
+    return path
+
+
+def test_improve_keeps_only_what_is_better(document, heard):
+    """The score decides; a round that is worse or fails is undone, in the file and in the objects."""
+    better, worse, best = "auc = 0.7\n", "auc = 0.6\n", "auc = 0.9\n"
+    ns = {}
+    model = scripted(versions(document, better, worse, best))
+    session = _loops.improve(document, "Raise it", until="auc >= 0.85", ns=ns, model=model)
+    assert document.read_text() == best and ns["auc"] == 0.9 and session.turns == 3 and "__file__" not in ns
+    first, second, third = prompts(session)
+    assert first.startswith("Raise it\n\n<improve_loop>") and "auc = 0.5; round 1 of 5" in first
+    assert second == "Round 1 of 5: auc = 0.7; kept. Go on (round 2 of 5)."
+    assert third == "Round 2 of 5: auc = 0.6; undone. Try another change (round 3 of 5)."
+    assert heard[-1] == "improve(doc.py): the condition holds; auc = 0.9."
+
+
+def test_improve_ends_after_two_undone_rounds_with_the_best_version(document, heard):
+    start = document.read_bytes()
+    model = scripted(versions(document, "auc = 0.1\n", "1 / 0\n", "auc = 1\n"))
+    session = _loops.improve(document, "Raise it", until="auc >= 0.85", ns={}, model=model)
+    assert document.read_bytes() == start and session.ns["auc"] == 0.5 and session.turns == 2
+    assert "it does not run" in heard[-2] and "two rounds in a row were undone; auc = 0.5" in heard[-1]
+
+
+def test_improve_asks_no_model_when_the_condition_holds(document, heard):
+    model = scripted([])
+    session = _loops.improve(document, "Raise it", until="auc >= 0.5", ns={}, model=model)
+    assert session.turns == 0 and model.requests == [] and "holds already (auc = 0.5)" in heard[-1]
+
+
+def test_improve_without_a_condition_ends_when_nothing_changes(document):
+    model = scripted([*versions(document, "x = 1\n"), "It is good."])
+    ns = {}
+    assert _loops.improve(document, "Tidy it", ns=ns, model=model).turns == 2 and ns["x"] == 1
+
+
+def test_improve_by_a_sentence_shows_the_judge_what_the_document_prints(document):
+    work = versions(document, "print('all good')\n")
+    model = scripted(work, [verdict("not_met", "it says no such thing"), verdict("met", "yes")])
+    session = _loops.improve(document, "Make it good", until="It prints that all is good", ns={}, model=model)
+    before, after = (request.messages[0].text for request in judged(model))
+    assert "auc is 0.5" in before and "all good" in after and session.turns == 1
+    assert 'the judge says not met ("it says no such thing")' in prompts(session)[0]
+
+
+def test_improve_keeps_to_its_rounds_and_puts_the_file_back_after_an_error(document):
+    texts = [f"auc = 0.{n}\n" for n in (6, 7, 8)]
+    session = _loops.improve(
+        document, "Raise it", until="auc > 1", ns={}, model=scripted(versions(document, *texts)), budget={"runs": 2}
+    )
+    assert session.turns == 2 and document.read_text() == texts[1]
+
+    def broken(request):
+        if len(request.messages) > 2:
+            raise ProviderError("gone")
+        return write(document, "auc = 0\n")
+
+    with pytest.raises(ProviderError):
+        _loops.improve(document, "Raise it", until="auc > 1", ns={}, model=fake(broken), replay="live")
+    assert document.read_text() == texts[1]
+
+
+def test_improve_a_notebook(tmp_path):
+    path = tmp_path / "doc.ipynb"
+    cell = {"cell_type": "code", "id": "a", "metadata": {}, "outputs": [], "execution_count": None, "source": "auc = 0"}
+    book = {"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": [cell]}
+    path.write_text(json.dumps(book))
+    code = f"import json\np = {str(path)!r}\nb = json.load(open(p))\nb['cells'][0]['source'] = 'auc = 1'\n"
+    model = scripted([py(code + "with open(p, 'w') as f:\n    json.dump(b, f)"), "Changed."])
+    session = _loops.improve(path, "Raise it", until="auc >= 1", ns={}, model=model)
+    assert session.ns["auc"] == 1 and "It is a notebook" in prompts(session)[0]
+
+
+def test_the_document_runs_under_the_permission_checks(tmp_path):
+    """A model may have written it: what the mode does not allow does not run, and the model is told."""
+    path, victim = tmp_path / "doc.py", tmp_path / "keep.txt"
+    victim.write_text("mine")
+    path.write_text(f"import os\nos.remove({str(victim)!r})\n")
+    session = _loops.improve(path, "Tidy", ns={}, model=scripted(["Nothing to do."]), mode="manual")
+    assert victim.exists() and "it does not run: " in prompts(session)[0]
+
+
+def test_improve_in_a_replay_only_runs_the_document(document, heard):
+    document.write_text("auc = 0.5\n")
+    model = scripted([])
+    with _config.override(replay="replay"):
+        session = _loops.improve(document, "Raise it", until="auc >= 0.85", ns={}, model=model)
+    assert session.ns["auc"] == 0.5 and model.requests == [] and "auc = 0.5; no model was asked" in heard[-1]
+
+
+def test_improve_refuses(document, tmp_path):
+    from pyptr import _lane
+
+    for path, options, error in [
+        (__file__, {}, "makes this call"),
+        (tmp_path / "none.py", {}, "no file"),
+        (document, {"mode": "plan"}, "mode plan"),
+        (document, {"budget": {"runs": 0}}, "at least one round"),
+        (document, {"until": 3}, "until= takes"),
+    ]:
+        with pytest.raises(ConfigError, match=error):
+            _loops.improve(path, "Go", **{"ns": {}, "model": fake(["No."]), **options})
+    with pytest.raises(TypeError, match="'agents'"):
+        _loops.improve(document, "Go", ns={}, agents=[])
+    with _lane.agent_code(), pytest.raises(PermissionDenied):
+        _loops.improve(document, "Go", ns={})
+
+
+@pytest.mark.parametrize(("until", "x"), [("x == 2", 2), ("x != 0", 1), ("str(x) == '2'", 2)])
+def test_until_equal_is_read_by_code_too(until, x):
+    model = scripted(rounds(9))
+    session = peter("Count", ns={"x": 0}, model=model, until=until)
+    assert session.ns["x"] == x and judged(model) == []
+
+
+def test_a_value_that_cannot_be_shown_does_not_end_the_loop():
+    class Odd:
+        def __repr__(self):
+            raise ValueError("no")
+
+    assert _loops._rule("x == 1").look({"x": Odd()}) == (False, None, "x is not known: ValueError: no")
+
+
+def test_improve_until_equal_keeps_what_runs(document):
+    """There is no score to compare, so a round counts when the document runs."""
+    model = scripted(versions(document, "bad = 3\n", "bad = 5\n", "bad = 0\n"))
+    session = _loops.improve(document, "Fix it", until="bad == 0", ns={"bad": 9}, model=model)
+    assert session.turns == 3 and document.read_text() == "bad = 0\n"
+
+
+def test_improve_goes_on_with_a_session_and_its_budget_is_for_the_loop(document):
+    session = peter("Hello", ns={}, model=scripted(["Hi.", "More.", *versions(document, "auc = 0.9\n")]))
+    session("More")
+    _loops.improve(document, "Raise it", until="auc >= 0.85", session=session, budget={"turns": 2})
+    assert document.read_text() == "auc = 0.9\n" and session.turns == 3
+
+
+def test_the_options_of_a_call_count_in_every_round(document):
+    """They are those of one call, which a session forgets when the next one starts."""
+    model = scripted(versions(document, "auc = 0.6\n", "auc = 0.9\n"))
+    session = _loops.improve(document, "Raise it", until="auc >= 0.85", ns={}, model=model, max_turns=7)
+    assert session.turns == 2 and session.settings["max_turns"] == 7
+
+
+def test_the_document_runs_without_what_would_ask_a_model():
+    code = "a = 1; peter('é'); b = 2\npyptr.record('x.ipynb')\n@peter.tool\ndef f():\n    pass\nimport pyptr\nc = 3"
+    assert _loops._own(code) == "a = 1; pass; b = 2\npass\npass\n\n\nimport pyptr\nc = 3"
+    assert _loops._own("peter(") == "peter(" and _loops._own("x = 1") == "x = 1"
+
+
+def test_a_loop_that_ended_does_not_start_again(document, heard):
+    """A script that runs again must not pay for the same loop. An edit, more rounds or replay="live" starts it."""
+
+    def improve(*texts, **options):
+        model = scripted(versions(document, *texts))
+        given = {"until": "auc >= 0.85", "ns": {}, "model": model, **options}
+        return _loops.improve(document, "Raise it", **given), model
+
+    improve("auc = 0.6\n", "auc = 0.1\n", "auc = 0.2\n")
+    session, model = improve()
+    assert model.requests == [] and session.ns["auc"] == 0.6 and "has not changed since this loop ended" in heard[-1]
+    assert "two rounds in a row were undone; auc = 0.6." in heard[-1]
+    assert improve("auc = 0.7\n", "auc = 0.1\n", "auc = 0.2\n", replay="live")[0].turns == 3
+    assert improve("auc = 0.75\n", budget={"runs": 1})[0].turns == 1
+    document.write_text("auc = 0.8\n")
+    assert improve("auc = 0.9\n")[0].turns == 1 and document.read_text() == "auc = 0.9\n"
+
+
+def test_a_loop_that_was_stopped_starts_again(document):
+    def stop(request):
+        raise KeyboardInterrupt
+
+    start = document.read_text()
+    _loops.improve(document, "Raise it", until="auc >= 0.85", ns={}, model=fake(stop))
+    assert document.read_text() == start
+    model = scripted(versions(document, "auc = 0.9\n"))
+    assert _loops.improve(document, "Raise it", until="auc >= 0.85", ns={}, model=model).turns == 1
+
+
+def test_until_a_sentence_with_a_model_that_has_no_name():
+    model = scripted(rounds(3), [json.dumps({"answers": {"answer": p}}) for p in (0.1, 0.9)])
+    assert peter("Count", ns={"x": 0}, model=model, until="x is 2").turns == 2 and len(judged(model)) == 2

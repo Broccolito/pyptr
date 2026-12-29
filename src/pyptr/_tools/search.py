@@ -208,7 +208,7 @@ def walk(root: Path, *, hidden: bool = False) -> Iterator[Path]:
 # ---------------------------------------------------------------- results
 
 
-class _Lines(list[Any]):
+class Lines(list[Any]):
     """A list whose text is what the model sees: one line per item, then the notes."""
 
     empty = ""
@@ -243,7 +243,7 @@ class Match(NamedTuple):
     after: tuple[str, ...] = ()
 
 
-class Matches(_Lines):
+class Matches(Lines):
     """What `grep` found: a list of `Match`."""
 
     empty = "No matches found"
@@ -269,13 +269,13 @@ class Matches(_Lines):
         return out
 
 
-class Files(_Lines):
+class Files(Lines):
     """What `find` found: a list of paths that `open` accepts."""
 
     empty = "No files found matching pattern"
 
 
-class Listing(_Lines):
+class Listing(Lines):
     """What `ls` found: a list of names, folders with a final slash."""
 
     empty = "(empty directory)"
@@ -384,7 +384,7 @@ def grep(
     found = Matches()
     large = links = slow = secret = 0
     real = os.path.realpath(root)
-    places = _gate._Places(_config.project_root())
+    places = _gate.Folders(_config.project_root())
     named = single or places.secret(real)  # the gate asked about it
     unreadable: list[str] = []
     end = time.monotonic() + TOTAL_SECONDS

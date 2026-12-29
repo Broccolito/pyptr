@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 import re
 import sys
@@ -14,11 +16,16 @@ from pyptr._console.chat import Chat, captured
 from pyptr._console.commands import _COMMANDS, names
 from pyptr._console.complete import TriggerCompleter, triggered
 from pyptr._console.grammar import mentions
-from pyptr._errors import SetupError
+from pyptr._errors import ProviderError, SetupError
 from pyptr._gateway import peter
 from pyptr._providers.fake import fake
 from pyptr._redact import register_secret
 from pyptr._session import new_session
+from pyptr._types import Image, ModelInfo
+
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
 
 
 def python(code: str) -> dict:
@@ -121,6 +128,36 @@ def test_model(chat, monkeypatch):
     assert c.model().startswith("openai/")
 
 
+def test_model_lists_what_a_program_on_this_computer_has(chat, monkeypatch):
+    c = chat()
+    c.model_.runs_tools = True
+    listed = [ModelInfo("codex", "gpt-6", "GPT 6"), ModelInfo("codex", "gpt-6-mini", "GPT 6 mini")]
+    monkeypatch.setattr("pyptr._providers.models", lambda name: listed)
+    text = c.type("/model")
+    assert text.startswith("  Model: fake/scripted\n\n") and "codex/gpt-6-mini  GPT 6 mini\n" in text
+
+    def silent(name):
+        raise ProviderError("codex does not answer")
+
+    monkeypatch.setattr("pyptr._providers.models", silent)
+    assert c.type("/model") == "  Model: fake/scripted\n"
+
+
+def test_tools_and_plugins(chat):
+    @_registry.tool
+    def count_rows(path: str) -> int:
+        """Count the rows of a file."""
+        return 0
+
+    text = chat(tools=["python", "count_rows"]).type("/tools")
+    tools, members = " ".join(text.split()).split(" Members of peter: ")
+    assert tools == "Tools: python, count_rows" and {"sh", "grep", "count_rows"} <= set(members.split(", "))
+    folder = _config.home() / "plugins" / "lab" / "prompts"
+    folder.mkdir(parents=True)
+    (folder / "check.md").write_text("Check it.")
+    assert " lab " in f" {chat().type('/plugins')} "
+
+
 def test_mode_and_plan(chat):
     c = chat(["No plan yet.", "<proposed_plan>\n1. Fit it.\n</proposed_plan>"])
     assert c.type("/mode") == "  Mode: auto\n"
@@ -176,6 +213,37 @@ def test_undo_and_redo_are_in_the_file(chat):
     assert _store.usage(c.session)["requests"] == before
 
 
+@pytest.mark.parametrize("undo", [["/undo"], ["/rewind", "2", "both"], ["/rewind", "2", "code"]])
+def test_the_notebook_follows_undo_and_redo(chat, undo):
+    def cells():
+        book = json.loads(c.session.file.with_suffix(".ipynb").read_text())
+        return ["".join(cell["source"]) for cell in book["cells"] if cell["cell_type"] == "code"]
+
+    c = chat([python("x = 1"), "First.", python("y = 2"), "Second."])
+    c.type("one")
+    c.type("two")
+    before = cells()
+    assert "x = 1" in before and "y = 2" in before
+    c.type(*undo)
+    assert "x = 1" in cells() and "y = 2" not in cells()
+    c.type("/redo")
+    assert cells() == before and c.session.ns["y"] == 2
+    c.type("/rewind", "2", "conversation")
+    assert cells() == before and c.session.turns == 1
+
+
+def test_nothing_to_undo_leaves_nothing_to_redo(chat):
+    c = chat([python("x = 1"), "First.", python("y = 2"), "Second."])
+    c.type("one")
+    c.type("two")
+
+    assert "Undone." in c.type("/rewind", "2", "code")
+    assert "Nothing was undone." in c.type("/rewind", "2", "code")
+    assert "Done again." in c.type("/redo") and c.type("/redo") == "  Nothing to redo.\n"
+    assert "Undone" not in c.session.file.with_suffix(".ipynb").read_text()
+    assert c.session.ns["y"] == 2
+
+
 def test_undo_leaves_code_that_was_kept_before(chat):
     c = chat([python("x = 1"), "First.", python("x = 2"), "Second.", python("y = 5"), "Third."])
     for prompt in ("one", "two"):
@@ -229,6 +297,55 @@ def test_undo_asks_when_something_cannot_be_restored(chat, monkeypatch):
     assert c.session.turns == 1 and "Undone" in c.type("/undo", "1") and c.session.turns == 0
 
 
+def test_retry(chat):
+    c = chat(["First.", python("x = 2"), "Second.", "Third."], ns={"x": 1})
+    assert c.type("/retry") == "  There is no answer to retry.\n"
+    c.type("one")
+    c.type("!k = 7")
+    c.type("Look at\n  @x")
+    c.type("!!own = 1")
+    c.type("!j = 8")
+    text = c.type("/retry")
+    assert "Third." in text and "Undone" not in text and c.session.turns == 2
+    sent = c.model_.requests[-1].messages[-1].text
+    assert sent.endswith("Look at\n  @x") and "> k = 7" in sent and "> j = 8" in sent and "own = 1" not in sent
+    assert c.session.ns["x"] == 1 and "Second." not in str(c.session.messages)
+    c.type("!import os\nos.environ")
+    assert "k = 7" not in str(c.session.state["ran"])
+
+
+def test_retry_sends_what_belonged_to_the_prompt(chat):
+    c = chat(["First.", "Second.", "Third.", "Fourth."])
+    c.type("!k = 7")
+    c.type("one")
+    c.type("!j = 8")
+    c.type("two")
+    c.type("/undo")
+    c.type("/retry")
+    sent = c.model_.requests[-1].messages[-1].text
+    assert sent.endswith("one") and "> k = 7" in sent and "> j = 8" not in sent
+    peter("What is this?", session=c.session, images=[PNG])
+    c.type("/retry")
+    assert c.model_.requests[-1].messages[-1].content[-1] == Image(PNG) and c.session.turns == 2
+
+
+def test_a_retry_that_fails_can_be_tried_again(chat):
+    c = chat([RuntimeError("no"), "ok"], ns={"x": 1})
+    c.type("!x = 2")
+    assert "error: " in c.type("one") and c.session.status == "error"
+    assert "ok" in c.type("/retry") and c.session.turns == 1
+    assert "> x = 2" in c.model_.requests[-1].messages[-1].text
+
+
+def test_checkpoints(chat):
+    c = chat([python("x.append(2)\ny = 1"), {"name": "write", "args": {"path": "a.txt", "content": "a"}}, "ok"])
+    c.session.ns["x"] = [1]
+    assert c.type("/checkpoints") == "  None yet.\n"
+    c.type("go")
+    text = c.type("/checkpoints")
+    assert re.search(r"  1  turn 1  x, y\n    2  turn 1  a.txt\n", text) and "/undo takes back" in text
+
+
 def test_rewind(chat):
     c = chat([python("x = 1"), "First.", python("x = 2"), "Second.", python("x = 3"), "Third."])
     assert c.type("/rewind") == "  Nothing to rewind.\n"
@@ -257,6 +374,45 @@ def test_compact(chat):
     assert "compact" in c.type("/compact")
 
 
+def test_compact_makes_room(chat):
+    c = chat(["word " * 24_000, "word " * 24_000, "Short.", "The numbers are 1 and 2.", "ok"])
+    for prompt in ("one", "two", "three"):
+        c.type(prompt)
+    text = c.type("/compact keep the numbers")
+    assert re.search(r"compacted · \d\d\.\dk to \d\.\dk tokens", text)
+    assert "keep the numbers" in c.model_.requests[-1].messages[-1].text
+    assert re.search(r"summary +\d+\n", text := c.type("/context")) and "context left" not in text
+    assert re.search(r"context left +unknown", c.type("/status")) and "% context left" in c.type("four")
+
+
+def test_compact_with_a_focus(chat, monkeypatch):
+    c, kept = chat(), []
+    c.type("one")
+    monkeypatch.setattr(_session.Session, "compact", lambda self, focus=None: kept.append(focus))
+    c.type("/compact keep the numbers")
+    c.type("/compact")
+    assert kept == ["keep the numbers", None]
+
+
+def test_context(chat):
+    c = chat([python("print('word ' * 400)"), "ok", "again"])
+    assert c.type("/context") == "  No request yet.\n"
+    c.type("one")
+    c.type("two")
+    rows = {k: int(v.replace(",", "")) for k, v in re.findall(r"^ +(\S.*?)  +([\d,]+)$", c.type("/context"), re.M)}
+    assert {"system prompt", "tools", "environment", "prompts", "answers", "tool calls"} <= rows.keys()
+    assert rows["tool results"] > 300 and rows["prompts"] < 30
+    assert rows.pop("total (est.)") == sum(rows.values())
+    assert "context left" in c.type("/context")
+
+
+def test_env(chat):
+    c = chat(ns={"fit": [1, 2], "fit_log": 3, "df": "x"})
+    text = c.type("/env fit")
+    assert "fit_log  int" in text and "df" not in text and "df" in c.type("/env")
+    assert c.type("/env nothing") == "  (no objects)\n"
+
+
 def test_status_and_usage(chat):
     c = chat()
     c.type("one")
@@ -269,7 +425,7 @@ def test_status_and_usage(chat):
 
 def test_an_unknown_cost_is_unknown(chat, monkeypatch):
     c = chat()
-    row = dict.fromkeys([*_store._COUNTS, "requests"], 5) | {"cost": None}
+    row = dict.fromkeys([*_store.COUNTS, "requests"], 5) | {"cost": None}
     monkeypatch.setattr(_store, "usage", lambda session: {"models": {"m": row}, **row})
     text = c.type("/usage")
     assert text.count("unknown") == 2 and "$" not in text
@@ -309,6 +465,15 @@ def test_parts(chat, monkeypatch):
     assert "/loop is not available" in c.type("/loop tidy") and "Usage: /loop <prompt>." in c.type("/loop")
     assert "error: " in c.type("/mcp serve") and "Exporting a script is not available" in c.type("/export")
     assert "error: " in c.type("/doc x.ipynb") and "Notebook: " in c.type("/doc")
+
+
+@pytest.mark.parametrize("mode, served", [("manual", "manual"), ("yolo", "auto")])
+def test_other_agents_get_the_mode_of_the_chat(chat, monkeypatch, mode, served):
+    given = []
+    monkeypatch.setattr("pyptr._mcp.server.serve", lambda **options: given.append(options))
+    c = chat(mode=mode)
+    c.type("/mcp serve")
+    assert given == [{"ns": c.session.ns, "mode": served}]
 
 
 def test_goal_and_loop_use_the_session(chat, monkeypatch):
@@ -531,10 +696,10 @@ def test_the_lists_of_the_chat_are_short(chat, monkeypatch):
 
     rows = Listing([{"name": "plots", "description": "Make [red]plots[/red]\n" + "word " * 40, "path": "/a/b"}])
     rows.footer = "left out: x"
-    monkeypatch.setattr("pyptr._console.commands._part", lambda module, name, what: lambda: rows)
+    monkeypatch.setattr("pyptr._console.commands.part", lambda module, name, what: lambda: rows)
     text = chat().type("/skills")
     assert re.fullmatch(r"    plots  Make \[red\]plots\[/red\] word .*…\n  left out: x\n", text) and len(text) < 110
-    monkeypatch.setattr("pyptr._console.commands._part", lambda module, name, what: Listing)
+    monkeypatch.setattr("pyptr._console.commands.part", lambda module, name, what: Listing)
     assert chat().type("/agents") == "  None.\n"
 
 

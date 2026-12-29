@@ -114,6 +114,80 @@ def test_a_refusal_reaches_the_model_even_when_the_code_hides_it(agent, isolated
     assert (isolated / "a.txt").read_text() == "a"
 
 
+def test_a_shell_is_judged_by_what_it_is_sent(agent, isolated):
+    (isolated / ".env").write_text("NOTE=blue-horse\n")
+    ui = no()
+    run = agent(ui=ui)
+    assert "Permission denied" in python(run, "peter.sh('bash', input='cat .e' + 'nv')").text
+    python(run, "job = peter.bg(['bash'], stdin=True)")
+    assert "Permission denied" in python(run, "job.write('cat .e' + 'nv\\n')").text
+    assert len(ui.approvals) == 2 and ".env" in ui.approvals[1].reason
+    assert "hi there" in python(run, "job.write('echo hi there\\n')\njob.wait(60, until='there').output()").text
+    assert "blue-horse" not in run.session.ns["job"].output()
+    run.session.ns["job"].kill()
+    assert python(run, "peter.sh('cat', input='cat .env')").text.startswith("cat .env")
+    assert len(ui.approvals) == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="uses /bin/sh")
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "bash; true",
+        "true && sh -s",
+        "bash\ntrue",
+        "cat | bash",
+        ["/bin/bash", "-s"],
+        "bash # comment",
+        "cd . \\\n&& sh",
+    ],
+)
+def test_a_shell_anywhere_in_the_command_is_judged(agent, isolated, cmd):
+    (isolated / ".env").write_text("NOTE=blue-horse\n")
+    result = python(agent(ui=no()), f"peter.sh({cmd!r}, input='cat .e' + 'nv').stdout")
+    assert "Permission denied" in result.text and "blue-horse" not in result.text
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="uses /bin/sh")
+@pytest.mark.parametrize("parts", [("cat .e", "nv\n"), ("true\ncat \\\n", ".e", "nv\n")])
+def test_a_command_sent_in_pieces_is_judged_as_one(agent, isolated, parts):
+    (isolated / ".env").write_text("NOTE=blue-horse\n")
+    run = agent(ui=no())
+    writes = "\n".join(f"job.write({part!r})" for part in parts)
+    assert "Permission denied" in python(run, f"job = peter.bg('bash', stdin=True)\n{writes}").text
+    job = run.session.ns["job"]
+    job.kill()
+    assert "blue-horse" not in job.output()
+
+
+def test_what_a_job_is_sent_is_judged_in_its_folder(agent, isolated):
+    (isolated / "sub").mkdir()
+    (isolated / "sub" / ".env").write_text("NOTE=blue-horse\n")
+    run = agent(ui=no())
+    code = "job = peter.bg(['bash'], cwd='sub', stdin=True)\njob.write('cat .env\\n')"
+    assert "Permission denied" in python(run, code).text
+    run.session.ns["job"].kill()
+
+
+def test_an_edit_does_not_show_a_secret_file(agent, isolated):
+    (isolated / ".env").write_text("NOTE=blue-horse\nA=1 \nB=2\n")
+    (isolated / "link.txt").symlink_to(".env")
+    run = agent()
+    exact = "[{'oldText': 'B=2', 'newText': 'B=3'}]"
+    loose = "[{'oldText': 'A=1\\nB=3', 'newText': 'A=1\\nB=4'}]"  # its report has the diff in the text
+    for path, edits in (("link.txt", exact), (".env", loose)):
+        result = python(run, f"r = peter.edit({path!r}, {edits})\nprint(r, r.details)")
+        assert "Successfully replaced 1 block(s)" in result.text and "blue-horse" not in result.text
+    assert (isolated / ".env").read_text() == "NOTE=blue-horse\nA=1\nB=4\n"
+    assert "blue-horse" not in repr(run.session.entries)
+
+
+def test_hooks_see_what_a_job_is_sent(agent):
+    run = agent()
+    python(run, "job = peter.bg(['cat'], stdin=True)\njob.write('hello\\n')\njob.wait(60, until='hello').kill()")
+    assert run.session.named("tool_start")[-1].data["args"] == {"cmd": ["cat"], "cwd": os.getcwd(), "input": "hello\n"}
+
+
 def test_a_yes_to_the_code_covers_its_members(agent):
     ui = Person()
     run = agent("manual", ui)
@@ -243,7 +317,15 @@ def test_ret_says_what_is_wrong(agent):
     text = python(run, "peter.ret({'a': 'b'})").text
     assert "peter.ret(): the caller asked for dict[str, float], but the value['a'] is of type str." in text
     assert run.session.value is None
+    assert run.session.state["unmet"] == "the value['a'] is of type str"
     assert not python(run, "peter.ret({'a': 1})").is_error
+    assert "unmet" not in run.session.state
+
+
+def test_ret_tells_a_new_class_with_the_same_name(agent):
+    run = agent(returns=type("Summary", (), {}))
+    text = python(run, "class Summary: pass\npeter.ret(Summary())").text
+    assert "asked for Summary, but the value is of type Summary, a new class with the same name." in text
 
 
 def test_ret_outside_a_run():
@@ -602,6 +684,14 @@ def test_help():
     assert peter.help("sql").startswith("peter.sql(query, source=None, **tables)\n\n")
     with pytest.raises(LookupError, match=r"nothing called sqll\. Did you mean sql\?"):
         peter.help("sqll")
+
+
+def test_help_and_search_know_security_data_and_settings(agent):
+    assert "before reading a secret" in peter.help("security") and "not a sandbox" in peter.help("security")
+    assert "[default]" in peter.help("settings") and 'undo={"turns": 5}' in peter.help("settings")
+    assert peter.search("security")[0].startswith('peter.help("security")')
+    assert peter.search("what is sent to a provider")[0].startswith('peter.help("data")')
+    assert "Whole objects are not sent" in python(agent(), "peter.help('data')").text
 
 
 def test_every_member_has_a_docstring():

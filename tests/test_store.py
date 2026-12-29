@@ -65,7 +65,7 @@ def test_secrets_are_not_written():
 
 def test_opaque_values_are_written_as_they_are():
     entry = {"type": "message", "message": {"content": [{"type": "thinking", "signature": KEY, "text": KEY}]}}
-    block = _store._clean(entry)["message"]["content"][0]
+    block = _store.clean(entry)["message"]["content"][0]
     assert block["signature"] == KEY and block["text"] != KEY
 
 
@@ -307,7 +307,7 @@ def test_a_listing_leaves_no_folder_behind(isolated):
 
 def test_a_secret_under_any_name_is_not_written():
     call = {"type": "tool_call", "id": "c1", "name": "post", "args": {"data": KEY, "signature": [KEY]}}
-    assert KEY not in json.dumps(_store._clean({"type": "message", "message": {"content": [call]}}))
+    assert KEY not in json.dumps(_store.clean({"type": "message", "message": {"content": [call]}}))
 
 
 def test_an_entry_that_cannot_be_written_is_left_out():

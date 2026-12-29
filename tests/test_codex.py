@@ -53,6 +53,27 @@ def test_text_turn(codex):
     assert codex.gone()
 
 
+def test_the_answer_does_not_wait_for_the_end_of_the_process(codex):
+    codex.plays([{"write": "ok"}, END, {"hang": 1}])
+    stream = codex.route.stream(codex.request())
+    assert next(item for item in stream if isinstance(item, Message)).text == "ok" and not codex.gone()
+    stream.close()
+    assert codex.gone()
+
+
+def test_a_turn_without_a_session_leaves_no_thread_on_disk(codex):
+    codex.plays([{"write": "ok"}, END], [{"write": "ok"}, END])
+    codex.turn(session_id=None)
+    codex.turn()
+    assert ["--ephemeral" in argv for argv in codex.log("argv")] == [True, False]
+
+
+def test_an_unknown_model(codex):
+    said = "The 'gpt-99-nope' model is not supported when using Codex with a ChatGPT account."
+    codex.plays([{"say": {"type": "turn.failed", "error": {"message": json.dumps({"error": {"message": said}})}}}])
+    assert codex.turn()[-1].error.endswith('to you.\npyptr.models("codex") lists those it offers.')
+
+
 def test_the_command_line(codex):
     codex.plays([{"write": "ok"}, END], [{"write": "ok"}, END])
     codex.turn("hi", thinking="off")

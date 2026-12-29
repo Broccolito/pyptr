@@ -1,0 +1,136 @@
+{
+ "lane": "examples-check",
+ "pages": [
+  "docs/examples/lab-harness.md",
+  "docs/examples/live-data.md",
+  "docs/examples/mcp-live-session.md",
+  "docs/examples/replay-notebook.md",
+  "docs/examples/results-app.md",
+  "docs/examples/review-team.md",
+  "docs/examples/screening.md",
+  "docs/examples/unattended.md",
+  "docs/changelog.md",
+  "site/llms.txt (there is no docs/llms.txt and no llms-full.txt; dev/docs.py writes this one)",
+  "src/pyptr/data/agent.md",
+  "src/pyptr/data/skills/pyptr-orchestration/SKILL.md",
+  "src/pyptr/data/skills/shiny-python/SKILL.md",
+  "src/pyptr/data/agents/*.md",
+  "plugins/pyptr/, .agents/, .claude-plugin/"
+ ],
+ "shots": [
+  {
+   "path": "scratch/docs-visual/examples-check/shots/examples_lab-harness-1440-light.part1.png",
+   "shows": "Lab harness, 1440 light, end of the page: the first engineer's fix holds, no line is under the copy button."
+  },
+  {
+   "path": "scratch/docs-visual/examples-check/shots/edit.png",
+   "shows": "The paragraphs I changed on the MCP example, after the rebuild, at both widths and in both schemes."
+  },
+  {
+   "path": "scratch/docs-visual/examples-check/shots/examples_live-data-390-light.part0.png",
+   "shows": "Typical example page at 390 light. Open problem: the copy button covers the first line of several blocks."
+  },
+  {
+   "path": "scratch/docs-visual/examples-check/shots/examples_screening-390-dark.part0.png",
+   "shows": "The same open problem at 390 dark, and a next-page title that the theme shortens."
+  },
+  {
+   "path": "scratch/docs-visual/examples-check/shots/examples_review-team-1440-dark.part0.png",
+   "shows": "Typical example page at 1440 dark."
+  },
+  {
+   "path": "scratch/docs-visual/examples-check/shots/examples_results-app-1440-light.part0.png",
+   "shows": "Typical example page at 1440 light."
+  },
+  {
+   "path": "scratch/docs-visual/examples-check/shots/changelog-1440-light.part0.png",
+   "shows": "Changelog, 1440 light, with the corrected /loop sentence."
+  },
+  {
+   "path": "scratch/docs-visual/examples-check/shots/changelog-390-dark.part0.png",
+   "shows": "Changelog, 390 dark."
+  },
+  {
+   "path": "scratch/docs-visual/examples-check/shots/rest-1440-0.png",
+   "shows": "Reduced sheet with the full layout and menu of four example pages at 1440."
+  }
+ ],
+ "fixed": [
+  {
+   "file": "docs/examples/mcp-live-session.md",
+   "what": "The first section named `pyptr mcp` without saying what it is. It now says that the other agent starts this small program, which finds the server and its token, so that you never copy the token. This agrees with the MCP guide."
+  },
+  {
+   "file": "docs/examples/mcp-live-session.md",
+   "what": "'Then ask in its own chat' had no clear subject after the sentence about the guide. It now reads 'ask in the agent's own chat'. The over-long source line is wrapped."
+  }
+ ],
+ "open": [
+  {
+   "title": "The copy button covers the end of the first line of a code block",
+   "where": "docs/assets/brand.css, all pages",
+   "severity": "should",
+   "evidence": "Confirmed on the whole site with my own script. With the code scrolled fully to the right, the first line still ends under the button in 155 of 730 blocks at 390 px and in 11 of 730 at 1440 px. None of the 11 is on my pages. They are on guide/mcp, guide/replay, guide/system-one, guide/tools-and-apps and the reference pages cli, extension, harnesses, recording and sessions.",
+   "suggestion": "The CSS rule under needs_from_others. Tested on all 39 pages: 0 blocks left at both widths, no page overflow. Its price: 36 blocks scroll at 1440 px instead of 15."
+  },
+  {
+   "title": "llms.txt has neither the options of peter() nor all permission modes nor the arguments of the helpers",
+   "where": "site/llms.txt, written by llms() in dev/docs.py",
+   "severity": "should",
+   "evidence": "Confirmed in a fresh build. The entry for peter has no signature, the modes plan and edits are not named, and helpers such as peter.sh are listed without arguments. An assistant with this text alone cannot write returns=, budget=, until=, replay= or mode='plan'.",
+   "suggestion": "The four lines of code under needs_from_others. Tried on a copy: the file grows from 23,833 to 30,677 characters and then has all of it."
+  },
+  {
+   "title": "The agent sheet shows keyword-only arguments as positional",
+   "where": "src/pyptr/data/agent.md (also what peter.help() prints)",
+   "severity": "should",
+   "evidence": "Confirmed from the signatures: sh, bg, grep, find, ls, read, describe and app have a * before their options. The sheet writes them without it, so an agent may call peter.read(path, 1, 5), which is a TypeError.",
+   "suggestion": "See needs_from_others."
+  },
+  {
+   "title": "The orchestration skill uses pyptr without importing it",
+   "where": "src/pyptr/data/skills/pyptr-orchestration/SKILL.md",
+   "severity": "should",
+   "evidence": "Confirmed: agent code that uses pyptr in a namespace without the import gets NameError: name 'pyptr' is not defined.",
+   "suggestion": "See needs_from_others."
+  },
+  {
+   "title": "The plugins cannot start before pyptr is on PyPI",
+   "where": "plugins/pyptr/.claude-plugin/plugin.json, plugins/pyptr/.codex-plugin/plugin.json, README.md, docs/guide/mcp.md, docs/examples/mcp-live-session.md",
+   "severity": "should",
+   "evidence": "Both manifests run 'uvx pyptr@0.1.0 mcp', and the changelog says that pyptr is not on PyPI yet. Read from the files; I did not try the install.",
+   "suggestion": "Release to PyPI before the site is announced, or add the sentence under needs_from_others. I left the example page as it is, because the sentence would be out of date at the release."
+  },
+  {
+   "title": "The name of the next page is cut on a phone",
+   "where": "Theme footer, 390 px",
+   "severity": "nice",
+   "evidence": "For example 'Screen and label records in pan...' and 'Tailor an agent to your lab and c...'.",
+   "suggestion": "Leave it: the whole title is on the page itself and in the menu."
+  }
+ ],
+ "needs_from_others": [
+  "site (docs/assets/brand.css): after the rule '.md-typeset pre > code { ... }' add: /* Room for the copy button at the end of a line. */ .md-typeset .highlight pre > code { padding-inline-end: 3.5em; }",
+  "site (dev/docs.py, llms()): put these lines before the return: page = (site / \"reference/ask-peter/index.md\").read_text(); call = page.split(\"## The call\\n\")[1].split(\"### What a call returns\")[0].strip(); sheet = (root / \"src/pyptr/data/agent.md\").read_text().partition(\"\\n\")[2].strip(); parts += [\"# The call\", call, \"# Inside agent code\", sheet]. Each statement goes on its own line.",
+  "source engineer (src/pyptr/data/agent.md): show the keyword-only arguments with a star: peter.sh(cmd, *, timeout=None, cwd=None, input=None, env=None); peter.bg(cmd, *, name=None, cwd=None, stdin=False); peter.grep(pattern, path=\".\", *, glob=None, ignore_case=False, context=0, limit=100); peter.find(pattern, path=\".\", *, limit=1000); peter.ls(path=\".\", *, limit=500); peter.read(path, *, offset=None, limit=None); peter.describe(obj, *, budget=150); peter.app(id, app=None, *, title=None, stop=False). The comments behind the calls stay.",
+  "source engineer (src/pyptr/data/skills/pyptr-orchestration/SKILL.md): add to the end of the first paragraph: 'Start with `import pyptr`: only `peter` is there without an import.'",
+  "site (README.md, below the plugin commands) and guides (docs/guide/mcp.md, 'Connect an agent'), only if the site is announced before the PyPI release: 'The plugins fetch pyptr from PyPI, so they work from the first release on. Until then, install the development version and register the command: `claude mcp add --scope user pyptr -- pyptr mcp`.'"
+ ],
+ "numbers": "Final run after my edit: 9 pages x 2 widths x 2 schemes = 36 page loads. Page overflow 0, elements wider than the screen outside a scrolling block 0, contrast below 4.5 0 (lowest 5.18 light, 5.01 dark), console errors and failed requests 0, images not loaded or without alt text 0, skipped or repeated headings 0. The same counts were 0 before the edit. Links: 3863 internal links and anchors on 39 built pages, 0 broken; 48 site addresses in llms.txt, 0 broken. Copy button over the scrolled first line, whole site: 11 of 730 blocks at 1440 px and 155 of 730 at 390 px; with the proposed CSS 0 and 0. tests/test_docs.py: 99 passed.",
+ "notes": "All three fixes of the first engineer hold in the pictures. The /loop sentence agrees with src/pyptr/_loops.py, which also stops after a maximum of rounds; the changelog does not mention that.\n\nHow I looked: each page at both widths and in both schemes. One scheme per page and width I read at large size, the other on reduced sheets. At 1440 px I read the last part of most pages only on those sheets. After the edit I looked again only at the changed paragraphs; the script checks ran on all pages.\n\nBeyond the pictures: I ran a shortened version of the script on the unattended page twice with different tables. The second run used the recorded code on the new table with no model call, as the page says. I ran most calls of the orchestration skill with scripted models and they worked; pyptr.coach() from that skill I did not run. The provider list, the 200 MB limit for apps and the nested-call limit agree with the code. I found no other wrong statement in the agent material.\n\nThe first engineer's needs_from_others text was not in my task, so the wording there is mine.\n\nBuild, pictures and scripts are in scratch/docs-visual/examples-check/. The repository's site/ was not touched. My web servers ran inside the scripts and ended with them. An http.server that was still running belongs to the guides-b lane, so I left it. Nothing was committed.",
+ "unit": "visual-examples",
+ "first_look_fixed": [
+  {
+   "file": "docs/examples/lab-harness.md",
+   "what": "The first line of the last code block ran under the copy button at 1440 px. The text of the rule is now a variable of its own, so the line is short. The code means the same."
+  },
+  {
+   "file": "docs/examples/mcp-live-session.md",
+   "what": "The page promises Claude Code, Codex and Biorouter but gave only a Claude Code command and did not say that the plugin needs uv. It now says so and links to 'Connect an agent' in the MCP guide for the others. The one long shell line is now two commands."
+  },
+  {
+   "file": "docs/changelog.md",
+   "what": "It said that /loop repeats until a condition holds. That is wrong against src/pyptr/_loops.py: /loop has no condition and stops when a round calls no tool, or after its maximum of rounds. It now says 'until a round has nothing left to do', as the console guide does."
+  }
+ ]
+}

@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from pyptr import _config, _lane, _loop, _plugins, _registry, _skills, _team, _text
+from pyptr import _config, _lane, _plugins, _registry, _skills, _team, _text
 from pyptr._errors import ConfigError
 from pyptr._gateway import peter
 from pyptr._providers.fake import fake
@@ -17,19 +17,11 @@ from pyptr._providers.fake import fake
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    """No plugins or uses of another test; a run prepares its session as the loop does."""
-    for name in ("_known", "_told", "_given", "_news"):
+    """No plugins or uses of another test."""
+    for name in ("_known", "_told", "chosen", "_news"):
         monkeypatch.setattr(_plugins, name, type(getattr(_plugins, name))())
-    monkeypatch.setattr(_team, "_defined", {})
     monkeypatch.setattr(_skills, "_used", {})
-    monkeypatch.setattr(_registry, "_tables", dict(_registry._tables))
-    for_run = _loop._tools.for_run
-
-    def prepared(run):
-        run._notices += _plugins.prepare(run.session)
-        return for_run(run)
-
-    monkeypatch.setattr(_loop._tools, "for_run", prepared)
+    monkeypatch.setattr(_registry, "tables", dict(_registry.tables))
 
 
 def write(path, text):
@@ -84,7 +76,8 @@ def test_windows_files(tmp_path):
         ("a: b\n  c: [", "not valid YAML"),
         ("a: &x [1]\n" + "\n".join(f"k{n}: *x" for n in range(5)), "too many aliases"),
         ("a: " + "x" * 20_000, "over 16 KB"),
-        ("a: " + "[" * 5000, "not valid YAML"),
+        ("a: " + "[" * 5000, "too many brackets"),
+        ("a: " + "{[" * 200, "not valid YAML"),
     ],
 )
 def test_front_matter_that_cannot_be_used(head, problem):
@@ -229,7 +222,7 @@ def test_the_catalog_keeps_to_its_budget(isolated):
         tiny = _skills.catalog(None)
     assert _text.tokens(tiny) <= 150 and "s39" in tiny and "- s00" not in tiny
     left_out = int(re.search(r"\((\d+) more skills", tiny)[1])
-    assert left_out + tiny.count("\n- ") == 41
+    assert left_out + tiny.count("\n- ") == 42
 
 
 # ---------------------------------------------------------------- reading
@@ -264,7 +257,7 @@ def test_the_model_reads_a_skill_through_its_reference(isolated):
 def test_code_of_the_model_sees_what_it_may_use(isolated):
     skill(isolated / ".pyptr/skills", "theirs")
     with _lane.agent_code():
-        assert [row["name"] for row in _skills.skills()] == ["high-performance-python"]
+        assert [row["name"] for row in _skills.skills()] == ["high-performance-python", "shiny-python"]
 
 
 # ---------------------------------------------------------------- skills=
@@ -349,13 +342,26 @@ def test_templates(isolated):
 
 def test_the_built_in_skills_are_sound():
     rows = [row for row in _skills.skills() if row["source"] == "builtin"]
-    assert [row["name"] for row in rows] == ["high-performance-python", "pyptr-orchestration"]
-    assert [row["visible"] for row in rows] == [True, False] and not _skills.skills().footer
+    assert [row["name"] for row in rows] == ["high-performance-python", "pyptr-orchestration", "shiny-python"]
+    assert [row["visible"] for row in rows] == [True, False, True] and not _skills.skills().footer
     for row in rows:
         body = _skills.page(_skills.resolve(row["name"])).body
         assert row["tokens"] < 2500 and body.isascii()
         for block in re.findall(r"```python\n(.*?)```", body, re.DOTALL):
             ast.parse(block)
+
+
+def test_the_app_of_the_shiny_skill_works():
+    """Its example is an app that peter.app() takes, and the session's table is the data."""
+    pd, shiny = pytest.importorskip("pandas"), pytest.importorskip("shiny")
+    from pyptr._app import _static_check
+
+    body = _skills.page(_skills.resolve("shiny-python")).body
+    (source,) = re.findall(r"```python\n(.*?)```", body, re.DOTALL)
+    assert _static_check(source) == []
+    ns = {"markers": pd.DataFrame({"gene": ["CD4", "CD8"], "score": [1.0, 2.0]})}
+    exec(source, ns)
+    assert isinstance(ns["app"], shiny.App)
 
 
 def test_a_large_folder_is_fast(isolated):

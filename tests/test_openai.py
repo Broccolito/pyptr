@@ -80,6 +80,7 @@ def server():
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
     monkeypatch.setattr(openai, "_listings", {})
+    monkeypatch.setattr(openai, "_told", set())
     monkeypatch.setattr(_providers, "_origins", {})  # one test key serves every provider
 
 
@@ -322,6 +323,32 @@ def test_responses_carry_the_conversation_back(server, make):
     first, second = server.seen[2][2]["input"][2:4]
     assert first["content"] == "**Plan**\n\nCount rows.\n\n"
     assert second == {"type": "message", "role": "assistant", "content": "Checking é ✓."}
+
+
+def test_responses_two_messages_in_one_reply(server, make):
+    """GPT-5.6 may say a comment and its answer as two messages of one reply."""
+    parts = said("It was refused.", phase="commentary"), {**said("I could not.", phase="final_answer"), "id": "msg_8"}
+    stream = []
+    for index, item in enumerate(parts):
+        begun = {**item, "content": []}
+        text = item["content"][0]["text"]
+        stream += [
+            {"type": "response.output_item.added", "output_index": index, "item": begun},
+            {"type": "response.output_text.delta", "output_index": index, "item_id": item["id"], "delta": text[:4]},
+            {"type": "response.output_text.delta", "output_index": index, "item_id": item["id"], "delta": text[4:]},
+            {"type": "response.output_item.done", "output_index": index, "item": item},
+        ]
+    server.replies = [sse(*stream, done(*parts)), sse(done(*parts))]
+    for _ in range(2):  # in pieces, and only at the end
+        deltas, message = ask(make("openai"), "gpt-6-luna")
+        assert message.text == text_of(deltas) == "It was refused.\n\nI could not."
+        assert message.meta == {"phase": ["commentary", "final_answer"]}
+
+
+def test_responses_thinking_off_for_a_declared_model(make):
+    model = ModelInfo("lab", "gpt-5.6-luna-2026-07-09", thinking=True)  # not in the catalogue
+    body = make("openai").body(Request(model, "", [user("Hi")], thinking="off"))
+    assert body["reasoning"] == {"effort": "none"} and "include" not in body
 
 
 def test_responses_prefix_is_the_same_bytes(make):
@@ -891,20 +918,25 @@ THINKING = [
     ("groq", "qwen/qwen3.8-27b", None, {}),
     ("groq", "unlisted", "high", {"reasoning_effort": "high"}),
     ("groq", "unlisted", "off", {}),
-    ("mistral", "codestral-2508", "high", {}),  # it does not think
-    ("xai", "grok-4.6", "high", {}),  # supports_reasoning_effort
+    ("mistral", "ministral-8b-latest", "high", {}),  # it does not think
+    ("xai", "grok-4.7", "high", {"reasoning_effort": "high"}),
+    ("xai", "grok-4.20-0309-reasoning", "high", {}),  # it takes no level
     ("deepseek", "deepseek-flash", "high", {"thinking": {"type": "enabled"}, "reasoning_effort": "high"}),
     ("deepseek", "deepseek-flash", "off", {"thinking": {"type": "disabled"}}),
     ("together", "unlisted", "high", {"reasoning": {"enabled": True}}),
     ("together", "unlisted", "off", {"reasoning": {"enabled": False}}),
     ("openrouter", "unlisted", "high", {"reasoning": {"effort": "high"}}),
-    ("openrouter", "google/gemini-2.5-pro-preview", "medium", {"reasoning": {"max_tokens": 8192}}),
-    ("openrouter", "google/gemini-2.5-pro-preview", "off", {"reasoning": {"effort": "none"}}),
+    ("openrouter", "lab/by-budget", "medium", {"reasoning": {"max_tokens": 8192}}),
+    ("openrouter", "lab/by-budget", "off", {"reasoning": {"effort": "none"}}),
 ]
 
 
 @pytest.mark.parametrize(("name", "model", "level", "fields"), THINKING)
+@pytest.mark.filterwarnings("ignore::UserWarning")
 def test_chat_thinking(server, make, name, model, level, fields):
+    by_budget = {"levels": ["off", "low", "medium", "high"], "budget": {"max": 32768}}
+    if model == "lab/by-budget":
+        model = _catalog.declared(ModelInfo("openrouter", model), by_budget)
     body = sent_by(server, make, name, model, thinking=level)[2]
     assert {k: v for k, v in body.items() if k in ("reasoning", "reasoning_effort", "thinking")} == fields
 
@@ -921,6 +953,7 @@ def test_chat_thinking(server, make, name, model, level, fields):
         ),
     ],
 )
+@pytest.mark.filterwarnings("ignore::UserWarning")
 def test_chat_thinking_forms_for_settings(make, form, on, off):
     adapter = make("groq", thinking_format=form)
     for level, fields in (("high", on), ("off", off)):
@@ -928,6 +961,7 @@ def test_chat_thinking_forms_for_settings(make, form, on, off):
         assert fields.items() <= body.items()
 
 
+@pytest.mark.filterwarnings("ignore::UserWarning")
 def test_local_thinking(make):
     adapter = make("ollama")
     for thinks, level, sent in (
@@ -938,6 +972,26 @@ def test_local_thinking(make):
     ):
         model = ModelInfo("ollama", "x", thinking=thinks, local=True)
         assert adapter.body(Request(model, "", [], thinking=level)).get("reasoning_effort") == sent
+
+
+def test_the_person_is_told_when_a_thinking_level_is_not_sent(make):
+    def told(name, model, *levels, **extra):
+        said = []
+        for level in levels:
+            request = Request(model, "", [], thinking=level, options={"notice": said.append})
+            make(name, **extra).body(request)
+        return said
+
+    grok = _catalog.find("xai", "grok-4.20-0309-reasoning")
+    assert told("xai", grok, "high", "high") == [f"The thinking level high is not sent: {grok.ref} takes none."]
+    assert told("xai", grok, "off") == [f"{grok.ref} cannot be told not to think, so it may."]
+    assert told("ollama", ModelInfo("ollama", "plain", local=True), "low", "off") == [
+        "The thinking level low is not sent: ollama/plain takes none."
+    ]
+    assert told("together", ModelInfo("together", "x", thinking=True), "high") == [
+        "Thinking is turned on, without the level high: together/x takes none."
+    ]
+    assert told("xai", _catalog.find("xai", "grok-4.7"), "high", None) == []
 
 
 def test_chat_switches_for_settings(server, make):
@@ -1147,6 +1201,44 @@ def test_ollama_that_stops_while_it_is_asked(server, make):
     with pytest.raises(ProviderError):
         make("ollama").models()
     assert len(server.seen) == 2  # not once per model
+
+
+def test_lm_studio_says_what_its_models_can_do(server, make):
+    rows = [
+        {
+            "type": "llm",
+            "key": "qwen/qwen3.8-9b",
+            "max_context_length": 262144,
+            "loaded_instances": [{"config": {"context_length": 32768}}],
+            "capabilities": {"vision": True, "trained_for_tool_use": True, "reasoning": {"allowed_options": ["on"]}},
+        },
+        {
+            "type": "llm",
+            "key": "gemma",
+            "max_context_length": 131072,
+            "loaded_instances": [],
+            "capabilities": {"vision": False, "trained_for_tool_use": False},
+        },
+        {"type": "embedding", "key": "nomic"},
+    ]
+    server.replies = [(200, {"models": rows}, {})]
+    found = make("lmstudio").models()
+    assert server.seen[0][0] == "/api/v1/models"
+    assert [(m.id, m.context_window, m.images, m.tools, m.thinking) for m in found] == [
+        ("qwen/qwen3.8-9b", 32768, True, True, True),
+        ("gemma", 131072, False, False, False),
+    ]
+
+
+def test_an_old_lm_studio_has_the_plain_listing(server, make):
+    server.replies = [(404, {"error": "no such path"}, {}), (200, {"data": [{"id": "gemma"}]}, {})]
+    assert [m.id for m in make("lmstudio").models()] == ["gemma"]
+    assert [path for path, _, _ in server.seen] == ["/api/v1/models", "/v1/models"]
+
+
+def test_two_names_for_one_server_keep_their_own_listings(server, make):
+    server.replies = [(200, {"data": [{"id": "m"}]}, {})]
+    assert [make(name).models()[0].ref for name in ("vllm", "llamacpp", "vllm")] == ["vllm/m", "llamacpp/m", "vllm/m"]
 
 
 def test_a_local_server_that_is_something_else(server, make):

@@ -1,0 +1,177 @@
+{
+ "lane": "guides-a-check",
+ "pages": [
+  "/guide/getting-started/",
+  "/guide/why-peter/",
+  "/guide/models/",
+  "/guide/configuration/",
+  "/guide/system-one/",
+  "/guide/tokens/",
+  "/guide/console/",
+  "/guide/jupyter/"
+ ],
+ "shots": [
+  {
+   "path": "scratch/docs-visual/guides-a-check/shots/getting-started-1440-light-top.png",
+   "shows": "Typical guide page, first screen, desktop, light"
+  },
+  {
+   "path": "scratch/docs-visual/guides-a-check/shots/getting-started-1440-dark-top.png",
+   "shows": "The same page, desktop, dark"
+  },
+  {
+   "path": "scratch/docs-visual/guides-a-check/shots/getting-started-390-light-top.png",
+   "shows": "The same page, phone, light"
+  },
+  {
+   "path": "scratch/docs-visual/guides-a-check/shots/getting-started-390-dark-top.png",
+   "shows": "The same page, phone, dark"
+  },
+  {
+   "path": "scratch/docs-visual/guides-a-check/shots/system-one-1440-light_s0.png",
+   "shows": "Open: the figure row labelled screened shows the min_confidence result, but the page's screened table has pilot = True"
+  },
+  {
+   "path": "scratch/docs-visual/guides-a-check/shots/getting-started-1440-light_s0.png",
+   "shows": "Open: the fork figure names cars, fit and log_fit, which this page does not have"
+  },
+  {
+   "path": "scratch/docs-visual/guides-a-check/m.png",
+   "shows": "Open: PDF pages of configuration, getting-started, system-one and why-peter with incomplete figures; the last two pictures are the fork SVG with reduced motion, opened directly (complete) and in an img tag after 0.5 s (incomplete)"
+  },
+  {
+   "path": "scratch/docs-visual/guides-a-check/shots/console-1440-light_s0.png",
+   "shows": "Open: the cut marker '(\u2026' in the first console transcript"
+  },
+  {
+   "path": "scratch/docs-visual/guides-a-check/shots/console-1440-dark_s1.png",
+   "shows": "Open: the plan path wraps to column 0; the reworded /calls sentence"
+  },
+  {
+   "path": "scratch/docs-visual/guides-a-check/shots/tokens-390-light_s1.png",
+   "shows": "Fixed: float(\"inf\") and small_model=\"haiku\" stay on one line on a phone"
+  },
+  {
+   "path": "scratch/docs-visual/guides-a-check/shots/configuration-1440-light_s1.png",
+   "shows": "Settings tables, with 1 GB and 100 MB in the undo rows"
+  },
+  {
+   "path": "scratch/docs-visual/guides-a-check/shots/models-390-light_s1.png",
+   "shows": "Open: the phone footer cuts a long page title"
+  }
+ ],
+ "fixed": [
+  {
+   "file": "docs/guide/models.md",
+   "what": "The model list example shows no output. The text now says what its table holds: the five models with the lowest input price, in US dollars per million tokens."
+  },
+  {
+   "file": "docs/guide/tokens.md",
+   "what": "Compaction table: two cells now read `compact_at=float(\"inf\")` in `pyptr.config()` and `small_model=\"haiku\"` in `pyptr.config()`. The code no longer breaks inside a word on a phone."
+  },
+  {
+   "file": "docs/guide/configuration.md",
+   "what": "undo.memory and undo.capture_max: the meaning now gives 1 GB and 100 MB beside the long numbers. The meaning of undo.capture_max was incomplete against the code: _undo.py applies it to the copy of one changed object as well as to the files of one call. The cell now says both."
+  },
+  {
+   "file": "docs/guide/console.md",
+   "what": "The transcript shows /calls without a number, but the sentence before it named only Ctrl-O and /calls 3. It now says that Ctrl-O or /calls shows the last call. Checked in _console/commands.py: the default is 1."
+  }
+ ],
+ "open": [
+  {
+   "title": "tests/test_docs.py does not pass: 1 failed, 98 passed",
+   "where": "docs/examples/unattended.md (not my group)",
+   "severity": "blocker",
+   "evidence": "Failed in two full runs and one run of this test alone. The page expects the denial to end with 'can answer: [3 delete] os.remove(...), [2 object] runs.drop(...)'; the code now ends it with 'can answer.'. I did not touch that page. src/pyptr/_gate.py was changed at 03:52, after the page (02:52), so the source change is the likely cause; I did not trace it.",
+   "suggestion": "The source owner decides whether the risk list belongs in the message. Then restore it, or update the output on the page."
+  },
+  {
+   "title": "The decision-threshold figure contradicts its page",
+   "where": "/guide/system-one/, Uncertainty in filters and loops; dev/figures.py:210",
+   "severity": "should",
+   "evidence": "The row with min_confidence=0.8 is labelled screened and shows no answer for pilot. On the page screened is made without min_confidence and has pilot = True. The result with min_confidence is named sure.",
+   "suggestion": "Change the label to sure and redraw."
+  },
+  {
+   "title": "Animated figures print incomplete",
+   "where": "getting-started, why-peter, system-one, configuration",
+   "severity": "should",
+   "evidence": "I printed the four pages to PDF with Chrome. Arrows, points, answers and most setting values are missing in all four figures (m.png).",
+   "suggestion": "Show the finished figure in print, for example with a still copy of the SVG under @media print."
+  },
+  {
+   "title": "Animated figures start incomplete on screen",
+   "where": "the same four pages",
+   "severity": "nice",
+   "evidence": "They are incomplete when the page opens and complete in pictures taken after 8 s. With reduced motion emulated, the SVG is complete when opened directly, but was incomplete in an img tag after 0.5 s. This may be a limit of the emulation, so test it with the system setting.",
+   "suggestion": "Start from the finished state, or shorten the animation. Check reduced motion on a real system."
+  },
+  {
+   "title": "The fork figure uses names that are not on the page",
+   "where": "/guide/getting-started/, Follow-up turns; dev/figures.py:159-183",
+   "severity": "nice",
+   "evidence": "The figure shows cars, fit and log_fit; the page works with assay, slope and intercept. The figure is also used in docs/guide/teams.md.",
+   "suggestion": "Use names that fit both pages, such as assay."
+  },
+  {
+   "title": "The row marker is cut to '(\u2026' in console transcripts",
+   "where": "/guide/console/, first transcript and /calls",
+   "severity": "nice",
+   "evidence": "'python  x = np.log10(cells.dose)  (\u2026 \u00b7 + x, slope, intercept, ic50 \u00b7 0.1 s'. I take this to be real output; I did not run the console.",
+   "suggestion": "Leave the marker out when it does not fit."
+  },
+  {
+   "title": "The plan path wraps to column 0",
+   "where": "/guide/console/, Plan first",
+   "severity": "nice",
+   "evidence": "The second line, 'two-parameter-logistic-curve-to.md.', starts at the left edge, while the page says that everything the chat writes is indented.",
+   "suggestion": "Keep the indent on wrapped lines, or print the path relative to the project."
+  },
+  {
+   "title": "Time is written in two ways",
+   "where": "/guide/jupyter/ and /guide/console/; src/pyptr/_jupyter.py:254",
+   "severity": "nice",
+   "evidence": "Jupyter shows 0.0s, the console 0.0 s.",
+   "suggestion": "Add the space in _jupyter.py, then in the output on the Jupyter page."
+  },
+  {
+   "title": "The phone footer cuts long titles",
+   "where": "footer of why-peter and models at 390 px",
+   "severity": "nice",
+   "evidence": "'Models: Claude, OpenAI, Gemi\u2026' and 'Typed decisions: classify data w\u2026'.",
+   "suggestion": "Let the title wrap to two lines on a phone."
+  }
+ ],
+ "needs_from_others": [
+  "source owner (src/pyptr/_gate.py or the code that writes the unattended denial), with the owner of docs/examples/unattended.md: the PermissionDenied text no longer lists the risks after 'can answer'. Restore ': [3 delete] os.remove(...), [2 object] ...' or update the expected output on the page.",
+  "site (dev/figures.py): in decision-threshold, line 210, change the row label screened to sure and redraw the SVG.",
+  "site (dev/figures.py, docs/assets/brand.css): make the animated figures complete in print, and check that reduced motion also works for an SVG in an img tag.",
+  "site (dev/figures.py): in pipe-fork, replace cars, fit and log_fit by names that fit getting-started (assay). Check docs/guide/teams.md, which uses the same figure.",
+  "site (docs/assets/brand.css): let the footer title wrap to two lines at phone width.",
+  "source owner (src/pyptr/_console/render.py): leave out the '(+n more lines)' marker when it does not fit, instead of cutting it to '(\u2026'. Then update the transcripts in docs/guide/console.md.",
+  "source owner (console output of PLAN_TEXT, src/pyptr/_loop.py:72): keep the indent when the plan path wraps, or print the path relative to the project. Then update docs/guide/console.md.",
+  "source owner (src/pyptr/_jupyter.py:254): change {elapsed:.1f}s to {elapsed:.1f} s. Then change 0.0s to 0.0 s in docs/guide/jupyter.md."
+ ],
+ "notes": "The required test is not green: one example outside my group fails (first open item). All examples of my eight pages pass in the same run.\n\nI made a fresh build and my own script and pictures. I looked at all eight pages at both widths in both schemes; the second scheme of most parts was viewed at reduced size.\n\nThe first engineer's fixes hold in the pictures: wrapped code lines, rewordings, link texts, and the sentences before the tables. I did not check their sentence about when a budget is checked against the code; it only agrees with tokens.md. Their copy button item is solved by the current brand.css.\n\nOn a phone the settings tables have a narrow last column, and four tables scroll sideways in their box. They can be read, so I left them.\n\nI committed nothing, did not touch src, tests or shared files, and no process of mine is left running.",
+ "numbers": "Script, 8 pages x 2 widths x 2 schemes = 32 views, before and after my edits: page overflow 0 and 0; internal links and anchors 151, bad 0 and 0; console errors 0 and 0; contrast failures 0 and 0 (lowest 5.18 light, 5.01 dark); heading faults 0 and 0; images without alt or not loaded 0 and 0. Code blocks that scroll sideways at 1440: 0 and 0; at 390: 98 and 98, inside their box. Tables that scroll in their box at 390: 10 before, 4 after (models 2, configuration 2); my edits explain only the one on tokens, I did not look for the cause of the others. Final build: no issues found. tests/test_docs.py after my edits: 98 passed, 1 failed (docs/examples/unattended.md); I did not run it before my edits.",
+ "unit": "visual-guides-a",
+ "first_look_fixed": [
+  {
+   "file": "docs/guide/models.md",
+   "what": "Wrapped the example lines that were cut at 1440 px. Reworded 'The same as a setting, with facts' to 'The same can be written as a setting, with facts'. In Limits, the budget sentence now says it is checked before each request against what was used so far; it said after each request. The code (Run._check, called at the start of _answer) checks before. This is a wording correction about behaviour."
+  },
+  {
+   "file": "docs/guide/system-one.md",
+   "what": "Wrapped long lines in the loop, codebook, hand-label and rates() examples. The .meta example prints one field per line instead of a 141-character dict. A link text now matches the page title 'Teams and background work'."
+  },
+  {
+   "file": "docs/guide/tokens.md",
+   "what": "Wrapped long lines in two examples. Added a sentence before the compaction table and before the context= example. Linked the model list. A link text now reads 'Security and privacy'. 'takes about 600 tokens from each request' became 'saves about 600 tokens in each request'."
+  },
+  {
+   "file": "docs/guide/configuration.md",
+   "what": "Two link texts now read 'Security and privacy'. Added a sentence before the plan mode example."
+  }
+ ]
+}

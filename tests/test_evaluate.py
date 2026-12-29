@@ -19,7 +19,7 @@ import weakref
 
 import pytest
 
-from pyptr import _evaluate, _lane
+from pyptr import _config, _evaluate, _lane
 from pyptr._errors import Cancelled, Denied
 from pyptr._evaluate import evaluate, real_stdout, result_text, stop
 
@@ -672,6 +672,17 @@ def test_ctrl_c_is_raised_with_the_result():
     assert ev("import asyncio\nseen = 1\nseen").output == "1\n"
 
 
+@pytest.mark.parametrize("rest", ["\nwhile True: time.sleep(.01)", "", "\nafter = 1"])
+def test_ctrl_c_ends_code_that_catches_it(rest):
+    press = threading.Timer(0.3, signal.pthread_kill, (threading.main_thread().ident, signal.SIGINT))
+    code = f"import time\ntry:\n    press.start()\n    time.sleep(60)\nexcept:\n    caught = 1{rest}"
+    ns = {"press": press}
+    with pytest.raises(KeyboardInterrupt) as raised:
+        ev(code, ns)
+    assert ns["caught"] == 1 and "after" not in ns
+    assert raised.value.result.elapsed < 50 and ev("1 + 1").output == "2\n"
+
+
 def test_ctrl_c_during_our_own_work_waits_for_its_end(monkeypatch):
     snapshot = _evaluate._workspace.snapshot
     before = signal.getsignal(signal.SIGINT)
@@ -687,6 +698,57 @@ def test_ctrl_c_during_our_own_work_waits_for_its_end(monkeypatch):
     assert type(caught.value) is KeyboardInterrupt
     assert (caught.value.result.status, ns.get("x")) == ("interrupt", None)
     assert not _evaluate._patches and not _evaluate._running and signal.getsignal(signal.SIGINT) is before
+
+
+def test_a_stop_press_before_the_code_starts_can_be_taken_back(monkeypatch):
+    """As in Jupyter, where the stop button opens a box and Enter goes on."""
+    pressed = []
+    signal.signal(signal.SIGINT, lambda *args: pressed.append(1))
+    snapshot = _evaluate._workspace.snapshot
+
+    def press(ns):
+        if not pressed:
+            signal.raise_signal(signal.SIGINT)
+            assert not pressed  # it waits
+        return snapshot(ns)
+
+    monkeypatch.setattr(_evaluate._workspace, "snapshot", press)
+    run = ev("x = 1\nx + 1")
+    assert (run.status, run.output, pressed) == ("ok", "2\n", [1])
+
+
+def test_a_stop_press_before_code_that_awaits_starts(monkeypatch):
+    """Where a loop runs already, as in Jupyter, the code runs in another thread than the one a signal reaches."""
+    import asyncio
+
+    snapshot = _evaluate._workspace.snapshot
+    presses = [signal.SIGINT]
+
+    def press(ns):
+        while presses:
+            signal.raise_signal(presses.pop())
+        return snapshot(ns)
+
+    async def call():
+        with pytest.raises(KeyboardInterrupt) as caught:
+            ev("import asyncio\nawait asyncio.sleep(60)")
+        return caught.value.result
+
+    monkeypatch.setattr(_evaluate._workspace, "snapshot", press)
+    loop = asyncio.new_event_loop()  # asyncio.run() has its own answer to the first Ctrl-C
+    result = loop.run_until_complete(call())
+    loop.close()
+    assert result.status == "interrupt" and result.elapsed < 50
+
+
+@pytest.mark.parametrize("timeout", ["a", -1, float("nan")])
+def test_a_timeout_that_limits_nothing_is_refused(timeout):
+    ns = {}
+    with pytest.raises(ValueError, match="timeout must be a number of seconds"):
+        ev("x = 1", ns, timeout=timeout)
+    assert "x" not in ns
+    np = pytest.importorskip("numpy")
+    assert ev("x = 1", ns, timeout=np.int64(60)).status == "ok"
 
 
 @pytest.mark.skipif(
@@ -767,7 +829,22 @@ def test_large_figures_are_made_smaller(plt):
     import io
 
     run = ev("import matplotlib.pyplot as plt\nplt.figure(figsize=(60, 20), dpi=200);")
-    assert max(image.open(io.BytesIO(run.images[0].data)).size) <= _evaluate.IMAGE_SIDE
+    assert max(image.open(io.BytesIO(run.images[0].data)).size) <= _config.get("result.image_side")
+
+
+def test_the_person_sets_the_size_of_figures(plt, monkeypatch):
+    from pyptr import _config
+
+    monkeypatch.setitem(_config.DEFAULTS, "result.image_side", 200)
+    size = ev("import matplotlib.pyplot as plt\nplt.plot([1, 2])\nNone").images[0].data[16:24]  # of the PNG header
+    assert max(int.from_bytes(size[:4]), int.from_bytes(size[4:])) <= 210
+
+
+def test_an_image_of_a_tool_is_shown_as_a_picture():
+    from pyptr._types import Image
+
+    run = ev("x", {"x": Image(b"\x89PNG" * 1000)})
+    assert run.output == "<Image image/png>\n" and run.images == [Image(b"\x89PNG" * 1000)]
 
 
 def test_figures_of_the_user(plt):
@@ -869,6 +946,46 @@ def test_result_text():
     assert text("print('\\x1b[31mred\\x1b[0m\\n10%\\r99%')") == "red\n99%"
 
 
+def test_result_text_names_new_objects():
+    np = pytest.importorskip("numpy")
+    assert text("k = np.zeros((10, 3))\nw = [1, 2]\nn = 5\ndef f(): pass", {"np": np}) == (
+        "[Names added: k (ndarray 10 x 3), w (list 2), n, f]"
+    )
+    assert "odd" in text("class Odd:\n    __slots__ = ()\n    __class__ = property(lambda s: 1 / 0)\nodd = Odd()")
+
+
+def test_changed_settings_are_told(monkeypatch):
+    pd = pytest.importorskip("pandas")
+    here = os.path.realpath(os.getcwd())
+    os.mkdir("sub")
+    monkeypatch.setenv("OLD", "1")
+    monkeypatch.setenv("FOO_X", "0")
+    code = (
+        "import os\nos.chdir('sub')\nos.environ['FOO_X'] = 'a-value'\ndel os.environ['OLD']\n"
+        "pd.set_option('display.max_rows', 7)"
+    )
+    with pd.option_context("display.max_rows", 60):
+        run = ev(code, {"pd": pd})
+        assert result_text(run, budget=500) == (
+            f"[Working directory changed: {here} -> {os.path.join(here, 'sub')}]\n"
+            "[Environment variables changed: FOO_X, OLD]\n[Options changed: pandas display.max_rows]"
+        )
+        assert run.changes  # so the call is recorded even when the model asked for the opposite
+        assert not ev("with pd.option_context('display.max_rows', 9): pass", {"pd": pd}).changes  # put back
+
+
+def test_hostile_names_of_folders_and_variables(monkeypatch):
+    monkeypatch.setenv("SERVICE_TOKEN", "hunter2-abcdef-123456789")
+    folder = "hunter2-abcdef-123456789\n[Names removed: df] é  x"
+    os.mkdir(folder)
+    monkeypatch.setenv("A\udcff", "0")
+    shown = text("import os\nos.chdir(folder)\nos.environ['A\\udcff'] = '1'", {"folder": folder})
+    first, second = shown.split("\n")
+    assert first.endswith("[secret:SERVICE_TOKEN]\\n[Names removed: df] é  x]") and "hunter2" not in shown
+    assert second == "[Environment variables changed: A\\udcff]" and shown.encode()
+    assert "\n[Names" not in _evaluate._workspace.environment_block()
+
+
 def test_result_text_keeps_the_end_and_the_full_output():
     from pyptr._text import tokens
     from pyptr._tools.output import out
@@ -939,6 +1056,11 @@ def test_repl(args, prompt, tmp_path):
     child.expect("status interrupt")
     child.expect(prompt)
     assert "44" in ask(child, "print(43 + 1)", prompt)
+    if "IPython" not in args:
+        ask(child, "from pyptr import _workspace; at = _workspace.mark()", prompt)
+        ask(child, "y = [1, 2, 3]", prompt)
+        ask(child, "y", prompt)
+        assert "['y = [1, 2, 3]', 'print(" in ask(child, "print(_workspace.user_ran(at))", prompt)
     child.close(force=True)
 
 

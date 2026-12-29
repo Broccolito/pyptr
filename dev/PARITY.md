@@ -9,7 +9,7 @@ Status: `same`, `adapted` (Python-native form), `partial`, `missing`, `not_appli
 
 Rows: 606 (230 same, 162 adapted, 124 partial, 54 missing, 23 pyptr_only, 13 not_applicable).
 
-Verified gaps: 173, of which 0 are closed by a fix report.
+Verified gaps: 173, of which 160 are closed by a fix report.
 
 ## The one call and the session
 
@@ -83,22 +83,22 @@ Verified gaps: 173, of which 0 are closed by a fix report.
 
 Gaps:
 
-- **blocker** skills= and plugins= do nothing on an ordinary call (src/pyptr/_loop.py Run.__init__ (before _tools.for_run, line 147) and _prompt.preview() must call _plugins.prepare(session), defined at _plugins.py:196): open
-- **should** budget={"runs": n} is refused, so the rounds of a loop cannot be set (src/pyptr/_config.py:147 (budget names) against _loops.py:117; _gateway.py:364 builds the session with the budget before run_loop takes runs out): open
-- **should** session.rewind() cannot undo a turn (src/pyptr/_session.py:460 rewind(); the turn logic is already in _console/commands.py:180 _back()): open
-- **nice** No conversation-only or workspace-only rewind, preview, force or full redo from code (src/pyptr/_session.py:460 rewind(); _undo.py:747 redo()): open
-- **should** A misspelt mode gives a bare KeyError after the session has started (src/pyptr/_session.py new_session(), line 883, passes mode on without the check that the Session.mode setter makes): open
-- **should** A decision call silently ignores options it cannot honour (src/pyptr/_gateway.py _Call.is_question() and asking()): open
-- **should** Images cannot be judged by a System 1 model (src/pyptr/_system1.py _plain() and SystemOne.decide()): open
-- **should** The read tool tells the model to use peter.r, which does not exist (src/pyptr/_tools/files.py:224; the member would belong in _tools/members.py): open
-- **should** No notice when returns= was not met (src/pyptr/_loop.py _work(), line 313): open
-- **nice** No table of the conversation and no values by turn (src/pyptr/_session.py Session): open
-- **nice** Usage only per model (src/pyptr/_store.py:380 usage()): open
-- **nice** No per-call switch for recording (src/pyptr/_gateway.py _OPTIONS and _session.py open()): open
-- **nice** Background programs cannot take input or be waited on for a line of output (src/pyptr/_tools/proc.py:187 Job): open
-- **nice** No reproducible random numbers for parallel members (src/pyptr/_team.py): open
-- **should** A wrong timeout= or returns= is accepted, and a bad timeout switches the limit off (src/pyptr/_session.py configure() checks only budget, max_turns, context, quiet and replay; src/pyptr/_evaluate.py:480): open
-- **nice** No improvement loop on the document that holds the call (src/pyptr/_loops.py run_loop()): open
+- **blocker** skills= and plugins= do nothing on an ordinary call (src/pyptr/_loop.py Run.__init__ (before _tools.for_run, line 147) and _prompt.preview() must call _plugins.prepare(session), defined at _plugins.py:196): done | the same change in _loop.py and _prompt.py
+- **should** budget={"runs": n} is refused, so the rounds of a loop cannot be set (src/pyptr/_config.py:147 (budget names) against _loops.py:117; _gateway.py:364 builds the session with the budget before run_loop takes runs out): done | K2's change is in; tested through a session call
+- **should** session.rewind() cannot undo a turn (src/pyptr/_session.py:460 rewind(); the turn logic is already in _console/commands.py:180 _back()): done | K1: session.rewind(-1)
+- **nice** No conversation-only or workspace-only rewind, preview, force or full redo from code (src/pyptr/_session.py:460 rewind(); _undo.py:747 redo()): done | K1 has added them to Session; preview and force are corrected here
+- **should** A misspelt mode gives a bare KeyError after the session has started (src/pyptr/_session.py new_session(), line 883, passes mode on without the check that the Session.mode setter makes): done | new_session() checks the name
+- **should** A decision call silently ignores options it cannot honour (src/pyptr/_gateway.py _Call.is_question() and asking()): done | ConfigError that names them
+- **should** Images cannot be judged by a System 1 model (src/pyptr/_system1.py _plain() and SystemOne.decide()): done | Image inputs and images= go to Ollama decision models that see images; every other model refuses with a clear error
+- **should** The read tool tells the model to use peter.r, which does not exist (src/pyptr/_tools/files.py:224; the member would belong in _tools/members.py): done | it names pyreadr.read_r(); there is no peter.r, because Python code can use rpy2 directly or run Rscript through peter.sh()
+- **should** No notice when returns= was not met (src/pyptr/_loop.py _work(), line 313): done | members.ret() sets the reason that the notice shows
+- **nice** No table of the conversation and no values by turn (src/pyptr/_session.py Session): left | pyptr.turns() lists the turns; values stay in the namespace
+- **nice** Usage only per model (src/pyptr/_store.py:380 usage()): left | pyptr.usage(session) gives each session's own numbers
+- **nice** No per-call switch for recording (src/pyptr/_gateway.py _OPTIONS and _session.py open()): done | peter(..., record=False)
+- **nice** Background programs cannot take input or be waited on for a line of output (src/pyptr/_tools/proc.py:187 Job): done | peter.bg(stdin=True), job.write(text) and job.wait(until="regex")
+- **nice** No reproducible random numbers for parallel members (src/pyptr/_team.py): done | the same numbers in two processes of one seeded script
+- **should** A wrong timeout= or returns= is accepted, and a bad timeout switches the limit off (src/pyptr/_session.py configure() checks only budget, max_turns, context, quiet and replay; src/pyptr/_evaluate.py:480): done | ConfigError before anything runs
+- **nice** No improvement loop on the document that holds the call (src/pyptr/_loops.py run_loop()): left | pyptr does not write into the running script or open notebook; improve() does it for another file
 
 ## System 1: typed decisions
 
@@ -167,21 +167,21 @@ Gaps:
 
 Gaps:
 
-- **should** Cached decisions cannot be replayed without an API key (_system1._route() and _gateway._Call.asking(), through _providers.resolve() (_providers/__init__.py:256)): open
-- **should** The answer cache cannot travel with the project (_config.project_dir() writes .gitignore with * (_config.py:347); there is no setting): open
-- **should** images= on a decision call is dropped in silence (_gateway._Call.asking() (_gateway.py:322) and _system1.decide(), SystemOne.decide()): open
-- **should** agents=, parallel= and other agent options are ignored on a decision call (_gateway._Call.asking(), which passes on only the System 1 names, model and returns): open
-- **should** Confidence and option probabilities are out of reach for pandas and polars results (_system1.prob() and _series(), which keep only the prob column): open
-- **should** Common input names are refused or taken as options (_gateway._Call.__init__ (_gateway.py:246-252)): open
-- **should** A leading session is not judged when another input is given (_gateway._Call.asking() (_gateway.py:309), which uses the session only when there is no other data): open
-- **should** The guide to typed decisions is empty (docs/guide/system-one.md): open
-- **nice** A Series result does not say why an input failed (_system1._series(), which copies five fields of meta to attrs): open
-- **nice** No automatic use of a local decision model (_providers._default("decision") (_providers/__init__.py:347)): open
-- **nice** No stated way to judge a whole table as one input (_system1._elements() and _states(); the guide): open
-- **nice** Decisions leave no trace in the session file, the events or the document (_system1.decide() and EVENTS in _types.py:293): open
-- **nice** A list of answers cannot filter a pandas table directly (_system1.Decisions, or a line in the guide): open
-- **nice** Consent is asked even when every answer is already cached (_gateway._Call.asking(), which calls _loop.consent() before decide() looks at the cache): open
-- **nice** A judged session does not mention its returned value (_system1._plain(), the Session branch: status and last answer only): open
+- **should** Cached decisions cannot be replayed without an API key (_system1._route() and _gateway._Call.asking(), through _providers.resolve() (_providers/__init__.py:256)): done | resolve(ready=False) and no question up front
+- **should** The answer cache cannot travel with the project (_config.project_dir() writes .gitignore with * (_config.py:347); there is no setting): done | cache_commit=True; the Git rules survive in a clone, and the salt is the same there (checked with git clone); replay in a clone was not run
+- **should** images= on a decision call is dropped in silence (_gateway._Call.asking() (_gateway.py:322) and _system1.decide(), SystemOne.decide()): done | passed on; a model without images refuses
+- **should** agents=, parallel= and other agent options are ignored on a decision call (_gateway._Call.asking(), which passes on only the System 1 names, model and returns): done | refused by name
+- **should** Confidence and option probabilities are out of reach for pandas and polars results (_system1.prob() and _series(), which keep only the prob column): done | pyptr.prob(answers, 'confidence') and pyptr.prob(answers, 'probs')
+- **should** Common input names are refused or taken as options (_gateway._Call.__init__ (_gateway.py:246-252)): done | only names close to a System 1 option are refused; name= and context= are inputs
+- **should** A leading session is not judged when another input is given (_gateway._Call.asking() (_gateway.py:309), which uses the session only when there is no other data): done | it becomes the input `session`
+- **should** The guide to typed decisions is empty (docs/guide/system-one.md): done | docs/guide/system-one.md was written by lane G3 and checked by running its examples
+- **nice** A Series result does not say why an input failed (_system1._series(), which copies five fields of meta to attrs): done | attrs['pyptr'] holds errors by position and the number of cached answers
+- **nice** No automatic use of a local decision model (_providers._default("decision") (_providers/__init__.py:347)): done | P3
+- **nice** No stated way to judge a whole table as one input (_system1._elements() and _states(); the guide): done | docstring, and a notice once per process when a table is judged row by row; D adds it to the guide
+- **nice** Decisions leave no trace in the session file, the events or the document (_system1.decide() and EVENTS in _types.py:293): needs K2 | the decision event is emitted; EVENTS, the session file and the document are in other files
+- **nice** A list of answers cannot filter a pandas table directly (_system1.Decisions, or a line in the guide): done | the Decisions docstring names to_pandas() and to_numpy(); D adds it to the guide
+- **nice** Consent is asked even when every answer is already cached (_gateway._Call.asking(), which calls _loop.consent() before decide() looks at the cache): done | asked before the first request only
+- **nice** A judged session does not mention its returned value (_system1._plain(), the Session branch: status and last answer only): done | the state gains the line 'Value: <type>'
 
 Rows that did not hold when run:
 
@@ -257,22 +257,22 @@ Rows that did not hold when run:
 
 Gaps:
 
-- **should** Object sizes can be wrong by a factor of 100 and are not marked as estimates (src/pyptr/_describe.py _of_items(), _nbytes(), size_text(); also used by _undo.py:311): open
-- **should** AnnData size leaves out layers, embeddings and pairwise matrices (src/pyptr/_describe.py, _measured describer for anndata.AnnData (sums X, obs and var only)): open
-- **should** Changes of working directory, environment variables and options are not reported (src/pyptr/_evaluate.py _Evaluation.run() and result_text(); Changes in _types.py): open
-- **should** Figures beyond the third cannot be fetched (src/pyptr/_tools/members.py plot(); src/pyptr/_tools/python.py run()): open
-- **should** Fan-out and team members draw from the person's random stream (src/pyptr/_team.py, around each member's evaluation): open
-- **should** No describer for sparse matrices (src/pyptr/_describe.py: shape_of, _measured and describe for scipy.sparse): open
-- **should** Lazy tables, datasets and database connections are described by their methods (src/pyptr/_describe.py describers for polars.LazyFrame, pyarrow Dataset, DuckDB and sqlite3 connections): open
-- **nice** No describer for fitted statistical models (src/pyptr/_describe.py describer for statsmodels results): open
-- **nice** Session objects are described by internal fields (src/pyptr/_describe.py or a describer for _session.Session): open
-- **nice** Result limits and image size cannot be set by the person (src/pyptr/_config.py DEFAULTS; constants in _tools/__init__.py:25, _tools/python.py:16-17, _evaluate.py:51-55): open
-- **nice** New objects are named without class or shape (src/pyptr/_evaluate.py result_text(); _prompt.py _row() already makes such a line): open
-- **nice** Environment block does not name missing or broken packages, or a worker limit (src/pyptr/_workspace.py environment_block(), _installed()): open
-- **nice** The person's own statements are not reported at the plain Python prompt (src/pyptr/_workspace.py user_ran(), _cells()): open
-- **nice** Nested dicts are described only two levels deep (src/pyptr/_describe.py describer for dict): open
-- **nice** No one-line decision note with recorded code (src/pyptr/data/prompts/tool-python.md and _tools/python.py run()): open
-- **should** In-place changes of values in data frames and arrays are not noticed, and such code can be left out of the recording (src/pyptr/_workspace.py _signature(), snapshot(), add_assigned(); used by _prompt.py _changes(), _evaluate.py result_text() and _tools/python.py append()): open
+- **should** Object sizes can be wrong by a factor of 100 and are not marked as estimates (src/pyptr/_describe.py _of_items(), _nbytes(), size_text(); also used by _undo.py:311): done | one walk over at most 10,000 parts, each counted once; an estimate is printed as "about"
+- **should** AnnData size leaves out layers, embeddings and pairwise matrices (src/pyptr/_describe.py, _measured describer for anndata.AnnData (sums X, obs and var only)): done | every matrix and table is counted; a view is not measured, which would copy it (stand-in only)
+- **should** Changes of working directory, environment variables and options are not reported (src/pyptr/_evaluate.py _Evaluation.run() and result_text(); Changes in _types.py): done | lines after the names in the result, redacted, and such a call is always recorded; between prompts it needs K2 to print changes.state
+- **should** Figures beyond the third cannot be fetched (src/pyptr/_tools/members.py plot(); src/pyptr/_tools/python.py run()): done | the note names peter.plot(4), which shows or saves any figure of that call
+- **should** Fan-out and team members draw from the person's random stream (src/pyptr/_team.py, around each member's evaluation): done | also with teams in several threads, nested teams and code that fails; torch is untested
+- **should** No describer for sparse matrices (src/pyptr/_describe.py: shape_of, _measured and describe for scipy.sparse): done | shape in the workspace list; values stored, share of the cells and their range in describe() (stand-in only)
+- **should** Lazy tables, datasets and database connections are described by their methods (src/pyptr/_describe.py describers for polars.LazyFrame, pyarrow Dataset, DuckDB and sqlite3 connections): done | columns and types, rows not counted; connections say how to list the tables
+- **nice** No describer for fitted statistical models (src/pyptr/_describe.py describer for statsmodels results): done | formula, n, R2, AIC, coefficients under the names of the parameters (stand-in only)
+- **nice** Session objects are described by internal fields (src/pyptr/_describe.py or a describer for _session.Session): done | the one-line repr, the start of the answer, the names of its objects
+- **nice** Result limits and image size cannot be set by the person (src/pyptr/_config.py DEFAULTS; constants in _tools/__init__.py:25, _tools/python.py:16-17, _evaluate.py:51-55): done | the settings result.tokens and result.images are read at each call, and the text budget is halved when the context is above half of the compaction limit; the figure size is P1's
+- **nice** New objects are named without class or shape (src/pyptr/_evaluate.py result_text(); _prompt.py _row() already makes such a line): done | [Names added: fit (DataFrame 8 x 1)]; plain values and functions stay bare
+- **nice** Environment block does not name missing or broken packages, or a worker limit (src/pyptr/_workspace.py environment_block(), _installed()): done | a line "Not installed (ask before you install one)" and "use at most n workers"; broken installs are left out: finding them means checking the requirements of each package
+- **nice** The person's own statements are not reported at the plain Python prompt (src/pyptr/_workspace.py user_ran(), _cells()): done | user_ran() reads the history of the prompt
+- **nice** Nested dicts are described only two levels deep (src/pyptr/_describe.py describer for dict): done | up to four levels, the deepest that fit the budget
+- **nice** No one-line decision note with recorded code (src/pyptr/data/prompts/tool-python.md and _tools/python.py run()): done | no argument: the tool asks for a one-line comment where a step is a choice, which is recorded with the code
+- **should** In-place changes of values in data frames and arrays are not noticed, and such code can be left out of the recording (src/pyptr/_workspace.py _signature(), snapshot(), add_assigned(); used by _prompt.py _changes(), _evaluate.py result_text() and _tools/python.py append()): done | P1's new signatures close it; tests here show that a change inside a function is listed and recorded also with record=False
 
 Rows that did not hold when run:
 
@@ -350,25 +350,25 @@ Rows that did not hold when run:
 
 Gaps:
 
-- **should** No rule can pre-approve a named secret variable (src/pyptr/_gate.py: _RULE (170), Rule.allows() (222-226)): open
-- **should** Model code can change provider keys, region and CLI folders without a question (src/pyptr/_gate.py: _refusal() 823-824 and _row() 859-860): open
-- **should** The person is not asked about trust, nor told when it lapsed (src/pyptr/_prompt.py:300-302 (the only notice); _config.trust_state() knows the changed files): open
-- **should** session.rewind() lacks turn, conversation-only, objects-only, force and preview; there is no session.redo() (src/pyptr/_session.py:460-491 rewind(); the turn logic sits in _console/commands.py _back() and _redo()): open
-- **should** Undo of files does not survive the end of the session (src/pyptr/_undo.py:869-885 _folder(), _remove()): open
-- **nice** No hook can answer an approval, and a policy cannot approve python code in manual mode (src/pyptr/_types.py:293 EVENTS, _gate._ask() 1598, check_code() 1450-1498 (never asks the policies about the code itself)): open
-- **should** A trusted project's provider address is used without its own confirmation (src/pyptr/_config.py _project_value(), providers branch): open
-- **nice** The accepted plan is not kept (src/pyptr/_loop.py at the end of a plan-mode run, or _console/chat.py _after_plan()): open
-- **nice** scrub() needs a path and cannot fail a commit hook (src/pyptr/_redact.py:285 scrub()): open
-- **nice** No warning when a key was already seen by a session (src/pyptr/_redact.py register_secret(), or _setup.load_env()): open
-- **nice** Agent code can rewind another session without a question (src/pyptr/_session.py:460 rewind(), which runs under _gate.trusted()): open
-- **nice** The approval does not say that a change cannot be undone (src/pyptr/_types.py:316 Approval; _gate._ask() 1598; the limits are known in _undo._save_object()): open
-- **nice** Edits mode writes AGENTS.md and CLAUDE.md without asking (src/pyptr/_gate.py _Places.of() 432-457): open
-- **nice** redact() takes only a text (src/pyptr/_redact.py:203 redact()): open
-- **nice** risk() cannot use the live objects and gives text only (src/pyptr/_gate.py:2060 risk()): open
-- **nice** No public way to read the trust decision (src/pyptr/_config.py trust() and trust_state()): open
-- **nice** The model is not told of a mode change during a run (src/pyptr/_session.py mode setter 209-221; _loop between tool results and the next request): open
-- **nice** No /retry in the chat (src/pyptr/_console/commands.py): open
-- **nice** Undo restores files outside the project without asking (src/pyptr/_session.py rewind(); src/pyptr/_undo.py Journal.undo()): open
+- **should** No rule can pre-approve a named secret variable (src/pyptr/_gate.py: _RULE (170), Rule.allows() (222-226)): done | python(secret:NAME); as a deny rule it now also stops sending the variable
+- **should** Model code can change provider keys, region and CLI folders without a question (src/pyptr/_gate.py: _refusal() 823-824 and _row() 859-860): done | every mode but yolo asks
+- **should** The person is not asked about trust, nor told when it lapsed (src/pyptr/_prompt.py:300-302 (the only notice); _config.trust_state() knows the changed files): done | asked or told once per process and again after each change; needs K1's line in Run.__init__ to act before the model is chosen
+- **should** session.rewind() lacks turn, conversation-only, objects-only, force and preview; there is no session.redo() (src/pyptr/_session.py:460-491 rewind(); the turn logic sits in _console/commands.py _back() and _redo()): done | works now also for several rewinds in a row and after new turns
+- **should** Undo of files does not survive the end of the session (src/pyptr/_undo.py:869-885 _folder(), _remove()): done | K1 has wired Checkpoints.keep(); tested through a real session and _store.resume()
+- **nice** No hook can answer an approval, and a policy cannot approve python code in manual mode (src/pyptr/_types.py:293 EVENTS, _gate._ask() 1598, check_code() 1450-1498 (never asks the policies about the code itself)): done | event permission_request; a policy may allow
+- **should** A trusted project's provider address is used without its own confirmation (src/pyptr/_config.py _project_value(), providers branch): done | ignored until confirmed; trust() and the first prompt name it and the line that allows it
+- **nice** The accepted plan is not kept (src/pyptr/_loop.py at the end of a plan-mode run, or _console/chat.py _after_plan()): done | any text is kept
+- **nice** scrub() needs a path and cannot fail a commit hook (src/pyptr/_redact.py:285 scrub()): done | default: sessions, cache, artifacts and plans; one-line check in the docstring
+- **nice** No warning when a key was already seen by a session (src/pyptr/_redact.py register_secret(), or _setup.load_env()): done | a Python warning names the key and session and says to replace the key and scrub
+- **nice** Agent code can rewind another session without a question (src/pyptr/_session.py:460 rewind(), which runs under _gate.trusted()): done | the conversation alone is covered now too
+- **nice** The approval does not say that a change cannot be undone (src/pyptr/_types.py:316 Approval; _gate._ask() 1598; the limits are known in _undo._save_object()): done | the reason names the object and why
+- **nice** Edits mode writes AGENTS.md and CLAUDE.md without asking (src/pyptr/_gate.py _Places.of() 432-457): done | instruction files ask in edits mode; SYSTEM.md, skills and prompts are protected in every mode but yolo
+- **nice** redact() takes only a text (src/pyptr/_redact.py:203 redact()): done | lists, tuples, sets, dicts and named tuples
+- **nice** risk() cannot use the live objects and gives text only (src/pyptr/_gate.py:2060 risk()): done | ns= and Risk.rows
+- **nice** No public way to read the trust decision (src/pyptr/_config.py trust() and trust_state()): done | trust(check=True); trust() returns the state
+- **nice** The model is not told of a mode change during a run (src/pyptr/_session.py mode setter 209-221; _loop between tool results and the next request): done | a mode block goes out with the next request
+- **nice** No /retry in the chat (src/pyptr/_console/commands.py): done | see /retry
+- **nice** Undo restores files outside the project without asking (src/pyptr/_session.py rewind(); src/pyptr/_undo.py Journal.undo()): done | Session.rewind() and redo() now pass confirm=, and the chat goes through them
 
 Rows that did not hold when run:
 
@@ -440,25 +440,25 @@ Rows that did not hold when run:
 
 Gaps:
 
-- **should** No document loop: the agent cannot improve a script or notebook in scored rounds (src/pyptr/_loops.py run_loop(): rounds are only turns of one session; guide section planned in docs/guide/replay.md): open
-- **should** budget={'runs': n} is refused, so the number of rounds cannot be set (src/pyptr/_config.py _checked(), key budget (lines 128-132); _loops.py:117 already reads runs): open
-- **should** A regenerated call leaves its old code runnable in the recording (src/pyptr/_notebook.py _Book.add() and _Recorder; _replaying._replay_recording(); _notebook.export()): open
-- **should** A redone turn stays undone in the notebook (src/pyptr/_console/commands.py _redo() (221-238) writes copied messages; _notebook._Recorder has no redo case): open
-- **should** Team and fan-out calls are not answered from a recording (src/pyptr/_gateway.py _Call.start() (agents and parallel branch) and src/pyptr/_team.py run_team(): neither calls _replaying.lookup): open
-- **should** A changed harness gets the old recorded answer (src/pyptr/_replaying.py place() and lookup(): the key is prompt hash and order only; src/pyptr/_harness.py has a hash to add): open
-- **nice** Coaching calls cannot be replayed (src/pyptr/_coach.py:175-176 raises ReplayError; nothing is recorded for the script): open
-- **should** No way to leave one call out of the recording, and record=False is swallowed (src/pyptr/_gateway.py _OPTIONS and Peter.__call__; src/pyptr/_session.py open()): open
-- **should** Two processes can write one session with no warning (src/pyptr/_store.py resume() and Store.append(); _config.locked() exists for reuse): open
-- **should** Asking a recording again ignores the recorded model and mode, and model= does not win in scripts (src/pyptr/_replaying.py _replay_recording() (go_on has only ns and model) and replay() (_config.override changes only the default)): open
-- **nice** No listing of recorded calls with fresh, stale, edited or undone (src/pyptr/_replaying.py: _indexed() has the data; no public function): open
-- **nice** Rewind in a script lacks turns, preview, force and redo (src/pyptr/_session.py Session.rewind() takes only a checkpoint id; the logic by turn sits in _console/commands.py _back() and _redo()): open
-- **nice** No readable history of a session (src/pyptr/_session.py Session): open
-- **nice** /compact drops the focus words silently (src/pyptr/_console/commands.py _compact() ignores args; _compact.compact() and Session.compact() take no focus): open
-- **nice** No /retry (src/pyptr/_console/commands.py, beside _undo()): open
-- **nice** No export of a chat as a script with live prompts (src/pyptr/_notebook.py export()): open
-- **nice** Output kept in recordings cannot be set (src/pyptr/_config.py DEFAULTS needs record_outputs; _notebook.py:96 already reads it): open
-- **nice** /goal and /loop in an f-string or under python -c are sent as ordinary prompts without a word (src/pyptr/_gateway.py:263 (self.literal is true only for ast.Constant, and needs the source text) and :356): open
-- **nice** The notebook of a fork cannot be replayed on its own (src/pyptr/_notebook.py _take(), header case: it writes only a note that names the parent session; _replaying._replay_recording() does not follow it): open
+- **should** No document loop: the agent cannot improve a script or notebook in scored rounds (src/pyptr/_loops.py run_loop(): rounds are only turns of one session; guide section planned in docs/guide/replay.md): done | improve(): scored rounds, best version kept, worse rounds undone, stop after two rounds without gain, and a loop that ended is remembered
+- **should** budget={'runs': n} is refused, so the number of rounds cannot be set (src/pyptr/_config.py _checked(), key budget (lines 128-132); _loops.py:117 already reads runs): done | as above, and for improve()
+- **should** A regenerated call leaves its old code runnable in the recording (src/pyptr/_notebook.py _Book.add() and _Recorder; _replaying._replay_recording(); _notebook.export()): done | in the record() file the new turn takes the old one's place once its run is done; calls removed from a script stay (see concerns)
+- **should** A redone turn stays undone in the notebook (src/pyptr/_console/commands.py _redo() (221-238) writes copied messages; _notebook._Recorder has no redo case): done | also checked with K1's new session.rewind() and redo() in .ipynb, .py and .qmd
+- **should** Team and fan-out calls are not answered from a recording (src/pyptr/_gateway.py _Call.start() (agents and parallel branch) and src/pyptr/_team.py run_team(): neither calls _replaying.lookup): done | matched by prompt and by each member's role and prompt
+- **should** A changed harness gets the old recorded answer (src/pyptr/_replaying.py place() and lookup(): the key is prompt hash and order only; src/pyptr/_harness.py has a hash to add): done | harness id and system prompt are compared; K1 passes the options, tested without a stand-in
+- **nice** Coaching calls cannot be replayed (src/pyptr/_coach.py:175-176 raises ReplayError; nothing is recorded for the script): done | the call is one recorded turn, and a replay returns the same harness and history without a model; checked with a script run twice and in .ipynb, .py and .qmd
+- **should** No way to leave one call out of the recording, and record=False is swallowed (src/pyptr/_gateway.py _OPTIONS and Peter.__call__; src/pyptr/_session.py open()): done | record= is an option
+- **should** Two processes can write one session with no warning (src/pyptr/_store.py resume() and Store.append(); _config.locked() exists for reuse): done | the message now names pyptr.resume(), which takes up the newer file
+- **should** Asking a recording again ignores the recorded model and mode, and model= does not win in scripts (src/pyptr/_replaying.py _replay_recording() (go_on has only ns and model) and replay() (_config.override changes only the default)): done | recorded model, thinking, system, objects and the stricter mode; model= of replay() wins in scripts
+- **nice** No listing of recorded calls with fresh, stale, edited or undone (src/pyptr/_replaying.py: _indexed() has the data; no public function): done | turns(): recorded, undone or unfinished; stale and edited are not told apart
+- **nice** Rewind in a script lacks turns, preview, force and redo (src/pyptr/_session.py Session.rewind() takes only a checkpoint id; the logic by turn sits in _console/commands.py _back() and _redo()): done | K1: Session.rewind(turn, preview=, force=) and redo()
+- **nice** No readable history of a session (src/pyptr/_session.py Session): left | the notebook and pyptr.turns() show it
+- **nice** /compact drops the focus words silently (src/pyptr/_console/commands.py _compact() ignores args; _compact.compact() and Session.compact() take no focus): done | see /compact
+- **nice** No /retry (src/pyptr/_console/commands.py, beside _undo()): done | P7 has added it
+- **nice** No export of a chat as a script with live prompts (src/pyptr/_notebook.py export()): done | export(..., format='peter'), with the objects of each call
+- **nice** Output kept in recordings cannot be set (src/pyptr/_config.py DEFAULTS needs record_outputs; _notebook.py:96 already reads it): done | config(record_outputs=n)
+- **nice** /goal and /loop in an f-string or under python -c are sent as ordinary prompts without a word (src/pyptr/_gateway.py:263 (self.literal is true only for ast.Constant, and needs the source text) and :356): done | an f-string that starts with the written command works; anything else warns
+- **nice** The notebook of a fork cannot be replayed on its own (src/pyptr/_notebook.py _take(), header case: it writes only a note that names the parent session; _replaying._replay_recording() does not follow it): done | the first session's notebook beside it is replayed up to the fork
 
 ## Providers, models and setup
 
@@ -521,22 +521,22 @@ Gaps:
 
 Gaps:
 
-- **should** No way to refresh the model list (src/pyptr/_providers/__init__.py models(); src/pyptr/_providers/_catalog.py _data()): open
-- **should** Thinking levels are never sent to xAI, and nothing says so (src/pyptr/data/providers.json, xai row, `supports_reasoning_effort: false`; used in _providers/openai.py _thinking()): open
-- **nice** A Bedrock gateway under one's own name loses thinking and prompt caching silently (src/pyptr/_providers/bedrock.py _body() (owner comes only from _catalog.facts), src/pyptr/_providers/__init__.py _declared()): open
-- **should** No model router (src/pyptr/_registry.py (next to provider()), used by _loop.py _route()): open
-- **should** Error messages name a shell command that does not exist yet (src/pyptr/cli.py (absent; pyproject.toml points to `pyptr.cli:main`); texts in _loop.py consent() and _setup.py _command()): open
-- **nice** Thinking levels, token budget, maker and tiered prices of an own model cannot be declared (src/pyptr/_providers/__init__.py _declared(); src/pyptr/_types.py ModelInfo): open
-- **nice** No notice when a thinking level is replaced by another (src/pyptr/_loop.py _route(), after _catalog.level()): open
-- **nice** A key variable given as one text is split into letters, and `env` and `api` are undocumented settings (src/pyptr/_config.py _is_provider(); src/pyptr/_providers/__init__.py record()): open
-- **nice** No check of all providers or of CLI sign-in in the listing (src/pyptr/_providers/__init__.py providers(); the checks exist in _setup.py _check() and _signed_in()): open
-- **nice** /model does not list the models of a CLI route (src/pyptr/_console/commands.py _model()): open
-- **nice** LM Studio's own model facts are not read (src/pyptr/_providers/openai.py _listed()): open
-- **nice** No provider rate limits (src/pyptr/_providers/_http.py with_retries(), or _system1.py _at_once()): open
-- **nice** Consent for a provider cannot be withdrawn (src/pyptr/_config.py set_consent(provider, ok=False) exists but is private; logout() could call it): open
-- **nice** An installed local decision model is not used by default (src/pyptr/_providers/__init__.py _default()): open
-- **nice** Peter cannot start a sign-in to an MCP server for the person (src/pyptr/_setup.py login() (refuse_agent) and setup(), which takes only providers): open
-- **nice** Two provider names for one local address get each other's models (src/pyptr/_providers/openai.py models(): _listings is keyed by address only, and the stored ModelInfo carries the first provider's name): open
+- **should** No way to refresh the model list (src/pyptr/_providers/__init__.py models(); src/pyptr/_providers/_catalog.py _data()): done | pyptr.models(refresh=True) is now also safe with parallel calls, a renamed family and a later pyptr version
+- **should** Thinking levels are never sent to xAI, and nothing says so (src/pyptr/data/providers.json, xai row, `supports_reasoning_effort: false`; used in _providers/openai.py _thinking()): done | the switch is gone, and the chat adapter tells once per model when a level is not sent
+- **nice** A Bedrock gateway under one's own name loses thinking and prompt caching silently (src/pyptr/_providers/bedrock.py _body() (owner comes only from _catalog.facts), src/pyptr/_providers/__init__.py _declared()): done | P3; the loop's notice now asks the catalogue for the maker
+- **should** No model router (src/pyptr/_registry.py (next to provider()), used by _loop.py _route()): done | pyptr.router exported
+- **should** Error messages name a shell command that does not exist yet (src/pyptr/cli.py (absent; pyproject.toml points to `pyptr.cli:main`); texts in _loop.py consent() and _setup.py _command()): done | pyptr setup <what> [--url] [--key] [--ack]
+- **nice** Thinking levels, token budget, maker and tiered prices of an own model cannot be declared (src/pyptr/_providers/__init__.py _declared(); src/pyptr/_types.py ModelInfo): done | the facts end with the setting, and wrong values are named
+- **nice** No notice when a thinking level is replaced by another (src/pyptr/_loop.py _route(), after _catalog.level()): done | one notice per session, model and level
+- **nice** A key variable given as one text is split into letters, and `env` and `api` are undocumented settings (src/pyptr/_config.py _is_provider(); src/pyptr/_providers/__init__.py record()): done | P3 and K2
+- **nice** No check of all providers or of CLI sign-in in the listing (src/pyptr/_providers/__init__.py providers(); the checks exist in _setup.py _check() and _signed_in()): done | P3's providers(check=True) and `pyptr providers --check`
+- **nice** /model does not list the models of a CLI route (src/pyptr/_console/commands.py _model()): done | see /model
+- **nice** LM Studio's own model facts are not read (src/pyptr/_providers/openai.py _listed()): done | /api/v1/models gives context, images, tools and thinking; old versions fall back to /v1/models
+- **nice** No provider rate limits (src/pyptr/_providers/_http.py with_retries(), or _system1.py _at_once()): left | retry-after handling and s1_max_active cover the need; a limiter would be a new subsystem
+- **nice** Consent for a provider cannot be withdrawn (src/pyptr/_config.py set_consent(provider, ok=False) exists but is private; logout() could call it): done | config(scope="user", consent={"openai": False}), with values checked; logout() needs P3
+- **nice** An installed local decision model is not used by default (src/pyptr/_providers/__init__.py _default()): done | P3
+- **nice** Peter cannot start a sign-in to an MCP server for the person (src/pyptr/_setup.py login() (refuse_agent) and setup(), which takes only providers): done | pyptr.setup('mcp:<server>') asks the person first, also when agent code calls it
+- **nice** Two provider names for one local address get each other's models (src/pyptr/_providers/openai.py models(): _listings is keyed by address only, and the stored ModelInfo carries the first provider's name): done | listings are kept by name and address
 
 ## MCP client, server and bridge
 
@@ -602,21 +602,21 @@ Gaps:
 
 Gaps:
 
-- **blocker** `pyptr mcp` cannot start: there is no cli.py (src/pyptr/cli.py (missing) must call pyptr._mcp.bridge.main(); src/pyptr/__main__.py is also missing): open
-- **blocker** The plugin install lines in the README cannot work yet (The same two paths at pyptr's root, written by `uv run dev/plugins.py`; then the PyPI release that `uvx pyptr@0.1.0 mcp` needs): open
-- **should** `/mcp serve` ignores the mode of the chat (src/pyptr/_console/commands.py _mcp (line 371): pass mode=chat.session.mode, with yolo as auto): open
-- **should** MCP servers of plugins and Claude bundles are left out (src/pyptr/_plugins.py near line 150 and src/pyptr/_mcp/config.py load()): open
-- **should** No read-only tool that takes code (src/pyptr/_mcp/server.py _inspect: an optional `code` argument that runs only at risk level 0, or a separate tool): open
-- **nice** Servers that ask the user for input are not supported (src/pyptr/_mcp/client.py Connection._handle and Connection.call): open
-- **should** No release path for the bundle and the plugins (A release workflow in .github/workflows/, `dev/plugins.py --check` in ci.yml, and written release steps): open
-- **nice** No label for a served session (src/pyptr/_mcp/server.py serve(), ServerHandle and listing()): open
-- **nice** The user's last error is not in what an attached agent sees (src/pyptr/_mcp/server.py _status or _inspect): open
-- **nice** No way to serve without writing the record, and no client snippets (src/pyptr/_mcp/server.py ServerHandle, and docs/guide/mcp.md): open
-- **nice** README says a client can only read in manual mode, but it can create names (README.md 'Work from Claude Code, Codex or Biorouter', or the manual mode of served sessions in src/pyptr/_gate.py): open
-- **nice** No log of a running MCP server's messages (src/pyptr/_mcp/client.py _Stdio._drain): open
-- **nice** No MCP Registry file (plugins/pyptr/server.json, with its version written by dev/plugins.py): open
-- **nice** Extension code cannot register an MCP server, and there is no event when servers change (src/pyptr/_registry.py _KINDS (line 52) and _types.py EVENTS; it belongs with the loading of servers from plugins): open
-- **nice** The bridge's message about its own process is garbled (src/pyptr/_mcp/bridge.py line 30 (OWN_TEXT), used in _choose() at line 102): open
+- **blocker** `pyptr mcp` cannot start: there is no cli.py (src/pyptr/cli.py (missing) must call pyptr._mcp.bridge.main(); src/pyptr/__main__.py is also missing): done | cli.main hands over to _mcp.bridge.main; --help and wrong words tested, no client was connected
+- **blocker** The plugin install lines in the README cannot work yet (The same two paths at pyptr's root, written by `uv run dev/plugins.py`; then the PyPI release that `uvx pyptr@0.1.0 mcp` needs): left | the pyptr command and the marketplace files exist and validate locally; the install lines work once the package is on PyPI, which is the maintainer's step
+- **should** `/mcp serve` ignores the mode of the chat (src/pyptr/_console/commands.py _mcp (line 371): pass mode=chat.session.mode, with yolo as auto): done | passes the chat's mode, yolo as auto
+- **should** MCP servers of plugins and Claude bundles are left out (src/pyptr/_plugins.py near line 150 and src/pyptr/_mcp/config.py load()): done | same change as the first item
+- **should** No read-only tool that takes code (src/pyptr/_mcp/server.py _inspect: an optional `code` argument that runs only at risk level 0, or a separate tool): done | inspect(code=, timeout=) in plan mode; the gate still lets through a changing method passed to a builtin, which needs P2
+- **nice** Servers that ask the user for input are not supported (src/pyptr/_mcp/client.py Connection._handle and Connection.call): left | about 45 lines or more for a rare feature; pyptr announces no such capability, so servers do not rely on it
+- **should** No release path for the bundle and the plugins (A release workflow in .github/workflows/, `dev/plugins.py --check` in ci.yml, and written release steps): done | release.yml on a version tag, PyPI only by hand; not yet run on GitHub
+- **nice** No label for a served session (src/pyptr/_mcp/server.py serve(), ServerHandle and listing()): done | serve(label=...)
+- **nice** The user's last error is not in what an attached agent sees (src/pyptr/_mcp/server.py _status or _inspect): done | in status, with secrets removed before it is shortened; checked with IPython
+- **nice** No way to serve without writing the record, and no client snippets (src/pyptr/_mcp/server.py ServerHandle, and docs/guide/mcp.md): needs D | snippet for docs/guide/mcp.md; a switch for the record is left out because the bridge finds sessions only by it
+- **nice** README says a client can only read in manual mode, but it can create names (README.md 'Work from Claude Code, Codex or Biorouter', or the manual mode of served sessions in src/pyptr/_gate.py): needs D | correct the README sentence
+- **nice** No log of a running MCP server's messages (src/pyptr/_mcp/client.py _Stdio._drain): done | pyptr.mcp("name"); non-ASCII text is now readable and each message is limited
+- **nice** No MCP Registry file (plugins/pyptr/server.json, with its version written by dev/plugins.py): done | plugins/pyptr/server.json; needs D for the mcp-name line in the README
+- **nice** Extension code cannot register an MCP server, and there is no event when servers change (src/pyptr/_registry.py _KINDS (line 52) and _types.py EVENTS; it belongs with the loading of servers from plugins): left | .mcp.json in the plugin covers the need; an event belongs to P6 and the contract
+- **nice** The bridge's message about its own process is garbled (src/pyptr/_mcp/bridge.py line 30 (OWN_TEXT), used in _choose() at line 102): done | one plain sentence, tested
 
 ## Terminal chat, Jupyter and apps
 
@@ -687,25 +687,25 @@ Gaps:
 
 Gaps:
 
-- **blocker** %load_ext pyptr does not register the magics (src/pyptr/__init__.py: export load_ipython_extension from _jupyter.py, outside __all__): open
-- **should** peter() and bare %peter in a cell open the terminal chat, which ends at once (src/pyptr/_gateway.py Call._chat, which always loads _console.run; it should use _jupyter.chat in a kernel cell): open
-- **should** Answers of team members are mixed word by word in the terminal (src/pyptr/_console/render.py Renderer._on_text, _on_message and _on_run_end, which ignore event.data['member']; src/pyptr/_team.py _Together._flush, which keeps members apart only for PlainUI): open
-- **should** No working pyptr command, so the piped chat cannot be reached (src/pyptr/cli.py is missing (pyproject.toml:49 points to it); _gateway.py Call._chat refuses when standard input is not a terminal): open
-- **nice** No pause, continue or background for a running call (src/pyptr/_console/composer.py _sigint, and _console/plain.py Inline, whose steers() is always empty): open
-- **nice** /retry is missing (src/pyptr/_console/commands.py, built on _back() and chat.prompt()): open
-- **should** No token ledger of the last request (/context) (src/pyptr/_console/commands.py, with sizes per part from _prompt.py): open
-- **nice** No JSON-lines front end for other programs (the future src/pyptr/cli.py (brief 11 suggests pyptr --json), using Session.stream() and _types.to_json): open
-- **nice** /compact ignores the focus text (src/pyptr/_console/commands.py _compact and src/pyptr/_session.py:489 compact(), which takes no argument): open
-- **nice** /env, /tools and /checkpoints are missing (src/pyptr/_console/commands.py, using _describe, _registry.listing and session.checkpoints.list()): open
-- **nice** Scripts show no progress by default (src/pyptr/_ui.py pick() and PlainUI._write, which writes to standard output): open
-- **nice** No way to show thinking or full tool calls as they run (src/pyptr/_console/render.py and the settings in _config.py DEFAULTS): open
-- **nice** /model does not list the models of Claude Code or Codex (src/pyptr/_console/commands.py _model, using _providers.models(...)): open
-- **nice** Leaving the chat does not mention running background sessions (src/pyptr/_console/commands.py _quit, with _store.jobs()): open
-- **nice** No prepared-only app and no plain HTML artifact (src/pyptr/_app.py app()): open
-- **should** A team's answers are not shown in the notebook cell that makes them (src/pyptr/_jupyter.py NotebookUI._end and shown(); src/pyptr/_session.py:280 _ipython_display_; src/pyptr/_team.py:458-464 _flush): open
-- **should** %%peter agents= and parallel= fail as soon as the notebook has a session (src/pyptr/_jupyter.py _magic, which always passes the current session): open
-- **should** App versions do not keep their data (src/pyptr/_app.py _publish_file and artifacts(); .pyptr/artifacts/<id>/vNNN/ holds only app.py): open
-- **nice** /goal and /loop do not work in the notebook magics (src/pyptr/_jupyter.py _magic calls peter(text), which is not a literal, so src/pyptr/_gateway.py:356 does not see a command): open
+- **blocker** %load_ext pyptr does not register the magics (src/pyptr/__init__.py: export load_ipython_extension from _jupyter.py, outside __all__): done | %load_ext checked in a real ipykernel; the magics were not run there
+- **should** peter() and bare %peter in a cell open the terminal chat, which ends at once (src/pyptr/_gateway.py Call._chat, which always loads _console.run; it should use _jupyter.chat in a kernel cell): done | peter(session=s) checked in a real ipykernel; %peter not run there
+- **should** Answers of team members are mixed word by word in the terminal (src/pyptr/_console/render.py Renderer._on_text, _on_message and _on_run_end, which ignore event.data['member']; src/pyptr/_team.py _Together._flush, which keeps members apart only for PlainUI): done | same change; tested with two models that stream in turn, and run in a pseudo-terminal
+- **should** No working pyptr command, so the piped chat cannot be reached (src/pyptr/cli.py is missing (pyproject.toml:49 points to it); _gateway.py Call._chat refuses when standard input is not a terminal): done | the chat of `pyptr` checked in a pseudo-terminal, the command from the wheel in a fresh venv
+- **nice** No pause, continue or background for a running call (src/pyptr/_console/composer.py _sigint, and _console/plain.py Inline, whose steers() is always empty): left | CONTRACT R15: no pause menu in the console
+- **nice** /retry is missing (src/pyptr/_console/commands.py, built on _back() and chat.prompt()): done | undoes the last turn and sends its prompt again with its ! notes, skills, objects and images
+- **should** No token ledger of the last request (/context) (src/pyptr/_console/commands.py, with sizes per part from _prompt.py): done | estimated tokens by part, total and context left
+- **nice** No JSON-lines front end for other programs (the future src/pyptr/cli.py (brief 11 suggests pyptr --json), using Session.stream() and _types.to_json): done | results with DataFrames and arrays work
+- **nice** /compact ignores the focus text (src/pyptr/_console/commands.py _compact and src/pyptr/_session.py:489 compact(), which takes no argument): done | K1 and K2 landed; the test finds the words in the summary request
+- **nice** /env, /tools and /checkpoints are missing (src/pyptr/_console/commands.py, using _describe, _registry.listing and session.checkpoints.list()): done | three commands; /env takes a text to filter names
+- **nice** Scripts show no progress by default (src/pyptr/_ui.py pick() and PlainUI._write, which writes to standard output): done | the default stays quiet; verbose text goes to stderr when nobody can answer
+- **nice** No way to show thinking or full tool calls as they run (src/pyptr/_console/render.py and the settings in _config.py DEFAULTS): done | verbose='all' in terminal and notebook; K2 accepts the value
+- **nice** /model does not list the models of Claude Code or Codex (src/pyptr/_console/commands.py _model, using _providers.models(...)): done | /model alone lists them when the provider runs its own tools
+- **nice** Leaving the chat does not mention running background sessions (src/pyptr/_console/commands.py _quit, with _store.jobs()): done | one line names them after /quit or Ctrl-D
+- **nice** No prepared-only app and no plain HTML artifact (src/pyptr/_app.py app()): done | launch=False (now also without uvicorn) and page.html
+- **should** A team's answers are not shown in the notebook cell that makes them (src/pyptr/_jupyter.py NotebookUI._end and shown(); src/pyptr/_session.py:280 _ipython_display_; src/pyptr/_team.py:458-464 _flush): done | one display per member; tested in a real kernel
+- **should** %%peter agents= and parallel= fail as soon as the notebook has a session (src/pyptr/_jupyter.py _magic, which always passes the current session): done | the magic does not pass the current session with these options; run twice in a real kernel
+- **should** App versions do not keep their data (src/pyptr/_app.py _publish_file and artifacts(); .pyptr/artifacts/<id>/vNNN/ holds only app.py): done | the objects the file takes from the session are kept per version, saved under the gate and checked for keys
+- **nice** /goal and /loop do not work in the notebook magics (src/pyptr/_jupyter.py _magic calls peter(text), which is not a literal, so src/pyptr/_gateway.py:356 does not see a command): done | in %peter, %%peter and the notebook chat, through _gateway.typed
 
 Rows that did not hold when run:
 
@@ -783,28 +783,28 @@ Rows that did not hold when run:
 
 Gaps:
 
-- **blocker** skills= and plugins= do nothing on an ordinary call, and no plugin loads (src/pyptr/_loop.py:146, Run.__init__, before _tools.for_run(self): call _plugins.prepare(session) and add its notices; the same in _prompt.preview()): open
-- **should** A script or notebook with agents= or parallel= cannot be replayed (src/pyptr/_gateway.py start(), about line 350 (run_team is called before the lookup), with src/pyptr/_replaying.py and _team.py run_team): open
-- **should** Answers of team members are mixed on the terminal (src/pyptr/_console/render.py Renderer.emit (line 247) and the Jupyter front end: treat events whose data has `member` apart, for example show notices and tool names only): open
-- **should** MCP servers of a plugin are not added (src/pyptr/_plugins.py _read() line 151, and src/pyptr/_mcp/config.py load() as one more source): open
-- **should** No public way to add a system prompt section or a context block (src/pyptr/_registry.py prompt_block (line 496) works already; add it to _PUBLIC in src/pyptr/__init__.py, to dev/CONTRACT.md section 4 and to docs/reference/extension.md): open
-- **should** A policy cannot be written with public names (src/pyptr/_gate.py Verdict (line 109) and _opinion (line 913); export Verdict, or accept a dict such as {"action": "deny", "reason": "..."} as hooks do): open
-- **nice** Events that let a hook change the input or answer a permission request are absent (src/pyptr/_types.py EVENTS (line 293) and their emit() calls in _loop.py, _gate.py decide(), _system1.py and _team.py): open
-- **should** AGENTS.override.md and CLAUDE.local.md are not read (src/pyptr/_prompt.py _first_of (line 319) and _project_files): open
-- **should** A function added with model_facing=False is not announced to the model (src/pyptr/_prompt.py _core(), which adds lines for the helpers that work here: add one line per registered tool that is not model-facing): open
-- **should** What was added cannot be removed or loaded again (src/pyptr/_registry.py (for example pyptr.registry(remove=...)) and src/pyptr/_plugins.py _load, which returns early once a plugin is loaded): open
-- **nice** Single extension files and extensions= are absent (src/pyptr/_plugins.py _all(): treat .pyptr/extensions and ~/.pyptr/extensions as one unnamed plugin each): open
-- **nice** No model router (An example or a small helper beside src/pyptr/_registry.py provider()): open
-- **nice** tools=[mine] drops the built-in tools and there is no "+name" (src/pyptr/_tools/__init__.py _chosen (line 97)): open
-- **nice** SYSTEM.md and APPEND_SYSTEM.md are not read (src/pyptr/_prompt.py system_prompt()): open
-- **nice** No check of an extension before it is used (src/pyptr/_plugins.py, for example a function that loads a plugin inside _registry.loading() and takes everything back): open
-- **should** returns, thinking and disallowedTools in an agent file are ignored (src/pyptr/_team.py _from_file (about line 175)): open
-- **nice** No skill for Shiny for Python (src/pyptr/data/skills/): open
-- **nice** No /tools or /plugins in the chat (src/pyptr/_console/commands.py): open
-- **nice** pyptr.parallel() has no on_error="stop" (src/pyptr/_team.py parallel()): open
-- **should** The skills of a single agent are dropped (src/pyptr/_team.py _alone(), which does not call _skills.pin(session) as _run() does; the missing prepare hook in _loop.Run.__init__ would also cure it): open
-- **nice** A plugin silently replaces the user's own tool or command of the same name (src/pyptr/_registry.py _add(): the last one added wins; only built-in entries never replace others): open
-- **nice** No command that sets up a project folder (Nothing; for example pyptr.setup('project') in src/pyptr/_setup.py that writes a short .pyptr/PETER.md, makes the folders and offers trust()): open
+- **blocker** skills= and plugins= do nothing on an ordinary call, and no plugin loads (src/pyptr/_loop.py:146, Run.__init__, before _tools.for_run(self): call _plugins.prepare(session) and add its notices; the same in _prompt.preview()): done | nothing was missing in _tools; the implementer found that _loop.py and _prompt.py now call _plugins.prepare() before for_run()
+- **should** A script or notebook with agents= or parallel= cannot be replayed (src/pyptr/_gateway.py start(), about line 350 (run_team is called before the lookup), with src/pyptr/_replaying.py and _team.py run_team): done | _replaying.answered(), called by _team.py; also for members made with run=False and for members that failed
+- **should** Answers of team members are mixed on the terminal (src/pyptr/_console/render.py Renderer.emit (line 247) and the Jupyter front end: treat events whose data has `member` apart, for example show notices and tool names only): done | one labelled block per member when it ends; calls, notices and retries name the member
+- **should** MCP servers of a plugin are not added (src/pyptr/_plugins.py _read() line 151, and src/pyptr/_mcp/config.py load() as one more source): done | load() reads _plugins.mcp_servers(); I also tried malformed and hostile entries
+- **should** No public way to add a system prompt section or a context block (src/pyptr/_registry.py prompt_block (line 496) works already; add it to _PUBLIC in src/pyptr/__init__.py, to dev/CONTRACT.md section 4 and to docs/reference/extension.md): done | pyptr.prompt_block exported
+- **should** A policy cannot be written with public names (src/pyptr/_gate.py Verdict (line 109) and _opinion (line 913); export Verdict, or accept a dict such as {"action": "deny", "reason": "..."} as hooks do): done | plain dict or PermissionDenied; nonsense answers refuse with a reason; the docstring example still needs P5/K2
+- **nice** Events that let a hook change the input or answer a permission request are absent (src/pyptr/_types.py EVENTS (line 293) and their emit() calls in _loop.py, _gate.py decide(), _system1.py and _team.py): done | events input and permission_request
+- **should** AGENTS.override.md and CLAUDE.local.md are not read (src/pyptr/_prompt.py _first_of (line 319) and _project_files): done | override, else AGENTS.md, else CLAUDE.md per folder, plus CLAUDE.local.md
+- **should** A function added with model_facing=False is not announced to the model (src/pyptr/_prompt.py _core(), which adds lines for the helpers that work here: add one line per registered tool that is not model-facing): done | one line each in the system prompt, up to 1,000 tokens, then a count with peter.search()
+- **should** What was added cannot be removed or loaded again (src/pyptr/_registry.py (for example pyptr.registry(remove=...)) and src/pyptr/_plugins.py _load, which returns early once a plugin is loaded): done | registry(remove=), also for methods; reload after a change of code, manifest or folders
+- **nice** Single extension files and extensions= are absent (src/pyptr/_plugins.py _all(): treat .pyptr/extensions and ~/.pyptr/extensions as one unnamed plugin each): done | a .py file in a plugins folder, or its path in plugins=
+- **nice** No model router (An example or a small helper beside src/pyptr/_registry.py provider()): done | pyptr.router exported
+- **nice** tools=[mine] drops the built-in tools and there is no "+name" (src/pyptr/_tools/__init__.py _chosen (line 97)): done | "+name" adds a tool to the usual ones; tools=["+python", mine] gives the usual ones and mine
+- **nice** SYSTEM.md and APPEND_SYSTEM.md are not read (src/pyptr/_prompt.py system_prompt()): done | SYSTEM.md of a trusted project or the user replaces the text; APPEND_SYSTEM.md left, AGENTS.md, PETER.md and system= cover it
+- **nice** No check of an extension before it is used (src/pyptr/_plugins.py, for example a function that loads a plugin inside _registry.loading() and takes everything back): needs P5 | _plugins.py
+- **should** returns, thinking and disallowedTools in an agent file are ignored (src/pyptr/_team.py _from_file (about line 175)): done | what cannot be honoured is named under agents()
+- **nice** No skill for Shiny for Python (src/pyptr/data/skills/): done | data/skills/shiny-python; a test builds its example app and runs the static check on it
+- **nice** No /tools or /plugins in the chat (src/pyptr/_console/commands.py): done | both commands added
+- **nice** pyptr.parallel() has no on_error="stop" (src/pyptr/_team.py parallel()): done | also on a replay
+- **should** The skills of a single agent are dropped (src/pyptr/_team.py _alone(), which does not call _skills.pin(session) as _run() does; the missing prepare hook in _loop.Run.__init__ would also cure it): done | _alone pins them
+- **nice** A plugin silently replaces the user's own tool or command of the same name (src/pyptr/_registry.py _add(): the last one added wins; only built-in entries never replace others): done | the user's entry stays and a notice names it
+- **nice** No command that sets up a project folder (Nothing; for example pyptr.setup('project') in src/pyptr/_setup.py that writes a short .pyptr/PETER.md, makes the folders and offers trust()): done | pyptr.setup('project') writes .pyptr/PETER.md, skills/ and agents/, and offers trust
 
 Rows that did not hold when run:
 
@@ -875,19 +875,19 @@ Rows that did not hold when run:
 
 Gaps:
 
-- **should** Recorded answers are replayed for a different harness (src/pyptr/_replaying.py: _place(), lookup(), _index(); the recorder's prompt cell in src/pyptr/_notebook.py): open
-- **should** A coaching call cannot be recorded or replayed (src/pyptr/_coach.py: coach(), which raises ReplayError; recording side in _notebook.py and _replaying.py): open
-- **should** Coaching without check= never keeps new guidance (src/pyptr/_coach.py: _perfect() and _verdict()): open
-- **should** Guides are headings without text (docs/guide/*.md (16 of 17 pages); docs/reference/*.md is name lists): open
-- **blocker** The pyptr shell command does not exist yet (src/pyptr/cli.py and __main__.py; pyproject.toml:49 names pyptr.cli:main): open
-- **should** Marketplace files for the plugin are not generated (Repository root, written by dev/plugins.py): open
-- **should** The orchestration skill does not mention harnesses (src/pyptr/data/skills/pyptr-orchestration/SKILL.md and src/pyptr/data/agent.md): open
-- **nice** No offline help on security, data sent, or settings (src/pyptr/_tools/members.py: help() and _entries(); a page under src/pyptr/data/): open
-- **should** A plan limit can go unnoticed during coaching (src/pyptr/_coach.py: _limited(); src/pyptr/_providers/_cli.py:37 LIMIT and claude_code.py _limited()): open
-- **should** Kept coaching is not shown (src/pyptr/_coach.py: _note()): open
-- **nice** coach() takes no per-call options and no named objects (src/pyptr/_coach.py: coach() signature): open
-- **nice** Plan use and token projection are not shown before coaching (src/pyptr/_coach.py: _Work.improve()): open
-- **nice** Bundled skill content is thinner (src/pyptr/data/skills/): open
-- **should** Policies, hooks, tools and providers registered in the session do not reach coaching runs (src/pyptr/_coach.py _Work.__init__ (the job holds prompt, settings, system and rules only) and src/pyptr/_child.py trial()): open
-- **should** A key kept only in this Python session does not reach coaching runs (src/pyptr/_coach.py _Work.__init__ (self.keys) and _trial(), which keep only variables already in os.environ): open
-- **nice** A harness with a function, class or lambda from the notebook cannot be coached (src/pyptr/_coach.py _Pickler.reducer_override()): open
+- **should** Recorded answers are replayed for a different harness (src/pyptr/_replaying.py: _place(), lookup(), _index(); the recorder's prompt cell in src/pyptr/_notebook.py): done | same change as for the changed harness
+- **should** A coaching call cannot be recorded or replayed (src/pyptr/_coach.py: coach(), which raises ReplayError; recording side in _notebook.py and _replaying.py): done | by P8, through recorder() and lookup()
+- **should** Coaching without check= never keeps new guidance (src/pyptr/_coach.py: _perfect() and _verdict()): done | the first change whose run finished and delivered as before is kept, and the person is told so at the start
+- **should** Guides are headings without text (docs/guide/*.md (16 of 17 pages); docs/reference/*.md is name lists): done | lanes G1 to G9 wrote every guide and reference page; a checker ran each page
+- **blocker** The pyptr shell command does not exist yet (src/pyptr/cli.py and __main__.py; pyproject.toml:49 names pyptr.cli:main): done | cli.py and __main__.py; checked from the wheel in a fresh venv
+- **should** Marketplace files for the plugin are not generated (Repository root, written by dev/plugins.py): done | generated; a test fails when they are out of date
+- **should** The orchestration skill does not mention harnesses (src/pyptr/data/skills/pyptr-orchestration/SKILL.md and src/pyptr/data/agent.md): done | section Harnesses in pyptr-orchestration/SKILL.md
+- **nice** No offline help on security, data sent, or settings (src/pyptr/_tools/members.py: help() and _entries(); a page under src/pyptr/data/): done | peter.help("security"), "data" and "settings"
+- **should** A plan limit can go unnoticed during coaching (src/pyptr/_coach.py: _limited(); src/pyptr/_providers/_cli.py:37 LIMIT and claude_code.py _limited()): done | pyptr's own limit message and the paid-credits notice stop the rounds; a second call in the same process needs P3 to repeat the notice
+- **should** Kept coaching is not shown (src/pyptr/_coach.py: _note()): done | the new coaching is printed in full, with a line to read it before relying on it
+- **nice** coach() takes no per-call options and no named objects (src/pyptr/_coach.py: coach() signature): done | **named_data: objects by name, and options of peter() for the runs of this call
+- **nice** Plan use and token projection are not shown before coaching (src/pyptr/_coach.py: _Work.improve()): done | a line on the shared 5-hour and weekly limits, and a token projection after the starting runs; current plan use is left out because pyptr has no source for it
+- **nice** Bundled skill content is thinner (src/pyptr/data/skills/): done | the missing counterpart, shiny-python, was added
+- **should** Policies, hooks, tools and providers registered in the session do not reach coaching runs (src/pyptr/_coach.py _Work.__init__ (the job holds prompt, settings, system and rules only) and src/pyptr/_child.py trial()): done | they are sent to each run, with prompts, named agents and plugins; what cannot be sent, or a plugin that does not load there, is an error that names it; commands and describers do not travel
+- **should** A key kept only in this Python session does not reach coaching runs (src/pyptr/_coach.py _Work.__init__ (self.keys) and _trial(), which keep only variables already in os.environ): done | P8 through _auth.child_keys; seen in the diff, not tried by me
+- **nice** A harness with a function, class or lambda from the notebook cannot be coached (src/pyptr/_coach.py _Pickler.reducer_override()): done | sent by value, now also Enum classes, named tuples and functions that use submodules; Protocol, TypedDict and generic classes are refused with a message that names them

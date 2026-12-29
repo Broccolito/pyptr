@@ -8,10 +8,12 @@ Needs Chrome or Chromium ($CHROME, else the usual places) and says so when there
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -49,7 +51,17 @@ def run_chrome(chrome: str, page: Path, *options: str) -> str:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
         fixed = ["--headless=new", "--disable-gpu", "--use-mock-keychain", f"--user-data-dir={profile}"]
         command = [chrome, *fixed, *options, page.as_uri()]
-        return subprocess.run(command, check=False, capture_output=True, text=True, timeout=300).stdout
+        printed = Path(profile, "stdout.txt")
+        with printed.open("w") as stream:  # a pipe would stay open as long as a helper process Chrome leaves behind
+            process = subprocess.Popen(command, stdout=stream, stderr=subprocess.DEVNULL, start_new_session=True)
+            try:
+                process.wait(timeout=120)
+            except subprocess.TimeoutExpired:
+                pass
+            finally:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+        return printed.read_text()
 
 
 def fill(html: str, month: str) -> str:

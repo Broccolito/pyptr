@@ -1,0 +1,78 @@
+{
+ "files": [
+  "src/pyptr/_app.py",
+  "src/pyptr/_mcp/client.py",
+  "src/pyptr/_mcp/server.py",
+  "tests/test_app.py",
+  "tests/test_mcp_client.py",
+  "tests/test_mcp_server.py"
+ ],
+ "code_lines": 3008,
+ "tests_passed": 268,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "`files` lists only what I changed. code_lines is the total for src/pyptr/_mcp, _app.py and dev/plugins.py; it was 2995.\n\nI read the contract, the work list and the engineer's changes, then tried to break the new parts:\n- About 60 snippets through `inspect(code=)`. One group of code that changes objects gets through; the cause is in P2's gate.\n- Malformed and hostile MCP entries in plugins. All were handled, and `load()` takes about 0.4 ms.\n- The last error in `status` as IPython leaves it, including syntax errors and exception groups.\n- A real Shiny app served from its kept data in a second Python process.\n- The time the secret check takes on objects of 20 to 200 MB.\n\nI found seven defects and fixed them. Tests cover all of them; for the running-code line in `status` I found the fault by reading, so that test was never run against the old code.\n\nAn app version now keeps only the names its file really takes from the session. A variable of a module-level comprehension with the same name as a session object may still be kept needlessly.\n\nI read release.yml but did not run it. I did not repeat the engineer's plugin checks in Claude Code and Codex, except `dev/plugins.py --check`, which passes. I stopped every process I started and removed my scratch files.",
+ "defects_fixed": [
+  "_app._keep: saving an object for an app version ran the object's own code outside the permission gate. An agent-made object whose `__reduce__` calls `shutil.rmtree` really ran it (the result was Errno 2 for a missing folder, not a refusal). Saving is now gated and a refusal is named in `lost`. Test: test_objects_are_kept_under_the_gate.",
+  "_app._holds_secret: objects over 200 kB were not checked for keys, so a dict with 1 MB of data and an `sk-ant-` key was written to `.pyptr/artifacts`. The first million parts of every object are now checked; an array counts as one part, so large tables cost almost nothing. Test: test_a_key_in_a_large_object_is_found.",
+  "_app._keep: every name read anywhere in app.py was taken from the session, also imports, function arguments and names the file defines itself. That stored data needlessly and printed false 'is not kept' notes. New `_from_session()` keeps only what the file takes from the session. Test: test_only_what_the_file_takes_from_the_session_is_kept.",
+  "_app: `launch=False` raised SetupError without uvicorn, although it serves nothing. Test extended: test_the_missing_dependency_is_named_before_anything_is_written.",
+  "_mcp/server._status: the last error was shortened before secrets were removed, so a key cut in the middle was shown in part ('hunter2-hunter3-hu' in the failing test). Secrets are now removed first. Test extended: test_status_has_the_last_error_at_the_prompt.",
+  "_mcp/server._doing: the line of running code in `status` and in busy messages was cut to 80 characters before secrets were removed. Same fix, found by reading. Test: test_a_key_in_the_running_code_is_not_cut_in_half.",
+  "_mcp/client._handle: log messages of an MCP server showed non-ASCII text as \\u escapes and had no size limit. They are now readable, at most 64 kB each, and survive invalid Unicode. Test extended: test_the_log_of_a_running_server."
+ ],
+ "concerns": [
+  "`inspect(code=)` is marked read-only for clients, but plan mode lets through a changing method handed to a builtin: `list(map(xs.append, [1]))` changed the user's list, and the gate also allows it with sorted, max, filter and functools.reduce. The cause is in _gate.py (P2). Until it is fixed, a client that skips approval for read-only tools can change objects this way.",
+  "The secret check of kept app objects still misses keys inside string columns of tables (stored as one block of bytes), keys held as bytes, keys after the first million parts, and short passwords of no known pattern.",
+  "Kept data of old app versions is never deleted, so a project with many versions of large tables grows.",
+  "release.yml has never run on GitHub, and its wheel check fails until src/pyptr/cli.py exists.",
+  "`pyptr mcp` still cannot start: src/pyptr/cli.py and __main__.py are missing, `serve` is not exported in __init__.py, and _loop.py does not call `_plugins.prepare`. All were still so when I looked."
+ ],
+ "needs_from_others": [
+  "P2: src/pyptr/_gate.py, static check of plan mode: a bound method that is not known to read (`xs.append`, `xs.remove`, `d.update`) must be refused when it is passed as an argument to a builtin or library function such as map, filter, sorted, max or functools.reduce. It is already refused for `df.x.apply(xs.append)`.",
+  "K1: src/pyptr/cli.py `main(argv)` must send `pyptr mcp ARGS` to `pyptr._mcp.bridge.main(ARGS)` and exit with its result; src/pyptr/__main__.py calls the same main.",
+  "K1: src/pyptr/__init__.py must export `serve` as `_mcp.server:serve`.",
+  "K1: src/pyptr/_loop.py `Run.__init__` must call `_plugins.prepare(session)` before `_tools.for_run`; the preview in _prompt.py (K2) needs the same call.",
+  "D: README.md needs the line `<!-- mcp-name: io.github.Broccolito/pyptr -->` for the MCP Registry.",
+  "D: docs/guide/mcp.md needs the client snippet with `uvx pyptr mcp`, `pyptr.serve(label=...)`, `inspect` with code, servers of plugins, and the server log in `pyptr.mcp(\"name\")`. The app guide needs kept data, `page.html` and `launch=False`.",
+  "Maintainer: push the marketplace files, tag v0.1.0, create the GitHub environment `pypi` with a required reviewer, register the trusted publisher on PyPI, then run the release workflow by hand with the tag."
+ ],
+ "contract_changes": [
+  "_app.app(id, app=None, *, title=None, port=None, open=None, stop=False, launch: bool = True) -> Artifact",
+  "_app.explain(error: BaseException) -> str  (was _explain)",
+  "artifact.json version rows gain `data: {name: file}` and `lost: {name: reason}`",
+  "_mcp.server.serve(..., label: str | None = None) -> ServerHandle | None",
+  "_mcp.server.ServerHandle.__init__(target, port, undo, label: str), with attribute `label`",
+  "MCP tool `inspect` gains the arguments `code` (string) and `timeout` (number)",
+  "discovery record serve-<pid>.json: `label` is the given label or \"\"; a record without the field is ignored",
+  "_mcp.client.Connection.said() -> str",
+  "_mcp.config.ServerSpec.source may be \"plugin:<name>\", and `own` is true for it",
+  "_mcp.config.load() reads _plugins.mcp_servers() -> list[tuple[str, str, Path, dict[str, Any]]]",
+  "dev/plugins.py: SHA256SUMS covers every pyptr* file in the output folder; server.json is checked and versioned with the other manifests",
+  "My fixes changed no public signature"
+ ],
+ "parity_lines": [
+  "MCP servers of a plugin are not added | done | load() reads _plugins.mcp_servers(); I also tried malformed and hostile entries",
+  "What was added cannot be removed or loaded again | needs P5 | not in this unit's files; not tested by me",
+  "Single extension files and extensions= are absent | needs P5 | _plugins.py and _registry.py; not tested by me",
+  "No check of an extension before it is used | needs P5 | _plugins.py; not tested by me",
+  "No prepared-only app and no plain HTML artifact | done | launch=False (now also without uvicorn) and page.html",
+  "App versions do not keep their data | done | the objects the file takes from the session are kept per version, saved under the gate and checked for keys",
+  "A row claimed parity but does not hold: List, open, stop and return to a version of an app | done | version=1 of a Shiny app served from its kept data in a new process",
+  "skills= and plugins= do nothing on an ordinary call | needs K1 | _loop.py must call _plugins.prepare(session)",
+  "`pyptr mcp` cannot start: there is no cli.py | needs K1 | cli.py and __main__.py are still missing; the bridge itself is tested",
+  "The plugin install lines in the README cannot work yet | needs K1 | the marketplace files exist and are current; cli.py, a push and the PyPI release are missing",
+  "`/mcp serve` ignores the mode of the chat | needs P7 | the engineer reports it is in P7's working tree; I did not test it",
+  "MCP servers of plugins and Claude bundles are left out | done | same change as the first item",
+  "No read-only tool that takes code | done | inspect(code=, timeout=) in plan mode; the gate still lets through a changing method passed to a builtin, which needs P2",
+  "Servers that ask the user for input are not supported | left | a rare feature of about 45 lines or more; pyptr announces no such capability",
+  "No release path for the bundle and the plugins | done | release.yml on a version tag, PyPI only by hand; not yet run on GitHub",
+  "No label for a served session | done | serve(label=...)",
+  "The user's last error is not in what an attached agent sees | done | in status, with secrets removed before it is shortened; checked with IPython",
+  "No way to serve without writing the record, and no client snippets | needs D | snippet for docs/guide/mcp.md; the switch is left out because the bridge finds sessions by the record",
+  "No log of a running MCP server's messages | done | pyptr.mcp(\"name\"); non-ASCII text is now readable and each message is limited",
+  "No MCP Registry file | done | plugins/pyptr/server.json; needs D for the mcp-name line in the README",
+  "The bridge's message about its own process is garbled | done | one plain sentence, tested",
+  "Marketplace files for the plugin are not generated | done | generated; a test fails when they are out of date"
+ ]
+}

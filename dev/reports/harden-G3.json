@@ -1,0 +1,45 @@
+{
+ "files": [
+  "docs/guide/system-one.md",
+  "docs/guide/tokens.md",
+  "docs/reference/results.md"
+ ],
+ "code_lines": 1260,
+ "tests_passed": 98,
+ "tests_failed": 1,
+ "lint_clean": true,
+ "notes": "I ran all runnable examples through tests/test_docs.py, and about 70 extra probes for input shapes, uncertainty, errors, budgets, caching, compaction, prompt sizes and prices. The \"jev\" cache examples ran against a stubbed decide() in a scratch home, including a Git clone answered without a key.\n\nThe strict build reports no issues. I looked at one sample of each page (light and dark, 1280 and 390 px). A script checked all 12 page, width and scheme combinations for overflow, missing images and dead same-page anchors: none found.\n\ncode_lines counts all lines of the three Markdown pages; ruff and mypy do not apply to them. The Python blocks are ruff-formatted.\n\nThe one failing test, test_pages_use_only_public_names, stops at docs/reference/ask-peter.md. results.md would fail it too, because `::: pyptr._system1.Decision` lines match its pattern. The first engineer reported no failure on these pages. I tried `::: pyptr.Decision`: the build cannot collect it, so the private path must stay and the test must change.\n\nSource files were being edited while I worked, and one full test run failed on nearly every page. The next runs were back to the single failure. I read the change in _system1.py and repeated the cache and decision probes; the pages still hold.\n\nI edited system-one.md and tokens.md only; results.md needed no change.",
+ "defects_fixed": [
+  "tokens.md said a subscription login and any server of your own have cost None. Running price() gave 0 for Ollama and a loopback server, None for Codex and a remote server; _providers/claude_code.py takes the CLI's own estimate at API prices. Rewritten.",
+  "tokens.md said long outputs are halved when half of the context is used. _tools/python.py halves them at half of the compaction limit. Corrected and linked.",
+  "tokens.md said the total can pass a budget by one request. Up to eight decision requests are under way at once, and the live Jev report shows 1,228 tokens used of a budget of 500. Corrected.",
+  "tokens.md said the model sees all your own messages after compaction. They are limited to the first and the newest within 2,000 tokens. The kept part is 20,000 tokens or a tenth of the window, whichever is less. Corrected.",
+  "tokens.md gave only the 60% rule. _compact.limit() returned 200,000 for million-token windows and 50% for a 32,768-token window. Both added.",
+  "tokens.md listed compact_at=inf as 'never compact'. _loop.py still compacts when the provider refuses a request as too long. Reworded.",
+  "tokens.md said providers that cache charge a tenth of the input price or less. The shipped catalog has ratios up to about 0.5 for others. Now limited to Anthropic, OpenAI and Google, with Anthropic's extra charge for cache writes.",
+  "system-one.md said the hand label is yes 'in 76 of 100 abstracts' for a bin that holds 62. Now 76% of the 62.",
+  "system-one.md gave 8 requests at once for emulation. It is 1 when the chat model runs on Ollama (_answers in _system1.py). Corrected.",
+  "system-one.md left out two limits, now added: the longest input (64,000 tokens for Jev, 32,000 through OpenRouter and Vercel, per the catalog), and that emulated answers can change between runs (live report: 0.90, then 0.05).",
+  "British spellings (labelled, Summarise, recognises, summarise, catalogue) changed to the American ones the other pages use."
+ ],
+ "needs_from_others": [
+  "tests/test_docs.py, test_pages_use_only_public_names: change the pattern `pyptr\\.(\\w+)` to `pyptr\\.([A-Za-z]\\w*)`, as unbuilt() in tests/conftest.py does. Every reference page with a `::: pyptr._module.name` line fails it now. I did not run the changed test.",
+  "src/pyptr/_errors.py, BudgetExceeded has no docstring. Exact text: \"\"\"The run reached a limit of `budget=`. `kind` is `tokens`, `cost` or `turns`, `limit` the limit and `used` what was used.\"\"\" Then remove that sentence from docs/reference/results.md.",
+  "src/pyptr/_errors.py, NoAnswerError. Use this text, not the first engineer's, which wrongly calls `index` the position of the first missing answer: \"\"\"A decision model gave no usable answer and the value was used as if it had. With `uncertain=\"stop\"`, `answers` holds all the answers and `index` the list of positions of the uncertain ones.\"\"\"",
+  "src/pyptr/_system1.py, prob() docstring example: 'randomised' should be 'randomized', as on the pages.",
+  "dev/figures.py: the gptr token article has a figure (prompt-prefix.svg, requests that repeat a cached prefix) with no pyptr counterpart. If it is drawn, it belongs in 'Three caches' of docs/guide/tokens.md.",
+  "zensical.toml: set docstring_options = { returns_multiple_items = false } globally for mkdocstrings, so the two per-object settings in results.md can go.",
+  "docs/assets/brand.css: add [data-md-color-scheme=\"default\"] img[src$=\".svg#dark\"] { display: none }, so the inline <style> lines in the guides can go."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "No live Jev, Clef, OpenRouter, Vercel, Anthropic or OpenAI call was made. Statements about real decision models rest on the code, the shipped catalog and dev/reports/live-system1.json, which did not cover Clef, OpenRouter or Vercel.",
+  "pyptr.setup(\"jev\") and pyptr.setup(\"ollama/clef-flash\") were read in _setup.py, not run. The image example was run only as far as the refusal by a model that takes no images.",
+  "Provider cache behaviour (minimum size, expiry, actual hits) and the statements that a crowded context makes answers worse and that models work better before the window is full are general knowledge, not tested.",
+  "400 tokens per abstract is an assumption, so 0.17 USD for 10,000 abstracts is arithmetic. Prices and token sizes are dated December 2026 and will age.",
+  "cache_commit=True works when it is set before the first question, as the guide says (tested with a clone). I did not test setting it later, which the first engineer reports as not taking effect.",
+  "The source is still changing. Recheck the numbers in tokens.md (670, 890, and 600 to 800 tokens) when the prompts are final: they stand in tables and in a text block that no test compares.",
+  "At 390 px, tables with four columns scroll sideways."
+ ],
+ "parity_lines": []
+}

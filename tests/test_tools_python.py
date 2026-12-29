@@ -4,17 +4,24 @@
 
 from __future__ import annotations
 
+import json
+import math
 import signal
 import threading
 from pathlib import Path
 
 import pytest
 
-from pyptr import _gate, _registry
-from pyptr._types import Image
+import pyptr
+from pyptr import _config, _gate, _lane, _registry, _text
+from pyptr._types import Image, Text
 from test_tools import Person, call, clean, make_run, python  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("clean")
+
+
+def code(text):
+    return {"name": "python", "args": {"code": text}}
 
 
 def test_objects_persist(make_run):
@@ -55,6 +62,45 @@ def test_only_inspection_can_stay_out_of_the_notebook(make_run):
     python(run, "1", record=False)
     python(run, "x = 1", record=False)
     assert [entry["record"] for entry in run.session.entries] == [False, True]
+
+
+@pytest.mark.parametrize(
+    ("make", "change"),
+    [
+        ("import pandas as pd\nx = pd.DataFrame({'a': [1, 2, 3]})", "x['a'] = 0"),
+        ("import numpy as np\nx = np.array([3, 1, 2])", "x.sort()"),
+        ("x = {'a': [1]}", "x['a'] = 2"),
+    ],
+)
+def test_code_that_changes_values_in_a_function_is_recorded(make_run, make, change):
+    run = make_run()
+    python(run, f"{make}\ndef bump(x):\n    {change}")
+    assert "[Names changed: x]" in python(run, "bump(x)", record=False).text
+    python(run, "len(x)", record=False)
+    assert [entry["record"] for entry in run.session.entries] == [True, True, False]
+
+
+def test_the_entry_says_how_far_the_code_came(make_run):
+    _gate.permissions(deny="write(*.csv)", scope="session")
+    run = make_run()
+    python(run, "x = 1\ny = 2\nopen('out' + chr(46) + 'csv', 'w')\nz = 3")
+    python(run, "x = 1\nexit()")
+    python(run, "x = 1\nwhile True: pass", timeout=0.3)
+    python(run, "x = 1\nx")
+    assert [(entry["status"], entry["done"]) for entry in run.session.entries] == [
+        ("blocked", 2),
+        ("blocked", 0),
+        ("timeout", 1),
+        ("ok", 2),
+    ]
+
+
+def test_what_ran_before_a_refusal_runs_in_a_replay(isolated):
+    _gate.permissions(deny="write(*.csv)", scope="session")
+    call = code("x = 41\nopen('out' + chr(46) + 'csv', 'w')\ny = 2")
+    s = pyptr.peter("Go", ns={}, model=pyptr.fake([call, "ok"]), quiet=True)
+    cells = json.loads(s.notebook.read_text())["cells"]
+    assert ["".join(cell["source"]).strip() for cell in cells if "x = 41" in "".join(cell["source"])] == ["x = 41"]
 
 
 def test_undo_of_a_call(make_run):
@@ -152,6 +198,29 @@ def test_many_small_writes_are_few_events(make_run):
     assert len(pieces) < 1000
 
 
+def test_the_person_sets_how_much_the_model_gets(make_run):
+    _config.config(result={"tokens": 300, "images": 1})
+    long = python(make_run(), "print('word ' * 20000)").text
+    assert _text.tokens(long) < 400
+    result = python(make_run(), FIGURES.format(2))
+    assert len(result.content) == 2
+    assert "at most 1 per call. peter.plot(2) shows figure 2.]" in result.text
+    _config.config(result={"images": 0})
+    assert (
+        "[2 of 2 figures not attached: the setting result.images is 0.]" in python(make_run(), FIGURES.format(2)).text
+    )
+
+
+def test_a_context_that_fills_up_halves_the_output(make_run):
+    sizes = []
+    for used in (1000, 90_000):
+        run = make_run()
+        run.model.context_window = 200_000
+        run.session.messages[0].usage.input = used
+        sizes.append(_text.tokens(python(run, "print('word ' * 20000)").text))
+    assert 3800 < sizes[0] < 4200 and 1800 < sizes[1] < 2200
+
+
 def test_long_output_is_cut_once_with_a_handle(make_run):
     text = python(make_run(), "print('word ' * 20000)\nx = 1").text
     assert text.count("peter.out(") == 1
@@ -182,13 +251,72 @@ def test_figures_for_a_model_without_vision_are_told(make_run):
 def test_no_more_than_three_figures(make_run):
     result = python(make_run(), FIGURES.format(5))
     assert len(result.content) == 4
-    assert "[2 of 5 figures not attached: at most 3 per call.]" in result.text
+    assert "[2 of 5 figures not attached: at most 3 per call. peter.plot(4) shows figure 4.]" in result.text
+
+
+def test_every_figure_can_be_fetched(isolated):
+    calls = [FIGURES.format(5), "peter.plot(5)", "peter.plot(4, path='f.png')", "peter.plot(6)", "peter.plot()"]
+    s = pyptr.peter("Draw", ns={}, model=pyptr.fake([*map(code, calls), "ok"]), quiet=True)
+    five, last, fourth, none, closed = [m for m in s.messages if m.role == "tool"]
+    shown = [[b.data for b in m.content if isinstance(b, Image)] for m in (five, last, fourth)]
+    assert [len(images) for images in shown] == [3, 1, 1]
+    assert len({*shown[0], *shown[1], *shown[2]}) == 5
+    assert (isolated / "f.png").read_bytes() == shown[2][0]
+    assert "There is no stored figure 6. The last call with figures left out made 5." in none.text
+    assert "There is no open figure" in closed.text
+    assert pyptr.peter.plot(4) is None  # as in a replay
+
+
+def test_a_stored_figure_is_saved_only_as_what_it_is(make_run, isolated):
+    run = make_run()
+    run.session.ns["peter"] = pyptr.peter
+    python(run, FIGURES.format(5))
+    assert "Figure 4 is kept as an image: save it as .png" in python(run, "peter.plot(4, path='f.pdf')").text
+    assert not (isolated / "f.pdf").exists()
+    assert not python(run, "peter.plot(4, path='f.PNG')").is_error
+    for wrong in (0, -1, 6):
+        assert f"There is no stored figure {wrong}." in python(run, f"peter.plot({wrong})").text
+    shown = python(run, "import numpy as np\npeter.plot(np.int64(5))")
+    assert [type(block) for block in shown.content] == [Text, Image]
+
+
+def test_no_limit_on_figures_and_text(make_run):
+    _config.config(result={"tokens": math.inf, "images": math.inf})
+    run = make_run()
+    assert len(python(run, FIGURES.format(5)).content) == 6
+    assert len(python(run, "print('word ' * 20000)").text) >= 100_000
+    assert [entry["images"] for entry in run.session.entries] == [5, 0]
 
 
 # ---------------------------------------------------------------- stopping
 
 
-def test_the_timeout_of_the_call_goes_before_the_setting(make_run):
+def test_a_stop_reaches_code_that_waits_for_a_job_on_another_thread(make_run):
+    run, results = make_run(), []
+    run.session.ns["peter"] = pyptr.peter
+    python(run, "job = peter.bg([__import__('sys').executable, '-c', 'import time; time.sleep(600)'])")
+
+    def wait():
+        run.lane = _lane.Lane()
+        results.append(python(run, "print('waiting')\njob.wait()"))
+
+    thread = threading.Thread(target=wait)
+    thread.start()
+    while not run.session.named("tool_output"):
+        thread.join(0.01)
+    run.cancel.set()
+    thread.join(60)
+    ended = not thread.is_alive()
+    run.session.ns["job"].kill()
+    thread.join()
+    assert ended and "Interrupted" in results[0].text
+
+
+def test_the_model_cannot_raise_the_timeout_of_the_person(make_run):
+    assert "Timed out after 0.3 s" in python(make_run(timeout=0.3), "while True: pass", timeout=600).text
+
+
+def test_the_shorter_timeout_counts(make_run):
     run = make_run(timeout=600)
     result = python(run, "x = 1\nwhile True: pass", timeout=0.3)
     assert result.is_error

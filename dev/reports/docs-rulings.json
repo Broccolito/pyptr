@@ -1,0 +1,1527 @@
+{
+ "unit": "docs-rulings",
+ "rulings": [
+  {
+   "id": "S01",
+   "kind": "order",
+   "subject": "Navigation order",
+   "ruling": "Home; Get started (Getting started, Execution model, Why Peter?); Ask Peter (Models, Configuration, Console, Jupyter, Typed decisions); Build workflows (Tools and apps, Record and replay, Skills and plugins, Teams, Harnesses); Extend (Extending pyptr, MCP); Understand (Token efficiency, Security and privacy); Examples; Reference with the glossary last; Cheat sheet; Cheat sheet for agents; Changelog. The group name 'Get started' stays, because a test reads it.",
+   "evidence": "Strict build of the merged copy: 'No issues found'.",
+   "edits": [
+    {
+     "lane": "site",
+     "file": "zensical.toml",
+     "instruction": "Exact text: lane-site.json, id S01, 2 edits. New nav groups; reference/glossary.md after reference/cli.md; Cheat sheet for agents after Cheat sheet."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/getting-started.md",
+     "instruction": "Exact text: lane-guides-a.json, id S01. New list under 'Where to go next', in nav order."
+    }
+   ]
+  },
+  {
+   "id": "F01",
+   "kind": "contradiction",
+   "subject": "Installation while pyptr is not on PyPI (with S24 and the extras of S40)",
+   "ruling": "One marked section of README.md, named status, holds everything that is true only before the release. Pages with an install command include it; pages that name an extra link to the home page's installation section. No other sentence says 'under construction' or 'not on PyPI yet'. At the release, empty the section and keep the markers. The extras are jupyter, app, images and keyring.",
+   "evidence": "facts/apply.py and snip.py: the text appears once per including page. The same install command with the local repository installed 0.1.0; the GitHub address was not fetched. S24 was dropped because it made more copies of the note.",
+   "edits": [
+    {
+     "lane": "site",
+     "file": "README.md",
+     "instruction": "Exact text: lane-site.json, id F01, 2 edits. Delete the Status quote; replace the development-version paragraph by the marked section start:status to end:status."
+    },
+    {
+     "lane": "site",
+     "file": "docs/cheatsheet.html",
+     "instruction": "Exact text: lane-site.json, id F01. All four extras, and one sentence on an unreleased version."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/getting-started.md",
+     "instruction": "Exact text: lane-guides-a.json, id F01. Include README.md:status; shorten the home page sentence."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/jupyter.md",
+     "instruction": "Exact text: lane-guides-a.json, id F01, 2 edits. Include README.md:status after the pip block; 'needs only pyptr without the extra'."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/configuration.md",
+     "instruction": "Exact text: lane-guides-a.json, id F01. The keyring extra as a link."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/mcp.md",
+     "instruction": "Exact text: lane-guides-b.json, id F01. Include README.md:status under Connect an agent."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/tools-and-apps.md",
+     "instruction": "Exact text: lane-guides-b.json, id F01. The app extra as a link."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/examples/results-app.md",
+     "instruction": "Exact text: lane-examples.json, id F01. The app extra as a link."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/examples/mcp-live-session.md",
+     "instruction": "Exact text: lane-examples.json, id F01. The Connect an agent sentence also says what to use before the first release."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/changelog.md",
+     "instruction": "Exact text: lane-examples.json, id F01. 'The first version. pyptr is ...'"
+    }
+   ]
+  },
+  {
+   "id": "F02",
+   "kind": "contradiction",
+   "subject": "Mode of pyptr.serve() (with the example part of S06)",
+   "ruling": "Without `mode=` the server uses your configured mode, and `yolo` becomes `auto`. A later `serve()` without `mode=` keeps the mode it has. `serve(mode=\"yolo\")` is an error. No page calls `auto` the default of `serve()`.",
+   "evidence": "facts/run.sh serve.py: unset -> auto, plan -> plan, manual -> manual, yolo -> auto; serve(mode=\"yolo\") -> ConfigError. The words '`auto`, the default' in S06 were wrong and are not used.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/mcp.md",
+     "instruction": "Exact text: lane-guides-b.json, id F02, 3 edits. Table row auto, the sentence on yolo, the sentence on a second serve()."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/examples/mcp-live-session.md",
+     "instruction": "Exact text: lane-examples.json, id F02. The table under 'Choose how much it may do' becomes two short paragraphs that link to mcp.md."
+    }
+   ]
+  },
+  {
+   "id": "F03",
+   "kind": "contradiction",
+   "subject": "What rewind() takes back",
+   "ruling": "`session.rewind()` takes back the last call that changed something; calls made in one reply go together. `session.rewind(-1)` takes back the last turn, `session.rewind(2)` keeps the first two turns.",
+   "evidence": "facts/run.sh rewind.py: rewind() removed only the last of three calls, turns stayed 1; rewind(-1) removed the whole turn.",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/getting-started.md",
+     "instruction": "Exact text: lane-guides-a.json, id F03. rewind() -> rewind(-1)."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/examples/live-data.md",
+     "instruction": "Exact text: lane-examples.json, id F03. rewind() -> rewind(-1)."
+    },
+    {
+     "lane": "reference",
+     "file": "docs/reference/sessions.md",
+     "instruction": "Exact text: lane-reference.json, id F03. 'Undo the last call or whole turns'."
+    },
+    {
+     "lane": "site",
+     "file": "docs/cheatsheet.html",
+     "instruction": "Exact text: lane-site.json, id F03. Entry run.rewind(-1), short enough for the printed column."
+    }
+   ]
+  },
+  {
+   "id": "F04",
+   "kind": "contradiction",
+   "subject": "Sub-agents and shared objects",
+   "ruling": "Sub-agents, members and forks work on the same objects as you. In a team, code that would change a shared object in place is refused in every mode, and the member is told to work on a copy; only its own `item` of `parallel=` may be changed. A single sub-agent and a fork are not refused: what they change in place changes for everybody.",
+   "evidence": "facts/run.sh shared.py: the in-place change of one agent, a nested peter() and a fork was visible outside; a team of two and pyptr.parallel() refused it, also in yolo.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/teams.md",
+     "instruction": "Exact text: lane-guides-b.json, id F04. What each member sees."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/execution.md",
+     "instruction": "Exact text: lane-guides-b.json, id F04. One object for all, with a link to teams.md#what-each-member-sees."
+    }
+   ]
+  },
+  {
+   "id": "F05",
+   "kind": "contradiction",
+   "subject": "What each permission mode runs",
+   "ruling": "`plan` runs what only reads the project or assigns new names, and refuses the rest. `manual` runs the same and asks before anything else, also before reading a file outside the project. `edits` is `manual`, and the tools write and edit may change project files except instruction files. `auto`, the default, runs everything except critical actions. `yolo` also reads secrets and changes configuration without asking, and still asks before the other critical actions.",
+   "evidence": "facts/run.sh modes.py ran each kind of action in each mode with nobody to ask.",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/configuration.md",
+     "instruction": "Exact text: lane-guides-a.json, id F05, 3 edits. Rows plan, manual, yolo."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/security.md",
+     "instruction": "Exact text: lane-guides-b.json, id F05, 2 edits. List items manual and yolo."
+    },
+    {
+     "lane": "site",
+     "file": "docs/cheatsheet.html",
+     "instruction": "Exact text: lane-site.json, id F05, 3 edits. Rows manual, auto, yolo, each on one printed line."
+    }
+   ]
+  },
+  {
+   "id": "F06",
+   "kind": "term",
+   "subject": "critical action, and the home of the modes (with S06)",
+   "ruling": "A critical action is hard to take back or touches what pyptr protects, so `auto` asks before it. Reading a secret is one of them; no page says 'critical actions and secrets'. The word and the table for choosing a mode are in configuration.md#modes, the exact policy in security.md#modes. mcp.md keeps its own table. Every other page says one or two sentences and links to configuration.md#modes.",
+   "evidence": "facts/run.sh modes.py: pyptr.risk(\"open('.env').read()\") is level 4 critical, kind secret. POLICY_TEXT in src/pyptr/_gate.py: read, not run.",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/configuration.md",
+     "instruction": "Exact text: lane-guides-a.json, id F06, 2 edits. The definition, and the last sentence of Modes."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/getting-started.md",
+     "instruction": "Exact text: lane-guides-a.json, id F06, 2 edits. Keep the words 'The default mode is `auto`', which a test reads."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/console.md",
+     "instruction": "Exact text: lane-guides-a.json, id F06. Link to configuration.md#modes."
+    },
+    {
+     "lane": "site",
+     "file": "README.md",
+     "instruction": "Exact text: lane-site.json, id F06. The paragraph on auto, manual and yolo."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/security.md",
+     "instruction": "Exact text: lane-guides-b.json, id F06, 2 edits. List item auto, and the link to Configuration after the first paragraph of Modes."
+    }
+   ]
+  },
+  {
+   "id": "F07",
+   "kind": "contradiction",
+   "subject": "Platforms (with S15)",
+   "ruling": "pyptr's tests run on Linux with Python 3.12 to 3.15 and on macOS with Python 3.13. Windows has not been tested. This stands once, in the Limits of getting-started.md. Other pages keep only what is special to them.",
+   "evidence": "Read, not run: .github/workflows/ci.yml:13-24; dev/INTEGRATION.md:58-61. The sentence of S15 for mcp.md is not used; the item is deleted.",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/getting-started.md",
+     "instruction": "Exact text: lane-guides-a.json, id F07. The one statement on platforms."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/jupyter.md",
+     "instruction": "Exact text: lane-guides-a.json, id F07. Where the magics were tried by hand."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/console.md",
+     "instruction": "Exact text: lane-guides-a.json, id F07. Only the line-by-line chat on Windows."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/execution.md",
+     "instruction": "Exact text: lane-guides-b.json, id F07. Delete the platform item of Limits."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/security.md",
+     "instruction": "Exact text: lane-guides-b.json, id F07. Delete the platform item; put nothing in its place."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/mcp.md",
+     "instruction": "Exact text: lane-guides-b.json, id F07. Delete the platform item of Limits."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/changelog.md",
+     "instruction": "Exact text: lane-examples.json, id F07. 'Windows has not been tested.'"
+    }
+   ]
+  },
+  {
+   "id": "F08",
+   "kind": "contradiction",
+   "subject": "The stop button of a notebook",
+   "ruling": "In a terminal Ctrl-C stops the run. In a notebook the stop button pauses it and opens a box: Enter continues, a text steers, `stop` or a second press ends the run.",
+   "evidence": "Read, not run: dev/CONTRACT.md R15; src/pyptr/_jupyter.py _pause.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/execution.md",
+     "instruction": "Exact text: lane-guides-b.json, id F08, 2 edits. Interruption and time limits; In a notebook."
+    }
+   ]
+  },
+  {
+   "id": "F09",
+   "kind": "contradiction",
+   "subject": "Plan mode and recorded answers (settles F09 against S34)",
+   "ruling": "The model and the data are not compared with the recording, and of the mode only whether it is `plan`. A recorded plan never runs in place of the job. A trial in `plan` mode before the job is recorded does no harm; a trial after that takes the place of the job, and the next night asks the model again.",
+   "evidence": "facts/run.sh planfirst.py: plan 2 requests; manual 2; manual again 0; plan 2; manual 2 again. pyptr.turns() lists one turn each time, the last one.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/replay.md",
+     "instruction": "Exact text: lane-guides-b.json, id F09. What is compared."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/examples/unattended.md",
+     "instruction": "Exact text: lane-examples.json, id F09. The item on the trial run."
+    }
+   ]
+  },
+  {
+   "id": "F10",
+   "kind": "contradiction",
+   "subject": "replay=\"off\" and replay=\"live\"",
+   "ruling": "For an agent call both ask the model and record the new turn in place of the old one. For typed decisions only `live` asks again; with `off` the cached answers are still used.",
+   "evidence": "facts/run.sh live.py for agent calls. Decisions: read, not run, src/pyptr/_system1.py:1044.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/replay.md",
+     "instruction": "Exact text: lane-guides-b.json, id F10. One sentence below the table of replay modes."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/system-one.md",
+     "instruction": "Exact text: lane-guides-a.json, id F10. '`\"off\"` does not.'"
+    }
+   ]
+  },
+  {
+   "id": "F11",
+   "kind": "contradiction",
+   "subject": "A deny rule and the folders above it",
+   "ruling": "A rule for a folder also covers deleting, moving or renaming a folder above it. A rule that only names a kind of file, such as `write(*.csv)`, does not stop deleting a folder that holds such files.",
+   "evidence": "facts/run.sh above.py: with deny write(data/raw/**), `rm -r data`, `mv data data2` and shutil.rmtree('data') were refused; with write(*.csv), `rm -r data` ran.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/security.md",
+     "instruction": "Exact text: lane-guides-b.json, id F11. Replace the paragraph 'The rule speaks about paths below data/raw'."
+    }
+   ]
+  },
+  {
+   "id": "F12",
+   "kind": "contradiction",
+   "subject": "A second Shiny app (with S35)",
+   "ruling": "Shiny serves one app at a time in a Python process. A second one is refused, and the error names the call that stops the first.",
+   "evidence": "facts/run.sh shiny2.py: PyptrError 'Shiny can run one app at a time in a Python process, and one is running. To stop it: pyptr.artifacts(\"one\", stop=True)'.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/tools-and-apps.md",
+     "instruction": "Exact text: lane-guides-b.json, id F12. The item of Limits."
+    }
+   ]
+  },
+  {
+   "id": "F13",
+   "kind": "contradiction",
+   "subject": "readonly=True tools in plan mode",
+   "ruling": "A tool of yours marked `readonly=True` runs in `plan` and `manual` mode without a question, also when agent code calls it as a helper. pyptr believes you. Trusted MCP tools run there only as direct tools, as mcp.md says.",
+   "evidence": "facts/run.sh ro.py: 'got 1' in plan, manual, edits and auto, both ways. MCP: read, not run, src/pyptr/_gate.py:1265.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/tools-and-apps.md",
+     "instruction": "Exact text: lane-guides-b.json, id F13. The sentence on readonly=True."
+    }
+   ]
+  },
+  {
+   "id": "F14",
+   "kind": "contradiction",
+   "subject": "The plan in a notebook",
+   "ruling": "The plan appears in the cell as formatted text without tags, and `pyptr.last().plan` holds it.",
+   "evidence": "facts/run.sh jup.py: s.plan is without tags. src/pyptr/_jupyter.py:32 and 300 strip them (read, not run).",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/jupyter.md",
+     "instruction": "Exact text: lane-guides-a.json, id F14."
+    }
+   ]
+  },
+  {
+   "id": "F15",
+   "kind": "contradiction",
+   "subject": "scrub(), stored keys and redaction (with S10)",
+   "ruling": "`pyptr.scrub()` knows the keys in the environment, those that setup() stored, those this process loaded or used, and texts in the form of a common key. No call before it is needed. What pyptr protects is said in security.md#secrets-and-redaction; the worked example of scrub() is in configuration.md.",
+   "evidence": "facts/run.sh scrub.py: a new process that calls only scrub('notes.log') found a stored key: ['notes.log: openai_key (1)'].",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/configuration.md",
+     "instruction": "Exact text: lane-guides-a.json, id F15, 2 edits. Find a key that reached a file."
+    },
+    {
+     "lane": "reference",
+     "file": "docs/reference/setup.md",
+     "instruction": "Exact text: lane-reference.json, id F15. The paragraph on scrub()."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/security.md",
+     "instruction": "Exact text: lane-guides-b.json, id F15, 2 edits. The example goes, a link to configuration.md#find-a-key-that-reached-a-file stays."
+    }
+   ]
+  },
+  {
+   "id": "F16",
+   "kind": "contradiction",
+   "subject": "What max_nested_calls counts",
+   "ruling": "It limits the agent calls that one piece of agent code may make, 20 by default. The next piece starts from zero. Typed decisions do not count.",
+   "evidence": "facts/run.sh nest.py with limit 2: the third call failed, and the next piece in the same turn made two more.",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/configuration.md",
+     "instruction": "Exact text: lane-guides-a.json, id F16. The table row."
+    }
+   ]
+  },
+  {
+   "id": "F17",
+   "kind": "contradiction",
+   "subject": "Trust and when it ends (with S07)",
+   "ruling": "The home is configuration.md#trust-a-project. Trust ends when one of these is added, changed or deleted: in `.pyptr/` settings.json, mcp.json, SYSTEM.md, .env, agents/ and plugins/; in the project .env and the MCP files of other agents. A change to AGENTS.md, PETER.md, a skill or a prompt template does not end it. What you change through pyptr keeps it. Other pages say one or two sentences and link.",
+   "evidence": "facts/run.sh trust.py and planfirst.py changed, added and deleted these files one by one. The other names: _GATED in src/pyptr/_config.py (read, not run).",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/configuration.md",
+     "instruction": "Exact text: lane-guides-a.json, id F17. The full list."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/security.md",
+     "instruction": "Exact text: lane-guides-b.json, id F17. Short paragraph and link."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/skills-plugins.md",
+     "instruction": "Exact text: lane-guides-b.json, id F17. Short paragraph and link; the example above it stays."
+    }
+   ]
+  },
+  {
+   "id": "F18",
+   "kind": "home",
+   "subject": "Agent files and their fields (with S23)",
+   "ruling": "An agent file must have `name` and `description`; the rest is optional. The fields and folders are listed once, in skills-plugins.md#agent-files.",
+   "evidence": "facts/run.sh agentfile.py: 'Not used: .../nodesc.md: it has no description'; noname.md does not appear.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/teams.md",
+     "instruction": "Exact text: lane-guides-b.json, id F18. Replace the paragraph on the front matter."
+    }
+   ]
+  },
+  {
+   "id": "F19",
+   "kind": "accuracy",
+   "subject": "Checked and right as they are",
+   "ruling": "The seven thinking levels in models.md and on the cheat sheet, the event table of extending.md with the link from reference/sessions.md, undo.capture_max in configuration.md, and the output printed in unattended.md need no edit.",
+   "evidence": "facts/run.sh think.py and events.py; tests/test_docs.py passes for unattended.md in the merged copy.",
+   "edits": []
+  },
+  {
+   "id": "F20",
+   "kind": "accuracy",
+   "subject": "The model name on the cheat sheet",
+   "ruling": "The example of a full model name is `anthropic/claude-sonnet-5-6`, the default model of the other pages.",
+   "evidence": "src/pyptr/data/providers.json:7 \"default_model\": \"claude-sonnet-5-6\".",
+   "edits": [
+    {
+     "lane": "site",
+     "file": "docs/cheatsheet.html",
+     "instruction": "Exact text: lane-site.json, id F20. claude-sonnet-5-5:high -> claude-sonnet-5-6:high in the SVG."
+    }
+   ]
+  },
+  {
+   "id": "F21",
+   "kind": "accuracy",
+   "subject": "Options in the sheet the agent reads (changes F21 and S04)",
+   "ruling": "The options of the helpers are keyword-only. The sheet says so in one sentence and has no star in its signatures, because it holds calls that must parse as Python.",
+   "evidence": "With the stars of both halves, tests/test_cheatsheet.py failed in three tests: 'SyntaxError: Invalid star expression'. With the sentence all 18 pass.",
+   "edits": [
+    {
+     "lane": "site",
+     "file": "src/pyptr/data/agent.md",
+     "instruction": "Replace 'These calls go inside `python` code.' by 'These calls go inside `python` code; pass whatever has a default by name.' Change nothing else."
+    }
+   ]
+  },
+  {
+   "id": "T01",
+   "kind": "term",
+   "subject": "First explanation of the words, and the glossary (with S02)",
+   "ruling": "The words call, turn, session, run, model request, tool call, agent code, Python session, namespace and mode are explained in one section of getting-started.md, before 'Follow-up turns'. All words are defined once in docs/reference/glossary.md. The table of S02 is dropped.",
+   "evidence": "facts/run.sh turns.py: two prompts of three and two requests give session.turns 2 and 5 requests; budget={'turns': 2}, max_turns=2 and step(1) count model requests.",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/getting-started.md",
+     "instruction": "Exact text: lane-guides-a.json, id T01. New section '### The words for this' directly before '## Follow-up turns'."
+    },
+    {
+     "lane": "reference",
+     "file": "docs/reference/glossary.md",
+     "instruction": "New page, full text in lane-reference.json, id T01. The site lane adds it to the nav (S01). Entries begin with bold words, not code, because a test reads '- `name`: ' as public functions."
+    }
+   ]
+  },
+  {
+   "id": "T02",
+   "kind": "term",
+   "subject": "turn and model request",
+   "ruling": "A turn is a prompt and all that follows until its answer. One exchange with the model is a model request. `turns`, `max_turns` and `session.step()` count model requests, and each page says so where it uses them.",
+   "evidence": "facts/run.sh turns.py; src/pyptr/_session.py:345.",
+   "edits": [
+    {
+     "lane": "reference",
+     "file": "docs/reference/sessions.md",
+     "instruction": "Exact text: lane-reference.json, id T02. Session.step."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/models.md",
+     "instruction": "Exact text: lane-guides-a.json, id T02. max_turns counts model requests."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/teams.md",
+     "instruction": "Exact text: lane-guides-b.json, id T02. max_turns, also in model requests."
+    }
+   ]
+  },
+  {
+   "id": "T03",
+   "kind": "term",
+   "subject": "session and Python session",
+   "ruling": "`session` alone is a Session, the conversation. The running process with your objects is the 'Python session'. The heading 'Serve your session' in mcp.md, its anchor and the figure captions stay.",
+   "evidence": "grep 'your session' over docs and README.md; the pages used both senses.",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/getting-started.md",
+     "instruction": "Exact text: lane-guides-a.json, id T03, 6 edits."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/system-one.md",
+     "instruction": "Exact text: lane-guides-a.json, id T03. Table row 'Runs code'."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/models.md",
+     "instruction": "Exact text: lane-guides-a.json, id T03."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/console.md",
+     "instruction": "Exact text: lane-guides-a.json, id T03. Row !code."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/execution.md",
+     "instruction": "Exact text: lane-guides-b.json, id T03, 3 edits."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/mcp.md",
+     "instruction": "Exact text: lane-guides-b.json, id T03, 5 edits."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/tools-and-apps.md",
+     "instruction": "Exact text: lane-guides-b.json, id T03, 2 edits."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/skills-plugins.md",
+     "instruction": "Exact text: lane-guides-b.json, id T03."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/examples/mcp-live-session.md",
+     "instruction": "Exact text: lane-examples.json, id T03, 2 edits."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/examples/review-team.md",
+     "instruction": "Exact text: lane-examples.json, id T03."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/examples/live-data.md",
+     "instruction": "Exact text: lane-examples.json, id T03, 2 edits."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/examples/replay-notebook.md",
+     "instruction": "Exact text: lane-examples.json, id T03."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/examples/results-app.md",
+     "instruction": "Exact text: lane-examples.json, id T03, 2 edits."
+    },
+    {
+     "lane": "site",
+     "file": "README.md",
+     "instruction": "Exact text: lane-site.json, id T03, 2 edits."
+    }
+   ]
+  },
+  {
+   "id": "T04",
+   "kind": "term",
+   "subject": "recording",
+   "ruling": "The file that pyptr writes is the recording. `record` stays as the verb and in names of functions and settings. 'Keep a record you can rerun' in the README stays.",
+   "evidence": "grep; replay.md, reference/recording.md and pyptr.recordings() already use recording.",
+   "edits": [
+    {
+     "lane": "site",
+     "file": "README.md",
+     "instruction": "Exact text: lane-site.json, id T04. 'The recording is a plain file'."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/getting-started.md",
+     "instruction": "Exact text: lane-guides-a.json, id T04, 3 edits."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/jupyter.md",
+     "instruction": "Exact text: lane-guides-a.json, id T04."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/configuration.md",
+     "instruction": "Exact text: lane-guides-a.json, id T04. Heading 'Undo, recordings and display'."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/examples/unattended.md",
+     "instruction": "Exact text: lane-examples.json, id T04, 3 edits."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/examples/replay-notebook.md",
+     "instruction": "Exact text: lane-examples.json, id T04, 4 edits."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/changelog.md",
+     "instruction": "Exact text: lane-examples.json, id T04, 3 edits. One also changes summarised to summarized."
+    }
+   ]
+  },
+  {
+   "id": "T05",
+   "kind": "term",
+   "subject": "permission check, rule, policy",
+   "ruling": "What judges each action is the permission check. A rule is a pattern in your settings; a policy is a Python function. 'Gate' appears on no page.",
+   "evidence": "grep over docs: only the front matter of security.md had 'gate'.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/security.md",
+     "instruction": "Exact text: lane-guides-b.json, id T05. Description: 'the exact permission rules'."
+    }
+   ]
+  },
+  {
+   "id": "T06",
+   "kind": "term",
+   "subject": "member (of a team) and helper (of peter)",
+   "ruling": "A member is a sub-agent of a team. The functions that agent code calls as `peter.sh()` and so on are the helpers of `peter`.",
+   "evidence": "reference/agent-code.md and changelog.md already say helpers; Team.members is the attribute of a team.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/tools-and-apps.md",
+     "instruction": "Exact text: lane-guides-b.json, id T06, 5 edits."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/extending.md",
+     "instruction": "Exact text: lane-guides-b.json, id T06, 2 edits."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/console.md",
+     "instruction": "Exact text: lane-guides-a.json, id T06."
+    },
+    {
+     "lane": "reference",
+     "file": "docs/reference/agent-code.md",
+     "instruction": "Exact text: lane-reference.json, id T06. The same passage carries the link of S03 to ../agent-sheet.md, which the site lane writes."
+    }
+   ]
+  },
+  {
+   "id": "T07",
+   "kind": "term",
+   "subject": "prompt block, and Peter as it",
+   "ruling": "What `pyptr.prompt_block` adds is a prompt block, not a prompt section. Peter, the agent, is 'it'; 'he' is only for the two people of the name.",
+   "evidence": "The public name is pyptr.prompt_block; console.md had 'his own tools' and 'before he starts'.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/extending.md",
+     "instruction": "Exact text: lane-guides-b.json, id T07, 3 edits. Heading '## Commands and prompt blocks' and its links."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/console.md",
+     "instruction": "Exact text: lane-guides-a.json, id T07, 3 edits. Link extending.md#commands-and-prompt-blocks; 'its own tools'; 'before it starts'."
+    },
+    {
+     "lane": "reference",
+     "file": "docs/reference/extension.md",
+     "instruction": "Exact text: lane-reference.json, id T07."
+    }
+   ]
+  },
+  {
+   "id": "T08",
+   "kind": "style",
+   "subject": "US dollars",
+   "ruling": "In a sentence the unit is 'US dollars', not 'USD' and not 'dollars' alone.",
+   "evidence": "grep: models.md, teams.md and the reference write US dollars; four pages did not.",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/getting-started.md",
+     "instruction": "Exact text: lane-guides-a.json, id T08."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/system-one.md",
+     "instruction": "Exact text: lane-guides-a.json, id T08, 2 edits."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/tokens.md",
+     "instruction": "Exact text: lane-guides-a.json, id T08, 2 edits."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/jupyter.md",
+     "instruction": "Exact text: lane-guides-a.json, id T08."
+    }
+   ]
+  },
+  {
+   "id": "T09",
+   "kind": "style",
+   "subject": "American spelling (with S33)",
+   "ruling": "Pages use American spelling: summarized, randomized, colored, analyzes, judgment, catalog, recognized.",
+   "evidence": "grep for the British forms over docs, README.md, SECURITY.md, plugins and src. The changelog line is under T04.",
+   "edits": [
+    {
+     "lane": "examples",
+     "file": "docs/examples/screening.md",
+     "instruction": "randomised -> randomized in all places at once: texts, the key \"we randomised\" in `chances`, `question` and the printed output. Then run the page test."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/examples/live-data.md",
+     "instruction": "'coloured by diet' -> 'colored by diet'."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/examples/mcp-live-session.md",
+     "instruction": "Description: 'analyses the data' -> 'analyzes the data'."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/examples/unattended.md",
+     "instruction": "'needs judgement each time' -> 'needs judgment each time'."
+    },
+    {
+     "lane": "site",
+     "file": "dev/figures.py",
+     "instruction": "'shows the dark colours.' -> 'shows the dark colors.'"
+    }
+   ]
+  },
+  {
+   "id": "T10",
+   "kind": "term",
+   "subject": "preimage",
+   "ruling": "On its first use the text says that `pyptr.preimage` keeps the content of an object as it is before a change. After that it is 'the copier'.",
+   "evidence": "extending.md used 'copier' without the public name.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/extending.md",
+     "instruction": "Exact text: lane-guides-b.json, id T10. Section 'Undo for your own objects'."
+    }
+   ]
+  },
+  {
+   "id": "S03",
+   "kind": "gap",
+   "subject": "Cheat sheet for the agent",
+   "ruling": "The site gets one page, 'Cheat sheet for agents', which shows src/pyptr/data/agent.md itself through a snippet. Peter reads that text with peter.help() when it needs it; it is not in the system prompt.",
+   "evidence": "Built with --strict in the merged copy. About 600 tokens is an estimate at four characters a token.",
+   "edits": [
+    {
+     "lane": "site",
+     "file": "docs/agent-sheet.md",
+     "instruction": "New page, full text in lane-site.json, id S03."
+    },
+    {
+     "lane": "site",
+     "file": "zensical.toml",
+     "instruction": "Exact text: lane-site.json, id S03. llmstxt Guides get \"agent-sheet.md\"."
+    },
+    {
+     "lane": "site",
+     "file": "docs/cheatsheet.html",
+     "instruction": "Exact text: lane-site.json, id S03, 2 edits. The last line of Learn more, shortened so that it fits in print."
+    },
+    {
+     "lane": "site",
+     "file": "README.md",
+     "instruction": "Exact text: lane-site.json, id S03. A second row in the Learn more table."
+    },
+    {
+     "lane": "site",
+     "file": "docs/assets/pyptr-cheatsheet.pdf",
+     "instruction": "After all edits of docs/cheatsheet.html (F01, F03, F05, F20, S03, S32) run `uv run python dev/cheatsheet.py pdf` once, then `check` and tests/test_cheatsheet.py."
+    }
+   ]
+  },
+  {
+   "id": "S05",
+   "kind": "gap",
+   "subject": "llms.txt lacks the call itself",
+   "ruling": "llms.txt holds, in this order: the home page, the call with all its options, the sheet for agent code, the package index, the guides. Everything comes from the built pages and the shipped sheet.",
+   "evidence": "Built in the merged copy: 31.8 kB with these headings in this order; tests/test_docs.py passes.",
+   "edits": [
+    {
+     "lane": "site",
+     "file": "dev/docs.py",
+     "instruction": "Exact text: lane-site.json, id S05, 2 edits in llms()."
+    }
+   ]
+  },
+  {
+   "id": "S08",
+   "kind": "home",
+   "subject": "Undo",
+   "ruling": "The home is execution.md#what-can-be-undone. Other pages say that `session.rewind()` takes back changes to names, objects and files, not effects outside Python, and link there.",
+   "evidence": "facts misc.py: 'not restored (conflict: ...)' and rewind(force=True) 'restored'. The limit of 5,000 files: src/pyptr/_undo.py:326 (read, not run).",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/execution.md",
+     "instruction": "Exact text: lane-guides-b.json, id S08, 2 edits."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/security.md",
+     "instruction": "Exact text: lane-guides-b.json, id S08. Whole body of 'What cannot be undone'."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/teams.md",
+     "instruction": "Exact text: lane-guides-b.json, id S08. Link with the anchor."
+    }
+   ]
+  },
+  {
+   "id": "S09",
+   "kind": "home",
+   "subject": "What is sent, consent and context=",
+   "ruling": "The home is security.md#data-sent-to-providers. Other pages say in a sentence what the model receives, and link there.",
+   "evidence": "Read, not run: security.md, configuration.md, execution.md. The output of context= runs on tokens.md.",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/tokens.md",
+     "instruction": "Exact text: lane-guides-a.json, id S09."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/getting-started.md",
+     "instruction": "Exact text: lane-guides-a.json, id S09. Link in the introduction."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/configuration.md",
+     "instruction": "Exact text: lane-guides-a.json, id S09. Shorter last paragraph of Consent."
+    }
+   ]
+  },
+  {
+   "id": "S11",
+   "kind": "gap",
+   "subject": "returns=",
+   "ruling": "`returns=` names the type that `session.value` must have. `peter.ret()` checks the value and refuses one that does not fit; the model reads the reason and tries again. Nothing is converted. Without a fitting value the model is reminded once, the run ends with a warning, and `session.value` is None.",
+   "evidence": "returns.py and final.py show each case; the page example passes in the merged copy.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/execution.md",
+     "instruction": "Exact text: lane-guides-b.json, id S11, 2 edits. New section '### Ask for a type' before '## What the session retains', and a link to it."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/examples/unattended.md",
+     "instruction": "Exact text: lane-examples.json, id S11. Link to execution.md#ask-for-a-type."
+    }
+   ]
+  },
+  {
+   "id": "S12",
+   "kind": "gap",
+   "subject": "The three shipped skills",
+   "ruling": "A table says what high-performance-python, shiny-python and pyptr-orchestration help with. The last one loads only by name, because work with many agents is your choice.",
+   "evidence": "Read, not run: src/pyptr/data/skills/*/SKILL.md.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/skills-plugins.md",
+     "instruction": "Exact text: lane-guides-b.json, id S12. Table after the listing of pyptr.skills()."
+    }
+   ]
+  },
+  {
+   "id": "S13",
+   "kind": "gap",
+   "subject": "peter.stream()",
+   "ruling": "`peter.stream()` runs the same task and yields its events while it works. Leaving the loop early stops the run, and `pyptr.last()` is its session. A team, `parallel=`, `until=` and `background=True` cannot be streamed.",
+   "evidence": "stream.py and final.py; the page example passes in the merged copy.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/teams.md",
+     "instruction": "Exact text: lane-guides-b.json, id S13. New section '## Follow a run event by event' before '## Background work'."
+    }
+   ]
+  },
+  {
+   "id": "S14",
+   "kind": "gap",
+   "subject": "Coming back after a restart",
+   "ruling": "When Python ends, its objects are gone; the conversation and the code are in `.pyptr/sessions/`. `pyptr.resume()` restores the conversation, `pyptr.replay(session.notebook)` makes the objects again. The home is replay.md#come-back-after-a-restart.",
+   "evidence": "docs-unify/r1.py and r2.py as run by the shape editor in two processes: resume() gave the text and 2 turns, no objects; replay() printed '2 replayed / Objects: trial, slope'.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/replay.md",
+     "instruction": "Exact text: lane-guides-b.json, id S14, 2 edits. New section before 'Give an analysis to a reader'; the bullet 'After a restart' goes."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/execution.md",
+     "instruction": "Exact text: lane-guides-b.json, id S14. Link."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/getting-started.md",
+     "instruction": "Exact text: lane-guides-a.json, id S14. Link in Limits."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/console.md",
+     "instruction": "Exact text: lane-guides-a.json, id S14. Link."
+    }
+   ]
+  },
+  {
+   "id": "S16",
+   "kind": "gap",
+   "subject": "system= and SYSTEM.md",
+   "ruling": "`system=` adds text to the end of the system prompt of one new session. `.pyptr/SYSTEM.md` in a trusted project, or `~/.pyptr/SYSTEM.md`, replaces the text that pyptr ships. Tools, project instructions and the permission check stay.",
+   "evidence": "docs-unify/sysmd.py; the page example passes in the merged copy.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/skills-plugins.md",
+     "instruction": "Exact text: lane-guides-b.json, id S16. New section '### Change the system prompt' before '## Prompt templates'."
+    }
+   ]
+  },
+  {
+   "id": "S17",
+   "kind": "gap",
+   "subject": "Quarto and reports",
+   "ruling": "Record to a new .qmd file and render it with Quarto; pyptr does not write into a document of yours.",
+   "evidence": "docs-unify/qmd.py: ConfigError for an own document; 'quarto render rec.qmd' printed 'Output created: rec.html'.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/replay.md",
+     "instruction": "Exact text: lane-guides-b.json, id S17. Before the paragraph 'In Jupyter, call `peter()` in the cells of your own notebook'."
+    }
+   ]
+  },
+  {
+   "id": "S18",
+   "kind": "gap",
+   "subject": "A summary or a clean script of finished work",
+   "ruling": "There is no command that writes a report. Ask in the same session with `mode=\"plan\"`, so that nothing changes, and check the text against the notebook. `pyptr.export()` writes the script.",
+   "evidence": "docs-unify/qmd.py: a follow-up with mode=\"plan\" returned the summary and changed nothing.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/replay.md",
+     "instruction": "Exact text: lane-guides-b.json, id S18."
+    }
+   ]
+  },
+  {
+   "id": "S19",
+   "kind": "gap",
+   "subject": "Map of the folders",
+   "ruling": "One table in configuration.md says what is in `.pyptr/` of a project and in `~/.pyptr/`, and what belongs in Git.",
+   "evidence": "docs-unify/map.py: the listing after a run and what Git shows after pyptr.setup('project').",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/configuration.md",
+     "instruction": "Exact text: lane-guides-a.json, id S19. New section '### Where files are' before '## Settings by purpose'."
+    }
+   ]
+  },
+  {
+   "id": "S20",
+   "kind": "home",
+   "subject": "Budgets and usage",
+   "ruling": "The home is tokens.md#budgets. models.md says in one paragraph that a budget exists and what it raises; teams.md says only how a budget is shared.",
+   "evidence": "Read, not run; the page tests pass without the removed example.",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/models.md",
+     "instruction": "Exact text: lane-guides-a.json, id S20, 2 edits."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/teams.md",
+     "instruction": "Exact text: lane-guides-b.json, id S20."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/execution.md",
+     "instruction": "Link tokens.md -> tokens.md#budgets."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/security.md",
+     "instruction": "Link tokens.md -> tokens.md#budgets."
+    }
+   ]
+  },
+  {
+   "id": "S21",
+   "kind": "home",
+   "subject": "Prompt caching",
+   "ruling": "The home is tokens.md#three-caches. models.md says in one paragraph that there is nothing to configure.",
+   "evidence": "Read, not run: both sections.",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/models.md",
+     "instruction": "Exact text: lane-guides-a.json, id S21."
+    }
+   ]
+  },
+  {
+   "id": "S22",
+   "kind": "home",
+   "subject": "Provider classes and routers",
+   "ruling": "The home is extending.md#models. models.md says only when you need one.",
+   "evidence": "The page tests of models.md pass without the two examples.",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/models.md",
+     "instruction": "Exact text: lane-guides-a.json, id S22. Whole body of 'A provider in code'; both examples go."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/extending.md",
+     "instruction": "Exact text: lane-guides-b.json, id S22. Takes over what models.md said on the cache and on local=True."
+    }
+   ]
+  },
+  {
+   "id": "S25",
+   "kind": "home",
+   "subject": "The fork figure",
+   "ruling": "The fork is explained, with its figure, in teams.md#pipes-and-forks, and the figure uses the names of that page. Getting started keeps the short example and links there.",
+   "evidence": "tests/test_docs.py and tests/test_figures.py pass on the merged copy; the figure was looked at.",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/getting-started.md",
+     "instruction": "Exact text: lane-guides-a.json, id S25. Style line, figure and caption go; a link comes in their place."
+    },
+    {
+     "lane": "site",
+     "file": "dev/figures.py",
+     "instruction": "Exact text: lane-site.json, id S25, 5 edits in pipe-fork."
+    }
+   ]
+  },
+  {
+   "id": "F22",
+   "kind": "visual",
+   "subject": "Names in two figures (with S26)",
+   "ruling": "A figure uses the names of the example beside it: `sure` in decision-threshold, `counts` in app-versions.",
+   "evidence": "system-one.md assigns `sure`; tools-and-apps.md uses counts and peter.app(\"counts\").",
+   "edits": [
+    {
+     "lane": "site",
+     "file": "dev/figures.py",
+     "instruction": "Exact text: lane-site.json, id F22, 3 edits."
+    }
+   ]
+  },
+  {
+   "id": "S27",
+   "kind": "visual",
+   "subject": "Animated figures",
+   "ruling": "The figures stay animated, but every figure is complete from the first paint; the steps are then redrawn within five seconds. Print and screenshots show the whole drawing.",
+   "evidence": "Headless Chrome: a print of one-turn.svg was nearly empty before and complete after; tests/test_figures.py passes for all.",
+   "edits": [
+    {
+     "lane": "site",
+     "file": "dev/figures.py",
+     "instruction": "Exact text: lane-site.json, id S27. The animation lines of the style; the reduced-motion line stays."
+    }
+   ]
+  },
+  {
+   "id": "S28",
+   "kind": "visual",
+   "subject": "New figures",
+   "ruling": "Two figures are added: growing-prompt on Token efficiency and permission-order on Security. The other pages without a figure need none.",
+   "evidence": "Both drawn, rendered and looked at; tests/test_figures.py passes with the two names in NAMES.",
+   "edits": [
+    {
+     "lane": "site",
+     "file": "dev/figures.py",
+     "instruction": "Exact code: lane-site.json, id S28. Then run dev/figures.py once for S25, F22, S27, S28 and T09 together."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/tokens.md",
+     "instruction": "Exact text: lane-guides-a.json, id S28. Figure block at the end of 'What each turn adds'; the site lane writes the file."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/security.md",
+     "instruction": "Exact text: lane-guides-b.json, id S28. Figure block in 'Your own rules'; the site lane writes the file."
+    }
+   ]
+  },
+  {
+   "id": "S29",
+   "kind": "visual",
+   "subject": "Style blocks left in the guides",
+   "ruling": "No page has a style block of its own. A figure is two images, `figure.svg#only-light` and `figure.svg#dark`; brand.css hides the wrong one.",
+   "evidence": "docs/assets/brand.css has the rule; grep for '<style' found four pages, one of them handled in S25.",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/why-peter.md",
+     "instruction": "Delete the <style> line."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/system-one.md",
+     "instruction": "Delete the <style> line."
+    },
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/configuration.md",
+     "instruction": "Exact text: lane-guides-a.json, id S29, 2 edits. The style block goes; one image becomes two, width 432 kept."
+    }
+   ]
+  },
+  {
+   "id": "S30",
+   "kind": "visual",
+   "subject": "Reference signatures, labels and lists",
+   "ruling": "A signature shows the public name: `peter(...)`, not `__call__(...)`. Parameters are a list, not a table. Labels such as 'property' are not shown.",
+   "evidence": "Built with --strict; a screenshot at 500 px shows 'peter(' and the whole signature without scrolling.",
+   "edits": [
+    {
+     "lane": "site",
+     "file": "zensical.toml",
+     "instruction": "Exact text: lane-site.json, id S30. Three options of mkdocstrings."
+    },
+    {
+     "lane": "site",
+     "file": "dev/docs.py",
+     "instruction": "Exact text: lane-site.json, id S30, in finish()."
+    },
+    {
+     "lane": "site",
+     "file": "docs/assets/brand.css",
+     "instruction": "Exact text: lane-site.json, id S30. .doc-label goes, .doc-heading comes."
+    },
+    {
+     "lane": "reference",
+     "file": "docs/reference/setup.md",
+     "instruction": "Remove `docstring_options: returns_multiple_items: false` in all places; keep the other options. Exact text: lane-reference.json, id S30."
+    },
+    {
+     "lane": "reference",
+     "file": "docs/reference/extension.md",
+     "instruction": "The same removal (lane-reference.json, id S30)."
+    },
+    {
+     "lane": "reference",
+     "file": "docs/reference/harnesses.md",
+     "instruction": "The same removal (lane-reference.json, id S30)."
+    },
+    {
+     "lane": "reference",
+     "file": "docs/reference/recording.md",
+     "instruction": "The same removal (lane-reference.json, id S30)."
+    },
+    {
+     "lane": "reference",
+     "file": "docs/reference/discovery.md",
+     "instruction": "The same removal (lane-reference.json, id S30)."
+    },
+    {
+     "lane": "reference",
+     "file": "docs/reference/results.md",
+     "instruction": "The same removal (lane-reference.json, id S30)."
+    },
+    {
+     "lane": "reference",
+     "file": "docs/reference/agent-code.md",
+     "instruction": "The same removal (lane-reference.json, id S30)."
+    },
+    {
+     "lane": "reference",
+     "file": "docs/reference/sessions.md",
+     "instruction": "The same removal (lane-reference.json, id S30)."
+    }
+   ]
+  },
+  {
+   "id": "S31",
+   "kind": "visual",
+   "subject": "Width of code blocks, copy button, headings",
+   "ruling": "The copy button never covers code, and a long heading does not wrap for its hidden link mark. Long output scrolls in its box. Wide tables scroll in their box on a phone.",
+   "evidence": "The examples reviewer tried the padding on 39 pages at 390 and 1440 px, the guides-b reviewer the heading rule at 390 px. Limiting the padding to devices with hover is new here and was only built.",
+   "edits": [
+    {
+     "lane": "site",
+     "file": "docs/assets/brand.css",
+     "instruction": "Exact text: lane-site.json, id S31. Look at one guide and one reference page at 1440 and 375 px afterwards."
+    }
+   ]
+  },
+  {
+   "id": "S32",
+   "kind": "visual",
+   "subject": "Color scheme of the system",
+   "ruling": "The site and the cheat sheet follow the light or dark setting of the reader's system until the reader uses the switch; then that choice stays.",
+   "evidence": "Headless Chrome on a Mac with a dark system shows the merged pages dark with one switch. The switch itself was not clicked.",
+   "edits": [
+    {
+     "lane": "site",
+     "file": "zensical.toml",
+     "instruction": "Exact text: lane-site.json, id S32, 2 edits. A media query for each palette."
+    },
+    {
+     "lane": "site",
+     "file": "docs/cheatsheet.html",
+     "instruction": "Exact text: lane-site.json, id S32, 3 edits. Then check that a choice carries over between a page and the sheet, both ways."
+    }
+   ]
+  },
+  {
+   "id": "S36",
+   "kind": "gap",
+   "subject": "Small options that no guide names",
+   "ruling": "`name=` names a session, so that you find it in `pyptr.sessions()`. `timeout=` limits each piece of agent code. `record=False` is already explained.",
+   "evidence": "docs-unify/misc.py: name='fit' shows in the session's repr; timeout=0.2 gives 'Timed out after 0.2 s'.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/replay.md",
+     "instruction": "Exact text: lane-guides-b.json, id S36."
+    },
+    {
+     "lane": "examples",
+     "file": "docs/examples/unattended.md",
+     "instruction": "Exact text: lane-examples.json, id S36. The item on timeout=600."
+    }
+   ]
+  },
+  {
+   "id": "S37",
+   "kind": "gap",
+   "subject": "Slow models and silence",
+   "ruling": "If a slow model ends with \"went silent\", raise `first_byte_timeout` or `idle_timeout`.",
+   "evidence": "Read, not run: src/pyptr/_providers/_http.py:467.",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/configuration.md",
+     "instruction": "Add the ruling's sentence as the last line of '### Requests', before '## Environment and credentials'."
+    }
+   ]
+  },
+  {
+   "id": "S38",
+   "kind": "gap",
+   "subject": "Codex with a model provider of its own",
+   "ruling": "A `model_provider` in your Codex configuration is kept. Its key has to be named with `env_key` or `env_http_headers`; a key written into the file itself is not passed on, and pyptr says so.",
+   "evidence": "Read, not run: tests/test_codex.py:374-409.",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/models.md",
+     "instruction": "Exact text: lane-guides-a.json, id S38. Before '### Local models'."
+    }
+   ]
+  },
+  {
+   "id": "S39",
+   "kind": "home",
+   "subject": "Reference pages that no guide links to",
+   "ruling": "Each guide links to the reference page of its functions once.",
+   "evidence": "grep: no guide linked to reference/setup.md or reference/discovery.md.",
+   "edits": [
+    {
+     "lane": "guides-a",
+     "file": "docs/guide/configuration.md",
+     "instruction": "Exact text: lane-guides-a.json, id S39. Link to ../reference/setup.md in the introduction."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/mcp.md",
+     "instruction": "Exact text: lane-guides-b.json, id S39. Link to ../reference/discovery.md before '## Authenticate'."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/skills-plugins.md",
+     "instruction": "Exact text: lane-guides-b.json, id S39. Link to ../reference/discovery.md."
+    }
+   ]
+  },
+  {
+   "id": "S40",
+   "kind": "gap",
+   "subject": "Head of the cheat sheet",
+   "ruling": "The built cheat sheet has a canonical address and the same social tags as the other pages, added by the build. The file in docs/ stays as it is.",
+   "evidence": "In the merged build site/cheatsheet.html has the canonical link and og:url for cheatsheet.html.",
+   "edits": [
+    {
+     "lane": "site",
+     "file": "dev/docs.py",
+     "instruction": "Exact text: lane-site.json, id S40, 2 edits. A function social(page, info), used by finish() and for the sheet."
+    }
+   ]
+  },
+  {
+   "id": "S41",
+   "kind": "home",
+   "subject": "Writing a tool",
+   "ruling": "tools-and-apps.md#add-a-tool-of-your-own keeps the first example and tools=; extending.md#a-tool is the full account.",
+   "evidence": "Read, not run: both sections.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/tools-and-apps.md",
+     "instruction": "Exact text: lane-guides-b.json, id S41. Links with anchors."
+    }
+   ]
+  },
+  {
+   "id": "M01",
+   "kind": "home",
+   "subject": "Object descriptions (a repeat that neither half ruled on)",
+   "ruling": "The home is tokens.md#object-descriptions. execution.md and tools-and-apps.md keep one example each and link there.",
+   "evidence": "dev/reports/visual-reader.json, repeats. Read, not run.",
+   "edits": [
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/execution.md",
+     "instruction": "Exact text: lane-guides-b.json, id M01."
+    },
+    {
+     "lane": "guides-b",
+     "file": "docs/guide/tools-and-apps.md",
+     "instruction": "Exact text: lane-guides-b.json, id M01."
+    }
+   ]
+  }
+ ],
+ "source_requests": [
+  "tests/test_figures.py (NAMES): add \"growing-prompt\" and \"permission-order\" right after \"one-turn\". Must land together with S28 of the site lane.",
+  "src/pyptr/_gateway.py:109: thinking docstring -> `off, minimal, low, medium, high, xhigh or max. A model without the level gets the nearest one it has.`",
+  "src/pyptr/_gateway.py:96: agents docstring -> `Sub-agents: a name or `pyptr.agent()` for one session, a list or dict of them for a team.`",
+  "src/pyptr/_gateway.py (returns, Args of the call): -> `The type of the result, which is then in `session.value`. Without a value of this type it is None, with a warning.`",
+  "src/pyptr/_gateway.py:125, 265, 269; _text.py:87; _team.py:123: misspelt -> misspelled",
+  "src/pyptr/_gateway.py:138, 152; _team.py:990; _tools/members.py:431; _tools/__init__.py:35; _console/commands.py:295; data/skills/pyptr-orchestration/SKILL.md:15, 40; plugins/pyptr/.codex-plugin/plugin.json:20: Summarise -> Summarize (check tests that compare the text)",
+  "src/pyptr/_system1.py:208; data/skills/pyptr-orchestration/SKILL.md:57: randomised -> randomized",
+  "src/pyptr/_loops.py:136, 252, 547: judgement -> judgment (547 is an error text: check the tests)",
+  "src/pyptr/_usage.py:85, 90; _providers/_catalog.py; _providers/__init__.py; _providers/openai.py:260; data/COPYRIGHTS:24: catalogue -> catalog in docstrings, comments and text; rename nothing that is imported",
+  "src/pyptr/_describe.py:351; _tools/members.py:44; data/COPYRIGHTS:17: recognis- -> recogniz-",
+  "src/pyptr/_console/render.py:155; _console/markdown.py:37, 57, 168; _tools/output.py:21; data/skills/shiny-python/SKILL.md:27: colour -> color in text and comments",
+  "src/pyptr/_providers/_catalog.py:65 and _tools/files.py:520: normalis- -> normaliz-; _types.py:1: behaviour -> behavior",
+  "plugins/pyptr/.codex-plugin/plugin.json:14 and plugins/pyptr/skills/pyptr-live-python/SKILL.md:3: analyse -> analyze",
+  "src/pyptr/_describe.py:251; _gate.py:2157; _undo.py:303; _redact.py:225, 346: docstring examples with the public names pyptr.describe, pyptr.risk, pyptr.preimage, pyptr.redact, pyptr.scrub",
+  "src/pyptr/_tools/proc.py:90, 322, 335; _tools/search.py:371, 474, 512; _tools/files.py:244, 479, 722: docstring examples with the public names peter.sh, peter.bg, peter.jobs, peter.grep, peter.find, peter.ls, peter.read, peter.edit, peter.write",
+  "src/pyptr/_undo.py (preimage docstring): first line -> `Keep the content of an object as it is now, so that undo can put it back.`",
+  "src/pyptr/_app.py:153: drop the last sentence `This is `peter.app`.`",
+  "src/pyptr/_errors.py (Denied): -> `Raised inside agent code when an operation is refused. Not an Exception, so that agent code cannot swallow it by accident.`",
+  "src/pyptr/_errors.py (NoAnswerError): add `With `uncertain=\"stop\"`, `answers` holds all the answers and `index` the positions of the uncertain ones.` (attributes set at _system1.py:1258-1262; read, not run)",
+  "src/pyptr/_registry.py (command docstring): say that a returned text is shown and that {\"prompt\": ...} is sent to the model",
+  "src/pyptr/_session.py (class Session, Attributes): add name, model, mode, messages, parent, children, checkpoints, plan and error, which docs/reference/ask-peter.md now lists by hand",
+  "src/pyptr/_harness.py tailor, _coach.py coach, _registry.py router, _providers/fake.py, _replaying.py turns, _loops.py improve, _team.py parallel: wrap docstring examples longer than 88 characters",
+  "src/pyptr/data/skills/pyptr-orchestration/SKILL.md (first paragraph): add `Start with `import pyptr`: only `peter` is there without an import.`",
+  "dev/CONTRACT.md:31 (R19): add SYSTEM.md, prompts/, plugins/ and plans/ to the project folder, and SYSTEM.md, prompts/ and the chat history to the user folder, as the code has them"
+ ],
+ "defects": [
+  {
+   "title": "replay=\"off\" still returns cached typed decisions",
+   "file": "src/pyptr/_system1.py",
+   "severity": "should",
+   "evidence": "Line 1044: `if record and mode != \"live\":` reads the cache also for \"off\", while an agent call with \"off\" asks the model (facts/run.sh live.py). Read, not run for decisions. The pages describe it as it is (F10); if it is changed, drop the two sentences of F10."
+  },
+  {
+   "title": "The fields of a TypedDict given to returns= are not told to the model",
+   "file": "src/pyptr/_loop.py",
+   "severity": "should",
+   "evidence": "returns.py: the first request ends with 'It has to be of this type: Fit.' and names no field. _with_fields() handles only __dataclass_fields__, _fields and model_fields."
+  },
+  {
+   "title": "pyptr.export() writes plain Python into a target that ends in .ipynb or .qmd",
+   "file": "src/pyptr/_notebook.py",
+   "severity": "should",
+   "evidence": "pyptr.export('rec.qmd', 'a.ipynb') ends without an error; a.ipynb starts with '# The Python code of rec.qmd, written by pyptr.' and is not a notebook."
+  },
+  {
+   "title": "peter.search() does not find peter.grep by what it does",
+   "file": "src/pyptr/_tools/search.py",
+   "severity": "should",
+   "evidence": "chk.py: peter.search('search file contents') and peter.search('find text in files') do not list peter.grep in the first three. Its docstring line lacks the words text and contents."
+  },
+  {
+   "title": "The plugins for Claude Code and Codex cannot start before the PyPI release",
+   "file": "plugins/pyptr/.codex-plugin/plugin.json",
+   "severity": "should",
+   "evidence": "Both manifests start `uvx pyptr@0.1.0 mcp` (read, not run). The PyPI release must come before or with the first public plugin install; until then the status section says so (F01)."
+  },
+  {
+   "title": "SECURITY.md relies on private vulnerability reporting being switched on at GitHub",
+   "file": "SECURITY.md",
+   "severity": "should",
+   "evidence": "Line 10 tells people to report privately through GitHub. That is a repository setting for the maintainer; it was not checked."
+  },
+  {
+   "title": "Figures are nearly empty in print and at first paint",
+   "file": "dev/figures.py",
+   "severity": "should",
+   "evidence": "Headless Chrome: the PDF of one-turn.svg shows two lifelines and 'permission check'. Fixed by S27."
+  },
+  {
+   "title": "The message of MaxTurns says turns where it counts model requests",
+   "file": "src/pyptr/_loop.py",
+   "severity": "nice",
+   "evidence": "facts/run.sh turns.py: 'The run stopped after its maximum number of turns (2).' with session.turns 1. If it is changed, the output on docs/examples/unattended.md changes with it."
+  },
+  {
+   "title": "A shared object changed through a second name is not refused in a team",
+   "file": "src/pyptr/_team.py",
+   "severity": "nice",
+   "evidence": "facts/run.sh shared.py: `w = df; w['b'] = 1` in a member changed df for everybody. The limit is documented in teams.md."
+  },
+  {
+   "title": "risk() gives a reason that does not fit ordinary rows",
+   "file": "src/pyptr/_gate.py",
+   "severity": "nice",
+   "evidence": "facts/run.sh modes.py: rows of level 2 for a plain file write have the reason for disks and configuration files, and the written text is taken for a path in a second row."
+  },
+  {
+   "title": "session.text of a plan keeps the raw <proposed_plan> tags",
+   "file": "src/pyptr/_session.py",
+   "severity": "nice",
+   "evidence": "facts/run.sh jup.py: s.text has the tags, s.plan and the notebook cell do not."
+  },
+  {
+   "title": "A file without a name in .pyptr/agents is dropped without a word",
+   "file": "src/pyptr/_team.py",
+   "severity": "nice",
+   "evidence": "facts/run.sh agentfile.py: noname.md is neither listed nor under 'Not used'; nodesc.md is reported."
+  },
+  {
+   "title": "Long marker or path in the chat is cut or wraps to the first column",
+   "file": "src/pyptr/_console/render.py",
+   "severity": "nice",
+   "evidence": "Read, not run: samples on docs/guide/console.md."
+  },
+  {
+   "title": "setup() and providers() call an installed Claude Code or Codex ready without a check of its sign-in",
+   "file": "src/pyptr/_setup.py",
+   "severity": "nice",
+   "evidence": "Read, not run; from report harden-G1. The page says 'sign in first', which stays true."
+  },
+  {
+   "title": "The denied message of an unattended run does not list what was refused",
+   "file": "docs/examples/unattended.md",
+   "severity": "nice",
+   "evidence": "The tested page prints only 'The run stopped because an action needs approval and nobody can answer.' The source owner decides; the page follows its test."
+  }
+ ],
+ "notes": "FILES. Folder: scratch/docs-unify. rulings.json has all rulings with the exact old and new text of every edit. lane-site.json (45 edits), lane-guides-a.json (68), lane-guides-b.json (75), lane-reference.json (14) and lane-examples.json (31) have each lane's edits in the order to apply, grouped by file. In the result returned here the edits of one file are drawn together and point to those files by id; the lane files are the text to apply. merged/ is a full copy of the repository with all edits applied, to compare with. The scripts r1.py to r5.py and make.py build it all again.\n\nCHECKED. No file of the repository was changed by me. All edits were taken from today's working tree and applied together to merged/ without a collision. There: strict build 'No issues found'; tests/test_docs.py, tests/test_figures.py (with the two new names) and tests/test_cheatsheet.py: 177 passed; dev/cheatsheet.py pdf printed two pages and the test of the printed columns passes. In one earlier run the example of harnesses.md failed (start1 1.0 in place of 0.0) and then passed twice, in the copy and in an unchanged copy; it is not touched by these rulings, but may be flaky. The whole test suite was not run. The probes under facts/ are from the facts editor, those in the parent folder from the shape editor; I ran planfirst.py and did not repeat the others.\n\nSETTLED BETWEEN THE HALVES. F01 over S24. F02 over the words '`auto`, the default' in S06. T01 over the table of S02. S15 dropped for F07. F09 and S34 were each half right; the new text says when a plan trial does harm. F21 and S04 both asked for a star in agent.md, which breaks three tests; one sentence takes its place. F12 with S35, F15 with S10, F17 with S07, F18 with S23, F22 with S26 and T09 with S33 are one edit each. The limit on routers in S22 was already in extending.md.\n\nORDER OF WORK. The lanes can work in parallel; run the strict build after all are in. Until then these links and files are open: execution.md#ask-for-a-type, replay.md#come-back-after-a-restart, extending.md#commands-and-prompt-blocks, agent-sheet.md, reference/glossary.md, the include README.md:status, growing-prompt.svg and permission-order.svg. Run dev/figures.py once and print the cheat sheet once, each after all edits of its file. The cheat sheet columns have no line to spare. Match by the quoted text, not by line numbers.\n\nFOR THE MAINTAINER. S27 keeps the animation, S32 follows the reader's system scheme; both can be overruled. At the release, empty the status section and keep its markers.\n\nNOT COVERED, WITH THE REASON. Visual reports, blocker (old error message in unattended.md): the page now matches the code and its test passes. Wide tables of guides on a phone: they scroll in their box. Cloud routes at the end of models.md: left where they are, since S22 already takes the class and router part out. Early mentions of harnesses and teams in replay.md: acceptable, they have links. scripted() and seen() on two pages: each page has to run alone. 'Console' for the page and 'chat' for the conversation: kept, the glossary explains it. rewind(workspace=False): a parameter name, not changed. Tutorials and video: no such feature. A sample screen of a team in the chat, wire_log, logout, await session and session.checkpoints: minor, in the reference. Help for different versions of plugin and library: no behaviour to describe was established. The sitemap lacks the cheat sheet, because the theme writes it from Markdown pages. The README comment for the MCP Registry asked for in harden-P6 belongs to the release task. A space before 's' in elapsed times of a notebook cell: page and code agree now, so no edit.",
+ "needs_from_others": [
+  "tests/test_figures.py (NAMES): add \"growing-prompt\" and \"permission-order\" right after \"one-turn\". Must land together with S28 of the site lane.",
+  "src/pyptr/_gateway.py:109: thinking docstring -> `off, minimal, low, medium, high, xhigh or max. A model without the level gets the nearest one it has.`",
+  "src/pyptr/_gateway.py:96: agents docstring -> `Sub-agents: a name or `pyptr.agent()` for one session, a list or dict of them for a team.`",
+  "src/pyptr/_gateway.py (returns, Args of the call): -> `The type of the result, which is then in `session.value`. Without a value of this type it is None, with a warning.`",
+  "src/pyptr/_gateway.py:125, 265, 269; _text.py:87; _team.py:123: misspelt -> misspelled",
+  "src/pyptr/_gateway.py:138, 152; _team.py:990; _tools/members.py:431; _tools/__init__.py:35; _console/commands.py:295; data/skills/pyptr-orchestration/SKILL.md:15, 40; plugins/pyptr/.codex-plugin/plugin.json:20: Summarise -> Summarize (check tests that compare the text)",
+  "src/pyptr/_system1.py:208; data/skills/pyptr-orchestration/SKILL.md:57: randomised -> randomized",
+  "src/pyptr/_loops.py:136, 252, 547: judgement -> judgment (547 is an error text: check the tests)",
+  "src/pyptr/_usage.py:85, 90; _providers/_catalog.py; _providers/__init__.py; _providers/openai.py:260; data/COPYRIGHTS:24: catalogue -> catalog in docstrings, comments and text; rename nothing that is imported",
+  "src/pyptr/_describe.py:351; _tools/members.py:44; data/COPYRIGHTS:17: recognis- -> recogniz-",
+  "src/pyptr/_console/render.py:155; _console/markdown.py:37, 57, 168; _tools/output.py:21; data/skills/shiny-python/SKILL.md:27: colour -> color in text and comments",
+  "src/pyptr/_providers/_catalog.py:65 and _tools/files.py:520: normalis- -> normaliz-; _types.py:1: behaviour -> behavior",
+  "plugins/pyptr/.codex-plugin/plugin.json:14 and plugins/pyptr/skills/pyptr-live-python/SKILL.md:3: analyse -> analyze",
+  "src/pyptr/_describe.py:251; _gate.py:2157; _undo.py:303; _redact.py:225, 346: docstring examples with the public names pyptr.describe, pyptr.risk, pyptr.preimage, pyptr.redact, pyptr.scrub",
+  "src/pyptr/_tools/proc.py:90, 322, 335; _tools/search.py:371, 474, 512; _tools/files.py:244, 479, 722: docstring examples with the public names peter.sh, peter.bg, peter.jobs, peter.grep, peter.find, peter.ls, peter.read, peter.edit, peter.write",
+  "src/pyptr/_undo.py (preimage docstring): first line -> `Keep the content of an object as it is now, so that undo can put it back.`",
+  "src/pyptr/_app.py:153: drop the last sentence `This is `peter.app`.`",
+  "src/pyptr/_errors.py (Denied): -> `Raised inside agent code when an operation is refused. Not an Exception, so that agent code cannot swallow it by accident.`",
+  "src/pyptr/_errors.py (NoAnswerError): add `With `uncertain=\"stop\"`, `answers` holds all the answers and `index` the positions of the uncertain ones.` (attributes set at _system1.py:1258-1262; read, not run)",
+  "src/pyptr/_registry.py (command docstring): say that a returned text is shown and that {\"prompt\": ...} is sent to the model",
+  "src/pyptr/_session.py (class Session, Attributes): add name, model, mode, messages, parent, children, checkpoints, plan and error, which docs/reference/ask-peter.md now lists by hand",
+  "src/pyptr/_harness.py tailor, _coach.py coach, _registry.py router, _providers/fake.py, _replaying.py turns, _loops.py improve, _team.py parallel: wrap docstring examples longer than 88 characters",
+  "src/pyptr/data/skills/pyptr-orchestration/SKILL.md (first paragraph): add `Start with `import pyptr`: only `peter` is there without an import.`",
+  "dev/CONTRACT.md:31 (R19): add SYSTEM.md, prompts/, plugins/ and plans/ to the project folder, and SYSTEM.md, prompts/ and the chat history to the user folder, as the code has them"
+ ]
+}

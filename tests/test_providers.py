@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import time
 import types
 
@@ -11,7 +12,7 @@ import pytest
 
 from pyptr import _config, _providers
 from pyptr._errors import ConfigError, ProviderError, SetupError
-from pyptr._providers import _catalog, key_for, models, providers, record, register, resolve
+from pyptr._providers import _catalog, key_for, models, openai, providers, record, register, resolve  # noqa: F401
 from pyptr._providers.fake import fake
 from pyptr._types import ModelInfo
 
@@ -58,7 +59,7 @@ def table(monkeypatch):
         "ADAPTERS",
         {api: f"adapters_for_tests:{'Decider' if api == 'system-one' else 'Adapter'}" for api in _providers.ADAPTERS},
     )
-    monkeypatch.setattr(_providers, "_registered", {})
+    monkeypatch.setattr(_providers, "registered", {})
     monkeypatch.setattr(_providers, "_origins", {})
     monkeypatch.setattr(Adapter, "offered", [])
     monkeypatch.setattr(Cli, "found", False)
@@ -78,6 +79,7 @@ def store(monkeypatch):
     kept: dict[str, str] = {}
     module = types.ModuleType("pyptr._auth")
     module.stored_key = kept.get
+    module.key_pair = lambda rec: {}
     monkeypatch.setitem(sys.modules, "pyptr._auth", module)
     monkeypatch.setattr(sys.modules["pyptr"], "_auth", module, raising=False)
     return kept
@@ -151,7 +153,7 @@ def test_levels(id, wanted, sent):
 
 
 def test_levels_fall_back_and_reject_nonsense():
-    model = next(m for m in _catalog.listing("google") if _catalog.facts(m).get("levels") == ["minimal", "high"])
+    model = _catalog.declared(ModelInfo("lab", "steps"), {"levels": ["minimal", "high"]})
     assert _catalog.level(model, "max") == "high"
     assert _catalog.level(model, "low") == "high"
     with pytest.raises(ConfigError, match="'hihg'"):
@@ -164,11 +166,11 @@ def test_levels_fall_back_and_reject_nonsense():
 @pytest.mark.parametrize(
     ("ref", "found", "level"),
     [
-        ("sonnet", "anthropic/claude-sonnet-5-5", None),
-        ("Opus:high", "anthropic/claude-opus-5-5", "high"),
-        ("anthropic", "anthropic/claude-sonnet-5-5", None),
+        ("sonnet", "anthropic/claude-sonnet-5-6", None),
+        ("Opus:high", "anthropic/claude-opus-5-6", "high"),
+        ("anthropic", "anthropic/claude-sonnet-5-6", None),
         ("openai:low", "openai/gpt-6.2-sol", "low"),
-        ("anthropic/sonnet", "anthropic/claude-sonnet-5-5", None),
+        ("anthropic/sonnet", "anthropic/claude-sonnet-5-6", None),
         ("anthropic/claude-sonnet-5.5:max", "anthropic/claude-sonnet-5-5", "max"),
         ("claude-opus-4-8", "anthropic/claude-opus-4-8", None),
         ("gpt-6.2-sol", "openai/gpt-6.2-sol", None),
@@ -208,7 +210,7 @@ def test_the_provider_with_a_key_serves_an_unqualified_id(monkeypatch):
     ("ref", "text"),
     [
         ("sonet", r"Unknown model 'sonet'\. Did you mean .*sonnet"),
-        ("claude-sonnet-5-6", "Did you mean .*claude-sonnet-5-5"),
+        ("claude-sonnet-5-7", "Did you mean .*claude-sonnet-5-6"),
         ("nobody/x", "Unknown model 'nobody/x'"),
         ("", "Unknown model ''"),
         ("anthropic/", "Unknown model"),
@@ -240,7 +242,7 @@ def test_default_order(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", KEY)
     assert resolve()[1].ref == "google/gemini-4-hydrogen"
     monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
-    assert resolve()[1].ref == "anthropic/claude-sonnet-5-5"
+    assert resolve()[1].ref == "anthropic/claude-sonnet-5-6"
     with _config.override(model="gemini:low"):
         assert resolve()[1:] == (resolve("gemini")[1], "low")
 
@@ -615,7 +617,7 @@ def test_no_level_for_a_model_that_does_not_think(keys):
 
 
 def test_every_listed_model_resolves_to_itself(monkeypatch):
-    monkeypatch.setattr(_providers, "_status", lambda rec: (True, ""))
+    monkeypatch.setattr(_providers, "status", lambda rec: (True, ""))
     for model in models():
         found = _providers._find(model.ref)
         assert found
@@ -642,3 +644,295 @@ def test_a_factory_runs_once_whatever_the_threads():
     with ThreadPoolExecutor(8) as pool:
         assert len(set(map(id, pool.map(one, range(8))))) == 1
     assert len(built) == 1
+
+
+# ---------------------------------------------------------------- a fresh catalogue
+
+
+class Web:
+    """Stands for `_http.send`: a JSON answer per address."""
+
+    def __init__(self, monkeypatch, **answers):
+        from pyptr._providers import _http
+
+        self.asked, self.answers = [], answers
+        monkeypatch.setattr(_http, "send", self.send)
+
+    def send(self, method, url, *, headers=None, json=None, timeout=30):
+        self.asked.append((url, headers))
+        found = next(answer for part, answer in self.answers.items() if part.replace("_", ".") in url)
+        if isinstance(found, Exception):
+            raise found
+        return types.SimpleNamespace(json=lambda: found)
+
+
+def listed(**models):
+    """The list of models.dev, small."""
+    made = {name: {"models": {f"{name}-1": fact()}} for name in _catalog.LISTED.values()}
+    for name, rows in models.items():
+        made[name]["models"] = rows
+    return made
+
+
+def fact(**changes):
+    return {
+        "name": "A model",
+        "family": "x",
+        "release_date": "2026-01-01",
+        "tool_call": True,
+        "modalities": {"input": ["text"], "output": ["text"]},
+        "limit": {"context": 1000, "output": 100},
+    } | changes
+
+
+@pytest.fixture
+def catalogue():
+    yield
+    _catalog._refreshed().unlink(missing_ok=True)
+    _catalog._data.cache_clear()
+
+
+def test_the_shipped_catalogue_is_dated():
+    data = _catalog._read(_catalog._SHIPPED)
+    assert data["generated"] >= "2026-12-29"
+    assert set(data["models"]) == {*_catalog.LISTED, "typesafe", "ollama"}
+    assert _catalog.facts(_catalog.find("anthropic", "claude-opus-5-6"))["mid_system"]
+
+
+def test_a_refresh_brings_new_models_prices_and_short_names(monkeypatch, keys, catalogue):
+    efforts = [{"type": "effort", "values": ["none", "low", "high"]}]
+    tier = {"input": 8, "output": 9, "tier": {"type": "context", "size": 200_000}}
+    new = fact(
+        name="Claude Sonnet 9",
+        family="claude-sonnet",
+        release_date="2027-05-01",
+        reasoning=True,
+        reasoning_options=efforts,
+        cost={"input": 4, "output": 5, "tiers": [tier]},
+        structured_output=True,
+        canonical_model_id="anthropic/claude-sonnet-9",
+    )
+    rows = {
+        "claude-sonnet-9": new,
+        "claude-sonnet-9-healthcare": new | {"release_date": "2027-06-01"},  # a variant is not what `sonnet` means
+        "claude-sonnet-10": new | {"release_date": "2027-07-01", "status": "beta"},
+        "claude-old": fact(status="deprecated"),
+        "claude-voice": fact(modalities={"input": ["text"], "output": ["audio"]}),
+        "claude-opus-5-6": fact(family="claude-opus"),
+    }
+    web = Web(monkeypatch, models_dev=listed(anthropic=rows))
+    assert "claude-sonnet-9" in [m.id for m in models(refresh=True) if m.provider == "anthropic"]
+    assert [url for url, _ in web.asked] == ["https://models.dev/api.json"]
+    model = resolve("sonnet")[1]
+    assert (model.ref, model.price_in, model.context_window) == ("anthropic/claude-sonnet-9", 4, 1000)
+    assert _catalog.rates(model, 300_000)[:2] == (8, 9)
+    assert _catalog.facts(model)["levels"] == ["off", "low", "high"]
+    assert not {"claude-old", "claude-voice"} & {m.id for m in models("anthropic")}
+    assert _catalog.facts(resolve("opus")[1])["mid_system"]  # a reviewed fact of the shipped file is kept
+    assert resolve("jev")[1].ref == "typesafe/jev-latest"
+    _catalog._data.cache_clear()  # as the next process does
+    assert resolve("sonnet")[1].id == "claude-sonnet-9"
+    assert len(web.asked) == 1
+
+
+@pytest.mark.parametrize("answer", [[], {"anthropic": {}}, listed(openai={}), ProviderError("Cannot reach it")])
+def test_a_refresh_that_fails_changes_nothing(monkeypatch, catalogue, answer):
+    Web(monkeypatch, models_dev=answer)
+    with pytest.raises(ProviderError):
+        models(refresh=True)
+    assert not _catalog._refreshed().exists()
+    assert _catalog.aliases()["sonnet"].startswith("anthropic/claude-sonnet-")
+
+
+def test_a_damaged_or_older_kept_catalogue_is_not_used(catalogue):
+    file = _catalog._refreshed()
+    file.parent.mkdir(parents=True, exist_ok=True)
+    for text in (b"\xff no json", b"[]", b'{"generated": "2026-01-01", "models": {}}'):
+        file.write_bytes(text)
+        _catalog._data.cache_clear()
+        assert len(models()) > 600
+
+
+def test_a_provider_is_asked_what_the_key_can_use(monkeypatch, keys):
+    rows = [{"id": "claude-opus-5-6"}, {"id": "claude-next", "display_name": "Next", "max_input_tokens": 9}]
+    google = [
+        {"name": "models/gemini-4-hydrogen", "supportedGenerationMethods": ["generateContent"]},
+        {"name": "models/embed", "supportedGenerationMethods": ["embedContent"]},
+    ]
+    web = Web(monkeypatch, anthropic={"data": rows}, googleapis={"models": google}, openai=[])
+    known, new = models("anthropic", refresh=True)
+    assert known == _catalog.find("anthropic", "claude-opus-5-6")
+    assert (new.ref, new.name, new.context_window, new.price_in) == ("anthropic/claude-next", "Next", 9, None)
+    assert web.asked[0][0] == "https://api.anthropic.com/v1/models?limit=1000"
+    assert web.asked[0][1]["x-api-key"] == f"{KEY}-ANTHROPIC"
+    assert [m.id for m in models("google", refresh=True)] == ["gemini-4-hydrogen"]
+    with pytest.raises(ProviderError, match="OpenAI did not answer with a list of models"):
+        models("openai", refresh=True)
+    with pytest.raises(SetupError, match="No key for Mistral"):
+        models("mistral", refresh=True)
+
+
+# ---------------------------------------------------------------- what a person declares
+
+
+def test_facts_of_ones_own_models(keys):
+    own = {
+        "id": "thinker",
+        "levels": ["low", "high"],
+        "owner": "lab",
+        "prices": [["", 0, 1, 2, None, None], ["", 1000, 3, 4, None, None]],
+    }
+    by_budget = {"id": "counter", "budget": {"max": 4096}}
+    lab = {"base_url": "https://llm.lab.example/v1", "models": [own, by_budget]}
+    with _config.override(providers={"lab": lab}):
+        model, level = resolve("lab/thinker:max")[1:]
+        assert (level, model.thinking, model.price_in) == ("high", True, 1)
+        assert _catalog.rates(model, 5000)[:2] == (3, 4)
+        assert _catalog.facts(model)["effort"] is True
+        assert _catalog.facts(resolve("lab/counter")[1]) == {"budget": {"max": 4096}}
+
+
+@pytest.mark.parametrize(
+    ("wrong", "why"),
+    [
+        ({"thinking_levels": ["low"]}, "unknown 'thinking_levels'"),
+        ({"levels": ["huge"]}, "`levels` holds some of off, minimal"),
+        ({"prices": [[1, 2]]}, "a row of `prices` is"),
+        ({"prices": [["", 0, "1", 2, None, None]]}, "a row of `prices` is"),
+        ({"budget": 4096}, "`budget` is"),
+        ({"budget": {"max": "4k"}}, "`budget` is"),
+        ({"context_window": "32k"}, "`context_window` is a number"),
+    ],
+)
+def test_a_wrong_fact_is_named(wrong, why):
+    lab = {"base_url": "https://llm.lab.example/v1", "models": [{"id": "m", **wrong}]}
+    with _config.override(providers={"lab": lab}), pytest.raises(ConfigError, match=why):
+        resolve("lab/m")
+
+
+def test_an_own_address_of_a_known_api_knows_its_models(keys):
+    gateway = {"base_url": "https://ai.corp.example/bedrock", "api": "bedrock"}
+    with _config.override(providers={"gateway": gateway}):
+        model, level = resolve("gateway/us.anthropic.claude-sonnet-5-5:high")[1:]
+    assert (model.ref, level, model.thinking) == ("gateway/us.anthropic.claude-sonnet-5-5", "high", True)
+    assert model.price_in is None  # the gateway sets its own
+    assert _catalog.facts(model)["owner"] == "anthropic"
+
+
+def test_a_key_variable_may_be_one_text(monkeypatch):
+    monkeypatch.setenv("LAB_KEY", KEY)
+    with _config.override(providers={"lab": {"base_url": "https://llm.lab.example/v1", "env": "LAB_KEY"}}):
+        assert record("lab").env == ("LAB_KEY",)
+        assert key_for("lab") == KEY
+
+
+# ---------------------------------------------------------------- without a key, and local decision models
+
+
+def test_a_provider_without_a_key_is_enough_to_look_up_old_answers(monkeypatch):
+    with pytest.raises(SetupError, match="No key for Jev"):
+        resolve("jev")
+    assert resolve("jev", ready=False)[1].ref == "typesafe/jev-latest"
+    monkeypatch.setattr(Adapter, "offered", ProviderError("Cannot reach it"))
+    with pytest.raises(SetupError, match="Ollama does not answer"):
+        resolve("ollama/own-clef", kind="decision")
+    provider, model, _ = resolve("ollama/own-clef", kind="decision", ready=False)
+    assert (type(provider), model.kind) == (Decider, "decision")
+
+
+def test_an_installed_decision_model_is_the_default(monkeypatch):
+    offered = [ModelInfo("ollama", "qwen3", local=True), ModelInfo("ollama", "clef", kind="decision", local=True)]
+    monkeypatch.setattr(Adapter, "offered", offered)
+    monkeypatch.setattr(_providers, "_listening", lambda url: False)
+    with pytest.raises(SetupError, match=r'No System 1 model is set up. Run pyptr.setup\("jev"\)'):
+        resolve(kind="decision")
+    monkeypatch.setattr(_providers, "_listening", lambda url: ":11434" in url)
+    assert resolve(kind="decision")[1].ref == "ollama/clef"
+    monkeypatch.setenv("TYPESAFE_API_KEY", KEY)
+    assert resolve(kind="decision")[1].ref == "typesafe/jev-latest"
+
+
+# ---------------------------------------------------------------- harder cases
+
+
+def test_what_was_declared_goes_when_the_setting_goes(keys):
+    def levels():
+        return _catalog.facts(resolve("openai/gpt-6.2-sol")[1])["levels"]
+
+    listed = levels()
+    with _config.override(providers={"openai": {"models": [{"id": "gpt-6.2-sol", "levels": ["low"]}]}}):
+        assert levels() == ["low"]
+        assert resolve("openai/gpt-6.2-sol:max")[2] == "low"
+    assert levels() == listed != ["low"]
+    lab = {"base_url": "https://llm.lab.example/v1"}
+    with _config.override(providers={"lab": lab | {"models": [{"id": "m", "budget": {"max": 4096}}]}}):
+        assert _catalog.facts(resolve("lab/m")[1]) == {"budget": {"max": 4096}}
+    with _config.override(providers={"lab": lab | {"models": [{"id": "m", "levels": ["high"]}]}}):
+        assert "budget" not in _catalog.facts(resolve("lab/m")[1])
+
+
+def test_a_model_declared_without_levels_gets_none(keys):
+    lab = {"base_url": "https://llm.lab.example/v1", "models": [{"id": "m", "levels": []}]}
+    with _config.override(providers={"lab": lab}):
+        model, level = resolve("lab/m:high")[1:]
+    assert (level, model.thinking) == (None, False)
+
+
+def test_a_short_name_survives_a_plainer_model_and_a_renamed_family(monkeypatch, keys, catalogue):
+    rows = {
+        "gpt-9": fact(family="gpt", release_date="2027-01-02"),
+        "gpt-9-sol": fact(family="gpt-sol", release_date="2027-01-01"),
+        "gpt-9-sol-healthcare": fact(family="gpt-sol", release_date="2027-02-01"),
+        "gpt-8-sol": fact(family="gpt-sol", release_date="2026-01-01"),
+    }
+    before = _catalog.aliases()
+    Web(monkeypatch, models_dev=listed(openai=rows))
+    models(refresh=True)
+    assert _catalog.aliases()["gpt"] == "openai/gpt-9-sol"
+    # no model of the family claude-sonnet is listed any more: the name keeps its meaning
+    assert _catalog.aliases()["sonnet"] == before["sonnet"]
+
+
+def test_the_refreshed_list_of_another_version_is_not_used(monkeypatch, catalogue):
+    Web(monkeypatch, models_dev=listed())
+    models(refresh=True)
+    assert _catalog.find("openai", "openai-1")
+    file = _catalog._refreshed()
+    kept = json.loads(file.read_text())
+    file.write_text(json.dumps(kept | {"reviewed": {}}))  # its reviewed facts are not those of this pyptr
+    _catalog._data.cache_clear()
+    assert not _catalog.find("openai", "openai-1") and _catalog.find("openai", "gpt-6.2-sol")
+
+
+def test_refreshes_and_lookups_at_the_same_time(monkeypatch, catalogue):
+    small, large = listed(), listed(openai={f"m-{n}": fact() for n in range(50)})
+    answers = iter([small, large] * 6)
+    lock, wrong, done = threading.Lock(), [], threading.Event()
+
+    def send(*args, **more):
+        with lock:
+            found = next(answers)
+        return types.SimpleNamespace(json=lambda: found)
+
+    def caught(work):
+        try:
+            work()
+        except Exception as error:
+            wrong.append(repr(error))
+
+    def look():
+        while not done.is_set():
+            models("openai")
+            _catalog.find("openai", "m-7")
+
+    monkeypatch.setattr("pyptr._providers._http.send", send)
+    readers = [threading.Thread(target=caught, args=(look,)) for _ in range(4)]
+    writers = [threading.Thread(target=caught, args=(lambda: [models(refresh=True) for _ in range(4)],)) for _ in "abc"]
+    for thread in (*readers, *writers):
+        thread.start()
+    for thread in writers:
+        thread.join()
+    done.set()
+    for thread in readers:
+        thread.join()
+    assert wrong == []

@@ -5,10 +5,12 @@ from __future__ import annotations
 import contextvars
 import importlib
 import queue
+import re
 import secrets
 import sys
 import threading
 import time
+import typing
 import warnings
 from collections import deque
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
@@ -19,7 +21,7 @@ from types import CodeType, FrameType
 from typing import TYPE_CHECKING, Any
 
 from . import _config, _gate, _lane, _registry, _store, _text
-from ._errors import Cancelled, ConfigError, PermissionDenied
+from ._errors import Cancelled, ConfigError, PermissionDenied, PyptrError
 from ._redact import redact
 from ._types import EVENTS, Answer, Approval, Event, Image, Message, Provider, Question, to_json
 from ._undo import Checkpoints, RewindReport
@@ -32,6 +34,9 @@ if TYPE_CHECKING:
 
 # Settings of one call, not of the session.
 ONE_CALL = ("budget", "max_turns", "timeout", "returns", "context", "quiet", "replay")
+_ACTING = ("python", "edit", "write")  # the tools whose calls can be undone
+_COPIED = {"copied": True}  # a message that was written before: what it cost does not count again
+_PLAN = re.compile(r"<proposed_plan>(.*?)</proposed_plan>", re.DOTALL)
 _TREE_TEXT = "Model code cannot send steering messages to its own session tree."
 _BOOL_TEXT = "A session is neither true nor false: a chat model answered in words."
 
@@ -62,6 +67,19 @@ def _left_out(module: str, error: Exception) -> None:
 
 
 @dataclass(slots=True)
+class _Undone:
+    """What one `rewind()` took away."""
+
+    first: int | None  # of the calls that were undone
+    calls: bool  # there are checkpoints to do again
+    places: dict[int, int]
+    status: str
+    reason: str | None
+    messages: list[Message] = field(default_factory=list)
+    starts: list[int] = field(default_factory=list)
+
+
+@dataclass(slots=True)
 class Input:
     """Something that waits to be sent to the model."""
 
@@ -73,18 +91,11 @@ class Input:
 
 
 class Places(Checkpoints):
-    """Checkpoints that know their place in the conversation. A sub-agent's file changes count for its parent too."""
+    """The checkpoints of a session. A sub-agent's file changes count for its parent too."""
 
     def __init__(self, parent: Checkpoints | None) -> None:
         super().__init__()
         self.parent = parent
-        self.position = 0  # messages before the reply that makes the next calls
-        self.places: dict[int, int] = {}
-
-    def before(self, *args: Any, **kwargs: Any) -> int:
-        id = super().before(*args, **kwargs)
-        self.places[id] = self.position
-        return id
 
     def save_file(self, *args: Any, **kwargs: Any) -> None:
         super().save_file(*args, **kwargs)
@@ -157,11 +168,13 @@ class Session:
         self._thread: threading.Thread | None = None
         self._turns = _lane.Turns(_lane.EXEC_LOCK)  # of a background run
         self._questions: queue.SimpleQueue[Any] = queue.SimpleQueue()  # that it asks
+        self._undone: list[_Undone] = []  # what `redo()` brings back
         self._lock = threading.RLock()
         self._store: _store.Store | None = None
         self._recorder: Callable[[dict[str, Any]], None] | None = None
         self._opened = False
         self._unwritten: deque[dict[str, Any]] = deque()  # entries on their way to the file
+        self._writing = False
         self.billed = 0  # rows of `usage` that the file has
         self._source: str | None = None  # the session this one was forked from
         _store.live[self.id] = self
@@ -228,6 +241,14 @@ class Session:
     def text(self) -> str:
         """The last answer, or an empty text."""
         return next((message.text for message in reversed(self.messages) if is_answer(message)), "")
+
+    @property
+    def plan(self) -> str | None:
+        """The last plan that the model proposed in the mode plan, or None."""
+        texts = (message.text for message in reversed(self.messages) if message.role == "assistant")
+        return next(
+            (plan for text in texts for found in reversed(_PLAN.findall(text)) if (plan := found.strip())), None
+        )
 
     @property
     def objects(self) -> dict[str, Any]:
@@ -339,23 +360,30 @@ class Session:
         """
         if self.rests() and self.has_work():
             return self.go()
-        with self._turns.inside() if _lane.in_agent() else nullcontext():
-            if not self._ended(None if timeout is None else time.monotonic() + timeout):
-                return self
-        self._thread = None
-        self.check()
+        end = None if timeout is None else time.monotonic() + timeout
+        with self._turns.inside() if _lane.in_agent() else nullcontext() as idle:
+            ended = self._ended(lambda: end is not None and time.monotonic() >= end)
+        if not (ended or idle is None):  # code that still runs in this call ends first, and may ask
+            ended = self._ended(idle)
+        if ended:
+            self._thread = None
+            self.check()
         return self
 
-    def _ended(self, end: float | None) -> bool:
-        """Wait for the thread of a background run, and have the person answer what it asks. False at the time `end`."""
+    def _ended(self, over: Callable[[], bool]) -> bool:
+        """Wait for the thread of a background run, and have the person answer what it asks. False once `over()`."""
         from . import _loop, _ui
 
         run = _loop.current_run() if _lane.in_agent() else None
-        ui = run.ui if run else None
+        ui, above = (run.ui, run.session) if run else (None, None)
+        while above is not None:
+            if above is self:
+                raise ConfigError("Code cannot wait for the session that runs it.")
+            above = above.parent
         thread = self._thread
         while thread is not None and thread.is_alive():
-            left = 0.1 if end is None else min(0.1, max(0.0, end - time.monotonic()))
-            if asked := self._asked(left):
+            enough = over()
+            if asked := self._asked(0 if enough else 0.05):
                 question, box = asked
                 try:
                     ui = ui or _ui.pick(self.root)  # the person's own, not that of the run
@@ -363,7 +391,7 @@ class Session:
                 except BaseException:  # Ctrl-C: the question stays open
                     self._questions.put(asked)
                     raise
-            elif end is not None and time.monotonic() >= end:
+            elif enough:
                 return False
         return True
 
@@ -379,6 +407,8 @@ class Session:
 
     def check(self) -> None:
         """Raise the error the last run ended with, if any."""
+        if isinstance(self.error, PyptrError):  # its message says all: where pyptr found out does not help
+            raise self.error.with_traceback(None)
         if self.error is not None:
             raise self.error
 
@@ -457,46 +487,155 @@ class Session:
             fork.state["prompt"] = {"system": system}
         return fork
 
-    def rewind(self, to: int | None = None) -> RewindReport:
-        """Undo calls of the model: names, objects, files, and what it remembers of them.
+    def rewind(
+        self,
+        turn: int | None = None,
+        *,
+        to: int | None = None,
+        conversation: bool = True,
+        workspace: bool = True,
+        force: bool = False,
+        preview: bool = False,
+    ) -> RewindReport:
+        """Undo calls or whole turns of the model: names, objects, files, and what it remembers of them.
 
         Args:
-            to: Go back to before the checkpoint with this id, as `session.checkpoints.list()` shows it. None undoes the
-                last call that changed something.
+            turn: Keep this many turns: 2 keeps the first two, -1 undoes the last one, 0 undoes all. None undoes only
+                the last call that changed something. Calls that the model made in one reply go together.
+            to: Go back to before the call with this id, as `session.checkpoints.list()` shows it.
+            conversation: False leaves what the model remembers as it is.
+            workspace: False leaves names, objects and files as they are.
+            force: Also put back what you changed since, which is otherwise left alone. When a rewind has left
+                something already, call `redo()` first.
+            preview: Only tell what would happen.
 
         Returns:
-            What was restored, and what was not and why. What you changed since is left alone.
+            What was restored, and what was not and why. `redo()` takes it back.
+
+        Raises:
+            ConfigError: There is no such turn or call, or the session runs.
+            PermissionDenied: Code of the model called this, and the person did not approve it.
+
+        Examples:
+            >>> session.rewind(-1, preview=True)
+            object fit: would be removed
+            >>> session.rewind(-1)
         """
         self.check_free()
-        with _gate.trusted():
-            report = self.checkpoints.rewind(self.ns, to)
-        for item in report.restored:
-            if item.startswith("file ") and item.endswith("artifact.json"):
-                again = f'pyptr.artifacts("{Path(item[5:]).parent.name}", version=...)'
-                report.restored[item] += f"; an app that runs is still the later version, {again} starts another"
-        undone = [self.checkpoints.places[id] for id in report.checkpoints]
-        if undone:
-            cut = min(undone)
-            start = max((start for start in self._starts if start < cut), default=0)
+        places, starts, size = self.checkpoints.places, self._starts, len(self.messages)
+        if turn is not None:
+            if not -self.turns <= turn <= self.turns:
+                raise ConfigError(f"There is no turn {turn}: the session has {self.turns}.")
+            cut = [*starts, size][turn if turn >= 0 else self.turns + turn]
+            to = min((id for id, place in places.items() if place > cut), default=None)
+        else:
+            if to is None:
+                to = next((point["id"] for point in reversed(self.checkpoints.list())), None)
+            elif places.get(to, size + 1) > size:
+                raise ConfigError(f"There is no call {to} to undo.", hint="session.checkpoints.list() shows them.")
+            cut = size if to is None else places[to]
+            if cut < size and self.messages[cut].role == "assistant":
+                to = min(id for id, place in places.items() if place == cut)
+            start = max((start for start in starts if start < cut), default=0)
             if all(message.role == "user" for message in self.messages[start:cut]):
                 cut = start  # nothing is left of the turn but its prompt
-            _store.cut_to(cut, self.messages, self._starts)
+        report = RewindReport()
+        if workspace and to is not None:
+            with _gate.trusted():
+                report = self.checkpoints.rewind(self.ns, to, force=force, preview=preview, confirm=self._confirm())
+            for item in report.restored:
+                if item.startswith("file ") and item.endswith("artifact.json"):
+                    again = f'pyptr.artifacts("{Path(item[5:]).parent.name}", version=...)'
+                    report.restored[item] += f"; an app that runs is still the later version, {again} starts another"
+        elif workspace and any(m.tool_name in _ACTING and not m.is_error for m in self.messages[cut:]):
+            report.add("objects and files", why="an earlier process or session made these calls")
+        talk = conversation and cut < size
+        if preview or not (talk or report.checkpoints):
+            return report
+        if to is None or not workspace:  # else `Checkpoints` asked
+            _approved("undo turns of a session")
+        first = to if workspace else None
+        gone = _Undone(first, bool(report.checkpoints), dict(places), self.status, self.reason)
+        told = {"to": to, "restored": report.restored, "not_restored": report.not_restored}
+        if talk:
+            gone.messages, gone.starts = self.messages[cut:], [start for start in starts if start >= cut]
+            _store.cut_to(cut, self.messages, starts)
             self.status, self.reason, self.error = "idle", None, None
-            told = {"restored": report.restored, "not_restored": report.not_restored}
-            self.append({"type": "rewind", "to": to, "messages": cut, **told})
+            if not workspace:  # the calls stay done, and belong to what is before the cut now
+                self.checkpoints.put({id: cut for id, place in places.items() if place > cut})
+            self.append({"type": "rewind", "messages": cut, **told, **({} if workspace else {"code_from": None})})
+        else:
+            self.append({"type": "rewind", "messages": size, **told, "code_from": cut})
+        self._undone.append(gone)
         return report
 
-    def compact(self) -> None:
+    def redo(self) -> RewindReport:
+        """Take back the last `rewind()`, as long as the session has not run since.
+
+        Returns:
+            What was brought back, and what was not and why.
+
+        Examples:
+            >>> session.rewind(-1)
+            >>> session.redo()
+        """
+        self.check_free()
+        if not self._undone:
+            return RewindReport()
+        gone, report = self._undone[-1], RewindReport()
+        if gone.calls:
+            with _gate.trusted():
+                report = self.checkpoints.redo(self.ns, confirm=self._confirm())
+        else:
+            _approved("bring back turns of a session")
+        self._undone.pop()
+        self.checkpoints.put(gone.places)
+        if not gone.messages:
+            self.append({"type": "redo"})
+        self._starts += gone.starts
+        for message in gone.messages:
+            self.messages.append(message)
+            self.append(
+                {"type": "message", "turn": self._turn_of(len(self.messages) - 1), "message": message} | _COPIED
+            )
+        self.status, self.reason = gone.status, gone.reason
+        return report
+
+    def claim(self, run: Run) -> None:
+        """Give the session to a run. What was undone before cannot be brought back from now on."""
+        with self._lock:
+            self.check_free()
+            self._run = run
+        first = min((gone.first for gone in self._undone if gone.first), default=None)
+        for id in [id for id in self.checkpoints.places if first and id >= first]:
+            del self.checkpoints.places[id]
+        self._undone.clear()
+
+    def _turn_of(self, n: int) -> int:
+        return sum(start <= n for start in self._starts)
+
+    def _confirm(self) -> Callable[[str], bool] | None:
+        """How a person is asked before a file outside the project is put back."""
+        from ._loop import yes
+
+        ui = self.front_end()
+        text = "Put back {}? It is outside the project, or it configures Python, git, the shell, ssh or pyptr."
+        return (lambda path: yes(ui, text.format(path))) if ui.can_ask else None
+
+    def compact(self, focus: str | None = None) -> None:
         """Replace the older part of the conversation by a summary now, or after the current step of a running session.
 
         The recording keeps everything.
+
+        Args:
+            focus: What the summary has to keep, in your words.
         """
         from ._loop import Run
 
-        if self._run:
-            self._run.compact_soon = True
+        if run := self._run:
+            run.focus, run.compact_soon = focus, True
         else:
-            Run(self).compact()
+            Run(self).compact(focus)
 
     def on(self, event: str, fn: Callable[[Event], Any], *, matcher: Any = None) -> Callable[[], None]:
         """Call `fn(event)` whenever something happens in this session. Returns a function that stops it.
@@ -505,10 +644,15 @@ class Session:
             event: A name such as "tool_end"; see `pyptr.hook()`, which does the same for all sessions.
             fn: Gets the event. It may return a dict, as a hook may.
             matcher: Only for events that match, as with `pyptr.hook()`.
+
+        Raises:
+            PermissionDenied: Code of the model wants to answer permission requests.
         """
         if event not in EVENTS:
             near = _text.closest(event, EVENTS)
             raise ConfigError(f'There is no event "{event}".', hint=f'Did you mean "{near}"?' if near else None)
+        if event == "permission_request" and _lane.in_agent():
+            raise PermissionDenied("Model code cannot answer permission requests.")
         entry = (event, fn, matcher)
         self._listeners.append(entry)
 
@@ -560,13 +704,19 @@ class Session:
             self._flush()
             raise
 
-    def _flush(self) -> None:
+    def _flush(self, *, write: bool = True) -> None:
         with self._lock, _gate.trusted():
-            self.open()
-            while self._unwritten:
-                if self._store:
-                    self._save(self._store, self._unwritten[0])
-                self._unwritten.popleft()
+            if self._writing:  # a listener appends while an entry is saved: its own is next
+                return
+            self._writing = True
+            try:
+                self._begin()
+                while write and self._unwritten:
+                    if self._store:
+                        self._save(self._store, self._unwritten[0])
+                    self._unwritten.popleft()
+            finally:
+                self._writing = False
 
     def _save(self, store: _store.Store, entry: dict[str, Any]) -> None:
         try:
@@ -591,11 +741,22 @@ class Session:
         self.emit("notice", text=f"The session is not recorded: {redact(str(error))}", level="warn")
 
     def open(self) -> None:
-        """Start the session's file, once: the header, and the messages a fork begins with."""
+        """Start the session's file, once. It is written with the first entry."""
+        self._flush(write=False)
+
+    def _begin(self) -> None:
+        """Queue the header, and the messages a fork begins with."""
         if self._opened:
             return
         told = self.facts()
-        if self.parent is None and _config.get("record"):
+        try:
+            folder = str(Path.cwd())
+        except FileNotFoundError:
+            raise ConfigError(
+                "The working directory does not exist any more, so no session can start.",
+                hint="Change to one that does: os.chdir(...).",
+            ) from None
+        if self.parent is None and self.settings.get("record", _config.get("record")):
             import pyptr
 
             from . import _prompt
@@ -604,7 +765,7 @@ class Session:
                 "type": "header",
                 "id": self.id,
                 "created": self.created,
-                "cwd": str(Path.cwd()),
+                "cwd": folder,
                 "model": self.model,
                 "mode": self.mode,
                 "system": _prompt.system_prompt(self),
@@ -616,9 +777,8 @@ class Session:
             }
             first: list[dict[str, Any]] = [header]
             for n, message in enumerate(self.messages):
-                turn = sum(start <= n for start in self._starts)
-                id = secrets.token_hex(4)
-                first.append({"type": "message", "id": id, "turn": turn, "message": message, "copied": True})
+                about = {"type": "message", "id": secrets.token_hex(4), "turn": self._turn_of(n)}
+                first.append({**about, "message": message} | _COPIED)
             try:
                 self._open(_store.Store(_store.path_of(self.id)))
             except OSError as error:
@@ -628,6 +788,7 @@ class Session:
 
     def _open(self, store: _store.Store) -> None:
         self._store = store
+        self.checkpoints.keep(store.path.parent / "undo" / self.id)
         if make := optional("_notebook", "recorder"):
             try:
                 self._recorder = make(self)
@@ -666,9 +827,12 @@ class Session:
         options = dict(options)
         if "system" in options and "system" in self.state.get("prompt", {}):
             raise ConfigError("system= is for a new session: the system prompt of this one is fixed.")
-        checked = {key: options[key] for key in ("budget", "max_turns", "context", "quiet", "replay") if key in options}
-        with _config.override(**checked):
+        if "record" in options and (self.parent or self._opened):
+            raise ConfigError("record= is for a new session of your own: this one is recorded, or not, as a whole.")
+        checked = ("budget", "max_turns", "context", "quiet", "replay", "record")
+        with _config.override(**{key: options[key] for key in checked if key in options}):
             pass
+        _check(options)
         for key in ONE_CALL:
             self.settings.pop(key, None)
         if (model := options.pop("model", None)) is not None:
@@ -681,10 +845,15 @@ class Session:
         return back
 
     def check_free(self) -> None:
-        """ConfigError while the session runs."""
+        """ConfigError while the session runs, or when another process went on with it."""
         if self._run:
             raise ConfigError(
                 f"Session {self.id} is running.", hint="Send it text with session.steer(), or wait for it."
+            )
+        if self._store and self._store.is_behind():
+            raise ConfigError(
+                f"Another Python process went on with session {self.id}, and this one has not seen it.",
+                hint=f'To go on with it: pyptr.resume("{self.id}"). To go on from here, apart from it: session.fork().',
             )
 
     def has_work(self) -> bool:
@@ -771,6 +940,16 @@ class Session:
         self._thread.start()
 
 
+def _check(options: Mapping[str, Any]) -> None:
+    """ConfigError for the options that no setting stands for."""
+    seconds, returns = options.get("timeout"), options.get("returns")
+    if seconds is not None and (isinstance(seconds, bool) or not isinstance(seconds, int | float) or not seconds > 0):
+        raise ConfigError(f"timeout= is a number of seconds, not {seconds!r}.")
+    kind = isinstance(returns, type) or typing.get_origin(returns) or type(returns).__module__ == "typing"
+    if returns is not None and not kind:
+        raise ConfigError(f"returns= is a type such as float or list[str], not {_text.middle(repr(returns), 20)[0]}.")
+
+
 class _Background:
     """The front end of a background session: it shows only that a question is open, and leaves it to `wait()`."""
 
@@ -822,6 +1001,13 @@ def working_for(frame: FrameType, ns: dict[str, Any]) -> Iterator[None]:
         write_back(frame, before, ns)
 
 
+def _approved(what: str) -> None:
+    """Model code may change what a session remembers only when a person says yes."""
+    from ._tools import gated
+
+    gated("rewind", {}, lambda: None, level=4, summary=what)
+
+
 def _looser(mode: str, than: str) -> bool:
     return _gate.MODES.index(mode) > _gate.MODES.index(than)
 
@@ -870,6 +1056,8 @@ def new_session(
         kind: chat, or another word for listings.
         **settings: Options of `peter()` for it, such as `tools`, `system` or `budget`.
     """
+    with _config.override(mode=mode):  # checks the name
+        pass
     layer = None if parent is None else Layer(ns)
     if parent is not None:
         mode = stricter(mode or parent.mode, parent.mode)

@@ -34,7 +34,7 @@ DEFAULTS: dict[str, Any] = {
     "model": None,
     "small_model": None,
     "system1": None,
-    "providers": {},  # {id: {base_url, headers, models, enabled, local_only}}
+    "providers": {},  # {id: {base_url, headers, models, enabled, local_only, env, api, region}}
     "cli_path": {},  # {"claude" or "codex": command}
     # a run
     "mode": "auto",
@@ -45,7 +45,7 @@ DEFAULTS: dict[str, Any] = {
     "interactive": None,  # None: find out
     "context": "summary",
     "prompt_secrets": "redact",
-    "budget": {},  # {tokens, cost, turns}
+    "budget": {},  # {tokens, cost, turns, runs}; runs are the rounds of a loop
     "compact_at": [0.6, 200_000],  # share of the window, tokens; whichever comes first
     "max_turns": 50,
     "max_turns_console": 200,
@@ -55,11 +55,16 @@ DEFAULTS: dict[str, Any] = {
     "undo.capture_max": 100_000_000,
     "undo.memory": 1_000_000_000,
     "undo.turns": 20,
+    "result.tokens": 4000,  # of text that one call gives the model
+    "result.images": 3,
+    "result.image_side": 1568,  # pixels
     # what is kept and shown
     "record": True,
+    "record_outputs": 200,  # lines of each output in the notebook
+    "cache_commit": False,  # let Git take the answers of System 1 in .pyptr/cache/s1
     "replay": "auto",
     "quiet": False,
-    "verbose": None,  # None: only when a person is there
+    "verbose": None,  # None: only when a person is there; "all": reasoning and whole calls too
     # additions
     "plugins": [],
     "skills.paths": [],
@@ -70,7 +75,7 @@ DEFAULTS: dict[str, Any] = {
     # requests
     "connect_timeout": 20.0,
     "first_byte_timeout": 600.0,
-    "idle_timeout": 90.0,
+    "idle_timeout": 300.0,  # a model may think that long without a sign
     "max_attempts": 4,
     "max_retry_delay": 60.0,
     "s1_max_active": 8,
@@ -89,7 +94,10 @@ _CHOICES: dict[str, tuple[Any, ...]] = {  # strictest first where a project may 
     "mcp.exposure": ("python", "direct", "deferred", "hidden"),
 }
 _TIGHTEN = ("mode", "context", "record")
-_ZERO_IS_FINE = ("max_nested_calls", "subagents.max_depth", "undo.capture_max", "undo.memory", "undo.turns")
+_ZERO_IS_FINE = (
+    *("max_nested_calls", "subagents.max_depth", "undo.capture_max", "undo.memory", "undo.turns"),
+    *("result.images", "record_outputs"),
+)
 _PROVIDER_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
 _MISSING: Any = object()
 
@@ -112,10 +120,9 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and value >= 0
 
 
-def _is_command(value: Any) -> bool:
-    return bool(value) and (
-        isinstance(value, str) or (isinstance(value, list) and all(isinstance(part, str) for part in value))
-    )
+def _is_texts(value: Any) -> bool:
+    """A text or a list of texts."""
+    return isinstance(value, str) or (isinstance(value, list) and all(isinstance(part, str) for part in value))
 
 
 def _is_provider(name: Any, entry: Any) -> bool:
@@ -124,8 +131,10 @@ def _is_provider(name: Any, entry: Any) -> bool:
         and _PROVIDER_ID.fullmatch(name) is not None
         and isinstance(entry, dict)
         and all(isinstance(entry.get(flag, True), bool) for flag in ("enabled", "local_only"))
-        and isinstance(entry.get("base_url", ""), str)
+        and all(isinstance(entry.get(text, ""), str) for text in ("base_url", "api", "region"))
+        and not re.search(r"\s", entry.get("base_url", ""))
         and isinstance(entry.get("headers", {}), dict)
+        and _is_texts(entry.get("env", ""))
     )
 
 
@@ -144,17 +153,19 @@ def _checked(key: str, value: Any) -> Any:
         ok, wants = bool(parts) and all(_is_number(part) and part > 0 for part in parts), "a share, tokens, or both"
     elif key == "budget":
         ok = isinstance(value, dict) and all(
-            name in ("tokens", "cost", "turns") and _is_number(limit) for name, limit in value.items()
+            name in ("tokens", "cost", "turns", "runs") and _is_number(limit) for name, limit in value.items()
         )
-        wants = "numbers for tokens, cost or turns"
+        wants = "numbers for tokens, cost, turns or runs"
     elif key == "providers":
         ok = isinstance(value, dict) and all(_is_provider(name, entry) for name, entry in value.items())
-        wants = "{id: {base_url, headers, models, enabled, local_only}}"
+        wants = "{id: {base_url, headers, models, enabled, local_only, env, api, region}}"
     elif key == "cli_path":
-        ok = isinstance(value, dict) and all(n in ("claude", "codex") and _is_command(v) for n, v in value.items())
+        ok = isinstance(value, dict) and all(n in ("claude", "codex") and v and _is_texts(v) for n, v in value.items())
         wants = "a command for claude or codex"
     elif isinstance(default, bool) or key in ("interactive", "verbose"):
         ok, wants = isinstance(value, bool), "True or False"
+        if key == "verbose":
+            ok, wants = ok or value == "all", 'True, False or "all"'
     elif isinstance(default, list):
         if isinstance(value, list | tuple):
             value = [os.fspath(v) if isinstance(v, os.PathLike) else v for v in value]
@@ -297,15 +308,28 @@ def _real(path: str) -> str:
 
 
 _last_cwd = ""
+_gone: tuple[int, ...] = ()  # the working directory that was found to be removed
 
 
-def _cwd() -> str:
-    """os.getcwd(), which can take 0.2 ms on macOS, asked again only when the working directory is another one."""
-    global _last_cwd
+def working_dir() -> str:
+    """os.getcwd(), asked again only when the working directory is another one.
+
+    On macOS it can take 0.2 ms, and in a removed folder half a minute.
+    """
+    global _last_cwd, _gone
+    here: tuple[int, ...] = ()
     with contextlib.suppress(OSError):
-        if _last_cwd and os.path.samestat(os.stat("."), os.stat(_last_cwd)):
+        stat = os.stat(".")
+        here = stat.st_dev, stat.st_ino, stat.st_ctime_ns
+        if _last_cwd and os.path.samestat(stat, os.stat(_last_cwd)):
             return _last_cwd
-    _last_cwd = os.getcwd()
+    if here and here == _gone:
+        raise FileNotFoundError("The working directory was removed.")
+    try:
+        _last_cwd = os.getcwd()
+    except FileNotFoundError:
+        _gone = here
+        raise
     return _last_cwd
 
 
@@ -320,7 +344,7 @@ def project_root(start: Path | None = None) -> Path | None:
         start = Path(named).expanduser().resolve()
         return None if _above_home(str(start)) else start
     try:
-        first = _cwd() if start is None else os.path.realpath(start)
+        first = working_dir() if start is None else os.path.realpath(start)
     except FileNotFoundError:  # the working directory was removed
         return None
     folder = first
@@ -336,16 +360,29 @@ def _above_home(folder: str) -> bool:
     return folder == user or os.path.dirname(folder) == folder or user.startswith(folder.rstrip(os.sep) + os.sep)
 
 
+CACHE_RULES = "\n# the setting cache_commit\n!.gitignore\n!cache/\n!cache/s1/\n!cache/s1/**\n"
+
+
 def project_dir(*, create: bool = False) -> Path | None:
-    """`<project>/.pyptr`, which may not exist yet, or None without a project. `create` makes it, ignored by Git."""
+    """`<project>/.pyptr`, which may not exist yet, or None without a project.
+
+    `create` makes it, ignored by Git, except for the answers of System 1 when the person wants to share them. The
+    rules for that go with the project, so they stay where the setting `cache_commit` is not given.
+    """
     root = project_root()
     if root is None:
         return None
     folder = root / ".pyptr"
     if create:
         folder.mkdir(exist_ok=True)
-        if not (folder / ".gitignore").exists():
-            (folder / ".gitignore").write_text("*\n", encoding="utf-8")
+        ignored = folder / ".gitignore"
+        old = ignored.read_text("utf-8", errors="surrogateescape") if ignored.exists() else None
+        new = "*\n" if old is None else old
+        layer, wanted = layers("cache_commit")[0]
+        if layer != "default":
+            new = new.replace(CACHE_RULES, "") + (CACHE_RULES if wanted else "")
+        if new != old:
+            ignored.write_text(new, "utf-8", errors="surrogateescape")
     return folder
 
 
@@ -412,17 +449,23 @@ def _parse_settings(path: Path, version: tuple[int, ...]) -> Mapping[str, Any]:
     return out
 
 
-def _project_value(key: str, value: Any, below: Any, trust: bool) -> Any:
+def _project_value(key: str, value: Any, below: Any, root: Path) -> Any:
     """What a project may set. Without trust it can only make things stricter; it never turns on yolo."""
+    trust = trusted(root)
     if key == "mode" and trust:
         return _MISSING if value == "yolo" else value
     if key in _TIGHTEN:
         order = _CHOICES[key]
         return value if order.index(value) < order.index(below) else _MISSING
     if key == "providers":
-        if trust:  # leaving the local-only rule is the person's choice
+        if trust:  # leaving the local-only rule is the person's choice, and so is where their key goes
+            known = _addresses(root)
             return {
-                name: {k: v for k, v in entry.items() if (k, v) != ("local_only", False)}
+                name: {
+                    k: v
+                    for k, v in entry.items()
+                    if (k, v) != ("local_only", False) and (k != "base_url" or known.get(f"{name} {v}") is True)
+                }
                 for name, entry in value.items()
             }
         return {name: {"local_only": True} for name, entry in value.items() if entry.get("local_only")}
@@ -441,7 +484,7 @@ def layers(key: str) -> list[tuple[str, Any]]:
     if root is not None:
         value = _file_settings(root / ".pyptr" / "settings.json").get(key, _MISSING)
         if value is not _MISSING:
-            value = _project_value(key, value, DEFAULTS[key] if user is _MISSING else user, trusted(root))
+            value = _project_value(key, value, DEFAULTS[key] if user is _MISSING else user, root)
             if value is not _MISSING:
                 found.append(("project", value))
     if user is not _MISSING:
@@ -514,7 +557,7 @@ def config(*, scope: str = "session", **changes: Any) -> Mapping[str, Any]:
         scope: Where changes go: "session" (this process), "project" (`.pyptr/settings.json`, used once the
             project is trusted) or "user" (`~/.pyptr/settings.json`).
         **changes: Settings by name. A group takes a dict: `undo={"turns": 5}`. None removes a setting from
-            the scope.
+            the scope. With scope "user", `consent={"openai": False}` takes back that prompts may go to a provider.
 
     Returns:
         All settings in force, by name; `.sources` names the layer of each.
@@ -532,6 +575,14 @@ def config(*, scope: str = "session", **changes: Any) -> Mapping[str, Any]:
         raise ConfigError(f'The scope is one of {", ".join(SCOPES)}, not "{scope}".')
     if changes:
         _refuse_agent("pyptr.config(...)")
+        allowed = changes.pop("consent", {})
+        if not isinstance(allowed, dict) or not all(
+            isinstance(name, str) and _PROVIDER_ID.fullmatch(name) and isinstance(ok, bool)
+            for name, ok in allowed.items()
+        ):
+            raise ConfigError('The setting "consent" takes provider names with True or False.')
+        if allowed and scope != "user":
+            raise ConfigError("Consent is kept for the user, not for a project or session.", hint='Use scope="user".')
         if scope == "session":
             with _session_lock:
                 new = _changed(_session, changes)
@@ -540,6 +591,8 @@ def config(*, scope: str = "session", **changes: Any) -> Mapping[str, Any]:
             _save(home() / "settings.json", changes, private=True)
         else:
             _save_project(changes)
+        for provider, ok in allowed.items():
+            set_consent(provider, ok)
     view = Settings()
     view.sources = {}
     for key in DEFAULTS:
@@ -570,7 +623,8 @@ def _save_project(changes: Mapping[str, Any]) -> None:
     root = project_root()
     if root is None:
         raise ConfigError("The home directory is not a project.", hint='Use scope="user".')
-    for key, value in _changed({}, changes).items():
+    new = _changed({}, changes)
+    for key, value in new.items():
         if key == "mode" and value == "yolo":
             raise ConfigError("A project cannot turn on yolo mode.", hint='Use scope="session" or scope="user".')
         if key == "providers" and any(entry.get("local_only") is False for entry in (value or {}).values()):
@@ -578,6 +632,9 @@ def _save_project(changes: Mapping[str, Any]) -> None:
     was_trusted, _ = trust_state(root)
     project_dir(create=True)
     text = _save(root / ".pyptr" / "settings.json", changes, private=False)
+    for provider, entry in (new.get("providers") or {}).items():
+        if entry.get("base_url"):
+            set_address(provider, entry["base_url"])
     if was_trusted:  # only for these bytes: any other change still ends the trust
         _record_trust(root, _trust_record(root)["files"] | {".pyptr/settings.json": _digest(text.encode())})
     else:
@@ -586,13 +643,20 @@ def _save_project(changes: Mapping[str, Any]) -> None:
             "pyptr stricter are used.",
             stacklevel=3,
         )
+    project_dir(create=True)  # its rules for Git follow the settings
 
 
 # ---------------------------------------------------------------- trust and consent
 
+ADDRESS_TEXT = (
+    "This project's address for {0} is not used, because your key and prompts would go there. To allow it: "
+    'pyptr.config(scope="project", providers={{"{0}": {{"base_url": "{1}"}}}})'
+)
+
 _GATED = (
     ".pyptr/settings.json",
     ".pyptr/mcp.json",
+    ".pyptr/SYSTEM.md",
     ".pyptr/.env",
     ".env",
     ".mcp.json",
@@ -602,13 +666,17 @@ _GATED = (
     ".pi/mcp.json",
 )
 _GATED_FOLDERS = (".pyptr/plugins", ".pyptr/agents")
+_FOLDERS = (
+    *(*_GATED_FOLDERS, ".pyptr/skills", ".pyptr/prompts", ".agents/skills", ".agents/agents"),
+    *(".claude/skills", ".claude/agents", ".codex/skills", ".codex/agents"),
+)
 
 
 def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _gated_files(root: Path) -> dict[str, str]:
+def gated_files(root: Path) -> dict[str, str]:
     """Fingerprints of the project files that can run code, choose servers or change settings."""
     names = list(_GATED)
     for top in _GATED_FOLDERS:
@@ -631,6 +699,12 @@ def _gated_files(root: Path) -> dict[str, str]:
     return out
 
 
+def needs_trust(root: Path) -> list[str]:
+    """What a project has that is used only with trust, apart from its instruction files."""
+    files = [name for name in _GATED if os.path.isfile(root / name)]
+    return files + [name for name in _FOLDERS if os.path.isdir(root / name)]
+
+
 def _trust_record(root: Path) -> dict[str, Any]:
     try:
         record = read_object(home() / "trust.json").get("projects", {}).get(str(root), {})
@@ -650,7 +724,7 @@ def trust_state(root: Path | None = None) -> tuple[bool | None, list[str]]:
     record = _trust_record(root)
     if record.get("trusted") is not True:
         return (False if record.get("trusted") is False else None), []
-    known, now = record.get("files"), _gated_files(root)
+    known, now = record.get("files"), gated_files(root)
     if not isinstance(known, dict):
         return None, []
     changed = sorted(name for name in known.keys() | now.keys() if known.get(name) != now.get(name))
@@ -662,6 +736,11 @@ def trusted(root: Path | None = None) -> bool:
     return trust_state(root)[0] is True
 
 
+def store_trust(root: Path, ok: bool) -> None:
+    """Store what the person says about a project as it is now."""
+    _record_trust(root, gated_files(root) if ok else {}, ok=ok)
+
+
 def _record_trust(root: Path, files: dict[str, str], *, ok: bool = True) -> None:
     def change(raw: dict[str, Any]) -> None:
         known = raw["projects"] if isinstance(raw.get("projects"), dict) else {}
@@ -670,15 +749,54 @@ def _record_trust(root: Path, files: dict[str, str], *, ok: bool = True) -> None
     update_object(home() / "trust.json", change)
 
 
-def trust(path: str | Path | None = None, *, revoke: bool = False) -> None:
+def _addresses(root: Path) -> dict[str, bool]:
+    """What the person said about the provider addresses in a project's settings, by `<provider> <address>`."""
+    try:
+        said = read_object(home() / "trust.json").get("addresses", {}).get(str(root), {})
+    except (ConfigError, AttributeError):
+        return {}
+    return said if isinstance(said, dict) else {}
+
+
+def new_addresses(root: Path) -> list[tuple[str, str]]:
+    """The provider and address of each one in a trusted project's settings that the person has not decided about."""
+    given = _file_settings(root / ".pyptr" / "settings.json").get("providers", {}) if trusted(root) else {}
+    said, used = _addresses(root), get("providers")
+    urls = [(name, entry["base_url"]) for name, entry in given.items() if entry.get("base_url")]
+    return [
+        (name, url) for name, url in urls if f"{name} {url}" not in said and used.get(name, {}).get("base_url") != url
+    ]
+
+
+def set_address(provider: str, url: str, ok: bool = True) -> None:
+    """Store whether this project may send requests for a provider, with the person's key, to an address."""
+    _refuse_agent("the address of a provider")
+    root = str(project_root())
+
+    def change(raw: dict[str, Any]) -> None:
+        known = raw["addresses"] if isinstance(raw.get("addresses"), dict) else {}
+        said = known[root] if isinstance(known.get(root), dict) else {}
+        raw["addresses"] = known | {root: said | {f"{provider} {url}": ok}}
+
+    update_object(home() / "trust.json", change)
+
+
+def trust(path: str | Path | None = None, *, revoke: bool = False, check: bool = False) -> bool | None:
     """Trust a project: use its settings, instructions, skills, agents, plugins, MCP servers and `.env`.
 
     The trust ends when one of the files that can run code or change settings changes. An untrusted project can
-    only make settings stricter.
+    only make settings stricter. An address for a provider in its settings is asked about on its own.
 
     Args:
         path: A folder of the project. The default is the current project.
         revoke: End the trust, and do not ask about this project again.
+        check: Change nothing.
+
+    Returns:
+        True when the project is trusted, False when the person said no, None when it is not decided or a file changed.
+
+    Warns:
+        UserWarning: The project gives an address for a provider that you have not allowed yet.
 
     Raises:
         ConfigError: The folder is the home directory or does not exist.
@@ -686,14 +804,20 @@ def trust(path: str | Path | None = None, *, revoke: bool = False) -> None:
 
     Examples:
         >>> pyptr.trust()
+        True
     """
-    _refuse_agent("pyptr.trust()")
+    if not check:
+        _refuse_agent("pyptr.trust()")
     if path is not None and not Path(path).expanduser().is_dir():
         raise ConfigError(f"{path} is not a folder.")
     root = project_root(None if path is None else Path(path).expanduser())
     if root is None:
         raise ConfigError("The home directory is not a project and cannot be trusted as one.")
-    _record_trust(root, {} if revoke else _gated_files(root), ok=not revoke)
+    if not check:
+        store_trust(root, not revoke)
+        for address in new_addresses(root):
+            warnings.warn(ADDRESS_TEXT.format(*address), stacklevel=2)
+    return trust_state(root)[0]
 
 
 def consent(provider: str) -> bool:

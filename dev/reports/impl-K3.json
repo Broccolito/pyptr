@@ -1,0 +1,73 @@
+{
+ "files": [
+  "src/pyptr/_tools/__init__.py",
+  "src/pyptr/_tools/files.py",
+  "src/pyptr/_tools/members.py",
+  "src/pyptr/_tools/proc.py",
+  "src/pyptr/_tools/python.py",
+  "src/pyptr/data/prompts/tool-python.md",
+  "tests/test_tools.py",
+  "tests/test_tools_python.py",
+  "tests/test_members.py",
+  "tests/test_tools_proc.py"
+ ],
+ "code_lines": 2091,
+ "tests_passed": 424,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "The unit grew from 2,015 to 2,091 code lines (docstrings excluded). 424 tests pass in its seven test files; tests/test_gate.py also passes. No heavy module is imported.\n\nChoices where the contract is silent:\n- `peter.plot(4)` gives figure 4 of the last call that made more figures than were attached. It shows one figure per call. Outside a run it gives None, so a replay does not fail.\n- The text budget is halved only when the output needs more than half of it and the context is above half of the compaction limit.\n- `bg` input: the gate judges what `job.write()` and `peter.sh(input=)` send as a heredoc of that command. It therefore reads the text only when the program is a shell. Code sent to a Python or R interpreter is not read.\n- There is no `note` argument. The tool text now asks for a one-line comment where a step is a choice, and the comment is recorded with the code.\n- Help pages are constants in members.py: `peter.help(\"security\")`, `\"data\"` and `\"settings\"`.\n\nPoints already settled when I checked: streamed output has its timer from M1, `_spawn` and `_kill` are gone, and _loop.py and _prompt.py call `_plugins.prepare`.\n\nI did not run the whole suite. In the files of other units that I ran, some tests failed; see concerns.",
+ "defects_fixed": [
+  "Ctrl-C while a program was starting left it running: the interrupt landed inside Popen, whose object was then lost. test_interrupt_kills_the_tree failed in 4 of 12 runs under load, each with a live `sleep 100`. spawn() now kills the program; 25 runs then showed no failure, and a deterministic test covers it.",
+  "A way around the secret-file rule: peter.sh('bash', input='cat .env') ran without a question, because the gate saw only `bash`. The input is now judged with the command.",
+  "The `code` entry had no `done`, so statements that ran before a stop or refusal were left out of a replay.",
+  "Reading an .rds file told the model to use peter.r, which does not exist. It now names pyreadr.read_r(). A test checks that data/prompts, the read tool's text and its loader hints name only members that exist."
+ ],
+ "contract_changes": [
+  "bg(cmd, *, name=None, cwd=None, stdin: bool = False) -> Job",
+  "Job.wait(timeout: float | None = None, *, until: str | None = None) -> Job (until is a regular expression searched in the output)",
+  "Job.write(text: str) -> None (needs stdin=True; from agent code it passes the gate as a `bg` call)",
+  "peter.plot(figure=None, path=None): figure may also be a number; the result is then an Image, or None outside a run",
+  "_tools.detail(name: str, args: Mapping[str, Any]) -> str is public; _detail stays as an alias until _jupyter.py switches",
+  "proc.stop_all() -> None is public; _stop_all stays as an alias until _child.py switches",
+  "proc.fed(cmd, text) -> str: the command line with its input as a heredoc, for the gate",
+  "Session setting tools: \"+name\" adds a tool to the usual ones, also one registered with model_facing=False; a plain name may now name such a tool too",
+  "`code` entry: new key done (int, statements completed)",
+  "session.state[\"figures\"]: images of the last call with figures left out; session.state[\"unmet\"]: why the last peter.ret() was refused, removed when one is accepted",
+  "_tools.RESULT_TOKENS and python.IMAGES are gone: the settings result.tokens and result.images replace them"
+ ],
+ "needs_from_others": [
+  "P7, src/pyptr/_jupyter.py, NotebookUI._emit: import `detail` in place of `_detail` from ._tools; then delete the line `_detail = detail` in src/pyptr/_tools/__init__.py.",
+  "P8, src/pyptr/_child.py line 467: call `proc.stop_all()`; then delete the last line of src/pyptr/_tools/proc.py (`_stop_all = stop_all`).",
+  "K1, src/pyptr/_gateway.py, docstring of Peter.__call__, `tools`: say that \"+name\" adds one to the usual tools and \"-name\" leaves one out.",
+  "Owner of src/pyptr/data/agent.md (the sheet that peter.help() shows): make the lines `peter.bg(cmd, name=None, cwd=None, stdin=False)  # .status .output() .wait(timeout, until=\"regex\") .write(text) .kill()` and `peter.plot()  # look at the current figure; peter.plot(4): a figure that was not attached`, and name peter.help(\"security\"), \"data\" and \"settings\" in the last line.",
+  "P2, src/pyptr/_gate.py: `echo 'cat .env' | bash` and `bash <<< 'cat .env'` are allowed in auto mode without a question, while the heredoc form asks. Read what a pipe or a here-string hands to a shell in the same way."
+ ],
+ "concerns": [
+  "Tests that failed in files of other units, which were being edited meanwhile: test_jupyter.py::test_agent_code_that_asks fails repeatedly because a second question is asked; I did not trace it. test_jupyter.py::test_a_team_shows_each_member_in_one_block also failed. test_docs.py fails on public names missing from the reference (improve, prompt_block, router, turns). Many test_prompt.py tests failed with an AttributeError on Session; I did not rerun that file later. Four failures in test_replaying.py and test_notebook.py were gone on the next run.",
+  "What the model sends to a job that is not a shell, such as a Python REPL, is not read by the gate, as with subprocess pipes. The gate is not a sandbox.",
+  "A hook can block job.write() but cannot change the text it sends.",
+  "job.write() waits while the program does not read and the pipe is full; Ctrl-C ends that on the main thread only.",
+  "The input pipe of a job stays open until the job object is freed, one descriptor per job started with stdin=True. A test run showed one ResourceWarning at its end that may come from this.",
+  "wait(until=) reads the whole output again at each look, every 0.5 s at most, which is slow for output of many megabytes.",
+  "Judging a large input= costs the gate about 0.1 s per MB.",
+  "The unit stays over its original size budget.",
+  "Windows and Linux were not run."
+ ],
+ "parity_lines": [
+  "Figures beyond the third cannot be fetched | done | the note names peter.plot(4), which shows or saves any figure of that call",
+  "Result limits and image size cannot be set by the person | done | the settings result.tokens and result.images are read at each call, and the text budget is halved when the context is above half of the compaction limit; the figure size is P1's",
+  "No one-line decision note with recorded code | done | no argument: the tool asks for a one-line comment where a step is a choice, which is recorded, exported and replayed with the code",
+  "In-place changes of values in data frames and arrays are not noticed, and such code can be left out of the recording | done | P1's new signatures close it; tests here show that a change inside a function is listed and recorded also with record=False",
+  "skills= and plugins= do nothing on an ordinary call, and no plugin loads | done | nothing was missing in _tools; _loop.py and _prompt.py now call _plugins.prepare() before for_run()",
+  "tools=[mine] drops the built-in tools and there is no \"+name\" | done | \"+name\" adds a tool to the usual ones; tools=[\"+python\", mine] gives the usual ones and mine",
+  "skills= and plugins= do nothing on an ordinary call | done | nothing was missing in _tools; _loop.py and _prompt.py now call _plugins.prepare() before for_run()",
+  "The read tool tells the model to use peter.r, which does not exist | done | it names pyreadr.read_r(); there is no peter.r, because Python code can use rpy2 directly or run Rscript through peter.sh()",
+  "Background programs cannot take input or be waited on for a line of output | done | peter.bg(stdin=True), job.write(text) and job.wait(until=\"regex\")",
+  "No offline help on security, data sent, or settings | done | peter.help(\"security\"), \"data\" and \"settings\"; peter.search() finds the first two",
+  "Members of gptr's peter$: help, search, describe, plot, out, read, edit, write, grep, find, ls, sh, bg, jobs, sql, app and mcp have a counterpart of the same name",
+  "peter$jobs(kill = TRUE): pyptr.jobs(kill=True)",
+  "peter$script(): no counterpart; peter.sh([\"bash\", \"file.sh\"]) runs a script",
+  "peter$py() and peter$knit(): no counterpart; agent code already is Python, and other languages run through peter.sh()",
+  "peter$plot(width, height) and image ids: not in pyptr; figures are resized with matplotlib, and result.image_side sets the size"
+ ]
+}

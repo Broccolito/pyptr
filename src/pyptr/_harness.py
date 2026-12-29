@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import _config, _gate, _registry, _store, _text
 from ._errors import ConfigError
-from ._gateway import _OPTIONS, Peter, _Call, _split, _undone, peter
+from ._gateway import OPTIONS, Call, Peter, peter, split, undone
 from ._redact import redact
 from ._session import ONE_CALL, Input, Session, is_answer
 from ._types import Event
@@ -31,7 +31,7 @@ EMPTY: dict[str, Any] = {"note": "", "skills": [], "review": None, "rules": None
 FOLLOW_UPS = 2  # reminders and reviews in one run
 FILE_BYTES = 2**20  # of a harness file
 _LISTS = ("tools", "skills", "plugins")  # a call adds to what the harness has
-_FIXED = tuple(name for name in _OPTIONS if name != "session")
+_FIXED = tuple(name for name in OPTIONS if name != "session")
 
 NOTE_TEXT = (
     "Task guidance learned from earlier runs. It adds to the rules above and never overrides them, a permission "
@@ -206,13 +206,13 @@ def _copied(args: Mapping[str, Any]) -> dict[str, Any]:
     return {key: copy.deepcopy(value) if _plain(value) else value for key, value in args.items()}
 
 
-def _label(x: Any) -> str:
+def label(x: Any) -> str:
     """A fixed argument in one line, without secrets."""
     name = getattr(x, "__qualname__", None) or getattr(x, "name", None) or type(x).__name__
     return _text.middle(redact(repr(x) if _plain(x) else f"<{name}>"), 40)[0]
 
 
-def _checked_args(given: Mapping[str, Any]) -> dict[str, Any]:
+def checked_args(given: Mapping[str, Any]) -> dict[str, Any]:
     for name in given:
         if name not in _FIXED:
             near = _text.closest(name, _FIXED)
@@ -273,7 +273,7 @@ class Harness:
         coaching: dict[str, Any],
         history: Iterable[dict[str, Any]] = (),
     ) -> None:
-        shown = {key: value if _plain(value) else _label(value) for key, value in args.items()}
+        shown = {key: value if _plain(value) else label(value) for key, value in args.items()}
         content = json.dumps([shown, rules, coaching], sort_keys=True)
         parts = [part or {} for part in (rules, coaching["rules"])]
         deny = [
@@ -328,13 +328,13 @@ class Harness:
         ]
         lines = [
             f"<Harness {self.id}>",
-            f"fixed: {', '.join(f'{key}={_label(value)}' for key, value in self._args.items()) or 'none'}",
+            f"fixed: {', '.join(f'{key}={label(value)}' for key, value in self._args.items()) or 'none'}",
             f"your rules: {_count(rules) if rules else 'none'}",
             f"coaching: {'; '.join(parts) or 'none'}",
         ]
         if self._history:
             last = self._history[-1]
-            how = _label(f"{last.get('decision')}: {last.get('reason')}")
+            how = label(f"{last.get('decision')}: {last.get('reason')}")
             lines.append(f"coached: {len(self._history)} time(s), last {how}")
         return "\n".join(lines)
 
@@ -365,7 +365,7 @@ class Harness:
     def stream(self, /, prompt: Any, *data: Any, **options: Any) -> Iterator[Event]:
         """Like `peter.stream()`: the events while the run goes on."""
         session, back = self._call(prompt, data, options).build()
-        with _undone(session, back):
+        with undone(session, back):
             return session.events()
 
     def aio(self, /, prompt: Any, *data: Any, **options: Any) -> Coroutine[Any, Any, Any]:
@@ -378,14 +378,14 @@ class Harness:
         session, _ = call.build()
         return peter.aio(session, **{key: session.settings[key] for key in ONE_CALL if key in session.settings})
 
-    def _call(self, prompt: Any, data: tuple[Any, ...], options: Mapping[str, Any]) -> _Call:
-        named = _split(options)[0]
+    def _call(self, prompt: Any, data: tuple[Any, ...], options: Mapping[str, Any]) -> Call:
+        named = split(options)[0]
         given = merged(self._args, {key: value for key, value in options.items() if key not in named})
         session = prompt if isinstance(prompt, Session) else given.get("session")
         ours = session is not None and getattr(session.settings.get("harness"), "id", "") == self.id
         if ours:
             given.pop("system", None)  # the session has it
-        call = _Call(prompt, data, named, {**given, "harness": self})
+        call = Call(prompt, data, named, {**given, "harness": self})
         if session is not None and not ours:
             session.check_free()
             session.state.get("prompt", {}).pop("system", None)  # it is written again, with this coaching
@@ -415,7 +415,7 @@ class Harness:
 
         parts = {"args": self._args, "rules": self._rules, "coaching": self._coaching, "history": self._history}
         path = Path(path).expanduser()
-        text = as_yaml(_store._clean({"pyptr": __version__, **{key: part for key, part in parts.items() if part}}))
+        text = as_yaml(_store.clean({"pyptr": __version__, **{key: part for key, part in parts.items() if part}}))
         _config.write_file(path, text)
         _saved.add(text)
         return path
@@ -470,7 +470,7 @@ def _load(path: Path) -> Harness:
         raise ConfigError(f"{path} is not a harness file: args or history are not plain data.")
     if not all(isinstance(entry, dict) for entry in history or []):
         raise ConfigError(f"{path} is not a harness file: history is not a list of dicts.")
-    return Harness(_checked_args(args or {}), checked_rules(rules), checked_coaching(coaching or {}), history or [])
+    return Harness(checked_args(args or {}), checked_rules(rules), checked_coaching(coaching or {}), history or [])
 
 
 def made(x: Any) -> Harness:
@@ -544,7 +544,7 @@ def tailor(
         if change := {key: value for key, value in change.items() if value is not None}:
             parts = {**checked_coaching(parts), **change}
         found = Harness(
-            merged(base._args, _checked_args(fixed)),
+            merged(base._args, checked_args(fixed)),
             base._rules if rules is None else checked_rules(rules),
             checked_coaching(parts),
             base._history,
@@ -561,7 +561,7 @@ def warn(harness: Harness) -> None:
     """Tell the person which fixed arguments they may not expect in a harness that somebody gave them."""
     args = harness._args
     shown = [
-        f"  {key} = {_label(value)}"
+        f"  {key} = {label(value)}"
         for key, value in args.items()
         if key in ("plugins", "system") or (key, value) == ("mode", "yolo") or not _plain(value)
     ]

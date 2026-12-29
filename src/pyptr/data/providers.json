@@ -4,7 +4,7 @@
     "api": "anthropic",
     "base_url": "https://api.anthropic.com",
     "env": ["ANTHROPIC_API_KEY"],
-    "default_model": "claude-sonnet-5-5",
+    "default_model": "claude-sonnet-5-6",
     "small": "claude-haiku-5-5"
   },
   "openai": {
@@ -52,8 +52,7 @@
     "base_url": "https://api.x.ai/v1",
     "env": ["XAI_API_KEY"],
     "supports_store": false,
-    "supports_developer_role": false,
-    "supports_reasoning_effort": false
+    "supports_developer_role": false
   },
   "groq": {
     "label": "Groq",
@@ -127,6 +126,7 @@
     "base_url": "http://127.0.0.1:11434/v1",
     "local": true,
     "local_only": true,
+    "listing": "ollama",
     "max_tokens_field": "max_tokens",
     "supports_store": false,
     "supports_developer_role": false,
@@ -136,6 +136,7 @@
     "label": "LM Studio",
     "api": "openai-chat",
     "base_url": "http://localhost:1234/v1",
+    "listing": "lmstudio",
     "local": true,
     "max_tokens_field": "max_tokens",
     "supports_store": false,

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import io
+import itertools
 import json
+import random
 import signal
 import textwrap
 import threading
@@ -12,8 +14,8 @@ from collections import Counter
 
 import pytest
 
-from pyptr import _config, _evaluate, _lane, _loop, _plugins, _registry, _store, _team
-from pyptr._errors import ConfigError, MaxTurns, ProviderError, PyptrError
+from pyptr import _config, _lane, _notebook, _plugins, _registry, _replaying, _store, _team
+from pyptr._errors import ConfigError, MaxTurns, ProviderError, PyptrError, ReplayError
 from pyptr._gateway import peter
 from pyptr._providers.fake import fake
 from pyptr._session import Session, new_session
@@ -25,18 +27,10 @@ BAD = Message("assistant", [], stop_reason="error", error="HTTP 401: no")
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    """No agents or plugins of another test; a run prepares its session as the loop does."""
-    for name in ("_known", "_told", "_given", "_news"):
+    """No agents or plugins of another test."""
+    for name in ("_known", "_told", "chosen", "_news"):
         monkeypatch.setattr(_plugins, name, type(getattr(_plugins, name))())
-    monkeypatch.setattr(_team, "_defined", {})
-    monkeypatch.setattr(_registry, "_tables", dict(_registry._tables))
-    for_run = _loop._tools.for_run
-
-    def prepared(run):
-        run._notices += _plugins.prepare(run.session)
-        return for_run(run)
-
-    monkeypatch.setattr(_loop._tools, "for_run", prepared)
+    monkeypatch.setattr(_registry, "tables", dict(_registry.tables))
 
 
 def code(text):
@@ -297,6 +291,25 @@ def test_one_member_can_be_cancelled():
     assert team.fast.text == "ok" and team.reason == "1 of 2 sub-agents did not finish: slow (aborted)"
 
 
+def test_a_message_to_a_team_goes_to_those_that_work():
+    begun = threading.Event()
+
+    def reply(request):
+        if "faster" in request.messages[-1].text:
+            return "hurried"
+        begun.set()
+        return code("import time\ntime.sleep(0.01)")
+
+    model = fake(reply)
+    slow, team = peter("slow", ns={}, model=model, run=False), []
+    slow.on("run_start", lambda event: team.append(slow.parent))
+    thread = threading.Thread(target=lambda: begun.wait(60) and team[0].steer("Go faster."))
+    thread.start()
+    done = parallel({"slow": slow}, ns={}, model=model)
+    thread.join()
+    assert done.slow.text == "hurried" and not done.has_work()
+
+
 # ---------------------------------------------------------------- what people see
 
 
@@ -313,8 +326,7 @@ def test_one_stream_of_events_with_names(person):
 
 
 def test_lines_of_text_show_only_the_team(monkeypatch):
-    shown = io.StringIO()
-    monkeypatch.setattr(_evaluate, "real_stdout", lambda: shown)
+    monkeypatch.setattr("sys.stderr", shown := io.StringIO())
     model = by_prompt({"a": ("1", "text of a"), "b": (None, "text of b")})
     with _config.override(verbose=True):
         parallel(["a", "b"], ns={}, model=model)
@@ -658,7 +670,7 @@ def test_the_built_in_agents():
 
 def test_defining_an_agent():
     made = agent("stats", model="opus", system="Check statistics.")
-    assert agent("stats") is made and ("stats", "session") in [(row["name"], row["source"]) for row in agents()]
+    assert agent("stats") is made and ("stats", "user") in [(row["name"], row["source"]) for row in agents()]
     assert agent(system="x") == Agent(system="x")
     with pytest.raises(TypeError, match='Did you mean "model"'):
         agent("x", modle="opus")
@@ -669,7 +681,7 @@ def test_defining_an_agent():
         agent("x", mode="fast")
     with _lane.agent_code():
         agent("mine", system="x")
-    assert "mine" not in _team._defined
+    assert "mine" not in _registry.agents()
 
 
 def test_a_team_by_role():
@@ -718,3 +730,227 @@ def test_agents_that_are_none():
     done = peter("Go", ns={}, model=fake(["ok"]))
     with pytest.raises(ConfigError, match="cannot go on"):
         done("More", agents="explorer")
+
+
+# ---------------------------------------------------------------- random numbers
+
+
+def draws(*names, **options):
+    """What two members draw from the global streams and from a generator of the person, and what they draw then."""
+    take = "import numpy as np\nmine = (random.random(), np.random.rand(), rng.random())"
+    answers = dict.fromkeys(names, (take, "ok"))
+    team = parallel({name: name for name in names}, model=by_prompt(answers), **options)
+    return {name: member.objects["mine"] for name, member in team.members.items()}
+
+
+def test_members_have_random_numbers_of_their_own(monkeypatch):
+    np = pytest.importorskip("numpy")
+
+    def script():
+        monkeypatch.setattr(_team, "_teams", itertools.count())  # as in a new process
+        random.seed(1)
+        np.random.seed(1)
+        ns = {"random": random, "rng": np.random.default_rng(1)}
+        first, second = draws("a", "b", ns=ns), draws("a", "b", ns=ns)
+        return first, second, (random.random(), np.random.rand(), ns["rng"].random())
+
+    before = random.getstate(), np.random.get_state()
+    try:
+        first, second, mine = script()
+        assert mine == (random.Random(1).random(), np.random.RandomState(1).rand(), np.random.default_rng(1).random())
+        drawn = [x for one in (first, second) for numbers in one.values() for x in numbers]
+        assert len({*drawn, *mine}) == 15  # no two members, and no two teams, draw the same
+        assert script() == (first, second, mine)
+    finally:
+        random.setstate(before[0])
+        np.random.set_state(before[1])
+
+
+def test_a_member_goes_on_with_its_stream():
+    """Each of its calls continues where the last one ended, also when others drew in between."""
+
+    def reply(request):
+        done = sum(message.role == "tool" for message in request.messages)
+        return "ok" if done == 2 else code("xs = [*globals().get('xs', []), random.random()]")
+
+    state = random.getstate()
+    team = parallel(["go", "go"], ns={"random": random}, model=fake(reply))
+    assert len({x for member in team.members.values() for x in member.objects["xs"]}) == 4
+    assert random.getstate() == state
+
+
+def test_teams_of_several_threads_leave_the_random_state_alone():
+    take = "mine = [random.random() for _ in range(3)]"
+    model, found = by_prompt({"go": (take, "ok")}), []
+
+    def work():
+        found.append(parallel(["go", "go"], ns={"random": random}, model=model))
+
+    state = random.getstate()
+    threads = [threading.Thread(target=work) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    drawn = [x for team in found for member in team.members.values() for x in member.objects["mine"]]
+    assert len(drawn) == len(set(drawn)) == 36 and random.getstate() == state
+
+
+def test_teams_inside_a_member_have_streams_too():
+    first = "a = random.random()\nt = parallel(['leaf', 'leaf'])\nb = random.random()"
+    model = by_prompt({"mid": (first, "ok"), "leaf": ("q = random.random()", "ok")})
+    state = random.getstate()
+    with _config.override(**{"subagents.max_depth": 2}):
+        team = parallel(["mid", "mid"], ns={"parallel": parallel, "random": random}, model=model)
+    drawn = []
+    for names in team.objects.values():
+        drawn += [names["a"], names["b"], *(leaf.objects["q"] for leaf in names["t"].members.values())]
+    assert len(set(drawn)) == 8 and random.getstate() == state
+
+
+def test_generators_of_the_person_are_not_objects_of_a_member():
+    ns = {"rng": random.Random(1)}
+    team = parallel(["a", "b"], ns=ns, model=by_prompt({"a": ("x = rng.random()", "ok"), "b": (None, "ok")}))
+    assert "x" in team[0].objects and not team[1].objects
+    assert ns["rng"].random() == random.Random(1).random() != team[0].objects["x"]
+
+
+def test_code_that_fails_puts_the_random_state_back():
+    model = by_prompt({"a": ("random.seed(3)\n1 / 0", "ok"), "b": ("random.seed(3)\nraise SystemExit", "ok")})
+    state = random.getstate()
+    parallel(["a", "b"], ns={"random": random}, model=model)
+    assert random.getstate() == state
+
+
+# ---------------------------------------------------------------- one agent, files of agents, errors
+
+
+def test_one_agent_has_its_skills(isolated, monkeypatch):
+    monkeypatch.setattr(_plugins, "prepare", lambda session: [])
+    path = isolated.parent / "home/.pyptr/skills/units/SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("---\nname: units\ndescription: Units\n---\nGive SI units.")
+    model = fake(["ok"])
+    peter("Go", ns={}, agents=agent("k", skills="units"), model=model)
+    assert "Give SI units." in str(model.requests[0].messages)
+    with pytest.raises(ConfigError, match="no skill"):
+        peter("Go", ns={}, agents=Agent(skills="unitz"), model=model)
+
+
+def agent_file(isolated, name, fields, body="Do it."):
+    path = isolated.parent / f"home/.pyptr/agents/{name}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"---\nname: {name}\ndescription: Does {name}\n{fields}\n---\n{body}")
+
+
+def test_an_agent_file_asks_for_a_type(isolated):
+    agent_file(isolated, "typed", "returns: {estimate: float, notes: 'list[str]'}\nthinking: High")
+    model = fake([code("peter.ret({'estimate': 'x'})"), code("peter.ret({'estimate': 1.5, 'notes': []})"), "ok"])
+    s = peter("Go", ns={}, agents="typed", model=model)
+    assert s.value == {"estimate": 1.5, "notes": []} and agent("typed").thinking == "high"
+    assert "dict with estimate: float, notes: list[str]" in str(model.requests[0].messages)
+    assert s.messages[2].is_error
+    for text, kind in (("list[str]", list[str]), ("str | None", str | None), ("dict[str, float]", dict[str, float])):
+        agent_file(isolated, "typed", f"returns: {text}")
+        assert agent("typed").returns == kind
+    agent_file(isolated, "typed", "returns: __import__('os')\neffort: extreme")
+    assert agent("typed").returns is None and agent("typed").thinking is None
+    assert "no type such as" in agents().footer and "no thinking level 'extreme'" in agents().footer
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["list[", "5", "[int, str]", "int | 3", "a.b", "int[str]", "'tuple[int, ...]'", "{a: null}", "(" * 5000, "f(int)"],
+)
+def test_a_type_that_is_none(isolated, text):
+    agent_file(isolated, "typed", f"returns: {text}")
+    assert agent("typed").returns is None and "is no type such as" in agents().footer
+
+
+def test_an_agent_file_forbids_tools(isolated):
+    cases = {
+        "disallowedTools: Write, Edit": {"python", "read"},
+        "disallowedTools: [Bash, NotebookEdit]": {"read", "write", "edit"},
+        "disallowedTools: Bash(rm:*)": {"read", "write", "edit"},
+        "tools: Read, Write, Bash\ndisallowedTools: Write": {"read", "python"},
+        "tools: Read\ndisallowedTools: Read": set(),
+        "disallowedTools: '*'": set(),
+        "tools: -write\ndisallowedTools: Edit": {"python", "read"},
+    }
+    for fields, left in cases.items():
+        agent_file(isolated, "careful", fields)
+        model = fake(["ok"])
+        peter("Go", ns={}, agents="careful", model=model)
+        assert {tool.name for tool in model.requests[0].tools} & {"python", "read", "write", "edit"} == left, fields
+        assert not agents().footer
+    agent_file(isolated, "careful", "disallowedTools: Grep, Task, mcp__github__delete_repo")
+    assert "it cannot forbid Grep, Task, mcp__github__delete_repo" in agents().footer
+    assert agent("careful").tools is None  # python code stays, though it reaches that server
+
+
+def test_a_script_that_needs_every_member():
+    model = by_prompt({"good": (None, "fine"), "bad": (None, BAD)})
+    with pytest.raises(ProviderError, match="401"):
+        parallel(["good", "bad"], ns={}, model=model, on_error="stop")
+    assert _store.last().members["1"].text == "fine"
+    with pytest.raises(ConfigError, match="on_error"):
+        parallel(["good"], ns={}, model=model, on_error="raise")
+
+
+# ---------------------------------------------------------------- recordings
+
+
+def test_a_member_that_failed_in_the_recording():
+    """A script that stops at it stops there again."""
+    model = by_prompt({"good": (None, "fine"), "bad": (None, BAD)})
+    _notebook.record("analysis.ipynb")
+    try:
+        for kind in (ProviderError, PyptrError):
+            _replaying.restart()
+            with pytest.raises(kind) as caught:
+                parallel(["good", "bad"], ns={}, model=model, on_error="stop")
+        assert len(model.requests) == 2 and "Sub-agent 2 ended with status error" in str(caught.value)
+        assert caught.value.session["1"].text == "fine"
+    finally:
+        _notebook.record(False)
+
+
+def test_teams_are_answered_from_a_recording(monkeypatch):
+    """The second time the code of the members runs again, on their own elements, and no model is asked."""
+
+    def reply(request):
+        if last(request).role == "tool":
+            return "done"
+        return code("mine = (item * 2, random.random())\npeter.ret(mine)" if "item" in str(request) else "mine = 1")
+
+    def script(model):
+        _replaying.restart()  # as in a new process
+        monkeypatch.setattr(_team, "_teams", itertools.count())
+        random.seed(1)
+        made = Agent(system="Be short.")
+        ns = {"random": random}
+        spread = peter("Double it", [1, 2], parallel=2, ns=ns, model=model)
+        roles = peter("Say", agents={"a": made, "b": Agent()}, ns=ns, model=model)
+        both = parallel(["go", "run"], ns=ns, model=model)
+        alone = peter("Alone", agents=made, ns=ns, model=model)
+        return spread, roles, both, alone, random.random()
+
+    state = random.getstate()
+    try:
+        _notebook.record("analysis.ipynb")
+        first = script(model := fake(reply))
+        asked = len(model.requests)
+        again = script(model)
+        assert len(model.requests) == asked == 14
+        for old, new in zip(first[:4], again[:4], strict=True):
+            assert type(new) is type(old) and new.status == "done" and new.objects == old.objects
+            assert [child.text for child in new.children] == [child.text for child in old.children]
+        spread = again[0]
+        assert [x[0] for x in spread.value.values()] == [2, 4] and spread.value == first[0].value
+        assert again[3].text == "done" and again[4] == first[4] == random.Random(1).random()
+        assert spread("Go on").text == "done" and "agent_report" in str(model.requests[-1].messages)
+        with _config.override(replay="replay"), pytest.raises(ReplayError):
+            peter("Triple it", [1, 2], parallel=2, ns={}, model=model)
+    finally:
+        _notebook.record(False)
+        random.setstate(state)

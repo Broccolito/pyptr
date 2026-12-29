@@ -35,6 +35,8 @@ _PUBLIC = {  # name: "module:attribute"
     "command": "_registry:command",
     "provider": "_registry:provider",
     "policy": "_registry:policy",
+    "prompt_block": "_registry:prompt_block",
+    "router": "_registry:router",
     "registry": "_registry:listing",
     "describer": "_describe:describe.register",
     "preimage": "_undo:preimage",
@@ -49,7 +51,23 @@ _PUBLIC = {  # name: "module:attribute"
     "mcp": "_mcp:mcp",
     "mcp_add": "_mcp:mcp_add",
     "mcp_remove": "_mcp:mcp_remove",
+    "serve": "_mcp.server:serve",
     "artifacts": "_app:artifacts",
+    "record": "_notebook:record",
+    "export": "_notebook:export",
+    "recordings": "_notebook:recordings",
+    "replay": "_replaying:replay",
+    "turns": "_replaying:turns",
+    "improve": "_loops:improve",
+    "parallel": "_team:parallel",
+    "agent": "_team:agent",
+    "agents": "_team:agents",
+    "Team": "_team:Team",
+    "skills": "_skills:skills",
+    "plugins": "_plugins:plugins",
+    "tailor": "_harness:tailor",
+    "Harness": "_harness:Harness",
+    "coach": "_coach:coach",
     **{
         name: f"_errors:{name}"
         for name in (
@@ -68,6 +86,8 @@ _PUBLIC = {  # name: "module:attribute"
 }
 
 __all__ = list(_PUBLIC)
+
+_PUBLIC["load_ipython_extension"] = "_jupyter:load_ipython_extension"  # only for `%load_ext pyptr`
 
 
 def __getattr__(name: str) -> Any:

@@ -1,0 +1,49 @@
+{
+ "files": [
+  "docs/examples/live-data.md",
+  "docs/examples/screening.md",
+  "docs/examples/replay-notebook.md",
+  "docs/examples/review-team.md",
+  "docs/examples/mcp-live-session.md",
+  "docs/examples/lab-harness.md",
+  "docs/examples/unattended.md",
+  "docs/examples/results-app.md",
+  "docs/changelog.md",
+  "zensical.toml"
+ ],
+ "code_lines": 0,
+ "tests_passed": 98,
+ "tests_failed": 1,
+ "lint_clean": true,
+ "notes": "I ran every example offline outside pytest and checked the behaviour claims with separate scripts. These covered: a nightly script started three times; modes, rules and labels of serve(); the tool list of `pyptr mcp`; coaching, then loading the harness in an untrusted project; reopening an app in a new process; replay with an added cell, live, and to .py and .qmd; the decision cache; rewind; team refusals; budgets.\n\nI corrected five pages (see defects_fixed). screening, replay-notebook, review-team and lab-harness needed no change.\n\nThe one failing test is not on a page of this unit: docs/reference/ask-peter.md uses private `:::` paths, which the test forbids. All tests of the eight examples and the changelog pass.\n\nThe strict build reports no issues on a copy of the tree. No page scrolls sideways at 1280 or 390 px, light or dark, and no code block overflows at 1280. I viewed five of the nine pages by eye after the edits: unattended, results-app, live-data, mcp-live-session and changelog, each in one or two of the four combinations.\n\ndocs/llms.txt is not committed, which I agree with: dev/docs.py writes it at build time, and the built file lists all eight examples.\n\nI added no tests, as the brief says. There are no Python files, so ruff and mypy had nothing to check.",
+ "defects_fixed": [
+  "unattended.md: the script could not start a second time. `Path(\"results\").mkdir()` raises FileExistsError the next evening, although the page is about running it again. Now `exist_ok=True`; I ran the script in three processes, and night 2 used no model tokens.",
+  "unattended.md: the advice to run it by hand first with mode=\"plan\" broke the job. With the same pyptr.record() file, the later real run replayed the plan, asked no model and wrote no file (reproduced, also with replay=\"live\" and \"off\" for the plan run). The page now says to leave out pyptr.record() for that run; I confirmed the real run then asks the model and writes the file.",
+  "unattended.md: the text implied that deleting results/low.csv was refused. The rule write(results/**) allows that deletion; what needs approval is the change of `runs`. Reworded. The exit-code tip also used an undefined name.",
+  "results-app.md: the scripted agent code `peter.ret(peter.app('genes'))` gave the model only '[no output]', which contradicts the statement that the model sees the picture and errors. The code now shows the app as its last line; I confirmed the model then gets the checks and an image.",
+  "results-app.md: 'page.html in the same folder' does not work, because app.py wins when both are there (reproduced). The page now says the folder of a new app, which I ran.",
+  "results-app.md: clarified which object the app uses.",
+  "live-data.md: the scripted model named mouse m2, week 4, after code that showed only min, median and max per diet. The code is now `mice.nsmallest(3, 'weight')`, which shows that row.",
+  "live-data.md: added that an object a fork changes in place changes for both sessions. Reworded the unclear sentence about what is sent to the model.",
+  "mcp-live-session.md: a second pyptr.serve(mode=...) stops the old server and starts a new one with another address; the page said it changes the running one.",
+  "mcp-live-session.md: allow rules help in manual and edits but not in plan (tested); the page now says so. It also names the default mode, and a loop variable no longer overwrites the function `call`.",
+  "changelog.md: added the missing entry on summarising long conversations, budget= and max_turns=."
+ ],
+ "needs_from_others": [
+  "Owner of tests/test_docs.py or docs/reference/ask-peter.md: test_pages_use_only_public_names fails because the page has `::: pyptr._gateway.Peter.__call__` and `::: pyptr._session.Session`. dev/reports/harden-D1.json tells reference writers to use exactly these private paths, so the test should ignore `:::` lines.",
+  "Owner of _replaying.py: a turn recorded in plan mode answers a later call in another mode, so work that was only planned is taken as done. Consider letting a plan-mode turn answer only plan-mode calls. If that changes, remove the warning in the 'Things to try next' list of unattended.md. docs/guide/replay.md does not mention plan mode.",
+  "Permission gate owner: df.groupby('g').size() is refused in plan, manual and edits mode, although the description of the MCP inspect tool in src/pyptr/_mcp/server.py gives this very call as an example of allowed code. Add GroupBy.size to the read-only list.",
+  "MCP server owner: serve(label=...) is not passed to Target, so tool results begin with 'Python session PID in folder'. The label does appear in the `sessions` list. Confirmed by running.",
+  "Permission owner: with noninteractive_ask=\"stop\", the PermissionDenied message does not name the action that was refused, which makes a nightly log hard to use."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "No 'With a real model' block was run as written (no live calls). I checked that opus, sonnet, haiku, gemini, codex, claude-code, jev and ollama/clef-flash resolve to models, and ran most of the options on fakes.",
+  "Not run: the Claude plugin install command (only compared with the README and the MCP guide), `pyptr setup anthropic --key ... --ack` (only its arguments were read in cli.py), and a real MCP client.",
+  "Read in the code but not run: the 200 MB limit on objects kept with an app version, and that the app page opens by itself for a person.",
+  "The changelog entry on summarising long conversations rests on the contract, on the calls in _loop.py and on the compaction unit's own tests; I did not run a compaction.",
+  "The provider list matches pyptr.providers(), but I connected to none. 'Tests run on Linux and macOS' comes from the CI configuration.",
+  "Other engineers were changing src/ and docs/ during this work. _replaying.py changed while I tested; I repeated the nightly and plan-mode checks and the docs tests afterwards, but not the other scripts."
+ ],
+ "parity_lines": []
+}

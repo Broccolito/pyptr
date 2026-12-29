@@ -1,0 +1,39 @@
+{
+ "files": [
+  "docs/examples/live-data.md",
+  "docs/examples/screening.md",
+  "docs/examples/replay-notebook.md",
+  "docs/examples/review-team.md",
+  "docs/examples/mcp-live-session.md",
+  "docs/examples/lab-harness.md",
+  "docs/examples/unattended.md",
+  "docs/examples/results-app.md",
+  "docs/changelog.md",
+  "zensical.toml"
+ ],
+ "code_lines": 0,
+ "tests_passed": 96,
+ "tests_failed": 3,
+ "lint_clean": true,
+ "notes": "Eight worked examples, one page each. All run offline on the fake provider, and every text block equals the real output. The changelog states what 0.1.0 contains and its known limits. The nav has an Examples section after the guides, and the llmstxt plugin has a matching section so the Markdown twins exist.\n\nI did not create docs/llms.txt or docs/llms-full.txt. dev/docs.py already writes llms.txt at build time from the nav and page descriptions, brief 16 says not to commit llms-full.txt, and a second copy would drift. The built llms.txt lists all eight pages, one line each.\n\ntest_docs.py: 96 passed, 3 failed. All three failures are in other units' pages (see needs_from_others); none is in mine. The strict build reported no issues on a copy of the tree. After that build I shortened one prompt string in results-app.md and reran that page's tests.\n\nI rendered all nine pages in headless Chrome at 1280 and 390 px, light and dark. No page scrolls sideways. I viewed a sample by eye: each page in at least one width and scheme, not all 36 combinations. I shortened long code lines so nearly all fit at desktop width; at 390 px many blocks still scroll inside their box.\n\nI have no Python files, so ruff and mypy had nothing to check.",
+ "needs_from_others": [
+  "Owner of docs/guide/extending.md or tests/test_docs.py: test_pages_use_only_public_names fails on a name in the Extension API page (the assertion shows peter.cpm).",
+  "Owner of docs/guide/harnesses.md: its example fails with ConfigError, 'coach() runs in other processes, and the provider cloud cannot be sent there: cannot pickle _thread.lock object'.",
+  "Owner of docs/reference/extension.md: a python fence contains the signature 'pyptr.registry(*, remove=None)', which is a SyntaxError when the test runs it.",
+  "Permission gate owner: df.groupby('g').size() is refused in plan mode ('Not known to be read-only'; I reran this at the end). The description of the MCP inspect tool in src/pyptr/_mcp/server.py line 541 gives exactly this call as an example of allowed code. Please add GroupBy.size to the read-only list.",
+  "MCP server owner, from reading the code only: serve(label=...) seems not to reach Target, so the first line of each tool result would show 'Python session PID in folder' instead of the label.",
+  "Permission owner: with noninteractive_ask='stop', the PermissionDenied message does not name the action that was refused, which makes a nightly log hard to use."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Not run: every 'With a real model' block (python no-run). I ran only equivalents on the fake provider. Not every option was covered: model names, team and coach budgets, and coach= by name were not run as written.",
+  "Not run: the plugin install command on the MCP page, and the statement that a real client finds seven tools. The page's client is a few lines of HTTP.",
+  "Not run: 'pyptr setup anthropic --key ... --ack' followed by cron on the unattended page.",
+  "Not run: that Playwright shows the model a picture of the app, that the app page opens by itself for a person, and the 200 MB limit on objects kept with a version (read in the code).",
+  "Not run: that a second decision call with another min_confidence is answered from the cache with a real decision model. I read this in the code; the fake provider is not cached.",
+  "The changelog's provider list comes from pyptr.providers(); I connected to none of them. The line on tested platforms comes from the CI configuration.",
+  "Other writers were editing docs/ and src/ while I tested, so the three failures and the clean strict build describe that moment. An earlier build the same day failed on two broken anchors that were not in my pages."
+ ],
+ "defects_fixed": [],
+ "parity_lines": []
+}

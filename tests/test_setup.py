@@ -163,8 +163,8 @@ def test_first_setup_of_a_provider(web, capsys):
 @pytest.mark.parametrize(
     ("name", "path", "header"),
     [
-        ("anthropic", "/v1/models?limit=1", "x-api-key"),
-        ("google", "/models?pageSize=1", "x-goog-api-key"),
+        ("anthropic", "/v1/models?limit=1000", "x-api-key"),
+        ("google", "/models?pageSize=1000", "x-goog-api-key"),
         ("openrouter", "/key", "authorization"),
         ("openrouter-jev", "/key", "authorization"),
         ("groq", "/models", "authorization"),
@@ -330,12 +330,12 @@ def test_an_environment_variable_wins_and_setup_says_so(web, monkeypatch):
 def test_a_chosen_default_changes_only_when_a_model_is_named(web):
     _setup.setup("anthropic", key=KEY, ack=True, ask=NOBODY)
     done = _setup.setup("openai", key=KEY, ack=True, ask=NOBODY)
-    assert "Default chat model: anthropic/claude-sonnet-5-5, as before." in done.message
+    assert "Default chat model: anthropic/claude-sonnet-5-6, as before." in done.message
     assert 'pyptr.setup("openai/gpt-6.2-sol")' in done.message
     assert _setup.setup("openai/gpt-6.2-sol:high", ask=Person()).message.endswith("openai/gpt-6.2-sol:high")
     assert settings()["model"] == "openai/gpt-6.2-sol:high"
     _setup.setup("opus", ask=Person())
-    assert settings()["model"] == "anthropic/claude-opus-5-5"
+    assert settings()["model"] == "anthropic/claude-opus-5-6"
     _config.config(model="haiku")
     assert "Here haiku is used: the session settings say so." in _setup.setup("sonnet", ask=Person()).message
 
@@ -518,7 +518,8 @@ def test_login_shows_where_the_key_goes_and_stays(capsys):
         "type /cancel, dismiss or interrupt to cancel."
     ]
     assert _providers.key_for("groq") == KEY
-    assert _setup.logout("groq") is True
+    _config.set_consent("groq")
+    assert _setup.logout("groq") is True and not _config.consent("groq")
     assert _setup.logout("groq") is False
     no_secret_outside_the_store(done, "".join(capsys.readouterr()))
 
@@ -672,14 +673,14 @@ def test_names_as_people_write_them(web):
         "Claude Code": ("claude-code", ""),
         "claude_code/default": ("claude-code", "default"),
         " JEV ": ("typesafe", "jev-latest"),
-        "Sonnet:high": ("anthropic", "claude-sonnet-5-5:high"),
+        "Sonnet:high": ("anthropic", "claude-sonnet-5-6:high"),
         "ollama/hf.co/a/b:latest": ("ollama", "hf.co/a/b:latest"),
         "Müller Lab!": ("m-ller-lab", ""),
         "": ("", ""),
     }.items():
         assert _setup._names(text) == names
     _setup.setup("anthropic", key=KEY, ack=True, ask=NOBODY)
-    assert _setup.setup("sonnet:high", ask=NOBODY).model == "anthropic/claude-sonnet-5-5:high"
+    assert _setup.setup("sonnet:high", ask=NOBODY).model == "anthropic/claude-sonnet-5-6:high"
     assert _setup.login("jev", ask=Person(("API key for typesafe", KEY)))
     assert _setup.logout("jev")
     for what in ("", "/", "..", "\0", "a" * 100_000):
@@ -703,7 +704,7 @@ def test_a_password_in_an_address_does_not_reach_the_settings(web):
 
 
 def test_a_registered_provider_is_not_asked_as_if_it_were_openai(web, monkeypatch):
-    monkeypatch.setattr(_providers, "_registered", {})
+    monkeypatch.setattr(_providers, "registered", {})
     _providers.register("mine", lambda: Adapter(_providers.record("mine")), env=["MINE_API_KEY"], base_url=web.url)
     Adapter.installed["mine"] = []
     done = _setup.setup("mine", key=KEY, ack=True, ask=NOBODY)
@@ -767,3 +768,83 @@ def test_parallel_setups_keep_each_other(web):
     for thread in threads:
         thread.join()
     assert set(saved()) == set(settings()["consent"]) == set(names)
+
+
+# ---------------------------------------------------------------- projects, MCP servers and checks
+
+
+def test_setup_of_a_project_keeps_a_cache_that_is_committed():
+    _config.config(cache_commit=True)
+    _setup.setup("project", ask=NOBODY)
+    rules = _config.project_dir().joinpath(".gitignore").read_text()
+    assert "!PETER.md" in rules and "!cache/s1/" in rules
+    _config.config(cache_commit=False)
+    assert "!cache" not in _config.project_dir(create=True).joinpath(".gitignore").read_text()
+
+
+def test_setup_of_a_project(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    question = "Trust this project: use its instructions"
+    done = _setup.setup("project", ask=Person((question, True)))
+    folder = work / ".pyptr"
+    assert done and "PETER.md" in done.message and "trusted" in done.message
+    assert _config.trusted()
+    assert all((folder / name).is_dir() for name in ("skills", "agents"))
+    assert "!PETER.md" in (folder / ".gitignore").read_text()
+    (folder / "PETER.md").write_text("mine")
+    _config.trust()
+    assert _setup.setup("project", ask=NOBODY)  # again: nothing is asked and nothing is lost
+    assert (folder / "PETER.md").read_text() == "mine"
+
+
+def test_the_agent_may_only_ask_for_a_project(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    with _lane.agent_code():
+        assert not _setup.setup("project")
+    assert not (work / ".pyptr").exists()
+
+
+def test_setup_of_an_mcp_server_signs_in(monkeypatch):
+    seen = []
+    monkeypatch.setattr(_setup, "_login_mcp", lambda *args: seen.append(args) or args[0])
+    done = _setup.setup("mcp:github", scope="session", ask=Person())
+    assert (done.ready, done.provider, seen[0][:3]) == (True, "mcp:github", ("mcp:github", "auto", "session"))
+    with pytest.raises(NobodyToAsk):
+        _setup.setup("mcp:github", ask=NOBODY)
+    with pytest.raises(ConfigError, match="takes no key="):
+        _setup.setup("mcp:github", key=KEY, ask=Person())
+
+
+def test_providers_are_checked_on_request(web, monkeypatch):
+    monkeypatch.setattr(_providers, "_listening", lambda url: False)
+    monkeypatch.setattr(_setup, "_signed_in", lambda rec: (False, "Claude Code is not signed in."))
+    monkeypatch.setattr(CLAUDE.__class__, "find", lambda self: ["claude"])
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    monkeypatch.setenv("GROQ_API_KEY", "revoked-0123456789")
+    before = {row["name"]: row["ready"] for row in _providers.providers()}
+    assert not web.asked
+    rows = {row["name"]: row for row in _providers.providers(check=True)}
+    assert (before["groq"], before["claude-code"]) == (True, True)
+    assert (rows["openai"]["ready"], rows["openai"]["why"]) == (True, "OPENAI_API_KEY")
+    assert (rows["groq"]["ready"], rows["claude-code"]["ready"]) == (False, False)
+    assert "Groq refused GROQ_API_KEY" in rows["groq"]["why"]
+    assert "not signed in" in rows["claude-code"]["why"]
+    assert KEY not in repr(rows)
+    assert "revoked-0123456789" not in repr(rows)
+
+
+def test_a_key_of_this_process_reaches_a_child(web):
+    assert _auth.child_keys("openai") == {}
+    _setup.setup("openai", key=KEY, ack=True, scope="session", ask=NOBODY)
+    assert _auth.child_keys("openai") == {"OPENAI_API_KEY": KEY}
+    _setup.setup("groq", key=KEY, ack=True, ask=NOBODY)  # stored, so the child finds it itself
+    assert _auth.child_keys("groq") == {}
+    os.environ["OPENAI_API_KEY"] = OLD
+    try:
+        assert _auth.child_keys("openai") == {"OPENAI_API_KEY": OLD}
+    finally:
+        del os.environ["OPENAI_API_KEY"]

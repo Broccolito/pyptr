@@ -14,15 +14,17 @@ import re
 import time
 from collections.abc import Generator, Iterator
 from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from .._errors import ProviderError, SetupError
 from .._types import Block, Delta, Image, Message, ModelInfo, Text, ToolCall, Usage
-from ._cli import SERVER, Child, Cli, Line, Lost, Route, Steps, Turn, answer, ask, count, new_id, rpc
-from .anthropic import STOPS, Reply, b64, block_delta, start_block
+from ._cli import CREDITS_TEXT, SERVER, Child, Cli, Line, Lost, Route, Steps, Turn, answer, ask, count, new_id, rpc
+from .anthropic import STOPS, Reply, b64, block_delta, start_block, take_usage
 
 PREFIX = f"mcp__{SERVER}__"
+ANSWER = "StructuredOutput"  # the CLI's own tool for an answer with a schema; the result line has its input
 FLAGS = (
     "-p --input-format stream-json --output-format stream-json --verbose --strict-mcp-config --disable-slash-commands"
 )
@@ -53,6 +55,7 @@ CLAUDE = Cli(
 
 
 class ClaudeTurn(Turn):
+    paid = False  # whether the turn draws on paid credits
     reply: Reply | None = None  # the model message that is arriving, or a whole one that has not been passed on
 
     def start(self, command: list[str], env: dict[str, str]) -> Child:
@@ -62,6 +65,7 @@ class ClaudeTurn(Turn):
         self.calls: dict[str, ToolCall] = {}  # of the messages passed on
         self.answered: set[str] = set()
         self.early: list[Message] = []  # results of calls whose message is still arriving
+        self.steps: list[Usage] = []  # of the messages passed on
         model = self.request.model.id if self.request.model.id != "default" else _own_model()
         servers = {"mcpServers": {SERVER: {"type": "sdk", "name": SERVER}}}
         command = [
@@ -74,6 +78,8 @@ class ClaudeTurn(Turn):
             *("--system-prompt-file", str(system)),
             *(("--model", model) if model else ()),
             *(("--effort", effort) if (effort := self.effort()) else ()),
+            *(("--json-schema", json.dumps(self.request.schema)) if self.request.schema is not None else ()),
+            *(() if self.request.session_id else ("--no-session-persistence",)),  # one answer: nothing resumes it
             *(("--resume", self.before.id) if self.before else ()),
         ]
         child = Child(command, env | QUIET)
@@ -132,7 +138,11 @@ class ClaudeTurn(Turn):
         self.id, self.model = line["session_id"], line.get("model") or self.model
 
     def _limited(self, info: Line) -> None:
-        if info.get("status") == "rejected":
+        if info.get("isUsingOverage") is True:
+            if not self.paid:  # told in each turn, because it costs money
+                (self.request.options.get("notice") or self.tell)(CREDITS_TEXT)
+            self.paid = True
+        if info.get("status") == "rejected" or info.get("errorCode") == "credits_required":
             self.resets = "an unknown time"
             with suppress(LookupError, TypeError, ValueError, OverflowError, OSError):
                 self.resets = time.strftime("%Y-%m-%d %H:%M", time.localtime(int(info["resetsAt"])))
@@ -143,12 +153,14 @@ class ClaudeTurn(Turn):
         """One event of the Messages API."""
         kind = event.get("type")
         if kind == "message_start":
-            if self.reply and (self.reply.stop or self.early):  # else the CLI dropped it and asks again
+            whole = self.request.schema is None  # else it missed the schema, and the CLI asks again
+            if self.reply and whole and (self.reply.stop or self.early):  # else the CLI dropped it and asks again
                 yield from self._pass_on(self.reply)
             self.reply = Reply(self.request)
+            take_usage(self.reply, event["message"].get("usage"))
         elif (reply := self.reply) is None:
             return
-        elif kind == "content_block_start":
+        elif kind == "content_block_start" and event["content_block"].get("name") != ANSWER:
             yield from start_block(reply, event["index"], event["content_block"])
         elif kind == "content_block_delta":
             yield from block_delta(reply, event)
@@ -156,11 +168,15 @@ class ClaudeTurn(Turn):
             reply.parts[event["index"]].done = True
         elif kind == "message_delta":
             reply.stop = event["delta"].get("stop_reason") or reply.stop
+            take_usage(reply, event.get("usage"))
         elif kind == "message_stop" and any(part.kind == "tool" for part in reply.parts.values()):
             yield from self._pass_on(reply)
 
     def _pass_on(self, reply: Reply) -> Iterator[Message]:
-        yield self._whole(reply)
+        message = self._whole(reply)
+        message.usage = replace(reply.usage(), model=self.model, cost=None)  # the CLI tells the cost at the turn's end
+        self.steps.append(message.usage)
+        yield message
         self.reply = None
         yield from self.early
         self.early = []
@@ -170,7 +186,6 @@ class ClaudeTurn(Turn):
             reply.stop = "end_turn"
         reply.parts = {i: p for i, p in reply.parts.items() if p.done or p.kind != "tool"}  # half a call is none
         message = reply.message()
-        message.usage = None  # the CLI reports the whole turn's at its end
         for call in message.tool_calls:
             call.name = call.name.removeprefix(PREFIX)
             self.calls[call.id] = call
@@ -258,6 +273,8 @@ class ClaudeTurn(Turn):
                 raise ProviderError("Claude Code's turn was interrupted.")
             raise self.problem(detail, status=line.get("api_error_status"))
         reply = self.reply or Reply(self.request)
+        if (answer := line.get("structured_output")) is not None:
+            reply, text = Reply(self.request), json.dumps(answer, ensure_ascii=False)
         if isinstance(text, str) and not any(part.kind == "text" and part.pieces for part in reply.parts.values()):
             yield from reply.add(reply.part(-1, "text"), text)
         reply.stop = line.get("stop_reason") or reply.stop
@@ -266,13 +283,19 @@ class ClaudeTurn(Turn):
         return message
 
     def _usage(self, line: Line) -> Usage:
-        """The turn's tokens, and its cost as an estimate at API prices. The CLI's total covers the whole session."""
+        """The tokens that no earlier message of the turn has, and the cost of the whole turn as an estimate at API prices.
+
+        The CLI's total cost covers the whole session.
+        """
         said = line.get("usage") or {}
         total: Any = line.get("total_cost_usd")
         usage = Usage(provider=self.request.model.provider, model=self.model)
         usage.input, usage.output = count(said.get("input_tokens")), count(said.get("output_tokens"))
         usage.cache_read = count(said.get("cache_read_input_tokens"))
         usage.cache_write = count(said.get("cache_creation_input_tokens"))
+        for name in ("input", "output", "cache_read", "cache_write"):
+            if (tokens := getattr(usage, name)) is not None:
+                setattr(usage, name, max(0, tokens - sum(getattr(step, name) or 0 for step in self.steps)))
         before = self.before.totals if self.before else 0.0
         self.totals = before
         if type(total) in (int, float) and math.isfinite(total) and total >= 0:

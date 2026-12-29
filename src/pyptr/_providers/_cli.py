@@ -34,9 +34,13 @@ TURN_SECONDS = 3600.0  # for one turn, without the time pyptr's own tools take
 LISTING_SECONDS = 15.0
 LISTING_LASTS = 600.0
 CUT = 2000  # characters of a tool result in a history told as text
+CREDITS_TEXT = "Claude Code now draws on the paid usage credits of your plan."
 LIMIT = re.compile(
-    r"hit (?:the session|your(?! rate)[^\n]{0,40}?) limit\b|hit your usage limit|out of credits|spend cap", re.I
+    r"hit (?:the session|your(?! rate)[^\n]{0,40}?) limit\b|hit your usage limit|out of credits|spend cap|"
+    r"paid usage credits|reached a usage limit of your plan",  # the last one is pyptr's own
+    re.I,
 )
+NO_MODEL = re.compile(r"\bmodel\b[^\n]{0,80}\b(?:not (?:supported|found|exist)|may not exist|does not exist)", re.I)
 SIGN_IN = re.compile(
     r"not (?:logged|signed) in|run /login|codex login|401 unauthorized|invalid authentication|"
     r"oauth (?:token|session) (?:has )?(?:expired|revoked)",
@@ -308,7 +312,7 @@ class Turn:
     def interrupt(self, child: Child) -> None:
         """Ask the CLI to stop, before it is killed."""
 
-    def run(self) -> Steps:
+    def run(self) -> Iterator[Delta | Message]:
         try:
             with trusted():
                 command = self.cli.find()
@@ -323,10 +327,9 @@ class Turn:
                     self.child = self.start(command, self.cli.environment())
                 except OSError as error:
                     raise SetupError(f"{self.cli.label} cannot be started: {error}", hint=self.cli.install) from None
-            message = yield from self.read()
+            yield (yield from self.read())  # now: a CLI may take seconds to end
             if self.ended:
                 self.child.finish()
-            return message
         finally:
             with trusted():
                 self.close()
@@ -379,6 +382,10 @@ class Turn:
             return SetupError(
                 f"{self.cli.label} is not signed in: {text}", hint=f"Run this in a terminal: {self.cli.login}"
             )
+        if status == 404 or NO_MODEL.search(text):  # what a CLI says names its own options
+            model = self.request.model
+            text = f"it does not offer the model {model.id} to you."
+            hint = f'pyptr.models("{model.provider}") lists those it offers.'
         return ProviderError(f"{self.cli.label} reported an error: {text}", hint=hint)
 
     def foreign(self, what: str) -> ProviderError:
@@ -466,7 +473,7 @@ class Route:
         while True:
             turn = self.turn(self.cli, request, before)
             try:
-                message = yield from turn.run()
+                yield from turn.run()
                 if request.session_id and turn.ended and turn.id:
                     _kept[key] = Kept(turn.id, prints(request.messages), turn.totals)
             except Lost:
@@ -479,7 +486,6 @@ class Route:
             except Exception as error:  # the CLI decides what is in a line
                 problem = ProviderError(redact(f"The output of {self.cli.label} is not usable: {error!r}")[:500])
             else:
-                yield message
                 return
             yield from turn.held()
             yield _http.failed(request, problem, turn.partial(), usage=turn.usage)

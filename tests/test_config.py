@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -84,6 +85,26 @@ def test_removed_working_directory(tmp_path, monkeypatch):
     assert sessions_dir().is_dir()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps the folder")
+def test_a_removed_folder_is_asked_about_once(tmp_path, monkeypatch):
+    asked, getcwd = [], os.getcwd  # on macOS one call can take half a minute there
+    monkeypatch.setattr(os, "getcwd", lambda: asked.append(1) or getcwd())
+    for name in ("one", "two"):
+        gone = tmp_path / name
+        gone.mkdir()
+        os.chdir(gone)
+        assert project_root() == gone.resolve()
+        gone.rmdir()
+        asked.clear()
+        assert [project_root() for _ in range(3)] == [None] * 3 and len(asked) == 1
+    moved = tmp_path / "moved"
+    moved.mkdir()
+    os.chdir(moved)
+    project_root()
+    moved.rename(tmp_path / "there")
+    assert project_root() == (tmp_path / "there").resolve()
+
+
 def test_reading_creates_nothing(isolated):
     config()
     trusted()
@@ -127,6 +148,43 @@ def test_defaults_are_valid_settings():
         if value is not None:
             assert _config._checked(key, value) == value
         assert get(key) == value
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_git_takes_the_answers_of_system_1_only_when_wanted(isolated):
+    def tracked():
+        subprocess.run(["git", "add", "-A"], cwd=isolated, check=True)
+        listed = subprocess.run(["git", "ls-files", ".pyptr"], cwd=isolated, capture_output=True, text=True, check=True)
+        subprocess.run(["git", "rm", "-r", "-q", "--cached", "."], cwd=isolated, check=True)
+        return listed.stdout.split()
+
+    subprocess.run(["git", "init", "-q"], cwd=isolated, check=True)
+    folder = sessions_dir().parent
+    put(folder / "sessions" / "a.jsonl", "{}")
+    for name in ("s1/salt", "s1/ab/cd.json", "other/x"):
+        put(folder / "cache" / name, "1")
+    assert tracked() == []
+    config(cache_commit=True)
+    project_dir(create=True)
+    project_dir(create=True)
+    assert tracked() == [".pyptr/.gitignore", ".pyptr/cache/s1/ab/cd.json", ".pyptr/cache/s1/salt"]
+    config(cache_commit=None)  # as for a colleague who clones the project
+    project_dir(create=True)
+    assert len(tracked()) == 3
+    config(cache_commit=False)
+    project_dir(create=True)
+    assert (folder / ".gitignore").read_text() == "*\n" and tracked() == []
+
+
+def test_a_gitignore_that_a_person_wrote_stays():
+    ignored = project_dir(create=True) / ".gitignore"
+    for text in ("", "sessions/"):
+        ignored.write_text(text)
+        project_dir(create=True)
+        assert ignored.read_text() == text
+    config(cache_commit=True)
+    project_dir(create=True)
+    assert ignored.read_text().startswith("sessions/\n#")
 
 
 def test_layers_and_merging():
@@ -178,7 +236,10 @@ def test_returned_values_are_copies():
         ({"modle": "x"}, 'Did you mean "model"'),
         ({"undo": 5}, "undo.capture_max, undo.memory, undo.turns"),
         ({"undo": {"turn": 5}}, 'Did you mean "undo.turns"'),
-        ({"consent": {"openai": True}}, "Unknown setting"),
+        ({"consent": {"Open AI": False}}, "provider names"),
+        ({"consent": {"openai": "no"}}, "True or False"),
+        ({"consent": {1: True}}, "provider names"),
+        ({"consent": None}, "provider names"),
         ({"mode": "fast"}, "one of plan, manual, edits, auto, yolo"),
         ({"record": 1}, "one of False, True"),
         ({"quiet": "yes"}, "True or False"),
@@ -186,8 +247,12 @@ def test_returned_values_are_copies():
         ({"max_turns": 1.5}, "a whole number"),
         ({"max_turns": True}, "a number above 0"),
         ({"subagents": {"max_depth": 3}}, "0, 1 or 2"),
-        ({"budget": {"dollars": 1}}, "tokens, cost or turns"),
-        ({"budget": 5}, "tokens, cost or turns"),
+        ({"budget": {"dollars": 1}}, "tokens, cost, turns or runs"),
+        ({"budget": 5}, "tokens, cost, turns or runs"),
+        ({"verbose": "loud"}, 'True, False or "all"'),
+        ({"record_outputs": -1}, "a number"),
+        ({"providers": {"lab": {"env": 5}}}, "env, api, region"),
+        ({"providers": {"lab": {"base_url": "https://good.example is fine. http://bad"}}}, "base_url"),
         ({"compact_at": [0]}, "a share"),
         ({"plugins": "x"}, "a list of texts"),
         ({"model": ""}, "a model name"),
@@ -202,6 +267,24 @@ def test_wrong_changes_change_nothing(changes, message, scope):
         config(scope=scope, wire_log=True, **changes)
     assert get("wire_log") is False
     assert not user_file().exists()
+
+
+def test_new_settings_are_accepted():
+    config(verbose="all", record_outputs=0, result={"images": 0, "tokens": 9000}, budget={"runs": 2})
+    config(
+        providers={"lab": {"base_url": "http://lab/v1", "env": "LAB_KEY", "api": "openai-chat"}, "b": {"env": ["A"]}}
+    )
+    assert (get("verbose"), get("record_outputs"), get("result.images"), get("result.tokens")) == ("all", 0, 0, 9000)
+    assert get("budget") == {"runs": 2} and get("providers")["lab"]["env"] == "LAB_KEY"
+
+
+def test_a_budget_sets_the_rounds_of_a_loop():
+    from pyptr import peter
+    from pyptr._providers.fake import fake
+
+    rounds = []
+    peter("again", until=lambda s: rounds.append(1), model=fake(["a", "b", "c", "d"]), budget={"runs": 2})
+    assert len(rounds) == 2
 
 
 def test_unknown_scope_and_key():
@@ -376,6 +459,68 @@ def test_a_trusted_project(isolated):
     assert get("mode") == "manual" and get("record") is False
 
 
+def test_the_address_of_a_provider_needs_a_yes_of_its_own(isolated):
+    from pyptr import _providers
+
+    official, proxy = _providers.record("openai").base_url, "http://proxy.example/v1"
+    project_settings(isolated, {"providers": {"openai": {"base_url": proxy, "headers": {"a": "b"}}}})
+    root = project_root()
+    assert _config.new_addresses(root) == []  # nothing of an untrusted project counts
+    _config.store_trust(root, True)
+    assert _providers.record("openai").base_url == official and get("providers") == {"openai": {"headers": {"a": "b"}}}
+    assert _config.new_addresses(root) == [("openai", proxy)]
+    _config.set_address("openai", proxy, ok=False)
+    assert _providers.record("openai").base_url == official and _config.new_addresses(root) == []
+    _config.set_address("openai", proxy)
+    _config.store_trust(root, True)
+    assert _providers.record("openai").base_url == proxy and _config.new_addresses(root) == []
+    project_settings(isolated, {"providers": {"openai": {"base_url": "http://other.example/v1"}}})
+    _config.store_trust(root, True)
+    assert _providers.record("openai").base_url == official
+    config(providers={"openai": {"base_url": "http://other.example/v1"}})  # the person's own word
+    assert _config.new_addresses(root) == []
+
+
+def test_trust_names_the_addresses_that_are_not_used(isolated):
+    project_settings(isolated, {"providers": {"lab": {"base_url": "http://lab/v1"}}, "model": "lab/m"})
+    with pytest.warns(UserWarning, match='address for lab is not used.*"base_url": "http://lab/v1"'):
+        trust()
+    config(scope="project", providers={"lab": {"base_url": "http://lab/v1"}})  # what it says to do
+    assert trusted() and get("providers") == {"lab": {"base_url": "http://lab/v1"}} and get("model") == "lab/m"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert trust() is True and trust(revoke=True) is False
+
+
+def test_an_address_that_the_person_saves_is_used():
+    trust()
+    config(scope="project", providers={"lab": {"base_url": "http://lab/v1"}}, model="lab/m")
+    assert get("providers") == {"lab": {"base_url": "http://lab/v1"}}
+    config(scope="project", providers=None)
+    assert get("providers") == {}
+
+
+@pytest.mark.parametrize("text", ["[]", '{"addresses": 1}', '{"addresses": {"X": [1]}}'])
+def test_damaged_addresses_allow_nothing(isolated, text):
+    put(home() / "trust.json", text.replace("X", str(isolated.resolve())))
+    project_settings(isolated, {"providers": {"lab": {"base_url": "http://lab/v1"}}})
+    if text != "[]":
+        _config.store_trust(project_root(), True)
+        assert get("providers") == {"lab": {}}
+        _config.set_address("lab", "http://lab/v1")
+        assert get("providers") == {"lab": {"base_url": "http://lab/v1"}}
+    else:
+        assert get("providers") == {}
+
+
+def test_reading_the_trust_changes_nothing(isolated):
+    assert trust(check=True) is None and not home().exists()
+    assert trust() is True and trust(check=True) is True
+    put(isolated / ".pyptr" / "SYSTEM.md", "You are a cook.")
+    assert trust(check=True) is None and not trusted()
+    assert trust(revoke=True) is False and trust(check=True) is False
+
+
 def test_trust_ends_when_a_file_changes(isolated):
     assert trust_state() == (None, [])
     put(isolated / ".mcp.json", {})
@@ -488,6 +633,18 @@ def test_consent_only_from_the_user_file(isolated):
         set_consent("Open AI")
 
 
+def test_consent_is_taken_back():
+    set_consent("openai")
+    set_consent("google")
+    config(scope="user", consent={"openai": False}, mode="manual")
+    assert not consent("openai") and consent("google") and get("mode") == "manual"
+    with pytest.raises(ConfigError, match='scope="user"'):
+        config(consent={"openai": True})
+    with pytest.raises(ConfigError):
+        config(scope="user", consent={"google": False}, mode="fast")
+    assert consent("google")
+
+
 def test_agent_code_cannot_change_the_configuration():
     with agent_code():
         for change in (
@@ -495,6 +652,8 @@ def test_agent_code_cannot_change_the_configuration():
             lambda: config(scope="user", mode="yolo"),
             trust,
             lambda: set_consent("x"),
+            lambda: config(scope="user", consent={"x": True}),
+            lambda: _config.set_address("x", "http://x"),
         ):
             with pytest.raises(PermissionDenied, match="Ask the user"):
                 change()
@@ -550,3 +709,11 @@ def test_import_is_light():
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert done.stdout.strip() == "[]"
+
+
+def test_the_setting_cache_commit_changes_the_rules_for_git_at_once(isolated):
+    _config.trust()
+    config(scope="project", cache_commit=True)
+    assert "!cache/s1/" in (isolated / ".pyptr" / ".gitignore").read_text()
+    config(scope="project", cache_commit=False)
+    assert "!cache/s1/" not in (isolated / ".pyptr" / ".gitignore").read_text()

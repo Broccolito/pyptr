@@ -9,13 +9,16 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
-from types import ModuleType
+from types import FrameType, ModuleType
 from typing import TYPE_CHECKING, Any
 
 from . import _config, _notebook
 from ._errors import ConfigError, ReplayError
 from ._notebook import Cell, about, failed, prompt_hash
+from ._redact import redact
+from ._tools.members import replayed
 from ._types import Event, Message, Text, ToolCall
 
 if TYPE_CHECKING:
@@ -23,6 +26,8 @@ if TYPE_CHECKING:
     from ._types import UI
     from ._workspace import Layer
 
+CHANGED_TEXT = ". The prompt may have changed since the recording"
+OTHER_TEXT = ": it was recorded with another harness, system prompt or list of sub-agents, or one of the two is a plan"
 UNDONE_TEXT = 'The recorded code for "{}" was undone, so nothing ran. To ask the model again: replay="live".'
 
 
@@ -42,7 +47,14 @@ class Recording:
     steps: list[dict[str, Any]] = field(default_factory=list)  # {"text"} or {"source", "failed", "output", "value"}
     agents: list[Recording] = field(default_factory=list)  # the calls that its code made
     is_agent: bool = False
+    team: bool = False  # its answer is that of its sub-agents
     verdict: dict[str, Any] | None = None  # of the judge of a loop
+    noted: dict[str, Any] = field(default_factory=dict)  # what else its cell says: model, mode, harness, name ...
+    cells: list[str] = field(default_factory=list)  # the ids of its cells, its prompt first
+
+    @property
+    def finished(self) -> bool:
+        return self.answer is not None or self.team
 
     @property
     def title(self) -> str:
@@ -76,6 +88,7 @@ class _Scope:
     cell: str | None = None
     counts: dict[Any, int] = field(default_factory=dict)
     result: ReplayResult | None = None
+    model: Any = None  # that `replay()` was given for the calls
     agents: list[Recording] | None = None  # of the turn that runs; its calls are answered from here only
     layers: list[Layer] = field(default_factory=list)  # the namespaces of its sub-agents
 
@@ -88,6 +101,8 @@ _counts: dict[Any, int] = {}  # of prompts, by where they come from
 _cells: set[str] = set()  # the notebook cells of this kernel that made calls, by their text
 _lock = threading.Lock()  # for what is counted and taken here: recorded code may start sub-agents from threads
 _missed: dict[str, list[dict[str, Any]]] = {}  # places of calls that no recording answered: they are recorded next
+_made: dict[Any, tuple[int, list[str]]] = {}  # the turns of this run of a script or cell, by the ids of their prompts
+_replaced: dict[Any, set[str]] = {}  # cells of turns that made room for another one in this run
 
 
 @contextmanager
@@ -104,40 +119,65 @@ def _within(scope: _Scope) -> Iterator[None]:
 
 def restart() -> None:
     """Count prompts from the start again: another file was chosen."""
-    _counts.clear()
-    _missed.clear()
+    for known in (_counts, _missed, _made, _replaced):
+        known.clear()
 
 
-def place(prompt: str) -> dict[str, Any]:
+def place(prompt: str, options: Mapping[str, Any]) -> dict[str, Any]:
     """What a prompt that is being recorded will be found by."""
     from ._workspace import caller_frame
 
     waiting = _missed.get(prompt_hash(prompt))
-    found = waiting.pop(0) if waiting else _place(prompt, caller_frame().f_code.co_filename)
+    caller = "<console>" if _typed() else caller_frame().f_code.co_filename
+    found = waiting.pop(0) if waiting else _place(prompt, caller)
     if (scope := _scope.get()) and scope.result:
         scope.result.rows.append({"prompt": prompt, "action": "ran"})
-    return found
+    return found | _told(options)
 
 
 def _place(prompt: str, frame_key: str) -> dict[str, Any]:
     """The hash of the prompt, how often it came before in this run of the script or cell, and where from."""
-    scope, tick, cell = _scope.get(), 0, None
+    scope, tick, where = _scope.get(), 0, dict[str, Any]()
     shell = getattr(sys.modules.get("IPython"), "get_ipython", lambda: None)()
-    caller: str | None = "<console>" if frame_key.startswith("<") else os.path.basename(frame_key)
     if scope:
-        caller, cell = scope.caller, scope.cell
+        where |= {"caller": scope.caller, "cell": scope.cell}
     elif shell is not None:
         name, tick = _notebook.open_notebook(), shell.execution_count
-        caller = name.name if name else "<console>"
         cell = prompt_hash((shell.history_manager.input_hist_raw or [""])[-1])
         _cells.add(cell)
+        where |= {"caller": name.name if name else "<console>", "cell": cell}
+        if at := (getattr(shell, "parent_header", None) or {}).get("metadata", {}).get("cellId"):
+            where["at"] = at  # the front end's name for the cell, whatever is in it
+    else:
+        where |= {"caller": "<console>" if frame_key.startswith("<") else os.path.basename(frame_key), "cell": None}
     counts, key = scope.counts if scope else _counts, prompt_hash(prompt)
     with _lock:
         n = counts[tick, key] = counts.get((tick, key), -1) + 1
-    return {"hash": key, "n": n, "caller": caller, "cell": cell}
+        if _made.get(_site(where), (tick,))[0] != tick:
+            del _made[_site(where)]
+        _made.setdefault(_site(where), (tick, []))
+    return where | {"hash": key, "n": n}
 
 
-def lookup(prompt: str, frame_key: str) -> Recording | None:
+def _typed() -> bool:
+    """Whether the prompt was typed in the chat. Such a prompt is new, whatever was asked before."""
+    frame: FrameType | None = sys._getframe(1)
+    while frame and not frame.f_globals.get("__name__", "").startswith("pyptr._console"):
+        frame = frame.f_back
+    return frame is not None
+
+
+def _site(where: Mapping[str, Any]) -> tuple[Any, Any]:
+    return where["caller"], where.get("at")
+
+
+def _told(options: Mapping[str, Any]) -> dict[str, str]:
+    """What else the model is told by the options of a call. An answer to other instructions is not its answer."""
+    harness, system = options.get("harness"), options.get("system")
+    return ({"harness": harness.id} if harness else {}) | ({"system": redact(str(system))} if system else {})
+
+
+def lookup(prompt: str, frame_key: str, options: Mapping[str, Any] | None = None) -> Recording | None:
     """The recorded turn for a call: by its prompt, and by how many calls with that prompt came before.
 
     It comes from the file of `record()`. In the mode "replay" without such a file, it comes from the last sessions that
@@ -146,6 +186,8 @@ def lookup(prompt: str, frame_key: str) -> Recording | None:
     Args:
         prompt: The prompt of the call.
         frame_key: The file name of the code that makes the call.
+        options: The settings and the mode of its session with the options of the call. A turn that was recorded with
+            another harness or system prompt does not fit, nor does a plan when this is none. None: any does.
 
     Returns:
         The turn, or None: ask the model.
@@ -153,6 +195,16 @@ def lookup(prompt: str, frame_key: str) -> Recording | None:
     Raises:
         ReplayError: There is none, and the mode is "replay".
     """
+    return _lookup(prompt, frame_key, lambda turn: options is None or _fits(turn, options))
+
+
+def _fits(turn: Recording, options: Mapping[str, Any]) -> bool:
+    if "mode" in turn.noted and (turn.noted["mode"] == "plan") != (options.get("mode") == "plan"):
+        return False  # what was only planned is not done, and a plan does nothing
+    return _told(options) == {key: x for key, x in turn.noted.items() if key in ("harness", "system")}
+
+
+def _lookup(prompt: str, frame_key: str, fits: Callable[[Recording], bool]) -> Recording | None:
     strict, scope = _config.get("replay") == "replay", _scope.get()
     if scope and scope.agents is not None:
         key = prompt_hash(prompt)
@@ -160,19 +212,16 @@ def lookup(prompt: str, frame_key: str) -> Recording | None:
             at = next((i for i, turn in enumerate(scope.agents) if turn.hash == key), None)
             found = None if at is None else scope.agents.pop(at)
         where: dict[str, Any] = {}
-        near = False
+        near = ""
     else:
         where = _place(prompt, frame_key)
-        found, near = _find(where, strict)
-    if found and (found.undone or found.answer is not None):
+        found, near = _find(where, strict, fits)
+    if found and (found.undone or found.finished):
+        if where and found.cells:
+            _made[_site(where)][1].append(found.cells[0])
         return found
     if strict:
-        if found:
-            why = "was recorded, but its run did not finish"
-        elif near:
-            why = "has no recorded answer. The prompt may have changed since the recording"
-        else:
-            why = "has no recorded answer"
+        why = "was recorded, but its run did not finish" if found else f"has no recorded answer{near}"
         title = Recording(prompt, "").title
         raise ReplayError(f'The call peter("{title}") {why}.', hint='To ask the model and record it: replay="live".')
     if where:
@@ -180,9 +229,11 @@ def lookup(prompt: str, frame_key: str) -> Recording | None:
     return None
 
 
-def _find(where: Mapping[str, Any], strict: bool) -> tuple[Recording | None, bool]:
-    """The last turn that fits, and whether the same caller has other turns."""
-    file, near = _notebook.bound(), False
+def _find(where: Mapping[str, Any], strict: bool, fits: Callable[[Recording], bool]) -> tuple[Recording | None, str]:
+    """The last turn that fits, or what may be the reason that there is none."""
+    file, near = _notebook.bound(), ""
+    if ids := _replaced.pop((_made[_site(where)][0], where["hash"], where["n"]), None):  # it was not gone, only later
+        _notebook.redo(ids)
     files = ([file] if file.exists() else []) if file else _notebook.recordings() if strict else []
     for path in files:
         try:
@@ -192,13 +243,48 @@ def _find(where: Mapping[str, Any], strict: bool) -> tuple[Recording | None, boo
                 raise
             continue
         own = [turn for turn in turns if turn.caller == where["caller"]]
-        near = near or bool(own)
-        found = [turn for turn in (turns if file else own) if (turn.hash, turn.n) == (where["hash"], where["n"])]
+        near = near or (CHANGED_TEXT if own else "")
+        same = [turn for turn in (turns if file else own) if (turn.hash, turn.n) == (where["hash"], where["n"])]
+        found = [turn for turn in same if fits(turn)]
+        near = OTHER_TEXT if same and not found else near
         exact = [turn for turn in found if (turn.caller, turn.cell) == (where["caller"], where["cell"])]
         # A cell that was edited since is found by its prompt. A turn of a cell that ran here is not for another cell.
         if found := exact or [turn for turn in found if turn.cell not in _cells]:
             return found[-1], near
     return None, near
+
+
+def replaced(cell: Cell) -> list[Recording]:
+    """The turns in the file of `record()` that the turn with this new prompt cell takes the place of.
+
+    They are those of the same call: with the same prompt, or else the first one after the calls that this run of the
+    script or cell made before, when the run did not make it: then its prompt was changed. In the chat nothing is
+    replaced. At a prompt line, and in a notebook whose front end does not name its cells, a new prompt replaces nothing.
+    """
+    if _typed():
+        return []
+    where, file, turns = about(cell), _notebook.bound(), list[Recording]()
+    with suppress(ConfigError, OSError):
+        turns = [turn for turn in _indexed(file)[1] if turn.cells] if file else []
+    with _lock:
+        made = _made.setdefault(_site(where), (0, []))[1]
+        key = [where[name] for name in ("caller", "cell", "hash", "n")]
+        old = [
+            turn for turn in turns if [turn.caller, turn.cell, turn.hash, turn.n] == key and turn.cells[0] not in made
+        ]
+        if not old and ("at" in where or (where["cell"] is None and where["caller"] != "<console>")):
+            here = [turn for turn in turns if _site(turn.noted) == _site(where)]
+            last = max((n for n, turn in enumerate(here) if turn.cells[0] in made), default=-1)
+            old = [turn for turn in here[last + 1 :] if turn.cells[0] not in made][:1]
+        made.append(cell["id"])
+    return old
+
+
+def replace(old: list[Recording]) -> set[str]:
+    """Note that these turns were replaced. Returns the ids of their cells."""
+    for turn in old:
+        _replaced[_made.get(_site(turn.noted), (0,))[0], turn.hash, turn.n] = set(turn.cells)
+    return {id for turn in old for id in turn.cells}
 
 
 def _indexed(path: Path) -> _Index:
@@ -221,9 +307,12 @@ def _index(cells: list[Cell]) -> _Index:
     for cell in cells:
         noted = about(cell)
         kind, session = noted.get("kind"), noted.get("session")
+        if noted.get("replaced"):
+            continue
         if kind in ("prompt", "steer", "follow_up") and "hash" in noted and "prompt" in noted:
             keys = ("prompt", "hash", "n", "caller", "cell", "session")
             new = Recording(**{key: noted[key] for key in keys if key in noted}, undone=bool(noted.get("undone")))
+            new.noted = dict(noted)
             if kind == "prompt":
                 now[session] = new
             elif session in now:  # in a replay the run is over by then: the text finds the answer that is there
@@ -233,6 +322,7 @@ def _index(cells: list[Cell]) -> _Index:
         if turn is None or not noted:
             continue
         owner[cell["id"]] = turn
+        turn.cells.append(cell["id"])
         if noted.get("undone"):  # with its answer, a call that stayed is gone too
             turn.undone, turn.answer = True, None
         elif cell["cell_type"] == "code" and kind == "code":
@@ -243,11 +333,15 @@ def _index(cells: list[Cell]) -> _Index:
             turn.steps.append({"text": cell["source"]})
         elif kind == "answer":
             turn.answer, turn.model = noted.get("text", cell["source"]), noted.get("model")
+            turn.noted["cost"] = noted.get("cost")
+        elif kind == "team":
+            turn.team, turn.noted["cost"] = True, noted.get("cost")
         elif kind == "verdict":
             turn.verdict = noted
         elif kind == "agent":
             steps = noted.get("code", [])
             agent = Recording(noted["prompt"], noted["hash"], steps=steps, answer=noted.get("text"), is_agent=True)
+            agent.team, agent.noted = bool(noted.get("team")), noted
             turn.agents.append(agent)
     for steer, turn in steers:
         steer.answer, steer.undone = turn.answer, turn.undone
@@ -270,7 +364,7 @@ def play(recording: Recording, ns: dict[str, Any]) -> Session:
     Raises:
         ReplayError: Code that ran in the recording fails now.
     """
-    from . import _store, _ui
+    from . import _ui
     from ._session import Session
     from ._workspace import Layer
 
@@ -284,15 +378,72 @@ def play(recording: Recording, ns: dict[str, Any]) -> Session:
             layer = Layer(ns)
             scope.layers.append(layer)
     session = Session(layer.ns if layer else ns, model=recording.model, kind="replayed", layer=layer)
-    ui = _ui.QuietUI() if recording.is_agent else _ui.pick(session)
+    _answer(session, _ui.QuietUI() if recording.is_agent else _ui.pick(session), recording, agents)
+    return session
+
+
+def answered(session: Any) -> bool:
+    """Answer a prepared session from a recording: one agent, or a team with its members, whose prompts wait in them.
+
+    Each member's code runs in the member's own names, so it finds the element that it was given.
+
+    Returns:
+        False: ask the models.
+
+    Raises:
+        ReplayError: There is no recorded answer and the mode is "replay", or code that ran in the recording fails now.
+    """
+    from . import _lane, _ui
+    from ._workspace import caller_frame
+
+    replay, scope = session.settings.get("replay") or _config.get("replay"), _scope.get()
+    if _lane.in_agent() or replay not in ("auto", "replay"):
+        return False
+    members, frame = dict(getattr(session, "members", {})), caller_frame()
+    wanted = {name: prompt_hash(member._queue[0].text) for name, member in members.items()}
+
+    def of(turn: Recording) -> list[Recording]:
+        return turn.agents if scope is None or scope.agents is None else scope.agents
+
+    def fits(turn: Recording) -> bool:
+        there = {(agent.noted.get("name"), agent.hash) for agent in of(turn)}
+        return _fits(turn, {**session.settings, "mode": session.mode}) and (turn.undone or wanted.items() <= there)
+
+    with _config.override(replay=replay), session._at_home(frame):
+        recording = _lookup(session._queue[0].text, frame.f_code.co_filename, fits)
+        if recording is None:
+            return False
+        agents = of(recording) if recording.is_agent else list(recording.agents)
+        for name, member in members.items():
+            agent = next((x for x in agents if (x.noted.get("name"), x.hash) == (name, wanted[name])), None)
+            if agent:
+                agents.remove(agent)
+                session.apart(name, partial(_answer, member, _ui.QuietUI(), agent, agents))
+        _answer(session, session.front_end(), recording, agents)
+        if bad := {name: member.status for name, member in members.items() if member.status != "done"}:
+            session.status, session.reason = next(iter(bad.values())), unfinished(bad, len(members))
+    return True
+
+
+def unfinished(bad: Mapping[str, str], size: int) -> str:
+    """Why a team did not finish: `bad` has the status of each member that did not."""
+    named = ", ".join(f"{name} ({ended})" for name, ended in bad.items())
+    return f"{len(bad)} of {size} sub-agents did not finish: {named}"
+
+
+def _answer(session: Session, ui: UI, recording: Recording, agents: list[Recording]) -> None:
+    """Take a recorded turn as the next one of a session. `agents` answer the calls of its code."""
+    from . import _store
+
     tell(session, ui, "session_start", reason="replay")
+    session._queue.clear()
     if recording.undone and not recording.steps:
         tell(session, ui, "notice", text=UNDONE_TEXT.format(recording.title), level="info")
         action = "skipped"
     else:
         action = "replayed"
-        session._starts = [0]
-        session.messages = [Message("user", [Text(recording.prompt)], meta={"kind": "prompt"})]
+        session._starts.append(len(session.messages))
+        session.messages.append(Message("user", [Text(recording.prompt)], meta={"kind": "prompt"}))
         with _within(_Scope(agents=agents)):
             for step in recording.steps:
                 _step(session, step, recording)
@@ -301,14 +452,13 @@ def play(recording: Recording, ns: dict[str, Any]) -> Session:
             session.messages.append(answer)
             tell(session, ui, "text", delta=recording.answer)
             tell(session, ui, "message", message=answer)
-    session.status = "done"
-    tell(session, ui, "run_end", status="done", reason=None)
+    session.status = recording.noted.get("status", "done")
+    tell(session, ui, "run_end", status=session.status, reason=None)
     if not recording.is_agent:
         played.set(recording)
         _store.remember(session)
-        if scope and scope.result:
+        if (scope := _scope.get()) and scope.result:
             scope.result.rows.append({"prompt": recording.prompt, "action": action})
-    return session
 
 
 def _step(session: Session, step: dict[str, Any], recording: Recording) -> None:
@@ -316,10 +466,15 @@ def _step(session: Session, step: dict[str, Any], recording: Recording) -> None:
     if "source" not in step:
         session.messages.append(Message("assistant", [Text(step["text"])], stop_reason="stop"))
         return
-    result = _run(step["source"], session.ns, f'The code recorded for "{recording.title}"', fails=step["failed"])
+    returned: list[Any] = []
+    token = replayed.set(returned)
+    try:
+        result = _run(step["source"], session.ns, f'The code recorded for "{recording.title}"', fails=step["failed"])
+    finally:
+        replayed.reset(token)
     session._names.update(result.changes.added, result.changes.modified)
-    if value := step.get("value"):
-        session.value = session.ns.get(value["name"], result.value)
+    if step.get("value") and returned:
+        session.value = returned[-1]
     call = ToolCall(f"call_{len(session.messages)}", "python", {"code": step["source"]})
     said = session.messages.pop().content if session.messages[-1].role == "assistant" else []
     output = [Text(step["output"] or "[no output]")]
@@ -367,8 +522,9 @@ def replay(
     Args:
         path: A recording, or a script or notebook with `peter()` calls: .ipynb, .py or .qmd.
         ns: The namespace. The default is the caller's.
-        live: Ask the model each prompt again.
-        model: The model for `live`.
+        live: Ask the model each prompt again. A recording says which model, and in which mode; it is not asked in a mode
+            that is less strict than your usual one.
+        model: The model for `live`, also for calls that name one.
 
     Returns:
         What was done with each prompt.
@@ -393,11 +549,11 @@ def replay(
     cells = _notebook.read(file)
     recorded = _notebook.is_recording(cells)
     home = working_for(frame, ns) if inside else nullcontext()
-    with _config.override(replay=mode, model=None if recorded else model), home:
+    with _config.override(replay=mode, model=model if isinstance(model, str) else None), home:
         if recorded:
-            _replay_recording(file, ns, result, live, model)
+            _replay_recording(file, ns, result, {} if live else None, model)
         else:
-            _replay_calls(file, cells, ns, result)
+            _replay_calls(file, cells, ns, result, model)
     new = {name: x for name, x in ns.items() if before.get(name, before) is not x}
     result.objects = {
         name: x for name, x in new.items() if name[0] != "_" and name != "peter" and not isinstance(x, ModuleType)
@@ -405,50 +561,139 @@ def replay(
     return result
 
 
-def _replay_recording(file: Path, ns: dict[str, Any], result: ReplayResult, live: bool, model: Any) -> None:
-    from ._gateway import peter
+def _replay_recording(
+    file: Path,
+    ns: dict[str, Any],
+    result: ReplayResult,
+    sessions: dict[str, Session] | None,
+    model: Any = None,
+    upto: float = float("inf"),
+) -> None:
+    """Run a recording, up to a number of turns. With `sessions`, by their recorded ids, the model is asked again."""
+    from ._store import ID
 
-    cells, _, owner = _indexed(file)
+    cells, recorded, owner = _indexed(file)
+    if sessions is not None and any(turn.team or "harness" in turn.noted for turn in recorded):
+        raise ReplayError(
+            f"{file.name} has a call with a harness or a team, which cannot be asked again from the recording.",
+            hint='Run the script or notebook that made the call, with replay="live".',
+        )
     scopes: dict[int, _Scope] = {}
-    sessions: dict[str | None, Session] = {}
     for cell in cells:
-        kind, turn = about(cell).get("kind"), owner.get(cell["id"])
+        noted, turn = about(cell), owner.get(cell["id"])
+        kind, above = noted.get("kind"), str(noted.get("parent", ""))
+        if kind == "prompt" and noted.get("turn", 0) > upto:
+            break
+        if ID.fullmatch(above):  # a fork: what it was forked from may be in a file of its own
+            if all(about(other).get("session") != above for other in cells):
+                for origin in file.parent.glob(f"*_{above}.ipynb"):
+                    _replay_recording(origin, ns, result, sessions, model, noted.get("turn", 0))
+            if sessions and above in sessions:
+                sessions[noted["session"]] = sessions[above].fork(noted.get("turn"), share=True)
         if kind == "prompt" and turn:
-            action = "skipped" if turn.undone and not turn.steps else "ran" if live else "replayed"
+            action = "skipped" if turn.undone and not turn.steps else "replayed" if sessions is None else "ran"
             result.rows.append({"prompt": turn.prompt, "action": action})
-        if live and turn and kind in ("prompt", "follow_up") and not about(cell).get("undone"):
-            session, prompt = sessions.get(turn.session), about(cell)["prompt"]
-            go_on = {"session": session} if session is not None else {"ns": ns, "model": model}
-            sessions[turn.session] = peter(prompt, **go_on)
-        elif cell["cell_type"] == "code" and not (live and kind == "code"):
+        if sessions is not None and turn and kind in ("prompt", "follow_up") and not noted.get("undone"):
+            sessions[noted["session"]] = _ask_again(noted, ns, sessions.get(noted["session"]), model)
+        elif cell["cell_type"] == "code" and not (sessions is not None and _notebook.by_model(cell)):
             what = f'The code recorded for "{turn.title}"' if turn else "A cell that you added"
             scope = scopes.setdefault(id(turn), _Scope(agents=list(turn.agents) if turn else None))
             with _within(scope):
                 _run(cell["source"], ns, what, fails=failed(cell))
 
 
-def _replay_calls(file: Path, cells: list[Cell], ns: dict[str, Any], result: ReplayResult) -> None:
+def _ask_again(noted: Mapping[str, Any], ns: dict[str, Any], session: Session | None, model: Any) -> Session:
+    """Send a recorded prompt again, as it was sent."""
+    from ._gate import MODES
+    from ._gateway import peter
+    from ._session import stricter
+
+    options: dict[str, Any] = {key: noted.get(key) for key in ("model", "mode", "thinking")}
+    if model is not None:
+        options["model"] = model
+    usual = _config.get("mode")  # the file may be somebody else's
+    options["mode"] = stricter(options["mode"], usual) if options["mode"] in MODES else usual
+    options |= {"ns": ns, "system": noted.get("system")} if session is None else {"session": session}
+    session = peter(noted["prompt"], run=False, **options)
+    session.state["attached"] = {name: ns[name] for name in noted.get("attached", ()) if name in ns}
+    return session.go()
+
+
+def model_of_replay() -> Any:
+    """The model that the calls of a script are asked with, whatever they name: the `model=` of `replay()`, or None."""
+    scope = _scope.get()
+    return scope.model if scope else None
+
+
+def turns(path: str | os.PathLike[str] | None = None) -> list[dict[str, Any]]:
+    """List the prompts in a recording, without running anything.
+
+    Args:
+        path: The recording. The default is the file of `record()`.
+
+    Returns:
+        One dict for each prompt: `prompt`, `status`, `time`, `model`, `mode`, `harness` (its id) and `cost` in USD. The
+        status is recorded, undone, or unfinished: then a call asks the model again.
+
+    Raises:
+        ConfigError: There is no such recording.
+
+    Examples:
+        >>> [row["prompt"] for row in pyptr.turns("analysis.ipynb") if row["status"] == "unfinished"]
+    """
+    file = Path(path).expanduser().absolute() if path is not None else _notebook.bound()
+    if file is None:
+        raise ConfigError("There is no recording to list.", hint="Give its path.")
+    cells, rows = _notebook.read(file), []
+    if not _notebook.is_recording(cells):
+        raise ConfigError(f"{file.name} is not a pyptr recording.")
+    for turn in _index(cells)[1]:
+        status = "undone" if turn.undone else "recorded" if turn.finished else "unfinished"
+        about_it = {key: turn.noted.get(key) for key in ("mode", "harness", "cost")}
+        when, model = turn.noted.get("ts"), turn.model or turn.noted.get("model")
+        rows.append({"prompt": turn.prompt, "status": status, "time": when, "model": model, **about_it})
+    return rows
+
+
+def _replay_calls(
+    file: Path,
+    cells: list[Cell],
+    ns: dict[str, Any],
+    result: ReplayResult,
+    model: Any = None,
+) -> None:
     """Run a script, or the code cells of a notebook. What it prints is shown."""
     from . import _evaluate
 
     def print_out(text: str) -> None:
         _evaluate.real_stdout().write(text)
 
-    script, folder = file.suffix == ".py", str(file.parent)
-    before: dict[str, Any] = {name: ns[name] for name in ("__name__", "__file__") if name in ns}
+    script = file.suffix == ".py"
+    _made.pop((file.name, None), None)  # it runs from its start
     if script:
         cells = [{"cell_type": "code", "source": file.read_text(encoding="utf-8-sig")}]
-        ns.update(__name__="__main__", __file__=str(file))
-    sys.path.insert(0, folder)  # as Python and Jupyter do: it may import what is beside it
-    try:
+    with as_document(file, ns):
         for cell in cells:
             if cell["cell_type"] == "code":
-                scope = _Scope(file.name, None if script else prompt_hash(cell["source"]), result=result)
+                scope = _Scope(file.name, None if script else prompt_hash(cell["source"]), result=result, model=model)
                 with _within(scope):
                     _run(cell["source"], ns, file.name, fails=failed(cell), show=print_out)
+
+
+@contextmanager
+def as_document(file: Path, ns: dict[str, Any]) -> Iterator[None]:
+    """In the block, code in a namespace is that of a script or notebook: it may import what is beside the file."""
+    folder, script = str(file.parent), file.suffix == ".py"
+    before: dict[str, Any] = {name: ns[name] for name in ("__name__", "__file__") if name in ns}
+    if script:
+        ns.update(__name__="__main__", __file__=str(file))
+    sys.path.insert(0, folder)
+    try:
+        yield
     finally:
         with suppress(ValueError):
             sys.path.remove(folder)
         if script:
-            del ns["__name__"], ns["__file__"]
+            for name in ("__name__", "__file__"):
+                ns.pop(name, None)
             ns.update(before)

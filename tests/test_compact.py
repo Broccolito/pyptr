@@ -30,7 +30,7 @@ class Session:
     def __init__(self, messages=()):
         self.id, self.ns, self.settings, self.state = "s1", {"df": [1, 2]}, {}, {}
         self.messages, self.entries, self.events = list(messages), [], []
-        self.file = self.notebook = self.parent = None
+        self.kind, self.file, self.notebook, self.parent = "chat", None, None, None
         self.usage = _usage.Ledger()
 
     def on(self, event, fn, *, matcher=None): ...
@@ -208,7 +208,7 @@ def test_the_older_part_becomes_a_summary(tmp_path):
     # what the model reads from now on
     sent = _prompt.request(run).messages
     assert sent[1:] == before[entry["first_kept"] :]
-    kinds = [_prompt._kind(block.text) for block in sent[0].content]
+    kinds = [_prompt.tag_of(block.text) for block in sent[0].content]
     assert kinds == ["environment", "workspace", "mode", "checkpoint"]
     checkpoint = sent[0].content[-1].text
     assert "<summary>\n## Goal\n- count\n</summary>" in checkpoint
@@ -253,6 +253,15 @@ def test_reasoning_in_the_kept_part_is_left_out_where_it_would_be_refused():
     sent = _prompt.request(run).messages
     calls = {m.tool_calls[0].id: isinstance(m.content[0], Thinking) for m in sent if m.tool_calls}
     assert calls == {"c": False, "d": False, "e": True}
+
+
+def test_the_focus_reaches_the_model_that_writes_the_summary():
+    session = long_session()
+    run = make_run(session)
+    _compact.compact(run, reason="user", focus="the numbers of {fit}")
+    asked = run.provider.requests[0].messages[-1].text
+    assert asked.endswith("\n" + _compact.FOCUS_TEXT.format("the numbers of {fit}"))
+    assert session.told("compact")
 
 
 def test_compacting_in_the_middle_of_a_call():
@@ -390,7 +399,7 @@ def test_a_refusal_is_not_asked_again():
 
     def refuse(request):
         asked.append(request)
-        return Message("assistant", [], stop_reason="refusal")
+        return Message("assistant", [], stop_reason="refusal", error="Not in this context.")  # not a size problem
 
     session = long_session()
     _compact.compact(make_run(session, refuse))

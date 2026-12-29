@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import contextvars
-import io
 import json
 import math
 import os
-import pickle
 import re
 import secrets
 import shutil
@@ -15,22 +13,37 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import suppress
 from dataclasses import dataclass, field, fields, replace
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from types import FunctionType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Any
 
-from . import _child, _config, _lane, _loop, _providers, _skills, _store, _text, _ui
-from ._errors import BudgetExceeded, ConfigError, PermissionDenied, ProviderError, ReplayError, SetupError
-from ._gateway import _Call, peter
-from ._harness import EMPTY, PARTS, Harness, _label, checked_coaching, made, tell, warn
+from . import (
+    _auth,
+    _child,
+    _config,
+    _lane,
+    _loop,
+    _plugins,
+    _prompt,
+    _providers,
+    _registry,
+    _skills,
+    _store,
+    _text,
+    _ui,
+)
+from ._errors import BudgetExceeded, ConfigError, PermissionDenied, ProviderError, SetupError
+from ._gateway import Call, peter, split
+from ._harness import EMPTY, PARTS, Harness, as_yaml, checked_args, checked_coaching, label, made, merged, tell, warn
 from ._redact import child_env, redact
-from ._types import Message, Request, Text, Usage
+from ._session import Session
+from ._types import Message, Request, Text, Usage, to_json
 from ._usage import Ledger, price
 
 TRIAL_SECONDS = 3600.0
@@ -46,8 +59,23 @@ _PROMPTS = Path(__file__).parent / "data/prompts"
 COST_TEXT = (
     "coach() runs your task up to {} times, each time in a process of its own, and asks the coach about {} times."
 )
-NO_CHECK_TEXT = "Without check=, coach() can judge only whether a run finished and delivered."
-KEPT_TEXT = "Kept is not proof that the new harness is better: nobody has measured it on new data."
+PLAN_TEXT = (
+    "Those on your Claude or ChatGPT plan run two at a time. They use its 5-hour and weekly limits, which your other "
+    "use shares."
+)
+SO_FAR_TEXT = "The starting runs used {} tokens, so the whole call may use about {}."
+NO_CHECK_TEXT = (
+    "Without check=, coach() can judge only whether a run finished and delivered. New coaching that does is kept."
+)
+PASSED_TEXT = (
+    "every starting run passed, so there was nothing to improve; a check that gives a number, more being better, can "
+    "tell good from better"
+)
+KEPT_TEXT = (
+    "Kept is not proof that the new harness is better: nobody has measured it on new data. Read this coaching before "
+    "you rely on it or share it: a model wrote it, and it can hold facts from your data."
+)
+CALL_TEXT = 'coach("{}")'  # the prompt in a recording
 AGAIN_TEXT = "Your reply could not be used:\n- {}\nReply again with one JSON object in the same format."
 REPLY_TEXT = (
     "You may change: {}. Reply with one JSON object holding the parts you change and `notes`, which says why and "
@@ -116,12 +144,16 @@ def coach(
     rounds: int = 1,
     budget: Mapping[str, float] | None = None,
     keep: str | Sequence[str] | None = None,
+    **named_data: Any,
 ) -> Harness:
     """Run a task, have a model improve the coaching of the harness, and keep the change only when it scores better.
 
-    Every run is a process of its own in an empty temporary folder, with copies of your objects. Models propose
-    coaching; code decides. A change is kept when its run finished, delivered as much, took no riskier action, met your
-    rules, and scored higher than before, or as high with shorter coaching.
+    Every run is a process of its own in an empty temporary folder, with copies of your objects and of the tools, hooks,
+    policies and providers that you added to pyptr. Models propose coaching; code decides. A change is kept when its run
+    finished, delivered as much, took no riskier action, met your rules, and scored higher than before, or as high with
+    shorter coaching. Without `check` there is no score, and the first change that does the rest is kept.
+
+    The call is recorded, and a replay of your script gives the same harness without a model.
 
     Args:
         *objects_and_prompt: The task, as in `peter(...)`: one prompt, and the objects it is about.
@@ -136,6 +168,8 @@ def coach(
         budget: Limits for the whole call, such as `{"cost": 2}`. Runs that go on side by side can each use what is
             left.
         keep: Parts of the coaching that must stay as they are: "note", "skills", "review" or "rules".
+        **named_data: Objects by name, and options of `peter()` such as `mode` for the runs of this call only. To keep an
+            option, fix it in the harness.
 
     Returns:
         The best harness, with one more entry per round in `.history`. When nothing was better, or when you press
@@ -164,55 +198,96 @@ def coach(
         raise ConfigError("keep= names every part of the coaching, so there is nothing to coach.")
     if wrong := set(kept) - set(PARTS):
         raise ConfigError(f"keep= names parts of the coaching: {', '.join(PARTS)}, not {min(wrong)!r}.")
-    if unfit := [name for name in base._args if name in _UNFIT]:
-        raise ConfigError(f"coach() cannot run a harness that fixes {', '.join(unfit)}.")
-    if _lane.in_agent() and (callable(check) or not isinstance(coach, str | None)):
+    named, options = split(named_data)
+    args = merged(base._args, checked_args(options))
+    if unfit := [name for name in args if name in _UNFIT]:
+        raise ConfigError(f"coach() cannot run a harness with {', '.join(unfit)}.")
+    in_agent = _lane.in_agent()
+    if in_agent and (callable(check) or not isinstance(coach, str | None)):
         raise ConfigError("Agent code gives check= as a sentence and coach= as the name of a model.")
     Ledger().check(budget)  # that its limits exist
-    call = _Call(objects_and_prompt[0] if objects_and_prompt else None, objects_and_prompt[1:], {}, {})
-    if call.prompt is None or "session" in call.options:
+    call = Call(objects_and_prompt[0] if objects_and_prompt else None, objects_and_prompt[1:], named, {})
+    if (prompt := call.prompt) is None or "session" in call.options:
         raise TypeError("coach() needs one prompt and the objects it is about, not a session.")
-    if _config.get("replay") == "replay":
-        raise ReplayError("coach() runs models, and nothing of that is recorded to replay.", hint='Use replay="live".')
-    shared = _pack((_sent(base._args), call.labelled()))
+    objects = call.labelled()
 
     def work() -> Harness:
+        replay = args.pop("replay", None) or _config.get("replay")
+        start = Harness(args, base._rules, base._coaching, base._history)
+        title = redact(CALL_TEXT.format(prompt))
+        if replay == "replay" or (replay == "auto" and not in_agent):
+            with _config.override(replay=replay):
+                if found := _replayed(title, start, call.frame.f_code.co_filename, base):
+                    return found
         with tempfile.TemporaryDirectory(prefix="pyptr-coach-", ignore_cleanup_errors=True) as folder:
-            coaching = _Work(call.prompt or "", base, shared, check, coach, budget, Path(folder))
-            return coaching.improve(k, strategy == "sequential", focuses, rounds, kept)
+            coaching = _Work(prompt, base, args, objects, check, coach, budget, Path(folder))
+            best = coaching.improve(k, strategy == "sequential", focuses, rounds, kept)
+        if _config.get("record") and not in_agent and best._history[-1]["decision"] != "stopped":
+            _record(title, start, coaching, best)
+        return best
 
-    return gated("coach", {"prompt": call.prompt, "k": k, "rounds": rounds}, work, level=4, summary="coach a harness")
+    return gated(
+        "coach", {"prompt": prompt, "k": k, "rounds": rounds, **options}, work, level=4, summary="coach a harness"
+    )
+
+
+def _replayed(title: str, start: Harness, frame_key: str, base: Harness) -> Harness | None:
+    """The harness that a recording has for this call."""
+    import yaml
+
+    from . import _replaying
+
+    if (found := _replaying.lookup(title, frame_key, {"harness": start})) is None:
+        return None
+    try:
+        text = (found.answer or "").strip().partition("\n")[2].rpartition("\n")[0]
+        given = yaml.safe_load(text)
+        best = Harness(
+            base._args, base._rules, checked_coaching(given["coaching"]), [*base._history, *given["history"]]
+        )
+        tell("From the recording: {decision}: {reason}".format_map(best._history[-1]))
+    except (yaml.YAMLError, TypeError, LookupError, ValueError) as error:
+        raise ConfigError(f"The recorded coaching cannot be read: {type(error).__name__}.") from None
+    return best
+
+
+def _record(title: str, start: Harness, work: _Work, best: Harness) -> None:
+    """Write the call into a notebook of its own and the file of `record()`, as a turn whose answer is the outcome."""
+    from . import _notebook
+
+    session = Session({}, model=work.model.ref, kind="coach")
+    session._store, session.settings["harness"] = _store.Store(work.records.with_suffix(".jsonl")), start
+    outcome = as_yaml({"coaching": best._coaching, "history": best._history[len(start._history) :]})
+    messages = [
+        Message("user", [Text(title)], meta={"kind": "prompt"}),
+        Message("assistant", [Text(_notebook.fence(outcome, "yaml"))], work.model.provider, work.model.id, "stop"),
+    ]
+    try:
+        if write := _notebook.recorder(session):
+            entries = [{"type": "message", "turn": 1, "message": to_json(message)} for message in messages]
+            for entry in (*entries, {"type": "settle", "status": "done"}):
+                write({"id": secrets.token_hex(4), "ts": _store.now(), **entry})
+    except (OSError, ConfigError) as error:
+        tell(f"The coaching was not recorded: {error}")
 
 
 def _sent(args: Mapping[str, Any]) -> dict[str, Any]:
-    """The fixed arguments for another process. A scripted model goes as its script."""
+    """The fixed arguments for another process. A scripted model goes as its script, and plugins with the settings."""
     from ._providers.fake import Fake
 
     model = args.get("model")
-    return {**args, "model": (model.script, model.name, model.kind)} if isinstance(model, Fake) else dict(args)
+    model = (model.script, model.name, model.kind) if isinstance(model, Fake) else model
+    return {**args, "model": model, "plugins": None}
 
 
-class _Pickler(pickle.Pickler):
-    def reducer_override(self, x: Any) -> Any:
-        if isinstance(x, type | FunctionType) and x.__module__ == "__main__":
-            raise ConfigError(
-                f"{x.__qualname__} is defined in your session, which the runs of coach() do not see.",
-                hint="Move it to a module, or give plain data.",
-            )
-        return NotImplemented
-
-
-def _pack(x: Any) -> bytes:
-    file = io.BytesIO()
-    try:
-        _Pickler(file).dump(x)
-    except ConfigError:
-        raise
-    except Exception as error:
-        raise ConfigError(
-            f"coach() sends the objects and fixed arguments to other processes, and one cannot be sent: {redact(str(error))}"
-        ) from None
-    return file.getvalue()
+def _added() -> Iterator[tuple[str, Any]]:
+    """What the person or a package added to pyptr, each with what to call it. The runs load plugins themselves."""
+    for kind, table in _registry.tables.items():
+        for name, entry in table.items():
+            if kind != "command" and entry.source != "builtin" and not entry.source.startswith("plugin:"):
+                record: Any = _providers.record(name) if kind == "provider" else None
+                facts = {"env": record.env, "base_url": record.base_url, "local": record.local} if record else {}
+                yield f"the {kind} {name.partition(' 0x')[0]}", (kind, name, entry.value, entry.source, facts)
 
 
 # ---------------------------------------------------------------- one call of it
@@ -225,15 +300,18 @@ class _Work:
         self,
         prompt: str,
         harness: Harness,
-        shared: bytes,
+        args: Mapping[str, Any],
+        objects: Mapping[str, Any],
         check: Any,
         coach: Any,
         budget: Mapping[str, float] | None,
         folder: Path,
     ) -> None:
-        args, run = harness._args, _loop.current_run()
-        self.prompt, self.best, self.check, self.budget, self.folder = prompt, harness, check, budget, folder
-        model = args.get("model")
+        run, model = _loop.current_run(), args.get("model")
+        self.prompt, self.best, self.args, self.check = prompt, harness, args, check
+        self.budget, self.folder, self.shown = budget, folder, harness._coaching
+        _plugins.load(_skills.names(args.get("plugins")))
+        shared = _child.pack([("a fixed argument", _sent(args)), ("an object", dict(objects)), *_added()])
         provider, info, _ = _providers.resolve(model)
         self.provider, self.model, self.thinking = _providers.resolve(model if coach is None else coach)
         routes = [(provider, info), (self.provider, self.model)]
@@ -250,13 +328,17 @@ class _Work:
         self.notes: dict[str, str] = {}  # of its coaches
         self.numeric = False  # whether the check returns a number, so that there is always a better score
         self.children: dict[str, subprocess.Popen[bytes]] = {}
-        self.keys: tuple[str, ...] = ()  # the variables with the key of the model of the runs
-        self.records = _config.sessions_dir() / f"coach-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+        self.route = provider.name if model is None or isinstance(model, str) else ""  # else its key is in the object
+        self.records = _config.sessions_dir() / f"{datetime.now(UTC):%Y%m%dT%H%M%S}_coach-{secrets.token_hex(3)}"
         self.records.mkdir()
         (folder / "shared").write_bytes(shared)
         settings = {key: value for key in _config.DEFAULTS if (value := _config.get(key)) is not None}
         settings |= {"noninteractive_ask": "stop", "interactive": False, "quiet": True, "replay": "live"}
         settings["skills.paths"] = [str(place.path) for place in _skills.places("skills") if place.usable]
+        settings["plugins"] = [name for name in settings["plugins"] if name.startswith("-")]
+        if self.route and _auth.CHILD_KEY in _auth.child_keys(self.route):  # the runs must know where the key is
+            known = settings["providers"]
+            settings["providers"] = {**known, self.route: {**known[self.route], "env": _auth.CHILD_KEY}}
         # rules about files are about those of this project too
         never = [rule["rule"] for rule in (harness._rules or {}).get("never", ())]
         for name, more in (("permissions.ask", []), ("permissions.deny", never)):
@@ -265,13 +347,10 @@ class _Work:
             "prompt": prompt,
             "shared": str(folder / "shared"),
             "settings": settings,
-            "system": _instructions(),
+            "plugins": {x.name: None if x.entry else str(x.path) for x in _plugins.known() if x.loaded},
+            "system": _prompt.instructions(own=False),  # a run starts in an empty folder
             "rules": harness._rules,
         }
-        if model is None or isinstance(model, str):  # else its key is in the object
-            record = _providers.record(provider.name)
-            pair = record.extra.get("env_pair", ())
-            self.keys = (*record.env, *pair, *(("AWS_SESSION_TOKEN",) if pair else ()))
         self.path = os.pathsep.join(os.path.abspath(path) for path in sys.path)
 
     # ---- running things
@@ -312,14 +391,14 @@ class _Work:
         scratch, job, result, log = folder / "project", folder / "job", folder / "result", folder / "log"
         for path in (scratch / ".pyptr", folder / "tmp"):
             path.mkdir(parents=True)
-        limits = [limit for limit in (self._left(), self.best._args.get("budget")) if limit]
+        limits = [limit for limit in (self._left(), self.args.get("budget")) if limit]
         budget = {kind: min(limit[kind] for limit in limits if kind in limit) for kind in set().union(*limits)}
         job.write_text(json.dumps({**self.job, "coaching": coaching, "budget": budget}), encoding="utf-8")
         extra = {"PYTHONPATH": self.path, "PYPTR_PROJECT_ROOT": str(scratch), "TMPDIR": str(folder / "tmp")}
-        env = child_env(extra, keep=self.keys)
         command = [sys.executable, "-m", "pyptr._child", str(job), str(result)]
         trial = Trial(label)
         with open(log, "wb") as out:
+            env = self._environment(extra)
             process = proc.spawn(command, scratch, env, stdin=subprocess.DEVNULL, stdout=out, stderr=out)
             self.children[label] = process
             try:
@@ -331,6 +410,7 @@ class _Work:
             try:
                 given = _child.read_result(result)
                 rows = [_usage(row) for row in given.pop("usage")]
+                self._limited("\n".join(given.pop("notices")))
                 trial = Trial(label, **given, usage=rows)
             except FileNotFoundError:
                 said = "\n".join(redact(log.read_text("utf-8", "replace")).splitlines()[-20:])
@@ -348,17 +428,23 @@ class _Work:
         self._limited(trial.error)
         return trial
 
+    def _environment(self, extra: Mapping[str, str]) -> dict[str, str]:
+        """The variables of a run. Of the keys it gets only that of its model, also one that only this process knows."""
+        if not self.route:
+            return child_env(extra)
+        return child_env(extra) | _auth.child_keys(self.route)
+
     def _left(self) -> dict[str, float]:
         used = self.ledger.rows
         spent = {"tokens": sum(u.total or 0 for u in used), "cost": sum(u.cost or 0 for u in used), "turns": len(used)}
         return {kind: limit - spent[kind] for kind, limit in (self.budget or {}).items() if kind in spent}
 
     def _limited(self, problem: str) -> None:
-        """A plan that is used up answers nothing more today."""
+        """Note when a plan is used up: it answers nothing more today, or only for credits that are paid extra."""
         from ._providers._cli import LIMIT
 
         if LIMIT.search(problem):
-            self.limit = _text.middle(problem, 60)[0]
+            self.limit = self.limit or _text.middle(problem, 60)[0]
 
     def _score(self, trial: Trial) -> str:
         """Set the score, None for a run that did not pass, and say what was wrong."""
@@ -395,7 +481,7 @@ class _Work:
         self, label: str, job: str, base: dict[str, Any], may: Sequence[str], evidence: Callable[[int], str], rules: Any
     ) -> _Candidate:
         """Ask for a revision of `base`. A reply that cannot be used gets one more try, and then `base` stays."""
-        head = f"{_prompt('common')}\n{job}\n\n{REPLY_TEXT.format(', '.join(may))}\n\n"
+        head = f"{_template('common')}\n{job}\n\n{REPLY_TEXT.format(', '.join(may))}\n\n"
         prompts = (f"{head}<evidence>\n{EVIDENCE_TEXT}\n{evidence(most)}\n</evidence>" for most in _OBSERVED)
         window = self.model.context_window or 128_000
         prompt = next((text for text in prompts if _text.tokens(text) <= window / 2), None)
@@ -404,7 +490,8 @@ class _Work:
         messages, problem = [Message("user", [Text(prompt)])], ""
         for _ in range(2):
             how: dict[str, Any] = {"thinking": self.thinking, "schema": SCHEMA, "cancel": self.stop}
-            request = Request(self.model, "", list(messages), session_id=f"{self.records.name}-{label}", **how)
+            how |= {"session_id": f"{self.records.name}-{label}", "options": {"notice": self._limited}}
+            request = Request(self.model, "", list(messages), **how)
             reply = Message("assistant", error="no reply")
             try:
                 for item in self.provider.stream(request):
@@ -433,7 +520,8 @@ class _Work:
     def improve(self, k: int, sequential: bool, focuses: list[str], rounds: int, keep: list[str]) -> Harness:
         """Coach for some rounds, each from the best harness so far."""
         asks = rounds * k * (len(focuses) + 1)
-        tell(COST_TEXT.format(k + asks, asks))
+        plan = self.most == MOST_ON_PLAN
+        tell(COST_TEXT.format(k + asks, asks) + (f" {PLAN_TEXT}" if plan else ""))
         if self.check is None:
             tell(NO_CHECK_TEXT)
         reasons: list[str] = []
@@ -446,10 +534,12 @@ class _Work:
                 )
             if all(trial.status == "error" for trial in starts):
                 raise ConfigError(f"The starting run failed, so pyptr did not coach: {starts[0].error}")
+            if plan and (used := sum(usage.total or 0 for start in starts for usage in start.usage)):
+                tell(SO_FAR_TEXT.format(_text.count(used), _text.count(used * (k + 2 * asks) // k)))
             earlier: list[_Candidate] = []
             for n in range(rounds):
                 if self._perfect(starts):
-                    self._note("not kept", "every starting run passed, so there was nothing to improve")
+                    self._note("not kept", PASSED_TEXT)
                     break
                 numbers = range(n * k + 1, n * k + k + 1)
                 base, best, reasons = self.best._coaching, None, []
@@ -471,7 +561,8 @@ class _Work:
 
     def _perfect(self, starts: list[Trial]) -> bool:
         """Whether no other coaching could do better: a check that is not a number is passed, with no coaching."""
-        return self.best._coaching == EMPTY and all(t.score == 1 for t in starts) and not self.numeric
+        judged = self.check is not None and not self.numeric
+        return judged and self.best._coaching == EMPTY and all(t.score == 1 for t in starts)
 
     def _attempts(
         self,
@@ -499,7 +590,7 @@ class _Work:
         for number in numbers:
             for i, focus in enumerate(focuses, 1):
                 may = [part for part in PARTS if part not in keep and (part != "rules" or focus == "procedure")]
-                job = _prompt(focus) if focus in _FOCUS else f"Your focus: {focus}."
+                job = _template(focus) if focus in _FOCUS else f"Your focus: {focus}."
                 label = f"{focus}{number}" if focus in _FOCUS else f"focus{i}-{number}"
                 jobs.append(partial(self.ask, label, job, base, may, evidence([]), None))
         proposed = self.all(jobs)
@@ -510,7 +601,7 @@ class _Work:
             rules = {key for one in [_Candidate("", base), *mine] for key in _rule_keys(one.coaching)}
             if any(one.trial for one in mine):
                 jobs.append(
-                    partial(self.ask, f"compose{number}", _prompt("composer"), base, may, evidence(mine), rules)
+                    partial(self.ask, f"compose{number}", _template("composer"), base, may, evidence(mine), rules)
                 )
             else:
                 jobs.append(partial(_Candidate, f"compose{number}", base, "no coach changed anything"))
@@ -533,6 +624,8 @@ class _Work:
             return f"{trial.label} took a riskier action (level {trial.risk}, before at most {risk})", False
         before, size = _mean([best.trial] if best and best.trial else starts), _size(self.best._coaching)
         better = before is None or trial.score > before or (trial.score == before and _size(one.coaching) < size)
+        if self.check is None:
+            return f"{trial.label} finished and delivered as before", better or best is None
         return f"{trial.label} {_scored(trial, starts)}", better and (self.numeric or trial.score > 0)
 
     def _note(self, decision: str, reason: str) -> None:
@@ -551,7 +644,10 @@ class _Work:
         }
         self.tried, self.notes, best = [], {}, self.best
         self.best = Harness(best._args, best._rules, best._coaching, [*best._history, entry])
-        tell(f"{decision}: {reason}" + (f"\n{self.best!r}\n{KEPT_TEXT}" if decision == "kept" else ""))
+        kept = {part: value for part, value in best._coaching.items() if value}
+        shown = f"\nThe coaching is now:\n{as_yaml(kept)}{KEPT_TEXT}" if best._coaching != self.shown else ""
+        self.shown = best._coaching
+        tell(f"{decision}: {reason}{shown}")
 
     # ---- the evidence
 
@@ -563,7 +659,7 @@ class _Work:
         candidates: list[_Candidate],
         most: int,
     ) -> str:
-        args = [f"- {name} = {_label(value)}" for name, value in self.best._args.items()] or ["none"]
+        args = [f"- {name} = {label(value)}" for name, value in self.args.items()] or ["none"]
         parts = [
             f"# The task\n{_quoted(self.prompt, most)}",
             f"# The current coaching\n{_quoted(_json(base), most)}",
@@ -584,7 +680,7 @@ class _Work:
 # ---------------------------------------------------------------- pieces
 
 
-def _prompt(name: str) -> str:
+def _template(name: str) -> str:
     return (_PROMPTS / f"coach-{name}.md").read_text("utf-8").strip()
 
 
@@ -730,22 +826,6 @@ def _files(folder: Path) -> dict[str, str]:
         if len(found) == _FILES:
             break
     return found
-
-
-def _instructions() -> str | None:
-    """The instruction files of this project, if it is trusted: a run starts in an empty folder."""
-    from . import _prompt
-
-    root = _config.project_root()
-    if root is None or not _config.trusted(root):
-        return None
-    root, seen = Path(os.path.realpath(root)), set[str]()
-    texts = [
-        _prompt.tag("project_instructions", _prompt._read(path, root, seen), path=path.relative_to(root).as_posix())
-        for path in _prompt._project_files(root)
-        if _prompt._allowed(os.path.realpath(path), root)
-    ]
-    return "\n\n".join(filter(None, texts))
 
 
 def _absolute(rule: str) -> str:

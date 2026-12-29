@@ -1,0 +1,168 @@
+{
+ "lane": "guides-b-check",
+ "pages": [
+  "docs/guide/replay.md",
+  "docs/guide/harnesses.md",
+  "docs/guide/teams.md",
+  "docs/guide/tools-and-apps.md",
+  "docs/guide/skills-plugins.md",
+  "docs/guide/mcp.md",
+  "docs/guide/extending.md",
+  "docs/guide/execution.md",
+  "docs/guide/security.md",
+  "SECURITY.md (read as text; it is not part of the site)"
+ ],
+ "shots": [
+  {
+   "path": "scratch/docs-visual/guides-b-check/shots/teams-1440-light-00.png",
+   "shows": "teams.md, 1440 light, after my edits: agent file in one colour, corrected list of front matter fields"
+  },
+  {
+   "path": "scratch/docs-visual/guides-b-check/shots/harnesses-1440-light-03.png",
+   "shows": "harnesses.md, 1440 light: the saved YAML now fits in the column"
+  },
+  {
+   "path": "scratch/docs-visual/guides-b-check/shots/harnesses-1440-dark-01.png",
+   "shows": "harnesses.md, 1440 dark: the coaching figure when its animation has ended"
+  },
+  {
+   "path": "scratch/docs-visual/guides-b-check/shots/harnesses-390-light-00.png",
+   "shows": "harnesses.md, 390 light: text, table and figure on a phone"
+  },
+  {
+   "path": "scratch/docs-visual/guides-b-check/shots/mcp-1440-dark-00.png",
+   "shows": "mcp.md, 1440 dark: the figure without the page's own style, and catalog listed as http"
+  },
+  {
+   "path": "scratch/docs-visual/guides-b-check/shots/extending-1440-light-02.png",
+   "shows": "extending.md, 1440 light: the event table without empty cells"
+  },
+  {
+   "path": "scratch/docs-visual/guides-b-check/shots/print8.png",
+   "shows": "Open: teams.md printed to PDF, page 8. The figure lacks its turns, the fork line and the second box"
+  },
+  {
+   "path": "scratch/docs-visual/guides-b-check/shots/motion.png",
+   "shows": "coach-loop.svg just after it comes on screen. Left: Chrome with reduced motion forced, complete. Right: normal, nearly empty"
+  },
+  {
+   "path": "scratch/docs-visual/guides-b-check/shots/tools-and-apps-1440-dark-01.png",
+   "shows": "Open: app-versions figure says survey and survey-view, the page says counts"
+  },
+  {
+   "path": "scratch/docs-visual/guides-b-check/shots/teams-1440-dark-02.png",
+   "shows": "Open: pipe-fork figure says cars and fit, the page says trial and clean"
+  },
+  {
+   "path": "scratch/docs-visual/guides-b-check/shots/extending-390-dark-01.png",
+   "shows": "Open: extra empty line under 'Commands and prompt sections', and the event table that scrolls sideways on a phone"
+  },
+  {
+   "path": "scratch/docs-visual/guides-b-check/shots/security-390-light-00.png",
+   "shows": "security.md, 390 light: the table of modes shows all five modes, with a narrow first column"
+  }
+ ],
+ "fixed": [
+  {
+   "file": "docs/guide/teams.md",
+   "what": "The page listed `system` as a front matter field of an agent file. The code ignores it: src/pyptr/_team.py `_from_file` takes the instruction from the text below, and a test file with `system: FROM META` gave the body. I removed `system` and added the required `name`. This is a change of a statement about behaviour. The sample file is now a `text` block, because the Markdown colouring greyed one of its lines."
+  },
+  {
+   "file": "docs/guide/skills-plugins.md",
+   "what": "The prompt template sample is now a `text` block, for the same reason (the argument-hint line was grey)."
+  },
+  {
+   "file": "docs/guide/mcp.md",
+   "what": "The sample list of servers showed `catalog` as stdio, but the page registers it with a URL. It now says http, the word the code uses. The page also still had its own dark-figure style, which the first report did not mention; it now uses the two-image form of the other pages."
+  },
+  {
+   "file": "docs/guide/extending.md",
+   "what": "Two rows of the table 'Four events take an answer' had an empty first cell. The event name is repeated there."
+  },
+  {
+   "file": "docs/guide/harnesses.md",
+   "what": "The example note ends with 'and report how many.' instead of 'and say how many there are.', so the saved YAML fits at 1440. The harness ids and the character count in the outputs were updated to what the code prints."
+  }
+ ],
+ "open": [
+  {
+   "title": "Figures are incomplete in print and for the first seconds on screen",
+   "where": "the animated figures; seen in coach-loop.svg (harnesses.md) and pipe-fork.svg (teams.md)",
+   "severity": "should",
+   "evidence": "print8.png: in a PDF of teams.md the figure has no turns, no fork line and no second box. motion.png, right: coach-loop.svg is nearly empty when it comes on screen; its last part starts 5 s later. The animation did not run while the figure was off screen.",
+   "suggestion": "In dev/figures.py let the first frame be complete, or shorten the animation to about 1 s in all. Check a PDF afterwards. The first report's doubt about reduced motion is settled: with Chrome's --force-prefers-reduced-motion the figure is complete at once."
+  },
+  {
+   "title": "Two figures use other example names than their pages",
+   "where": "pipe-fork.svg on teams.md (cars, fit; the page has trial, clean) and app-versions.svg on tools-and-apps.md (survey, survey-view; the page has counts)",
+   "severity": "nice",
+   "evidence": "teams-1440-dark-02.png and tools-and-apps-1440-dark-01.png",
+   "suggestion": "Use counts in app-versions.svg. According to the first report pipe-fork.svg is also on getting-started.md, so check that page before renaming."
+  },
+  {
+   "title": "An empty line under some headings on a phone",
+   "where": "replay.md 'What makes a recorded answer match'; extending.md 'Commands and prompt sections' and 'See and remove what was added'",
+   "severity": "nice",
+   "evidence": "The invisible permalink sign wraps to a second line. Heading heights are 56 and 63 px; with the sign out of the flow they are 28 and 32 px.",
+   "suggestion": "One rule in brand.css, see needs_from_others"
+  },
+  {
+   "title": "Two sample outputs are wider than the column at 1440",
+   "where": "tools-and-apps.md (peter.app() result, 699 of 688 px) and mcp.md (pyptr.serve() repr, 721 of 688 px)",
+   "severity": "nice",
+   "evidence": "look.py. In the first all text is visible. In the second the end of the line is reached by scrolling inside the block.",
+   "suggestion": "Leave them; they show what the calls print"
+  },
+  {
+   "title": "Three tables are wider than a phone screen",
+   "where": "replay.md file formats (448 px), extending.md events that take an answer (498 px), security.md modes (412 px), all of 390 px",
+   "severity": "nice",
+   "evidence": "rep.json. They scroll inside their box and the page does not overflow. In security.md all five modes are visible, but the first column is 88 px wide and its longest row 324 px high.",
+   "suggestion": "Acceptable as they are"
+  }
+ ],
+ "needs_from_others": [
+  "site (dev/figures.py): make the animated figures complete in print and in their first frame, or shorten the animation to about 1 s; then regenerate the SVGs and check a PDF of docs/guide/teams.md.",
+  "site (dev/figures.py, app-versions.svg): replace the label `survey` with `counts` and `peter.app(\"survey-view\")` with `peter.app(\"counts\")`; regenerate.",
+  "site (dev/figures.py, pipe-fork.svg): optional, use the names of teams.md (`trial`, `clean`) if getting-started.md allows it.",
+  "site (docs/assets/brand.css): add `.md-typeset .headerlink { position: absolute; }`, so that the invisible permalink sign does not make an empty line under a heading on a phone. I tried it in the browser on this group's pages at 390 px only, for the heading heights; check the hover position on a desktop.",
+  "whoever commits: commit docs/assets/brand.css together with replay.md, harnesses.md, teams.md, tools-and-apps.md, execution.md and mcp.md. These pages now depend on its rule for `#dark` images."
+ ],
+ "numbers": "Own script, fresh builds. Final run: 9 pages x 2 widths (1440, 390) x 2 schemes = 36 views. Links and image sources in the built HTML: 904 before, 905 after, 0 broken (each page counted once; external addresses listed, not opened). Page overflow 0 of 36. Images not loaded 0, missing alt 0, console errors 0, skipped or repeated headings 0, link texts like 'here' 0. Lowest contrast 5.18 light, 5.01 dark; 0 below 4.5. Code blocks wider than the column at 1440: 3 before, 2 after. Tables wider than the phone screen: 3, before and after. No path of this machine, temporary folder or object address found by pattern search. Build: no issues found. tests/test_docs.py after all edits: 99 passed.",
+ "notes": "I read all nine pages in full at 1440 light, and on a phone in one scheme or the other. The other scheme I saw only in part: some phone pictures, some 1440 dark pictures at full size, and reduced overview sheets of all nine pages at 1440 dark in which the text cannot be read. The scripted checks cover all 36 views. The first engineer's fixes that show in a picture are there, and the figure on execution.md now says 'permission check', so that open item is closed. Their report was wrong on one point: mcp.md still had its own dark style. configuration.md has the same kind of style, and getting-started.md, system-one.md and why-peter.md still repeat the rule that brand.css now has; those pages belong to another lane. The sample outputs that contain a port, a date or an id (tools-and-apps.md, mcp.md, replay.md) will differ for a reader. SECURITY.md and security.md needed no edit. I did not check whether private vulnerability reporting is switched on in the GitHub repository, which SECURITY.md relies on. Nothing committed; no process of mine is running.",
+ "unit": "visual-guides-b",
+ "first_look_fixed": [
+  {
+   "file": "docs/guide/replay.md",
+   "what": "The turns() example prints status and prompt only, and the percent-script sample has a shorter first line, so neither is cut at 1440. Removed the page's own #dark style, which brand.css now has."
+  },
+  {
+   "file": "docs/guide/extending.md",
+   "what": "The link 'Rewinding' went to replay.md, which does not explain it; it now goes to execution.md#what-can-be-undone. Heading 'A gate rule' is now 'A policy' (anchor #a-policy, all four links updated). 'permission gate' is now 'permission check', as on the other pages. The comment of the cloud model stands on its own line."
+  },
+  {
+   "file": "docs/guide/skills-plugins.md",
+   "what": "Shorter example descriptions and rewrapped lines, so code and output are visible in full. 'disable-model-invocation' is one code word instead of two. 'permission check' wording and the new #a-policy link."
+  },
+  {
+   "file": "docs/guide/teams.md",
+   "what": "One long example line broken, because the copy button lay on it. Own #dark style removed."
+  },
+  {
+   "file": "docs/guide/mcp.md",
+   "what": "The pyptr.permissions(...) example broken over lines. 'permission gate' is now 'permission check'."
+  },
+  {
+   "file": "docs/guide/execution.md",
+   "what": "'permission check' in the figure caption. Own #dark style removed."
+  },
+  {
+   "file": "docs/guide/harnesses.md",
+   "what": "Own #dark style removed; brand.css has the rule."
+  },
+  {
+   "file": "docs/guide/tools-and-apps.md",
+   "what": "Own #dark style removed; brand.css has the rule."
+  }
+ ]
+}

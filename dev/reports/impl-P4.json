@@ -1,0 +1,81 @@
+{
+ "files": [
+  "src/pyptr/_notebook.py",
+  "src/pyptr/_replaying.py",
+  "src/pyptr/_loops.py",
+  "tests/test_notebook.py",
+  "tests/test_replaying.py",
+  "tests/test_loops.py"
+ ],
+ "code_lines": 1577,
+ "tests_passed": 206,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Everything on my side of the 16 items is in. Some items reach a user only after K1 or K2 makes the changes under needs_from_others; tests use stand-ins for those.\n\nChoices where the contract was silent:\n- The document loop is an explicit call, pyptr.improve(path, prompt, until=...), on another file. An open notebook or running script is refused.\n- It runs the document through the permission gate as agent code and writes back only that file.\n- A comparison in until= (\"auc >= 0.85\") is evaluated by code. In agent code it stays a sentence for the judge, because evaluating it would bypass the gate.\n- Turns are replaced only in the record() file, once the new run is done. A call that merely moved is restored in the same run. At a prompt line nothing is replaced.\n- Asking a recording again never uses a looser mode than the configured one. It refuses recordings with a harness or team.\n- The record() file is locked per write, with the lock file under the pyptr home.\n\nCoaching needed nothing from me: P8 uses recorder() and lookup().\n\nChecks: ruff, mypy and light imports are clean. A full-suite run while others were editing had 6 failures in test_app, test_harness, test_tools and test_workspace. Those four files passed on a rerun. I did not repeat the full suite after my last edits. test_coach.py failed earlier with KeyError 'plugins' in _child.py (not my file).",
+ "needs_from_others": [
+  "K1, _gateway.py, _Call._replayed(prompt, session): pass a third argument to both _replaying.lookup calls: {**(session.settings if session else {}), **self.options}. Until then a changed harness or system prompt still gets the old recorded answer.",
+  "K1, _gateway.py, _Call._replayed: when session is None, call played.configure(...) with the options of the call, so that a replayed session goes on with its own harness, system and mode.",
+  "K1, _gateway.py, _Call.start(): for a chat call, if (model := _replaying.model_of_replay()) is not None, set self.options['model'] = model before the session is built. Then replay(script, live=True, model=...) wins over the model that the script names.",
+  "K1, __init__.py _PUBLIC: 'improve': '_loops:improve', 'turns': '_replaying:turns', 'record': '_notebook:record', 'export': '_notebook:export', 'recordings': '_notebook:recordings', 'replay': '_replaying:replay'. Add improve and turns to CONTRACT section 4.",
+  "K1, _store.py: warn when two processes write one session file. I only lock the file of record().",
+  "K1, _gateway.py: keep the agents=/parallel= branch before _replayed, because _team.py calls _replaying.answered(). Looking up in both places would count a call twice.",
+  "K2, _config.py _checked, key 'budget': accept the name 'runs' (tokens, cost, turns, runs) and say so in the message. peter(..., until=, budget={'runs': n}) is refused until then; improve(budget={'runs': n}) works now.",
+  "K2, _config.py DEFAULTS: add 'record_outputs': 200 (lines of output kept per cell). _notebook reads it as soon as it exists.",
+  "K3, _tools/python.py append(): add 'done': result.n_done to the code entry, so that stopped code is split where it stopped.",
+  "P7, _console/commands.py _redo: for an undo of code only, append {'type': 'redo'} also when no checkpoint was undone. The notebook pairs each such undo with one redo entry.",
+  "P7, _jupyter.py _show_text: the second defang() is no longer needed. For shared displays, run defang() before replacing tags, so that images from the network are covered there too.",
+  "D1/D2: document improve(), turns(), export(format='peter'), until= as a comparison, and that a changed call replaces its old turn in the file of record()."
+ ],
+ "contract_changes": [
+  "new public: _loops.improve(path: str | os.PathLike[str], prompt: str, *, until: Any = None, budget: Mapping[str, float] | None = None, **options: Any) -> Session",
+  "new public: _replaying.turns(path: str | os.PathLike[str] | None = None) -> list[dict[str, Any]]",
+  "changed: _replaying.lookup(prompt: str, frame_key: str, options: Mapping[str, Any] | None = None) -> Recording | None",
+  "changed: _replaying.place(prompt: str, options: Mapping[str, Any]) -> dict[str, Any]",
+  "new: _replaying.answered(session: Any) -> bool (already called by _team.py)",
+  "new: _replaying.model_of_replay() -> Any",
+  "new: _replaying.replaced(cell: Cell) -> list[Recording]",
+  "new: _replaying.replace(old: list[Recording]) -> set[str]",
+  "new: _replaying.as_document(file: Path, ns: dict[str, Any]) -> Iterator[None] (context manager)",
+  "new: _notebook.redo(ids: set[str]) -> None; _notebook.by_model(cell: Cell) -> bool; _notebook.is_open(file: Path) -> bool",
+  "changed: _notebook.export(..., format=) also takes 'peter'",
+  "changed: until= of peter() also takes a comparison such as 'x >= 3', evaluated by code and checked before the first round",
+  "session entries: 'rewind' may carry code_from (None: only the conversation went back); new entry {'type': 'redo'} (P7 already writes both)",
+  "cell metadata: prompt cells gain model, mode, thinking, attached, ts, harness, system, at; agent cells gain name, status, team; answers gain cost; new kind 'team'; replaced cells carry undone and replaced"
+ ],
+ "defects_fixed": [
+  "defang(): images from the network in model Markdown become links, including nested images, reference images and images beside math.",
+  "defang(): escaping an HTML tag could turn an image hidden in its attribute into a live one. The tag's images are now rewritten too. 60,000 random texts left no HTML and no network image.",
+  "Two processes that recorded in one record() file could overwrite each other's cells. Each write now takes a lock.",
+  "Code that a person ran in the chat was treated as the model's code when a recording was asked again. It now runs as the person's own.",
+  "until= that already holds as a comparison no longer costs a model request."
+ ],
+ "parity_lines": [
+  "A script or notebook with agents= or parallel= cannot be replayed | done | _replaying.answered(), called by _team.py; each member's code runs again in its own names and random stream",
+  "budget={\"runs\": n} is refused, so the rounds of a loop cannot be set | needs K2 | 'runs' as a budget name in _config._checked; the loops already read it",
+  "No improvement loop on the document that holds the call | left | pyptr does not write into the running script or open notebook; improve() does it for another file",
+  "No document loop: the agent cannot improve a script or notebook in scored rounds | needs K1 | improve() is built and tested in _loops.py and needs its export. Unlike gptr, it does not remember that a finished loop ended",
+  "budget={'runs': n} is refused, so the number of rounds cannot be set | needs K2 | as above; improve() takes it already",
+  "A regenerated call leaves its old code runnable in the recording | done | in the record() file the new turn takes the old one's place, and the old cells become text once the new run is done",
+  "A redone turn stays undone in the notebook | done | the copied messages of a redo, or a redo entry, bring the cells back; one edge case is listed for P7",
+  "Team and fan-out calls are not answered from a recording | done | matched by prompt and by each member's name and prompt; tests/test_team.py passes with it",
+  "A changed harness gets the old recorded answer | needs K1 | the harness id and system prompt are recorded and compared; _gateway must pass the options to lookup()",
+  "Asking a recording again ignores the recorded model and mode, and model= does not win in scripts | needs K1 | recordings are done (recorded model, thinking, system, objects, and the stricter mode); scripts need model_of_replay() in _gateway",
+  "No listing of recorded calls with fresh, stale, edited or undone | needs K1 | turns() gives recorded, undone or unfinished with time, model, mode, harness and cost; it needs its export. Stale and edited are not told apart",
+  "No export of a chat as a script with live prompts | done | export(..., format='peter')",
+  "Output kept in recordings cannot be set | needs K2 | 'record_outputs': 200 in DEFAULTS; _notebook reads it already",
+  "The notebook of a fork cannot be replayed on its own | done | the first session's notebook beside it is replayed up to the fork, also when asked again live",
+  "Recorded answers are replayed for a different harness | needs K1 | same change as for the changed harness",
+  "A coaching call cannot be recorded or replayed | done | by P8, through recorder() and lookup(); nothing was needed in my files"
+ ],
+ "concerns": [
+  "Size: the unit grew from 1,128 to 1,577 code lines, well over its budget. improve() and answering teams are the largest parts.",
+  "A changed call is recognised by its place in the script. If a run asks a new prompt and then stops before it reaches the old one, the old turn stays replaced in the file, and the next run asks the model again.",
+  "In a notebook whose front end does not send a cell id, a changed prompt replaces nothing, so the old code stays runnable there.",
+  "A comparison in until= is evaluated with the person's rights. It is ignored as code only for calls made by agent code.",
+  "improve() writes back only the document. Other files that an undone round changed stay as they are; the docstring says so.",
+  "peter(until=<function>) is not checked before the first round, only comparisons are; improve() checks both.",
+  "Notebooks in improve() are edited by the model as JSON with Python code, because the edit tool has no notebook support.",
+  "I did not try record() or improve() in a real Jupyter or VS Code front end. The cell id is tested with a plain IPython shell.",
+  "I first put my edit scripts in the scratchpad root instead of P4/, and moved them. A debug copy, tests/test_zz_p4dbg.py, existed for one test run and is deleted."
+ ]
+}

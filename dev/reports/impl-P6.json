@@ -1,0 +1,81 @@
+{
+ "files": [
+  "src/pyptr/_app.py",
+  "src/pyptr/_mcp/server.py",
+  "src/pyptr/_mcp/bridge.py",
+  "src/pyptr/_mcp/client.py",
+  "src/pyptr/_mcp/config.py",
+  "src/pyptr/_mcp/namespace.py",
+  "dev/plugins.py",
+  "plugins/pyptr/server.json",
+  "plugins/pyptr/skills/pyptr-live-python/SKILL.md",
+  ".claude-plugin/marketplace.json",
+  ".agents/plugins/marketplace.json",
+  ".github/workflows/release.yml",
+  "tests/test_app.py",
+  "tests/test_mcp_client.py",
+  "tests/test_mcp_config.py",
+  "tests/test_mcp_server.py",
+  "tests/test_mcp_bridge.py"
+ ],
+ "code_lines": 2995,
+ "tests_passed": 264,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "code_lines is the total of my modules and dev/plugins.py; about 120 are new.\n\nApp versions: names that app.py reads from the session are pickled into `.pyptr/artifacts/<id>/data/`, each content once, at most 200 MB per version. They load under the gate when a version is served again. Objects that hold a detected key, are too large, or are defined in the session are named in the notes and not kept; the live ones are used then.\n\n`inspect(code=)` runs in plan mode whatever the session's mode: other code is refused before it runs, and assigned names are not kept.\n\nPlugin MCP servers come from P5's `_plugins.mcp_servers()`, after pyptr's own files and before other agents'. They are advertised to the model but not trusted; project plugins need `pyptr.trust()`.\n\nRelease: a tag builds the wheel, sdist, pyptr.brxt and SHA256SUMS and attaches them. PyPI is a separate job started by hand, and the file says what to set up.\n\nChecked by hand: `claude plugin validate` passes on the repository and the plugin; Codex installed it from the local folder with a scratch CODEX_HOME; `uv build` plus dev/plugins.py gave checksums that verify; a served test script ended after its parent was killed with SIGKILL. The workflow itself has never run, only its YAML and job conditions are tested.",
+ "needs_from_others": [
+  "K1: src/pyptr/cli.py `main(argv)` must send `pyptr mcp ARGS` to `pyptr._mcp.bridge.main(ARGS)` and exit with its result; add src/pyptr/__main__.py that calls the same main. Without it the plugins, the bundle and the wheel check in release.yml fail.",
+  "K1: src/pyptr/__init__.py `_PUBLIC` must export `serve` as `_mcp.server:serve`; it was missing when I last looked, and the README tells users to run `pyptr.serve()`.",
+  "K1: src/pyptr/_loop.py `Run.__init__` must call `_plugins.prepare(session)` before `_tools.for_run`, so that `skills=` and `plugins=` act on an ordinary call; the preview in _prompt.py (K2) needs the same call. `_loop.py` did not mention `_plugins` when I last looked.",
+  "D: README.md needs the line `<!-- mcp-name: io.github.Broccolito/pyptr -->`, by which the MCP Registry checks that the PyPI package belongs to plugins/pyptr/server.json.",
+  "D: docs/guide/mcp.md needs the client snippet `{\"mcpServers\": {\"pyptr\": {\"command\": \"uvx\", \"args\": [\"pyptr\", \"mcp\"]}}}` for Claude Desktop and Cursor, `pyptr.serve(label=...)`, `inspect` with code, servers of plugins, and that `pyptr.mcp(\"name\")` shows the server's log. The app guide needs kept data, `page.html` and `launch=False`.",
+  "Maintainer: push the marketplace files, tag v0.1.0, create the GitHub environment `pypi` with a required reviewer, register the trusted publisher on PyPI, then run the release workflow by hand with the tag. `uvx pyptr@0.1.0 mcp` in the plugins works only after that."
+ ],
+ "contract_changes": [
+  "_app.app(id, app=None, *, title=None, port=None, open=None, stop=False, launch: bool = True) -> Artifact",
+  "_app.explain(error: BaseException) -> str  (was _explain)",
+  "artifact.json version rows gain `data: {name: file}` and `lost: {name: reason}`",
+  "_mcp.server.serve(..., label: str | None = None) -> ServerHandle | None",
+  "_mcp.server.ServerHandle.__init__(target, port, undo, label: str), with attribute `label`",
+  "MCP tool `inspect` gains the arguments `code` (string) and `timeout` (number)",
+  "discovery record serve-<pid>.json: `label` is now the given label or \"\" (it was the folder name), and a record without the field is ignored",
+  "_mcp.client.Connection.said() -> str",
+  "_mcp.config.ServerSpec.source may be \"plugin:<name>\", and `own` is true for it",
+  "_mcp.config.load() reads _plugins.mcp_servers() -> list[tuple[str, str, Path, dict[str, Any]]] (P5's function)",
+  "dev/plugins.py: SHA256SUMS covers every pyptr* file in the output folder; server.json is checked and versioned with the other manifests"
+ ],
+ "concerns": [
+  "The release workflow has not run on GitHub. Its wheel check fails until K1 adds cli.py.",
+  "The secret check of kept app objects uses the name, registered values and known key patterns, and skips objects whose pickle is over 200 kB. An unusual key inside a large object would be written to the project's .pyptr folder.",
+  "Kept data of old app versions is never deleted, so a project with many versions of large tables grows. Undo removes only what the undone call wrote.",
+  "tests/test_mcp_client.py now patches only `_gate.trusted` instead of replacing the whole gate module, because _skills imports from _gate."
+ ],
+ "defects_fixed": [
+  "Test scripts that serve a session (tests/test_mcp_server.py, tests/test_mcp_bridge.py) now end with the test process, also after SIGKILL; before, one could stay running as an orphan.",
+  "A stopped app that has only page.html is listed with its own file."
+ ],
+ "parity_lines": [
+  "MCP servers of a plugin are not added | done | load() reads P5's _plugins.mcp_servers(); tested with .mcp.json, manifest mcpServers, trust and a switched-off plugin",
+  "What was added cannot be removed or loaded again | needs P5 | not my files; `pyptr.registry(remove=)` was in _registry.py when I last looked, I did not test it or check loading again",
+  "Single extension files and extensions= are absent | needs P5 | _plugins.py and _registry.py",
+  "No check of an extension before it is used | needs P5 | _plugins.py",
+  "No prepared-only app and no plain HTML artifact | done | `launch=False` keeps a version without serving it; page.html is served and versioned like app.py",
+  "App versions do not keep their data | done | objects the file uses are kept per version, each content once; what is not kept is named",
+  "A row claimed parity but does not hold: List, open, stop and return to a version of an app | done | artifacts(id, version=n) serves the version with its data; tested in a new process",
+  "skills= and plugins= do nothing on an ordinary call | needs K1 | call _plugins.prepare(session) in Run.__init__ before _tools.for_run",
+  "`pyptr mcp` cannot start: there is no cli.py | needs K1 | cli.py must call _mcp.bridge.main; the bridge itself is tested",
+  "The plugin install lines in the README cannot work yet | needs K1 | marketplace files exist and install locally in Codex and validate in Claude; still needs cli.py, a push and the PyPI release by the maintainer",
+  "`/mcp serve` ignores the mode of the chat | needs P7 | P7's _console/commands.py already passes the chat's mode (yolo becomes auto) in the working tree; I read it but did not test it",
+  "MCP servers of plugins and Claude bundles are left out | done | same change as the first item",
+  "No read-only tool that takes code | done | inspect(code=, timeout=) runs only code that reads, in every mode",
+  "Servers that ask the user for input are not supported | left | about 45 lines or more for a rare feature; pyptr announces no such capability, so servers do not rely on it",
+  "No release path for the bundle and the plugins | done | release.yml on a version tag; PyPI only by hand through a protected environment; not yet run on GitHub",
+  "No label for a served session | done | serve(label=\"cohort study\"), shown in the session lists",
+  "The user's last error is not in what an attached agent sees | done | status shows the last error at the prompt with the user's lines",
+  "No way to serve without writing the record, and no client snippets | needs D | snippet for docs/guide/mcp.md; a switch for the record is left out because the bridge finds sessions only by it",
+  "No log of a running MCP server's messages | done | pyptr.mcp(\"name\") prints the last output and log messages, redacted, while connected",
+  "No MCP Registry file | done | plugins/pyptr/server.json, versioned by dev/plugins.py; needs D for the mcp-name line in the README",
+  "The bridge's message about its own process is garbled | done | one plain sentence, tested",
+  "Marketplace files for the plugin are not generated | done | generated with dev/plugins.py; a test fails when they are out of date"
+ ]
+}

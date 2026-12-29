@@ -1,0 +1,82 @@
+{
+ "files": [
+  "src/pyptr/_tools/__init__.py",
+  "src/pyptr/_tools/files.py",
+  "src/pyptr/_tools/members.py",
+  "src/pyptr/_tools/proc.py",
+  "src/pyptr/_tools/python.py",
+  "src/pyptr/data/prompts/tool-python.md",
+  "tests/test_tools.py",
+  "tests/test_tools_python.py",
+  "tests/test_members.py",
+  "tests/test_tools_proc.py"
+ ],
+ "code_lines": 2110,
+ "tests_passed": 442,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Independent test of K3. All items of the lane list hold up. Attacks on the new code found eight defects plus one descriptor leak, all fixed with tests. The unit's seven test files pass (442), and so does tests/test_gate.py. The unit is now 2,110 code lines without docstrings; the implementer reported 2,091.\n\nChoices where the contract is silent:\n- What a shell is sent (`peter.sh(input=)`, `job.write()`) is judged as lines after its command, whenever a shell name appears anywhere in that command. The heredoc helper `proc.fed` is gone. Hooks now see `cmd`, `cwd` and `input` separately.\n- An edit of a secret file still runs without a question in auto mode, which is the gate's policy for writes. Its diff is withheld from the agent, the result and the recording.\n- A figure fetched by number is saved only under an ending that matches its image type.\n- Programs other than shells are not judged by their input.\n\nI did not run the whole suite, nor Windows or Linux.",
+ "defects_fixed": [
+  "Way around the secret-file rule: with a command of several lines, peter.sh('bash\\ntrue', input='cat .env') ran and printed the file without a question, because only the last line was searched for a shell. _permit now looks at the whole command. Seven command forms are tested.",
+  "Way around the secret-file rule: job.write('cat .e') then job.write('nv\\n') printed .env, because each piece was judged alone. The unfinished line (also one continued with a backslash) is now judged together with the next piece.",
+  "Way around the secret-file rule, found by reading the code: a job started with cwd='sub' had its input judged in the project folder, so 'cat .env' meant for sub/.env would not be recognised. The job's folder now goes to the gate; a test covers it.",
+  "peter.edit('.env', ...).details['diff'] gave the agent the old lines of a secret file without a question; the loose-match report and the recorded `file` entry carried the same diff. saved() now drops the diff for secret files, also through a link.",
+  "A stop did not reach job.wait() on a thread other than the main one: session.cancel() took effect only when the job ended (20 s for a `sleep 20`). wait() now pauses briefly in one loop for both uses, and reads the output again only when the file has grown.",
+  "result.images=math.inf, which the settings accept, raised a TypeError after the code had run, and the call was missing from the recording. The limit is now bounded, and the `code` entry is written before the result is formatted.",
+  "peter.plot(4, path='f.pdf') wrote PNG bytes into a .pdf file. It now raises and names the right ending.",
+  "peter.plot(np.int64(4)) returned the number instead of the figure. Any integer type works now.",
+  "The input pipe of a job stayed open until the job object was freed. It is closed when the job ends; a later write raises BrokenPipeError. Writes from several threads no longer mix within a line."
+ ],
+ "contract_changes": [
+  "bg(cmd, *, name=None, cwd=None, stdin: bool = False) -> Job",
+  "Job.wait(timeout: float | None = None, *, until: str | None = None) -> Job (until is a regular expression searched in the output)",
+  "Job.write(text: str) -> None (needs stdin=True; from agent code it passes the gate and hooks as `bg` with args cmd, cwd, input)",
+  "peter.plot(figure=None, path=None): figure may also be a number; the result is then an Image, or None outside a run",
+  "_tools.detail(name: str, args: Mapping[str, Any]) -> str is public; _detail stays as an alias until _jupyter.py switches",
+  "proc.stop_all() -> None is public; _stop_all stays as an alias until _child.py switches",
+  "proc.fed(), named in the implementer's report, no longer exists",
+  "Session setting tools: \"+name\" adds a tool to the usual ones, also one registered with model_facing=False; a plain name may name such a tool too",
+  "`code` entry: new key done (int, statements completed)",
+  "ToolResult.details of an edit has no `diff` when a run edits a secret file, and the `file` entry then has an empty diff",
+  "session.state[\"figures\"]: images of the last call with figures left out; session.state[\"unmet\"]: why the last peter.ret() was refused, removed when one is accepted",
+  "_tools.RESULT_TOKENS and python.IMAGES are gone: the settings result.tokens and result.images replace them"
+ ],
+ "needs_from_others": [
+  "P7, src/pyptr/_jupyter.py line 189, NotebookUI._emit: import `detail` in place of `_detail` from ._tools; then delete the line `_detail = detail` in src/pyptr/_tools/__init__.py.",
+  "P8, src/pyptr/_child.py line 468: call `proc.stop_all()`; then delete the last line of src/pyptr/_tools/proc.py (`_stop_all = stop_all`).",
+  "P1, src/pyptr/_evaluate.py, _traceback(): build the traceback under `_gate.trusted()`. In plan mode with an editable install, any error raised inside a peter helper reaches the model as `Denied: read .../_tools/members.py`, because linecache opens the source under the gate. For example, peter.read('none.txt') no longer says that the file is missing. Errors in installed packages are fine.",
+  "K1, src/pyptr/_gateway.py, docstring of Peter.__call__, `tools`: say that \"+name\" adds one to the usual tools and \"-name\" leaves one out.",
+  "Owner of src/pyptr/data/agent.md: line 7 should read `peter.bg(cmd, name=None, cwd=None, stdin=False)  # .status .output() .wait(timeout, until=\"regex\") .write(text) .kill()`, line 17 `peter.plot()  # look at the current figure; peter.plot(4): a figure that was not attached`, and the last line should name peter.help(\"security\"), \"data\" and \"settings\".",
+  "P2, src/pyptr/_gate.py: as the implementer reported, `echo 'cat .env' | bash` and `bash <<< 'cat .env'` run without a question. I did not check this again.",
+  "P2, for a decision: these print .env without a question in auto mode: `grep -r NOTE .`, `rg --hidden NOTE`, `echo .env | xargs cat`, `F=.env; cat $F`, `cat $(echo .env)`. tests/test_gate.py lists `grep -r` and a find piped to xargs as known limits. peter.grep() skips such files."
+ ],
+ "concerns": [
+  "Same limits as the gate's for file names that a program computes: peter.sh('cat $F', env={'F': '.env'}), peter.sh('xargs cat', input='.env') and peter.sh('cat $(cat)', input='.env') print the file without a question. I left them, because the gate allows the equivalent plain shell lines.",
+  "job.write() does not remember a `cd` sent earlier to the same shell, so a relative path sent after it is judged in the job's starting folder.",
+  "What is sent to a job that is not a shell, such as a Python REPL, is not judged. The gate is not a sandbox.",
+  "A hook can block job.write() but cannot change the text it sends.",
+  "job.write() waits while the program does not read and the pipe is full. Killing the job ends it, Ctrl-C ends it on the main thread, but session.cancel() does not reach it on another thread.",
+  "There is no way to close a job's input (end of file); gptr has none either. peter.sh(input=) serves programs that need it.",
+  "peter.search() indexes only the first line of the help pages, so `sandbox` or `privacy` finds nothing. Indexing the whole text made other results worse.",
+  "Tests that fail in files of other units: three in test_coach.py and one in test_team.py find standard output empty (in the one shown in full, the text was on standard error); two in test_plugins.py get a notice three times instead of two; two in test_docs.py miss public names in the reference. None points to _tools, but I did not trace them. test_jupyter.py, which the implementer saw failing, passed in my run.",
+  "The unit stays over its original size budget."
+ ],
+ "parity_lines": [
+  "Figures beyond the third cannot be fetched | done | the note names peter.plot(4), which shows or saves any figure of that call",
+  "Result limits and image size cannot be set by the person | done | the settings result.tokens and result.images are read at each call, and the text budget is halved when the context is above half of the compaction limit; the figure size is P1's",
+  "No one-line decision note with recorded code | done | no argument: the tool asks for a one-line comment where a step is a choice, which is recorded with the code",
+  "In-place changes of values in data frames and arrays are not noticed, and such code can be left out of the recording | done | P1's new signatures close it; tests here show that a change inside a function is listed and recorded also with record=False",
+  "skills= and plugins= do nothing on an ordinary call, and no plugin loads | done | nothing was missing in _tools; the implementer found that _loop.py and _prompt.py now call _plugins.prepare() before for_run()",
+  "tools=[mine] drops the built-in tools and there is no \"+name\" | done | \"+name\" adds a tool to the usual ones; tools=[\"+python\", mine] gives the usual ones and mine",
+  "skills= and plugins= do nothing on an ordinary call | done | the same change in _loop.py and _prompt.py",
+  "The read tool tells the model to use peter.r, which does not exist | done | it names pyreadr.read_r(); there is no peter.r, because Python code can use rpy2 directly or run Rscript through peter.sh()",
+  "Background programs cannot take input or be waited on for a line of output | done | peter.bg(stdin=True), job.write(text) and job.wait(until=\"regex\")",
+  "No offline help on security, data sent, or settings | done | peter.help(\"security\"), \"data\" and \"settings\"",
+  "Members of gptr's peter$: help, search, describe, plot, out, read, edit, write, grep, find, ls, sh, bg, jobs, sql, app and mcp have a counterpart of the same name",
+  "peter$jobs(kill = TRUE): pyptr.jobs(kill=True)",
+  "peter$script(): no counterpart; peter.sh([\"bash\", \"file.sh\"]) runs a script",
+  "peter$py() and peter$knit(): no counterpart; agent code already is Python, and other languages run through peter.sh()",
+  "peter$plot(width, height) and image ids: not in pyptr; figures are resized with matplotlib, and result.image_side sets the size",
+  "job$write(text) in gptr adds the line end itself; job.write(text) in pyptr sends the text as it is"
+ ]
+}

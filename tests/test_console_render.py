@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import random
 import re
+import threading
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,23 @@ from pyptr._console.render import Call, Renderer, call_rows, context_left, spent
 from pyptr._errors import PyptrError
 from pyptr._gateway import peter
 from pyptr._providers.fake import fake
-from pyptr._types import Answer, Approval, Changes, EvalResult, Event, Message, Question, Text, ToolResult, Usage
+from pyptr._team import parallel
+from pyptr._types import (
+    Answer,
+    Approval,
+    Changes,
+    Delta,
+    EvalResult,
+    Event,
+    Message,
+    ModelInfo,
+    Question,
+    Text,
+    Thinking,
+    ToolCall,
+    ToolResult,
+    Usage,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -473,6 +490,132 @@ def test_a_stop_that_the_code_caught(show):
 
     assert show([first, "Never shown"], term=term).session.status == "aborted"
     assert "stopped · the session is kept" in term.text and "Never" not in term.text
+
+
+def test_what_is_seen_with_the_setting_all(show, monkeypatch):
+    code = "\n".join(f"print({n})" for n in range(9))
+    reply = Message(
+        "assistant", [Thinking("First I count,\nthen [red]I[/red] sum."), ToolCall("c1", "python", {"code": code})]
+    )
+    assert "I count" not in show([reply, "ok"]).text
+    monkeypatch.setitem(_config.DEFAULTS, "verbose", "all")
+    text = show([reply, "ok"]).text
+    assert text.startswith("    First I count,\n    then [red]I[/red] sum.\n\n  ▎ python  print(0)")
+    assert "    print(8)\n" in text and "\n    8\n" in text
+
+
+def test_reasoning_between_two_texts(monkeypatch):
+    monkeypatch.setitem(_config.DEFAULTS, "verbose", "all")
+    ui = Renderer(term := Terminal())
+    for kind, delta in (("text", "One"), ("thinking", "hm"), ("thinking", ", so\nyes"), ("text", "**Two**")):
+        ui.emit(Event(kind, data={"delta": delta}))
+    ui.emit(Event("message", data={"message": Message("assistant", [Text("One**Two**")], stop_reason="stop")}))
+    assert term.text == "  One\n\n    hm, so\n    yes\n\n  Two\n"
+
+
+def test_a_long_line_of_reasoning_is_not_drawn_for_every_word(monkeypatch):
+    monkeypatch.setitem(_config.DEFAULTS, "verbose", "all")
+    ui, clock = Renderer(term := Terminal()), iter(range(10**9))
+    monkeypatch.setattr("pyptr._console.render.time.monotonic", lambda: next(clock))  # each draw takes a second
+    for n in range(600):
+        ui.emit(Event("thinking", data={"delta": f"w{n} "}))
+    ui.emit(Event("text", data={"delta": "Done."}))
+    assert len(term.lives) < 300 and re.findall(r"w(\d+)", term.text) == [str(n) for n in range(600)]
+
+
+# ---------------------------------------------------------------- a team
+
+
+@pytest.fixture
+def team(monkeypatch):
+    """Runs members with a script each and returns the terminal."""
+
+    def run(*answers, **scripts):
+        term = Terminal(*answers)
+        term.ui = Loud(term)
+        monkeypatch.setattr(_ui, "FRONTENDS", [lambda session: term.ui])
+        members = {
+            name: peter("go", model=script if hasattr(script, "stream") else fake(script), run=False, ns={})
+            for name, script in scripts.items()
+        }
+        term.session = parallel(members)
+        assert not term.ui.errors, term.ui.errors
+        return term
+
+    return run
+
+
+def test_members_are_shown_apart(team):
+    turn = [threading.Event(), threading.Event()]
+
+    def words(mine, *said):  # one word each in turn, as two models that answer at the same time
+        def script(request):
+            for word in said:
+                assert turn[mine].wait(60)
+                turn[mine].clear()
+                yield Delta("text", word + " ")
+                turn[1 - mine].set()
+            yield Message("assistant", [Text(" ".join(said))], stop_reason="stop")
+
+        return script
+
+    class Slow:
+        name = "slow"
+
+        def __init__(self, script):
+            self.stream, self.models = script, lambda: [ModelInfo("slow", "m", local=True)]
+
+    turn[0].set()
+    term = team(a=Slow(words(0, "alpha", "one", "two")), b=Slow(words(1, "**beta**", "uno", "dos")))
+    assert "\n  sub-agent a\n  alpha one two\n" in term.text and "\n  sub-agent b\n  beta uno dos\n" in term.text
+    assert not any("alpha" in live or "beta" in live for live in term.lives)
+    assert "sub-agent a done (" in term.text and "sub-agent a: " not in term.text
+    assert term.text.count("done · ") == 1  # the end of the team
+
+
+def test_calls_of_members_name_them(team):
+    """Both fakes give their calls the same id, and one member ends while the other one works."""
+    begun, ended = threading.Event(), threading.Event()
+
+    def last(request):
+        ended.set()
+        return "First is over."
+
+    def slow(request):
+        begun.set()
+        assert ended.wait(60)
+        return python("y = 2")
+
+    term = team(first=[lambda request: begun.wait(60) and python("x = 1"), last], second=[slow, "Second is over."])
+    assert re.search(r"  ▎ first  python  x = 1 · \+ x · ", term.text)
+    assert re.search(r"  ▎ second  python  y = 2 · \+ y · ", term.text)
+    assert "▎ first  python" in plain(term.ui.whole(2)) and "  sub-agent second\n  Second is over.\n" in term.text
+
+
+def test_a_member_named_by_the_data_is_one_row(team):
+    term = team(**{"a\n\x1b[2Jb": [python("x = 1"), "[bold]ok"]})
+    assert (
+        "▎ a <U+001B>[2Jb  python  x = 1 · " in term.text and "\n  sub-agent a <U+001B>[2Jb\n  [bold]ok\n" in term.text
+    )
+
+
+def test_equal_ids_of_members_are_kept_apart():
+    ui = Renderer(term := Terminal())
+    for member, id in (("a", "bc"), ("ab", "c")):
+        data = {"name": "python", "args": {"code": f"{member} = 1"}, "preview": "", "id": id, "member": member}
+        ui.emit(Event("tool_start", data=data))
+    for member, id in (("a", "bc"), ("ab", "c")):
+        data = {"id": id, "member": member, "result": ToolResult(), "elapsed": 0.0, "refused": False}
+        ui.emit(Event("tool_end", data=data))
+    assert "▎ a  python  a = 1" in term.text and "▎ ab  python  ab = 1" in term.text
+
+
+def test_a_question_of_a_member(team, isolated):
+    (isolated / ".env").write_text("A=1")
+    _config.trust()
+    term = team("n use the copy", first=[python("open('.env').read()"), "ok"], second="ok")
+    assert "? sub-agent first: Allow python?" in term.text and term.text.count("sub-agent first: ") == 1
+    assert "▎ first  python  open('.env').read() · refused" in term.text
 
 
 # ---------------------------------------------------------------- questions

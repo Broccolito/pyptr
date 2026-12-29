@@ -68,7 +68,7 @@ class Fake:
                 kind="chat" if chat else "decision",
                 context_window=200_000,
                 max_output=8192,
-                images=True,
+                images=chat,
                 thinking=chat,
                 tools=chat,
                 price_in=0.0,

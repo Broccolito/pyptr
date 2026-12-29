@@ -6,18 +6,22 @@ import sys
 import threading
 import types
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Annotated, Any, Literal, Optional
 
 import pytest
 
-from pyptr import _registry
-from pyptr._errors import ConfigError, PermissionDenied
+from pyptr import _config, _providers, _registry
+from pyptr._errors import ConfigError, PermissionDenied, SetupError
+from pyptr._gateway import peter
 from pyptr._lane import agent_code
+from pyptr._providers.fake import fake
 from pyptr._registry import (
     add_tool,
     command,
     commands,
     emit,
+    helpers,
     hook,
     listing,
     loading,
@@ -28,6 +32,7 @@ from pyptr._registry import (
     prompt_block,
     prompt_blocks,
     provider,
+    router,
     tool,
     tools,
 )
@@ -36,7 +41,7 @@ from pyptr._types import Event, Tool
 
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
-    monkeypatch.setattr(_registry, "_tables", {kind: {} for kind in _registry._KINDS})
+    monkeypatch.setattr(_registry, "tables", {kind: {} for kind in _registry._KINDS})
     monkeypatch.setattr(_registry, "_told", set())
 
 
@@ -515,3 +520,120 @@ def test_model_code_cannot_add_things():
         with loading("plugin:lab"):
             command("x", top_level)
     assert len(listing()) == 3
+
+
+# ---------------------------------------------------------------- taking away, helpers, routers
+
+
+def test_what_was_added_can_be_removed():
+    calls = []
+
+    def note(event):
+        calls.append(event.type)
+
+    hook("notice", note)
+    command("rows", print)
+    peter("Go", ns={}, model=fake(["ok"]))
+    assert [row["name"] for row in listing(remove="rows") if row["kind"] == "command"] == []
+    before = len(listing())
+    assert len(listing(remove=note)) == before - 1
+    with pytest.raises(ConfigError, match="Nothing was added"):
+        listing(remove=note)
+    with agent_code(), pytest.raises(PermissionDenied, match="cannot remove"):
+        listing(remove="rows")
+
+
+def test_a_removed_provider_is_gone(monkeypatch):
+    monkeypatch.setattr(_providers, "registered", dict(_providers.registered))
+    model = fake(["ok"])
+    provider("lab", lambda: model)
+    assert "lab" in [row["name"] for row in _providers.providers()]
+    listing(remove="lab")
+    assert "lab" not in [row["name"] for row in _providers.providers()]
+
+
+def test_a_provider_that_is_refused_leaves_the_old_one(monkeypatch):
+    monkeypatch.setattr(_providers, "registered", dict(_providers.registered))
+    provider("lab", lambda: fake(["ok"]))
+    with pytest.raises(TypeError):
+        provider("lab", lambda: fake(["ok"]), nonsense=1)
+    assert "lab" in [row["name"] for row in listing()] and "lab" in _providers.registered
+
+
+def test_a_method_can_be_removed():
+    class Log:
+        def note(self, event):
+            pass
+
+    log, other = Log(), Log()
+    hook("notice", log.note)
+    hook("notice", other.note)
+    before = len(listing())
+    assert len(listing(remove=log.note)) == before - 1  # `log.note` is a new object each time
+
+
+def test_a_section_of_the_system_prompt():
+    @prompt_block("house", when="system")
+    def house(session):
+        return "Report effect sizes."
+
+    model = fake(["ok", "ok"])
+    peter("Go", ns={}, model=model)
+    listing(remove=house)
+    peter("Go", ns={}, model=model)
+    assert "Report effect sizes." in model.requests[0].system and "Report effect" not in model.requests[1].system
+
+
+def test_helpers_are_listed_for_the_prompt():
+    @tool(model_facing=False)
+    def count_rows(table: str, limit: int = 10) -> int:
+        """Count the rows
+        of a table.
+
+        Slowly.
+        """
+        return limit
+
+    tool(lambda: 1, name="shown", description="Shown.")
+    assert helpers() == ["peter.count_rows(table, limit=10)  Count the rows of a table."]
+    schema = {"type": "object", "properties": {"x": True}}  # `true` is a schema too
+    tool(lambda x=None: x, name="echo", schema=schema, model_facing=False)
+    assert helpers()[1] == "peter.echo(x=None)"
+
+
+def test_a_router_chooses_the_model_of_each_request(monkeypatch, person):
+    monkeypatch.setattr(_providers, "registered", dict(_providers.registered))
+    big = fake([{"name": "python", "args": {"code": "x = 1"}}])
+    small = fake(["done", "again"])
+    default = fake(["by default"])
+    for name, model in (("big", big), ("small", small), ("default", default)):
+        model.name = name
+        provider(name, lambda model=model: model, local=True)
+
+    @router("thrifty")
+    def thrifty(request):
+        if len(request.messages) == 5:
+            raise KeyError("oops")
+        return "big" if len(request.messages) == 1 else "small"
+
+    ns = {}
+    s = peter("Go", ns=ns, model="thrifty")
+    assert (s.text, ns["x"], len(big.requests), len(small.requests)) == ("done", 1, 1, 1)
+    assert [row.provider for row in s.usage.rows] == ["big", "small"] and s.cost is not None
+    with _config.override(model="default"):
+        assert s("More").text == "by default"
+    assert any("router thrifty failed" in event.data.get("text", "") for event in person.events)
+    assert "thrifty" in [row["name"] for row in listing()]
+
+
+def test_a_router_never_sends_without_consent(monkeypatch):
+    monkeypatch.setattr(_providers, "registered", dict(_providers.registered))
+    model = fake(["ok"])
+    remote = replace(model.models()[0], local=False, provider="far")
+    monkeypatch.setattr(model, "models", lambda: [remote])
+    model.name = "far"
+    provider("far", lambda: model)
+    router("sly", lambda request: "far")
+    with pytest.raises(SetupError, match="not been allowed"):
+        peter("Go", ns={}, model="sly")
+    assert model.requests == []

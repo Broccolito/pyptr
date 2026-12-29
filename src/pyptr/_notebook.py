@@ -16,21 +16,21 @@ import textwrap
 import threading
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from . import _config, _lane, _text
 from ._errors import ConfigError, PermissionDenied
 from ._redact import redact
-from ._types import message_from_json
+from ._types import Message, Usage, message_from_json
 
 if TYPE_CHECKING:
+    from ._replaying import Recording
     from ._session import Session
 
 Cell = dict[str, Any]  # as nbformat has it, but with its source in one piece
 
-OUTPUT_LINES = 200  # kept of one output, unless the setting `record_outputs` says otherwise
 _LINE_TOKENS = 40  # of an output line, on average
 _LANGUAGE = {
     "kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
@@ -43,6 +43,8 @@ _WHY = {
     "timeout": "Stopped, because it ran out of time",
     "interrupt": "Stopped",
 }
+UNDONE, REPLACED = "Undone", "Replaced by a later run"
+_OFF = {UNDONE: {"undone": True}, REPLACED: {"undone": True, "replaced": True}}  # as the metadata says it
 _CHANGED = {True: "The code above changed", False: "A file tool changed"}
 
 
@@ -50,22 +52,38 @@ _CHANGED = {True: "The code above changed", False: "A file tool changed"}
 
 
 def defang(text: str) -> str:
-    """Model text that is safe in a notebook: its HTML is shown, not run.
+    """Model text that is safe in a notebook: its HTML is shown, not run, and images from the network become links.
 
     JupyterLab, VS Code and nbconvert run the scripts they find in Markdown, and a script in JupyterLab can execute
-    code through the server, past every permission check.
+    code through the server, past every permission check. An image is fetched without a click, and its address can
+    carry data away.
     """
     tag = "<(?=[a-zA-Z/!?])"
-    if not re.search(tag, text):
+    html, images = re.search(tag, text) is not None, "![" in text
+    if not (html or images):
         return text
     # A front end takes math out first, and with it the end of what is code here: then HTML in code runs too.
     if not re.search(r"\$|\\\\[(\[]|\\begin", text):
         from markdown_it import MarkdownIt
 
-        tokens = MarkdownIt().enable("table").parse(text)
-        if not any(t.type == "html_block" or any(c.type == "html_inline" for c in t.children or ()) for t in tokens):
-            return text
-    return re.sub(tag, "&lt;", text)
+        found = [t for token in MarkdownIt().enable("table").parse(text) for t in (token, *_inside(token))]
+        html = any(t.type in ("html_block", "html_inline") for t in found)
+        # HTML can hide an image, which is one as soon as the HTML is text.
+        images = images and (html or any(t.type == "image" and not _here(str(t.attrs["src"])) for t in found))
+    text = re.sub(tag, "&lt;", text) if html else text
+    return re.sub(r"!+(?=\[)", "", re.sub(r"!+\[(?=\])", "[image", text)) if images else text
+
+
+def _inside(token: Any) -> Iterator[Any]:
+    """The tokens in a token: an image can stand in the text of another one."""
+    for child in token.children or ():
+        yield child
+        yield from _inside(child)
+
+
+def _here(address: str) -> bool:
+    """Whether an image comes with the notebook, or is a file beside it."""
+    return address.startswith(("data:", "attachment:")) or not re.match(r"[\\/]{2}|[a-zA-Z][\w+.-]*:", address)
 
 
 def fence(text: str, language: str = "") -> str:
@@ -92,8 +110,7 @@ def _short(text: str, lines: int) -> str:
 
 def _outputs(outputs: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """The outputs of a call as they are recorded: long texts are cut."""
-    # The setting is missing from _config.DEFAULTS as long as A1 has not added it.
-    lines = _config.get("record_outputs") if "record_outputs" in _config.DEFAULTS else OUTPUT_LINES
+    lines = _config.get("record_outputs")
     kept: list[dict[str, Any]] = []
     for output in outputs if lines else ():
         output = dict(output)
@@ -132,6 +149,11 @@ def failed(cell: Cell) -> bool:
     return "raises-exception" in cell.get("metadata", {}).get("tags", ())
 
 
+def by_model(cell: Cell) -> bool:
+    """Whether the model wrote it. In the chat a person can run code too."""
+    return about(cell).get("kind") == "code" and "by" not in about(cell)
+
+
 def _uses_peter(code: str) -> bool:
     if "peter" not in code:
         return False
@@ -141,11 +163,11 @@ def _uses_peter(code: str) -> bool:
         return True
 
 
-def _undone(cell: Cell) -> Cell:
-    """A cell of a call that was taken back: it is shown and does not run."""
+def _undone(cell: Cell, why: str) -> Cell:
+    """A cell of a call that was taken back or replaced: it is shown and does not run."""
     source = cell["source"]
-    text = f"Undone:\n\n{fence(source, 'python')}" if cell["cell_type"] == "code" else f"{source}\n\n*Undone.*"
-    metadata = {"pyptr": about(cell) | {"undone": True}}
+    text = f"{why}:\n\n{fence(source, 'python')}" if cell["cell_type"] == "code" else f"{source}\n\n*{why}.*"
+    metadata = {"pyptr": about(cell) | _OFF[why]}
     return {"cell_type": "markdown", "id": cell["id"], "metadata": metadata, "source": text}
 
 
@@ -209,11 +231,12 @@ class _Book:
 
     def __init__(self, path: Path, info: Mapping[str, Any]) -> None:
         self.path, self.info = path, info
+        self.gone: dict[str, Any] = {}  # cells that `undo()` changed, as they were
         code = [cell["source"] for cell in read(path) if cell["cell_type"] == "code"] if path.exists() else []
         self.imported = any(_IMPORT in source for source in code)
 
-    def add(self, cells: Iterable[Cell]) -> None:
-        """Append cells, and before the first one that uses `peter` its import."""
+    def add(self, cells: Iterable[Cell], before: str | None = None) -> None:
+        """Append cells, or put them before the cell with an id; and before the first that uses `peter` its import."""
         new: list[Cell] = []
         for cell in cells:
             if not self.imported and cell["cell_type"] == "code" and _uses_peter(cell["source"]):
@@ -221,13 +244,17 @@ class _Book:
                 self.imported = True
             new.append(cell)
         if new:
-            self.append(new)
+            self.append(new, before)
 
-    def append(self, cells: list[Cell]) -> None:
+    def append(self, cells: list[Cell], before: str | None) -> None:
         raise NotImplementedError
 
-    def undo(self, ids: set[str]) -> None:
+    def undo(self, ids: set[str], why: str) -> None:
         """Make these cells ones that do not run."""
+        raise NotImplementedError
+
+    def redo(self, ids: set[str]) -> None:
+        """Bring back what `undo()` changed."""
         raise NotImplementedError
 
 
@@ -240,8 +267,8 @@ class _Notebook(_Book):
         self.tail = b""  # what the file ends with when only this object wrote it
         self.count = 0  # code cells
 
-    def append(self, cells: list[Cell]) -> None:
-        if self.tail:
+    def append(self, cells: list[Cell], before: str | None) -> None:
+        if self.tail and not before:
             self._number(cells)
             new = "".join(f",\n  {_json(_wire(cell), 2)}" for cell in cells).encode()
             with suppress(OSError), open(self.path, "r+b") as file:
@@ -252,12 +279,22 @@ class _Notebook(_Book):
                     return
         book = self._book()  # it is new, or an editor saved it meanwhile: take what is there
         self._number(cells)
-        book["cells"] += map(_wire, cells)
+        old = book["cells"]
+        at = next((n for n, cell in enumerate(old) if before and cell.get("id") == before), len(old))
+        old[at:at] = map(_wire, cells)
         self._save(book)
 
-    def undo(self, ids: set[str]) -> None:
+    def undo(self, ids: set[str], why: str) -> None:
+        self._change(ids, lambda cell: _wire(_undone(_joined(cell), why)))
+
+    def redo(self, ids: set[str]) -> None:
+        self._change(ids, lambda cell: self.gone.get(cell["id"], cell))
+
+    def _change(self, ids: set[str], change: Callable[[Cell], Cell]) -> None:
         book = self._book()
-        book["cells"] = [_wire(_undone(_joined(cell))) if cell.get("id") in ids else cell for cell in book["cells"]]
+        for n, cell in enumerate(book["cells"]):
+            if cell.get("id") in ids:
+                book["cells"][n], self.gone[cell["id"]] = change(cell), cell
         self._save(book)
 
     def _number(self, cells: list[Cell]) -> None:
@@ -297,30 +334,47 @@ _HEADS = {".py": "# A pyptr recording\n", ".qmd": "---\ntitle: A pyptr recording
 class _Script(_Book):
     """A percent script or a Quarto document."""
 
-    def append(self, cells: list[Cell]) -> None:
+    def append(self, cells: list[Cell], before: str | None) -> None:
         kind = self.path.suffix
         text = "".join(f"\n{_mark(cell, kind)}\n{_body(cell, kind)}\n" for cell in cells)
+        if before and self._change({before}, lambda mark, body: (f"{text[1:]}\n{mark}", body)):
+            return
         old = self.path.read_text(encoding="utf-8")[-1:] if self.path.exists() else None
         head = "" if old == "\n" else "\n" if old else _HEADS[kind]
         with open(self.path, "a", encoding="utf-8", newline="") as file:
             file.write(_encodable(head + text))
 
-    def undo(self, ids: set[str]) -> None:
+    def undo(self, ids: set[str], why: str) -> None:
         kind = self.path.suffix
-        first, *rest = _MARKS[kind].split(self.path.read_text(encoding="utf-8"))
-        parts = [first]
-        for mark, body in zip(rest[::2], rest[1::2], strict=True):
+
+        def off(mark: str, body: str) -> tuple[str, str]:
             noted = _noted(mark)
-            if noted.get("id") in ids:
-                code = noted.get("kind") in ("code", "import")
-                about_it = {"metadata": {"pyptr": noted | {"undone": True}}, "id": noted["id"]}
-                mark = _mark(about_it | {"cell_type": "code" if code else "markdown"}, kind)
-                if code and kind == ".qmd":  # the first chunk: others are the person's
-                    body = re.sub(r"^(`{3,})\{python\}", r"\1python", body, count=1, flags=re.MULTILINE)
-                elif code:
-                    body = re.sub(r"^(?!#[>~])(?=.*\S)", "#~ ", body, flags=re.MULTILINE)
-            parts += [mark, body]
-        _config.write_file(self.path, "".join(parts))
+            code = noted.get("kind") in ("code", "import")
+            cell = {"id": noted["id"], "metadata": {"pyptr": noted | _OFF[why]}}
+            mark = _mark(cell | {"cell_type": "code" if code else "markdown"}, kind)
+            if code and kind == ".qmd":  # the first chunk: others are the person's
+                body = re.sub(r"^(`{3,})\{python\}", r"\1python", body, count=1, flags=re.MULTILINE)
+            elif code:
+                body = re.sub(r"^(?!#[>~])(?=.*\S)", "#~ ", body, flags=re.MULTILINE)
+            return mark, body
+
+        self._change(ids, off)
+
+    def redo(self, ids: set[str]) -> None:
+        self._change(ids, lambda mark, body: self.gone.get(_noted(mark)["id"], (mark, body)))
+
+    def _change(self, ids: set[str], change: Callable[[str, str], tuple[str, str]]) -> bool:
+        """Change the cells with these ids. False when there is none."""
+        first, *rest = _MARKS[self.path.suffix].split(self.path.read_text(encoding="utf-8"))
+        parts, found = [first], False
+        for old in zip(rest[::2], rest[1::2], strict=True):
+            new, id = old, _noted(old[0]).get("id")
+            if id in ids:
+                new, self.gone[id], found = change(*old), old, True
+            parts += new
+        if found:
+            _config.write_file(self.path, "".join(parts))
+        return found
 
 
 def _mark(cell: Cell, kind: str) -> str:
@@ -471,6 +525,11 @@ def _whole() -> Iterator[None]:
             before(*pressed[0])
 
 
+def _alone(path: Path) -> AbstractContextManager[None]:
+    """No other process writes this file of `record()` meanwhile: two scripts can record in one."""
+    return _config.locked(_config.home() / "cache/recording" / prompt_hash(str(path.resolve())))
+
+
 def recorder(session: Session) -> Callable[[dict[str, Any]], None] | None:
     """What writes the notebook of a session: a function that gets each entry of its file, without secrets."""
     return _Recorder(session) if session.file else None
@@ -489,6 +548,10 @@ class _Recorder:
         self.turn = session.turns
         self.places: list[tuple[int, str]] = []  # that count when a cell was written, and the cell
         self.after: list[tuple[dict[str, Any], Cell | None]] = []  # what recorded code did besides, until it is written
+        self.gone: list[list[tuple[int, str]]] = []  # the places that each undo since the last prompt took, for a redo
+        self.old: list[Recording] = []  # turns in the file of `record()` that this one is to replace
+        self.above: str | None = None  # the session this one was forked from, until that is noted
+        self.cost: float | None = 0.0  # of the turn
         self.agents: dict[str, dict[str, Any]] = {}  # sub-agents at work
         self.value: dict[str, Any] | None = None  # what the code that runs gave to `peter.ret()`
         self.done = ""  # the last entry that was taken: after a Ctrl-C it may come again
@@ -516,16 +579,22 @@ class _Recorder:
         elif kind == "value":
             self.value = {"name": entry["name"], "class": entry["class"]}
         elif kind == "rewind":
-            self._rewind(entry["messages"])
+            self._rewind(entry["messages"], entry.get("code_from", entry["messages"]))
+        elif kind == "redo":  # of an undo that took only code
+            self._redo(self.gone.pop() if self.gone else [])
         elif kind == "header":
-            self.count = 0
-            if above := entry.get("parent_session"):
-                self._write([self._cell("note", f"This session goes on from session {above}, which has its own file.")])
+            self.count, self.above = 0, entry.get("parent_session")
         else:
             cells = self._cells(entry)
             after = [cell or self._changed(entry, kind == "code") for entry, cell in self.after]
             self.after = []
             self._write([*cells, *after] if kind == "code" else [*after, *cells])
+            if kind == "settle" and entry["status"] == "done" and self.old:
+                from . import _replaying
+
+                ids = _replaying.replace(self.old)
+                self._each(lambda book: None if book is self.book else book.undo(ids, REPLACED))
+            self.old = [] if kind == "settle" else self.old
 
     def _cell(self, kind: str, source: str, **more: Any) -> Cell:
         return _markdown(kind, source, session=self.id, turn=self.turn, **more)
@@ -534,8 +603,17 @@ class _Recorder:
         match entry["type"]:
             case "message":
                 self.count += 1
+                if entry.get("copied"):  # by a fork, or by a redo
+                    self.turn = entry["turn"]
+                    self._redo([place for gone in self.gone for place in gone if place[0] == self.count])
+                    return []
+                self.gone = []
+                note = []
+                if self.above:
+                    text = f"This session goes on from session {self.above}, which has its own file."
+                    note, self.above = [self._cell("note", text, parent=self.above)], None
                 self.turn = entry["turn"]
-                return [] if entry.get("copied") else self._message(entry)
+                return [*note, *self._message(entry)]
             case "compact":
                 self.count += 1
                 return [self._cell("compaction", defang(f"## Compaction · {_time(entry)}\n\n{entry['summary']}"))]
@@ -553,35 +631,50 @@ class _Recorder:
         from ._session import is_answer
 
         message = message_from_json(entry["message"])
+        if message.usage:
+            self._spent(message.usage)
         if message.role == "assistant":
             text, model = message.text, f"{message.provider}/{message.model}"
             if not is_answer(message):
                 return [self._cell("text", defang(text))] if text.strip() else []
             safe = defang(text) if text.strip() else "*No text.*"
             quarto = _bound is not None and _bound.path.suffix == ".qmd"  # which changes more of it
-            more = {} if safe == text == text.strip() and "\r" not in text and not quarto else {"text": text}
-            return [self._cell("answer", safe, model=model, **more)]
+            as_written = {} if safe == text == text.strip() and "\r" not in text and not quarto else {"text": text}
+            return [self._cell("answer", safe, model=model, cost=self.cost, **as_written)]
         kind = message.meta.get("kind")
         if message.role != "user" or kind in ("operator", "context", "summary"):
             return []
         from . import _loop, _replaying
+        from ._store import live
 
-        text = _said(message)
+        text, session = _said(message), live.get(self.id)
+        settings = {} if session is None else session.settings
         if kind == "prompt":
+            self.cost = 0.0
             quoted = "\n".join(f"> {line}".rstrip() for line in text.split("\n"))
             source = defang(f"## {self.turn} · {_time(entry)}\n\n{quoted}")
-            return [self._cell("prompt", source, prompt=text, **_replaying.place(text))]
+            more: dict[str, Any] = {} if session is None else {"model": session.model, "mode": session.mode}
+            more |= {"thinking": settings["thinking"]} if settings.get("thinking") else {}
+            more |= {"attached": names} if (names := _attached(message)) else {}
+            cell = self._cell("prompt", source, prompt=text, ts=entry["ts"], **more, **_replaying.place(text, settings))
+            self.old = _replaying.replaced(cell)
+            return [cell]
         if kind in ("steer", "follow_up"):
             text = text.removeprefix(_loop.STEER_TEXT.format(""))
             title = "Steer" if kind == "steer" else "Follow-up"
-            return [self._cell(kind, defang(f"**{title}:** {text}"), prompt=text, **_replaying.place(text))]
-        return [self._cell("note", defang(text))]
+            place = _replaying.place(text, settings)
+            return [self._cell(kind, defang(f"**{title}:** {text}"), prompt=text, **place)]
+        team = kind == "agent_report" and session is not None and session.kind == "team"
+        return [self._cell("team" if team else "note", defang(text), **({"cost": self.cost} if team else {}))]
+
+    def _spent(self, usage: Usage) -> None:
+        self.cost = None if self.cost is None or usage.cost is None else self.cost + usage.cost
 
     def _ran(self, entry: dict[str, Any]) -> list[Cell]:
         value, self.value = self.value, None
         if not (entry["record"] or value or self.after):
             return []
-        where = {"session": self.id, "turn": self.turn}
+        where = {"session": self.id, "turn": self.turn} | ({"by": entry["by"]} if "by" in entry else {})
         status, code = entry["status"], entry["code"]
         runs, rest = (code, "") if status in ("ok", "error") else _split(code, entry.get("done", 0))
         cells = []
@@ -611,10 +704,14 @@ class _Recorder:
         work = self.agents.setdefault(id, {"prompt": "", "text": None, "code": []})
         if kind == "message":
             message = message_from_json(entry["message"])
+            if message.usage:
+                self._spent(message.usage)
             if message.role == "user" and message.meta.get("kind") == "prompt":
                 work["prompt"] = _said(message)
             elif message.role == "assistant" and is_answer(message):
                 work["text"] = message.text
+            elif message.meta.get("kind") == "agent_report" and getattr(live.get(id), "kind", "") == "team":
+                work["team"] = True
         elif kind == "value":
             work["value"] = {"name": entry["name"], "class": entry["class"]}
         elif kind == "code" and entry["status"] in ("ok", "error") and entry["record"]:
@@ -625,7 +722,10 @@ class _Recorder:
             self.after.append((entry, None))
         elif kind == "settle" and work["prompt"]:
             del self.agents[id]
-            name = getattr(live.get(id), "name", None) or id
+            agent = live.get(id)
+            roles = getattr(getattr(agent, "parent", None), "members", {})  # in a team it goes by its role
+            name = next((role for role, x in roles.items() if x is agent), None) or getattr(agent, "name", None) or id
+            work |= {"name": name, "status": entry["status"]}
             quoted = "\n".join(f"> {line}".rstrip() for line in work["prompt"].split("\n"))
             source = defang(f"**Sub-agent {name}** ({entry['status']})\n\n{quoted}\n\n{work['text'] or ''}".rstrip())
             cell = self._cell("agent", source, hash=prompt_hash(work["prompt"]), agent=id, **work)
@@ -634,22 +734,32 @@ class _Recorder:
     def _write(self, cells: list[Cell]) -> None:
         if cells:
             self.places += [(self.count, cell["id"]) for cell in cells]
-            self._each(lambda book: book.add([dict(cell) for cell in cells]))
+            before = self.old[0].cells[0] if self.old else None
+            self._each(lambda book: book.add([dict(cell) for cell in cells], None if book is self.book else before))
 
-    def _rewind(self, kept: int) -> None:
-        ids = {id for count, id in self.places if count > kept}
-        self.places = [place for place in self.places if place[1] not in ids]
+    def _rewind(self, kept: int, code_from: int | None) -> None:
+        """`kept` messages stay, and the code that ran before the message `code_from`: all of it when that is None."""
+        off = [] if code_from is None else [place for place in self.places if place[0] > code_from]
+        self.places = [(min(count, kept), id) for count, id in self.places if (count, id) not in off]
+        self.gone.append(off)
         self.count = kept
-        if ids:
-            self._each(lambda book: book.undo(ids))
+        if ids := {id for _, id in off}:
+            self._each(lambda book: book.undo(ids, UNDONE))
 
-    def _each(self, change: Callable[[_Book], None]) -> None:
+    def _redo(self, back: list[tuple[int, str]]) -> None:
+        if ids := {id for _, id in back}:
+            self.places += back
+            self.gone = [[place for place in gone if place not in back] for gone in self.gone]
+            self._each(lambda book: book.redo(ids))
+
+    def _each(self, change: Callable[[_Book], Any]) -> None:
         """Do it in the notebook of the session and in the file of `record()`. One that fails does not stop the other."""
         global _bound
         with _lock:
             if (bound := _bound) and bound.path.resolve() != self.book.path.resolve():
                 try:
-                    change(bound)
+                    with _alone(bound.path):
+                        change(bound)
                 except (OSError, ConfigError, ValueError) as error:
                     _bound, self.lost = None, f"{bound.path} is no longer written: {error}"
         change(self.book)
@@ -660,6 +770,14 @@ def _said(message: Any) -> str:
     from ._types import Text
 
     return next((block.text for block in reversed(message.content) if isinstance(block, Text)), "")
+
+
+def _attached(message: Message) -> list[str]:
+    """The names of the objects that were passed with a prompt."""
+    for block in message.content:
+        if found := re.search('^<attached name="([^"]*)"', getattr(block, "text", ""), re.MULTILINE):
+            return found[1].split(", ")
+    return []
 
 
 def _time(entry: Mapping[str, Any]) -> str:
@@ -689,9 +807,23 @@ def open_notebook() -> Path | None:
     return Path(name) if name else None
 
 
+def is_open(file: Path) -> bool:
+    """Whether this kernel runs the notebook."""
+    running = open_notebook()
+    return running is not None and file.resolve() in (running.resolve(), Path(running.name).resolve())
+
+
 def bound() -> Path | None:
     """The file of `record()`."""
     return _bound.path if _bound else None
+
+
+def redo(ids: set[str]) -> None:
+    """Bring cells back in the file of `record()`."""
+    with _lock:
+        if _bound:
+            with _alone(_bound.path):
+                _bound.redo(ids)
 
 
 def record(path: str | os.PathLike[str] | Literal[False] | None = None) -> Path | None:
@@ -728,7 +860,7 @@ def record(path: str | os.PathLike[str] | Literal[False] | None = None) -> Path 
             raise ConfigError(f"Cannot record in {file.name}.", hint="Use a file that ends in .ipynb, .py or .qmd.")
         if not file.parent.is_dir():
             raise ConfigError(f"There is no folder {file.parent}.")
-        if (running := open_notebook()) and file.resolve() in (running.resolve(), Path(running.name).resolve()):
+        if is_open(file):
             raise ConfigError(f"{file.name} is the notebook you have open.", hint="Record in another file.")
         if not _config.get("record"):
             raise ConfigError("Recording is off.", hint="Turn it on: pyptr.config(record=True).")
@@ -756,14 +888,15 @@ def recordings() -> list[Path]:
 def export(
     src: str | os.PathLike[str] | Session, dst: str | os.PathLike[str] | None = None, format: str = "python"
 ) -> Path:
-    """Write the code of a recording as a plain Python script: what ran and was not undone, in order.
+    """Write a recording as a Python script: what ran and was not undone, in order.
 
-    The prompts become comments. Objects that you made yourself, and files that the file tools changed, are not in it.
+    Objects that you made yourself, and files that the file tools changed, are not in it.
 
     Args:
         src: A recording, or a session.
         dst: The new file. The default has the name of the recording and ends in .py, in the working directory.
-        format: "python" is the only one.
+        format: "python": the code, with the prompts as comments. "peter": the prompts as `peter()` calls on the
+            same objects, which ask the model again when the script runs, with the code it wrote then as comments.
 
     Returns:
         The new file.
@@ -774,8 +907,8 @@ def export(
     Examples:
         >>> pyptr.export("analysis.ipynb", "analysis.py")
     """
-    if format != "python":
-        raise ConfigError(f'There is no export format "{format}".', hint='Use "python".')
+    if format not in ("python", "peter"):
+        raise ConfigError(f'There is no export format "{format}".', hint='Use "python" or "peter".')
     from ._session import Session
 
     if isinstance(src, Session):
@@ -790,9 +923,25 @@ def export(
     if target.exists():
         raise ConfigError(f"{target} exists.", hint="Choose a new file.")
     parts = [f"# The Python code of {source.name}, written by pyptr."]
+    calls, names = format == "peter", dict[str, str]()
+    if calls:
+        parts = [f"# The prompts of {source.name}, written by pyptr.", _IMPORT]
     for cell in cells:
         noted = about(cell)
-        if cell["cell_type"] == "code" and cell["source"].strip():
+        if calls and noted.get("kind") in ("prompt", "follow_up") and not noted.get("undone"):
+            name = names.get(noted["session"])
+            options = () if name else ("model", "mode", "thinking", "system")
+            told = [x for x in noted.get("attached", ()) if x.isidentifier()]
+            told += [f"{key}={noted[key]!r}" for key in options if noted.get(key)]
+            names[noted["session"]] = name or f"session{len(names) + 1}"
+            prompt = "\n    ".join(map(repr, noted["prompt"].splitlines(keepends=True)))
+            lines = ",\n    ".join([prompt, *told])
+            parts.append(f"{names[noted['session']]} = {name or 'peter'}(\n    {lines},\n)")
+        elif calls and by_model(cell):
+            parts.append("\n".join(f"# {line}".rstrip() for line in _rows(cell["source"].strip("\n"))))
+        elif calls and noted.get("kind") == "import":
+            pass
+        elif cell["cell_type"] == "code" and cell["source"].strip():
             code = plain(cell["source"].strip("\n"), failed(cell))
             if code is None:
                 where = f"The code of turn {noted['turn']}" if "turn" in noted else "A cell"

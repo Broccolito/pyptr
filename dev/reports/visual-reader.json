@@ -1,0 +1,227 @@
+{
+ "gaps": [
+  {
+   "topic": "The agent's own cheat sheet",
+   "gptr_source": "The maintainer's brief asks for cheat sheets for the users and for the agent to carry along. gptr has a printed cheat sheet and grouped help topics.",
+   "pyptr_state": "The sheet exists and is good: src/pyptr/data/agent.md, read with peter.help(). No guide shows it, links it or says why it exists. One line of reference/agent-code.md names it. Publish its text as a page next to the cheat sheet, built from the same file, and say when the agent reads it and what it costs in tokens.",
+   "severity": "blocker"
+  },
+  {
+   "topic": "The three skills that ship with pyptr",
+   "gptr_source": "skills-and-plugins vignette",
+   "pyptr_state": "high-performance-python, pyptr-orchestration and shiny-python appear only in a printed list in guide/skills-plugins.md, plus one call that uses the first. No page says what each teaches, when Peter loads it, or why pyptr-orchestration is listed by name only.",
+   "severity": "should"
+  },
+  {
+   "topic": "Asking for a typed result with returns=",
+   "gptr_source": "No direct counterpart found. This is a pyptr option.",
+   "pyptr_state": "Used in models, system-one, review-team and unattended, and named in execution. No page says which types can be asked for, how deeply they are checked, or what happens when nothing fits. The code handles unions, Literal, TypedDict, Annotated and generic types, reminds the model, and lets types it cannot check pass. Add a section to execution.md with a TypedDict example.",
+   "severity": "should"
+  },
+  {
+   "topic": "peter.stream()",
+   "gptr_source": "No direct counterpart found. This is a pyptr public name.",
+   "pyptr_state": "A docstring in reference/ask-peter.md and passing mentions in teams, harnesses and reference/sessions. No reason (your own progress display, a web app, a log) and no worked example in a guide.",
+   "severity": "should"
+  },
+  {
+   "topic": "Coming back after a restart: pyptr.sessions(), pyptr.resume(), pyptr.recordings()",
+   "gptr_source": "script-as-history vignette",
+   "pyptr_state": "resume() is mentioned in getting-started, replay, execution and console, each time with the note that objects do not come back. No page shows the whole path: list the sessions, resume one, replay its notebook to get the objects back, go on. sessions() is only on the cheat sheet and in the reference.",
+   "severity": "should"
+  },
+  {
+   "topic": "Changing the instructions: system= and .pyptr/SYSTEM.md",
+   "gptr_source": "configuration and tailor-and-coach vignettes",
+   "pyptr_state": "system= is shown only inside pyptr.agent(). replay.md mentions the system= text of a call. SYSTEM.md is named only in a table of protected files in security.md. The code replaces the shipped prompt with it and fills {more} and {modes}. No page says this, or when to prefer PETER.md, a harness note or system=.",
+   "severity": "should"
+  },
+  {
+   "topic": "A Quarto or report workflow",
+   "gptr_source": "script-as-history vignette, section on R Markdown, Quarto and Jupyter",
+   "pyptr_state": "replay.md has one table row for .qmd and a few words elsewhere. There is no worked .qmd example that is recorded and then rendered. Many data scientists will look for it.",
+   "severity": "should"
+  },
+  {
+   "topic": "Asking for a summary or a clean script of finished work",
+   "gptr_source": "script-as-history vignette, 'Asking Peter to summarize a completed workflow'",
+   "pyptr_state": "Much thinner: about one sentence in replay.md. pyptr.export() is explained, but not a request for a written account of the work.",
+   "severity": "should"
+  },
+  {
+   "topic": "Figures",
+   "gptr_source": "18 figures in the vignettes",
+   "pyptr_state": "11 figure files exist. models, console, jupyter, extending, skills-plugins, tokens and security have none, and neither do the examples. Most useful to add: model routes, layers of a harness, steer against queue, the growing prompt prefix and its cache, skill loaded on demand, order of deny, ask and allow, fan-out and joining, replay status.",
+   "severity": "should"
+  },
+  {
+   "topic": "A map of the .pyptr/ and ~/.pyptr/ folders",
+   "gptr_source": "Not checked for a single matching page. The need comes from pyptr's own pages.",
+   "pyptr_state": "CONTRACT R19 lists every file. The docs name them one by one in configuration, security, replay, skills-plugins, mcp and system-one. Add one table to configuration.md: path, what it holds, commit it or not.",
+   "severity": "should"
+  },
+  {
+   "topic": "Using Codex with its own model provider",
+   "gptr_source": "language-models vignette, 'Subscription command-line tools'",
+   "pyptr_state": "_providers/codex.py reads model_provider and model_providers from the Codex configuration. A search of models.md and harnesses.md finds no mention of it.",
+   "severity": "nice"
+  },
+  {
+   "topic": "Slow reasoning models and idle_timeout",
+   "gptr_source": "language-models vignette",
+   "pyptr_state": "One row in the settings table. No advice on when to raise it or what the failure looks like.",
+   "severity": "nice"
+  },
+  {
+   "topic": "Installation help and matching versions of plugin and library",
+   "gptr_source": "README",
+   "pyptr_state": "No troubleshooting section. The plugins pin pyptr@0.1.0 through uvx, and no page says what happens when the installed library has another version.",
+   "severity": "nice"
+  },
+  {
+   "topic": "How a team looks in the chat",
+   "gptr_source": "teams-and-background and interactive-console vignettes",
+   "pyptr_state": "Team progress and questions from members are described thinly. There is no sample screen.",
+   "severity": "nice"
+  },
+  {
+   "topic": "Small options and names with no example: name=, session=, timeout= of peter(), record=False, pyptr.logout(), await session, rewind(force=), session.checkpoints, wire_log",
+   "gptr_source": "No direct counterpart checked for most of them.",
+   "pyptr_state": "Each has a docstring, a table row or one sentence. Only session=None is shown. One short example each, in the guide that owns the subject, is enough. timeout= matters most, for unattended scripts.",
+   "severity": "nice"
+  },
+  {
+   "topic": "Tutorials and video",
+   "gptr_source": "_pkgdown.yml navbar and the video assets",
+   "pyptr_state": "There is no counterpart. The eight examples cover most of the need.",
+   "severity": "nice"
+  }
+ ],
+ "contradictions": [
+  {
+   "pages": "README.md and guide/getting-started.md, guide/jupyter.md, guide/mcp.md, guide/tools-and-apps.md, cheatsheet.html",
+   "what": "README and the changelog say pyptr is not on PyPI. README says pip install pyptr does not work. The other pages give pip install commands with no warning. mcp.md says the plugins need no installed pyptr because they use uvx.",
+   "which_is_right": "README, by its own statement and the changelog; I did not query PyPI. The plugin files run uvx pyptr@0.1.0 mcp, which also needs the package on PyPI. Until release, put the git install line in getting-started and a note in mcp.md."
+  },
+  {
+   "pages": "guide/mcp.md and examples/mcp-live-session.md",
+   "what": "mcp.md marks auto as the default mode of pyptr.serve(). The example says that without mode= your usual mode applies.",
+   "which_is_right": "The example. _mcp/server.py uses your configured mode, and turns yolo into auto. It is auto only when you have not changed your mode."
+  },
+  {
+   "pages": "guide/teams.md, examples/review-team.md and guide/execution.md",
+   "what": "teams.md says sub-agents may not change a shared object in place. execution.md says such a change by a sub-agent, a team member or a fork changes the object for everybody.",
+   "which_is_right": "Each is right for part. _team.py adds the refusal only when a team has more than one member. It reads the code and finds the usual ways, not all. I found no such check for a single sub-agent or a fork, so there the change goes through and is seen by all. examples/review-team.md states the team case best. Both guides should name the two cases."
+  },
+  {
+   "pages": "guide/configuration.md and guide/execution.md, guide/security.md",
+   "what": "configuration.md says undo.capture_max is the bytes of files copied for one call. execution.md says it also limits objects changed in place.",
+   "which_is_right": "execution.md. _undo.py uses capture_max for files and for the copy of a changed object, where undo.memory also limits it. Correct the row in configuration.md."
+  },
+  {
+   "pages": "guide/configuration.md, guide/security.md",
+   "what": "configuration.md says plan and manual run what only reads. security.md says reading a file outside the project is refused in plan and asked about in manual and edits.",
+   "which_is_right": "security.md. _gate.py gives a read outside the project level 1, which plan refuses and manual asks about. Add 'inside the project' to configuration.md."
+  },
+  {
+   "pages": "README.md (two passages), guide/security.md, guide/configuration.md",
+   "what": "README says manual asks before every change. Further down it says an agent served in manual can add new names, and the guides say new names need no question.",
+   "which_is_right": "The guides. The policy text in _gate.py says manual runs what only reads and assigns new names. It also says one yes covers what that code then does, except what auto asks about."
+  },
+  {
+   "pages": "README.md, guide/getting-started.md, guide/console.md and guide/configuration.md, guide/security.md",
+   "what": "The first three name secrets beside critical actions, as a separate case. configuration.md counts reading a secret and changing configuration files as critical. security.md says auto runs everything except critical actions, and yolo runs these two.",
+   "which_is_right": "configuration.md. In _gate.py both have level 4, critical. yolo lifts the question for exactly these, and still asks about the other critical actions. Say this once in security.md: critical actions, two of which yolo allows."
+  },
+  {
+   "pages": "guide/getting-started.md, examples/live-data.md and guide/execution.md, guide/teams.md",
+   "what": "The first two say session.rewind() takes back the turn. The other two say it takes back only the last call that changed something, and rewind(-1) takes back the last turn.",
+   "which_is_right": "execution.md and teams.md, as the docstring and signature in _session.py say. The first two are true only when a turn had one changing reply. Use rewind(-1) there."
+  },
+  {
+   "pages": "guide/getting-started.md, changelog.md and guide/execution.md, guide/security.md, guide/mcp.md, guide/jupyter.md, guide/console.md",
+   "what": "Two pages say tested on Linux and macOS, Windows untested. Two say tested on macOS with Python 3.13, with less testing on Windows and Linux. mcp.md says serving has not been tried on Linux.",
+   "which_is_right": "getting-started.md, for the test suite. ci.yml runs the tests on Ubuntu with Python 3.12 to 3.15 and on macOS with 3.13. dev/INTEGRATION.md says Windows is tested nowhere, so 'less testing' is wrong for Windows. It also says some Linux branches were run only by CI. I did not check whether CI covers serving on Linux. Keep one platform statement and link to it."
+  },
+  {
+   "pages": "guide/models.md and cheatsheet.html, reference/ask-peter.md (docstring of peter())",
+   "what": "models.md lists seven thinking levels. The cheat sheet and the docstring list five, without minimal and xhigh.",
+   "which_is_right": "models.md. LEVELS in _providers/_catalog.py has all seven. Each model supports only some of them."
+  },
+  {
+   "pages": "guide/extending.md and reference/sessions.md",
+   "what": "The event list in reference/sessions.md leaves out input, permission_request and decision, and says these are the names of the events.",
+   "which_is_right": "extending.md. EVENTS in _types.py contains all three."
+  },
+  {
+   "pages": "guide/skills-plugins.md and guide/teams.md",
+   "what": "skills-plugins.md says name and description are required in an agent file. teams.md lists the front matter without name and does not say that anything is required.",
+   "which_is_right": "skills-plugins.md. _team.py ignores a file without a name and rejects one without a description."
+  },
+  {
+   "pages": "guide/security.md and guide/skills-plugins.md, guide/configuration.md",
+   "what": "security.md says a changed system prompt ends trust. skills-plugins.md gives a list without it. configuration.md gives only the general rule, a file that can change settings, start a program or run code, which does not suggest it.",
+   "which_is_right": "security.md. .pyptr/SYSTEM.md is in the list of trust files in _config.py."
+  },
+  {
+   "pages": "guide/replay.md and guide/system-one.md",
+   "what": "replay.md treats replay=\"live\" and replay=\"off\" as the same. system-one.md says only live asks a decision model again and does not mention off.",
+   "which_is_right": "They match for agent calls, as far as I read _replaying.py. They differ for decisions: _system1.py skips the answer cache only for live, so off still returns cached answers. Say so in both pages, or ask the maintainer whether off was meant to do that."
+  },
+  {
+   "pages": "README.md and cheatsheet.html",
+   "what": "README lists four extras: jupyter, app, images, keyring. The cheat sheet leaves out images.",
+   "which_is_right": "README. pyproject.toml defines all four."
+  }
+ ],
+ "repeats": [
+  "Permission modes are explained in configuration, security, mcp, console, the README, the cheat sheet and examples/mcp-live-session. Keep the policy in guide/security.md, and a short 'which one do I choose' table in configuration.md. The others should link. The example should link to the serve table in mcp.md.",
+  "Trust is explained at length in configuration, security and skills-plugins, with three lists of what ends it. Keep guide/configuration.md#trust-a-project, with the full list from the code. The others need one sentence and a link.",
+  "Undo and its limits are in execution, security, console and teams. Keep guide/execution.md#what-can-be-undone.",
+  "What is sent to a provider, consent and context= are in the README, configuration, execution, tokens and security. Keep guide/security.md. Leave one sentence in the README.",
+  "Redaction of secrets is in configuration and security. Keep guide/security.md. Keep only the settings row and a link in configuration.",
+  "Agent files, with their front matter, are in teams and skills-plugins. Keep guide/skills-plugins.md, as gptr does. teams.md should show one file and link.",
+  "Provider classes and routers have full examples in models and extending. Keep guide/extending.md. models.md should say that they exist and why.",
+  "Writing a tool is in tools-and-apps and extending. Keep guide/extending.md, with a short first example in tools-and-apps.",
+  "Budgets are in models, tokens and teams. Keep guide/tokens.md. teams.md keeps only how a budget is shared among members.",
+  "Prompt caching is in models and tokens. Keep guide/tokens.md.",
+  "Object descriptions are in tools-and-apps, execution, tokens and examples/live-data. Keep guide/tokens.md, where describe() is shown.",
+  "Forking appears in getting-started and teams with the same figure and caption. Keep the figure in guide/teams.md. Leave a short example in getting-started.",
+  "'resume() brings back the conversation, not the objects' is in getting-started, replay, execution and more. Keep guide/replay.md, with the worked example that is missing.",
+  "Platform statements are in the Limits sections of getting-started, execution, security, mcp, jupyter and console, and in the changelog. Keep one in guide/getting-started.md. The others should state only what is special to them.",
+  "The small helpers scripted() and seen() are defined on more than one page (execution and security). A page that can be run alone needs them, so this is acceptable. Give them the same words each time."
+ ],
+ "terms": [
+  "turn: the biggest source of confusion. session.turns, fork(at=), rewind() and undo.turns count prompts. max_turns, budget={\"turns\": ...} and step(turns=) count model requests. The code and the contract use both senses. Docs: say 'turn' for one prompt and its answer, say 'model request' for the other, and tell the reader once, early, that these three options count requests.",
+  "session: means a Session object, the whole Python process (scope=\"session\", the 'always (session)' answer, pyptr.config() 'for this Python session') and the user's own interactive work. Contract term: session is a Session. For the others say 'Python process' and note that scope=\"session\" means the process.",
+  "run: one run of a session (the contract's sense), a coaching run, a run of a script, and budget={\"runs\": ...}, which counts rounds of a loop. Use 'run' for the first and 'round' for the last.",
+  "call: a peter() call, a tool call, or one piece of agent code. This matters most in 'rewind() undoes the last call'. Say 'peter() call' or 'tool call' each time.",
+  "System 1, decision model, typed decision: three names for one subject. The contract says System 1. Suggested use: System 1 is the way of asking, a decision model is the model, a decision is the answer. Define the three together in system-one.md and in the README.",
+  "System 2, agent, Peter, chat model: used for the same side. Suggested use: Peter or agent for what works, chat model for the kind of model, as in kind=\"chat\".",
+  "permission gate, permission check, policy, rule: the code and the contract say gate, rules and policy. Many guides say 'permission check'. Choose 'permission gate' for the thing, 'rule' for a pattern in settings, 'policy' for a Python function. The heading about a gate rule in extending.md is about policies and should say so.",
+  "critical action: some pages include secrets and configuration files, some do not. In the code it means level 4, and includes both.",
+  "recording, the record, session notebook, notebook, history: use 'recording' for the file, as pyptr.recordings() does. 'The record' is also used for a row of data in system-one.md.",
+  "app and artifact: peter.app() makes what pyptr.artifacts() lists. Say 'app', and explain artifact once as the stored versions of an app.",
+  "sub-agent, member, specialist, agent definition: use 'agent' for the definition, 'sub-agent' for its session, 'member' only for a sub-agent in a Team.",
+  "Console and chat: the page is called Console, the text says chat, the setting is max_turns_console. Use 'console' for the program, or rename the page to Chat.",
+  "namespace, workspace, names: rewind(workspace=False) uses workspace for names, objects and files. Guides use namespace and 'your session' for the same. Explain once in execution.md.",
+  "Prompt section and prompt block: the function is prompt_block. Use block.",
+  "Undo copier and preimage: the public name is preimage. Name it when the idea is first explained.",
+  "Peter is 'he' in console.md and 'it' elsewhere. Choose one.",
+  "American and British spelling are mixed in the examples and the changelog. The guides are mostly American. USD and dollars are mixed too."
+ ],
+ "order": [
+  "Modes, approvals and critical actions are used in the README, getting-started, models, console and jupyter before configuration.md defines them. Move Configuration directly after Models, before Console.",
+  "What the model sees, where agent names live and what can be undone are used from the first page and explained only in execution.md, the 15th guide. Move Execution model to directly after Getting started.",
+  "'Turn' is used on the first page and in budgets, forks and undo before any page defines it. Define turn, model request, session and run in a short box in getting-started.md.",
+  "models.md presents routers, provider classes, Azure and Bedrock before the reader has worked much with a session. Move the class and router part to extending.md, and put the cloud routes at the end of the page.",
+  "tools-and-apps.md comes after replay, teams and harnesses, which already use tools, peter.bg() and the helpers. Move it to the front of Build workflows.",
+  "teams.md uses agent files before skills-plugins.md explains them. harnesses.md uses skills, rules and System 1 judges before skills-plugins.md and security.md. Put Skills and plugins before Teams and harnesses, and keep one link to the rules in security.md.",
+  "replay.md mentions harnesses, teams, the System 1 cache and compaction before their pages. This is acceptable if those parts stand in a late section with links.",
+  "system-one.md comes before Console and Jupyter, but a new reader needs a place to work first. Put it last in Ask Peter.",
+  "Proposed navigation: Get started (Getting started, Execution model, Why Peter); Ask Peter (Models, Configuration, Console, Jupyter, System 1); Build workflows (Tools and apps, Recording and replay, Skills and plugins, Teams, Harnesses); Extend (Extending, MCP); Understand (Tokens, Security); Examples; Reference; Cheat sheet with the agent's cheat sheet beside it; Changelog.",
+  "Smallest useful change: move Configuration before Console and Execution model after Getting started. gptr has nearly the same order as pyptr now, so this departs from it on purpose."
+ ],
+ "verdict": "Yes, this is documentation of the same kind as gptr's and close to it in depth: the same set of guides, a reason before most features, a two-page cheat sheet and a grouped reference, and most guides are as long as gptr's or longer. It is better in its examples: they show output, most are written to run offline with a scripted model, and eight full examples each start from a question about data. It is also better in saying what does not work, because most guides end with limits, and its security page is more exact. It is worse in unity: nine writers told the same subjects on several pages and disagree in small ways on modes, undo, trust, platforms, installation and the default mode of serve(). It has fewer figures, and seven guides have none. The agent's own cheat sheet, which the maintainer asked for by name, exists but is almost invisible. 'Turn' means a prompt in some options and a model request in others, and no early page says so. First I would correct the contradictions, starting with installation, serve(), rewind() and the shared-object rule, because a reader can lose time or data over them. Then I would publish the agent's cheat sheet, define turn, session and run on the first page, give each repeated subject one home, move Configuration and Execution model forward, and fill the gaps on returns=, resume() and SYSTEM.md. I checked the contradictions by reading code, not by running it, and I did not run the examples, build the site or test its links; the pages also had uncommitted changes while I read, so check each quoted passage before you edit it.",
+ "unit": "visual-reader"
+}

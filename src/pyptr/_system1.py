@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import contextvars
 import hashlib
 import json
@@ -33,7 +34,7 @@ from . import _config, _providers
 from ._errors import ConfigError, NoAnswerError, ProviderError, ReplayError, SetupError
 from ._providers import _catalog, _http
 from ._redact import redact
-from ._types import Delta, Message, ModelInfo, Request, Text, Usage
+from ._types import Delta, Image, Message, ModelInfo, Provider, Request, Text, Usage
 from ._usage import Ledger, price
 
 if TYPE_CHECKING:
@@ -44,7 +45,14 @@ OLLAMA = "ollama"
 HOPELESS = (401, 402, 404)  # key, credit, model or address: the other inputs would fail the same way
 ABOUT_INPUT = (400, 403, 409, 413, 422)  # the server refused this input: another one may pass
 GIVE_UP = 20  # so many failures in a row that are not about the input end a batch
+PICTURE = re.compile(rb"\x89PNG\r\n\x1a\n|\xff\xd8\xff|RIFF....WEBP", re.S)  # how the images Ollama takes begin
 LOGICAL = ("TRUE", "true", "True", "T", "FALSE", "false", "False", "F")
+
+
+ROWS_TEXT = (
+    "Each of the {:,} rows of the table is judged on its own. To judge it as one input, name it in a dict: "
+    'peter("...", {{"table": df}}).'
+)
 
 
 # ---------------------------------------------------------------- values
@@ -112,6 +120,9 @@ class NoAnswer(Decision):
 class Decisions(list[Any]):
     """The answers to one question about several inputs, in their order. A slice keeps the probabilities.
 
+    As a filter of a pandas table, give `answers.to_pandas()` or `answers.to_numpy()`: a list of yes and no would be
+    read as column names.
+
     Attributes:
         meta: What is known about the call, as in `Decision.meta`.
     """
@@ -173,19 +184,22 @@ def _show(p: float | None) -> str:
     return "unknown" if p is None else f"{p:.2f}"
 
 
-_kept: dict[int, tuple[Any, Any]] = {}  # id of a Series peter() returned -> a copy of it, its probabilities
+_kept: dict[int, tuple[Any, Decisions, Any]] = {}  # id of a Series peter() returned -> its copy, answers and index
 
 
-def prob(x: Any) -> Any:
+def prob(x: Any, what: Literal["prob", "confidence", "probs"] = "prob") -> Any:
     """The probabilities of System 1 answers.
 
     Args:
         x: What `peter()` returned: one answer, several, or a pandas or polars Series. A Series made from it (a
             filtered one, a column of a table) or changed in place does not carry them: filter the probabilities the
             same way.
+        what: `prob` (of yes, or of the chosen option), `confidence` (from 0 to 1, how far from undecided), or
+            `probs` (of every option).
 
     Returns:
-        A float, a list of floats, or a Series aligned to the answers. None or a missing value where unknown.
+        For one answer a float, or a dict with `probs`; for several a list of these. For a Series a Series aligned to
+        it, or with `probs` a table with one column per option. None or a missing value where unknown.
 
     Raises:
         ConfigError: `x` carries no probabilities.
@@ -193,33 +207,53 @@ def prob(x: Any) -> Any:
     Examples:
         >>> answers = peter("Is this a randomised trial?", papers["abstract"], model="jev")
         >>> papers["p"] = pyptr.prob(answers)
+        >>> papers[pyptr.prob(answers, "confidence") < 0.5]
     """
-    if isinstance(x, Decision | Decisions):
-        return x.prob
-    given, chances = _kept.get(id(x), (None, None))
-    if given is not None and x.equals(given):  # sorted or changed in place, it no longer matches them
-        return copy(chances)
-    raise ConfigError(
-        f"This {type(x).__name__} carries no System 1 probabilities.",
-        hint="Pass the answers as peter() returned them, then filter both: p = pyptr.prob(answers); p[answers].",
-    )
+    if what not in ("prob", "confidence", "probs"):
+        raise ConfigError(f"what= is prob, confidence or probs, not {what!r}.")
+    if isinstance(x, Decision):
+        return dict(x.probs) if what == "probs" else getattr(x, what)
+    if isinstance(x, Decisions):
+        return [prob(answer, what) for answer in x]
+    given, answers, index = _kept.get(id(x), (None, Decisions(), None))
+    if given is None or not x.equals(given):  # sorted or changed in place, it no longer matches them
+        raise ConfigError(
+            f"This {type(x).__name__} carries no System 1 probabilities.",
+            hint="Pass the answers as peter() returned them, then filter both: p = pyptr.prob(answers); p[answers].",
+        )
+    library = "pandas" if index is not None else "polars"
+    module: Any = sys.modules[library]
+    if what == "probs":
+        options: list[Any] = answers.options or [False, True]
+        columns = {option: [answer.probs.get(option) for answer in answers] for option in options}
+        if library == "pandas":
+            return module.DataFrame(columns, index, dtype="float64")
+        return module.DataFrame({str(name): column for name, column in columns.items()}, strict=False).cast(
+            module.Float64
+        )
+    values = prob(answers, what)
+    if library == "pandas":
+        return module.Series(values, index, "float64", what)
+    return module.Series(what, values, module.Float64)
 
 
 def _series(library: str, answers: Decisions, index: Any = None) -> Any:
-    """The answers as a Series of a loaded library, its probabilities kept for prob()."""
+    """The answers as a Series of a loaded library, kept for prob()."""
     module: Any = sys.modules[library]
-    values, chances, kind = answers._values(), answers.prob, answers.kind
+    values, kind, meta = answers._values(), answers.kind, answers.meta
     made: Any
     if library == "pandas":
         types = {"noul": "boolean", "score": "float64"}
         made = module.Series(values, index, types.get(kind) or module.CategoricalDtype(answers.options), "answer")
-        made.attrs["pyptr"] = {key: answers.meta.get(key) for key in ("ref", "model", "calibrated", "question", "date")}
-        kept = module.Series(chances, index, "float64", "prob")
+        about = {key: meta.get(key) for key in ("ref", "model", "calibrated", "question", "date")}
+        about["cached"] = sum(meta.get("cached", ()))
+        # by position, as text: a table with other keys cannot be written to parquet
+        about["errors"] = {str(i): error for i, error in meta.get("errors", {}).items()}
+        made.attrs["pyptr"] = about
     else:
         types = {"noul": module.Boolean, "score": module.Float64}
         made = module.Series("answer", values, types.get(kind) or module.Enum(answers.options))
-        kept = module.Series("prob", chances, module.Float64)
-    _kept[id(made)] = copy(made), kept
+    _kept[id(made)] = copy(made), answers, made.index if library == "pandas" else None
     weakref.finalize(made, _kept.pop, id(made), None).atexit = False
     return made
 
@@ -380,12 +414,15 @@ def _plain(x: Any, depth: int = 0) -> Any:
         return float(x) if math.isfinite(x) else None if math.isnan(x) else str(float(x))
     if isinstance(x, datetime | date | clock):
         return x.isoformat()
+    if isinstance(x, Image):
+        raise ConfigError("An image is an input of its own.", hint="Give it as one, or a list that holds only images.")
     if isinstance(x, Decimal | timedelta | PurePath):
         return redact(str(x))
     session = sys.modules.get("pyptr._session")
     if session is not None and isinstance(x, session.Session):
         why = f" ({x.reason})" if x.reason else ""
-        text = f"Status: {x.status}{why}\nAnswer: {x.text or '(no answer yet)'}"
+        value = "" if x.value is None else f"\nValue: {type(x.value).__name__}"
+        text = f"Status: {x.status}{why}{value}\nAnswer: {x.text or '(no answer yet)'}"
         return redact(text if len(text) <= 2000 else text[:1997] + "...")
     axes, found, most = getattr(x, "ndim", None), _library(x), 100 if depth else 1000
     if axes == 0 and hasattr(x, "item"):  # a NumPy scalar, or a tensor of one number
@@ -445,7 +482,7 @@ def _states(data: tuple[Any, ...], named: Mapping[str, Any]) -> tuple[list[dict[
     indexes = [x.index for x in tables if hasattr(x, "index")]
     if any(not index.equals(indexes[0]) for index in indexes[1:]):
         raise ConfigError("The inputs have different indexes, so their rows may not belong together. Align them first.")
-    ready = {label: [_plain(x) for x in column] for label, column in columns.items()}
+    ready = {label: [x if isinstance(x, Image) else _plain(x) for x in column] for label, column in columns.items()}
     states = [{label: column[i % len(column)] for label, column in ready.items()} for i in range(n)]
     return states, bool(split), tables[0] if tables else None, list(columns)
 
@@ -592,6 +629,7 @@ class SystemOne:
         question: dict[str, Any],
         *,
         model: str | None = None,
+        images: Iterable[Image] = (),
         cancel: threading.Event | None = None,
     ) -> dict[str, Any]:
         """Ask one question about one state.
@@ -599,6 +637,7 @@ class SystemOne:
         Args:
             state: The inputs by label.
             question: `type` (`noul`, `choice` or `score`), `instructions` and `criteria`.
+            images: PNG, JPEG or WebP images that belong to the state, for a local model that sees images.
             model: The model's id; the provider's default when omitted.
             cancel: Set it to stop.
 
@@ -616,7 +655,10 @@ class SystemOne:
         if not self.ollama and (key := _providers.key_for(self.name)):
             headers["authorization"] = f"Bearer {key}"
         body = {"model": id, "state": state, "questions": {"answer": question}}
-        timeout = 120 if self.ollama else 30  # Ollama may have to load the model first
+        if sent := [base64.b64encode(image.data).decode() for image in images]:
+            body["images"] = sent
+        # Ollama may have to load the model first
+        timeout = min(120 if self.ollama else 30, _config.get("first_byte_timeout"))
 
         def send() -> bytes:
             return b"".join(_http.stream_bytes("POST", url, headers=headers, json=body, cancel=stop, timeout=timeout))
@@ -630,15 +672,21 @@ class SystemOne:
         except (ValueError, RecursionError):
             raise ProviderError(f"{rec.label} sent a reply that is not JSON.", provider=self.name, model=id) from None
         except ProviderError as error:
-            hints = {401: f'Check the key, or run pyptr.setup("{rec.extra.get("setup", rec.name)}").'}
+            status, hint = error.status, None
             if self.ollama:
-                hints = {404: "System 1 needs Ollama 0.35.1 or later."}
+                hint = "System 1 needs Ollama 0.35.1 or later." if status == 404 else None
+            elif status == 401:
+                hint = f'Check the key, or run pyptr.setup("{rec.extra.get("setup", rec.name)}").'
+            elif "Unknown model" in error.message:  # Jev says so with 400, as it does for one bad input
+                status, hint = 404, f'pyptr.models("{rec.name}") lists the models.'
+            elif "max_tokens_exceeded" in error.message:
+                hint = "The input is too long for this model. Shorten it or split it."
             raise ProviderError(
                 f"{rec.label}: {error.message}",
-                hint=hints.get(error.status or 0),
+                hint=hint,
                 provider=self.name,
                 model=id,
-                status=error.status,
+                status=status,
                 request_id=error.request_id,
             ) from None
         finally:
@@ -718,6 +766,8 @@ def _emulate(
         text = fenced[1]
     try:
         stated = json.loads(text)["answers"]["answer"]
+        if isinstance(stated, dict) and list(stated) == ["answer"]:
+            stated = stated["answer"]  # small models nest it once more
         if question["type"] == "noul":
             answer = {"noul": stated}
         else:
@@ -864,6 +914,7 @@ class _Route:
     model: ModelInfo
     ref: str  # with `emulate:` and the thinking level
     ask: Callable[..., dict[str, Any]]  # ask(state, question, cancel=, charge=) -> the body of a reply
+    ready: Callable[[], tuple[Provider, ModelInfo]]  # raises SetupError when it cannot be asked now
     record: _providers.ProviderRecord | None  # None when nothing says it is the same model next time: not cached
     emulated: bool = False
     ollama: bool = False  # it answers in Ollama's wire format
@@ -874,14 +925,20 @@ class _Route:
 
 
 def _route(model: Any, shaped: Iterable[str]) -> _Route:
-    """The model that decides.
+    """The model that decides; the route of a session is emulated. It need not be set up: the answers may all be known.
 
     Raises:
         ConfigError: It is a chat model, and emulation was not asked for.
-        SetupError: It is not set up.
+        SetupError: There is no such model.
     """
     ref = _config.get("system1") if model is None else model
-    provider, info, level = _providers.resolve(ref, kind="decision")
+    emulated = isinstance(ref, tuple) or (isinstance(ref, str) and ref.strip().startswith("emulate:"))
+    resolve: Callable[..., tuple[Provider, ModelInfo, str | None]] = (
+        (lambda **_: ref)
+        if isinstance(ref, tuple)
+        else partial(_providers.resolve, ref, kind="chat" if emulated else "decision")
+    )
+    provider, info, level = resolve(ready=False)
     record = None
     if isinstance(ref, str | None):
         with suppress(SetupError):  # a registered provider may call itself something else
@@ -889,18 +946,22 @@ def _route(model: Any, shaped: Iterable[str]) -> _Route:
     if record and record.api == "custom" and not record.base_url:
         record = None
     if info.kind == "chat":
-        if not isinstance(ref, str) or not ref.strip().startswith("emulate:"):
+        if not emulated:
             raise ConfigError(
                 f"{' and '.join(shaped) or 'This call'} asks for a System 1 decision, but {info.ref} is a chat model.",
                 hint=f'Use a decision model such as model="jev", or model="emulate:{info.ref}" (not calibrated).',
             )
         name = f"emulate:{info.ref}" + (f":{level}" if level else "")
-        return _Route(info, name, partial(_emulate, provider, info, level), record, emulated=True)
+        return _Route(
+            info, name, partial(_emulate, provider, info, level), lambda: resolve()[:2], record, emulated=True
+        )
 
     chosen: Any = provider  # the protocol does not list decide()
 
-    def ask(state: Any, question: Any, *, cancel: threading.Event, charge: Callable[[Usage], None]) -> dict[str, Any]:
-        more = {"model": info.id, "cancel": cancel} if isinstance(chosen, SystemOne) else {}
+    def ask(
+        state: Any, question: Any, *, cancel: threading.Event, charge: Callable[[Usage], None], images: Any = ()
+    ) -> dict[str, Any]:
+        more = {"model": info.id, "cancel": cancel, "images": images} if isinstance(chosen, SystemOne) else {}
         reply = chosen.decide(state, question, **more)
         used = reply["usage"] if isinstance(reply.get("usage"), dict) else {}
         counts = (used.get("input_tokens"), used.get("output_tokens"))
@@ -908,31 +969,74 @@ def _route(model: Any, shaped: Iterable[str]) -> _Route:
         charge(Usage(read, wrote, 0, 0, provider=info.provider, model=info.id, request_id=reply.get("id")))
         return reply
 
-    return _Route(info, info.ref, ask, record, ollama=isinstance(provider, SystemOne) and provider.ollama)
+    ollama = isinstance(provider, SystemOne) and provider.ollama
+    return _Route(info, info.ref, ask, lambda: resolve()[:2], record, ollama=ollama)
 
 
-_told: set[str] = set()  # chat models whose use as a decision model was announced
+_told: set[str] = set()  # what was announced: chat models used as decision models, and tables judged row by row
+
+
+@dataclass
+class _State:
+    """One input as the model gets it."""
+
+    values: dict[str, Any]
+    images: list[Image]
+    text: str  # what tells it from other inputs
+
+
+def _pictured(states: list[dict[str, Any]], shared: Iterable[Image], route: _Route) -> list[_State]:
+    """The inputs with their own images and those that go with every one.
+
+    Raises:
+        ConfigError: The model takes no images, or one is in another format.
+    """
+    made = []
+    marks: dict[int, str] = {}  # an image that goes with every input is read once
+    for state in states:
+        own = {label: value for label, value in state.items() if isinstance(value, Image)}
+        # in the order of the inputs, which is how the state counts them
+        named = {label: f"(attached image {n})" for n, label in enumerate(own, 1)}
+        values, seen = state | named, [*own.values(), *shared]
+        for image in seen:
+            if id(image) not in marks:
+                marks[id(image)] = f"{hashlib.sha256(image.data).hexdigest()} {image.media_type}"
+        text = _dumps([values, [marks[id(image)] for image in seen]] if seen else values)
+        made.append(_State(values, seen, text))
+    images = {id(image): image for state in made for image in state.images}.values()
+    if images and not (route.ollama and route.model.images):
+        raise ConfigError(
+            f"{route.ref} judges text and data, not images.",
+            hint='Use a decision model on this computer that sees them, such as model="ollama/clef-flash".',
+        )
+    if not all(PICTURE.match(image.data) for image in images):
+        raise ConfigError("System 1 takes images as PNG, JPEG or WebP.")
+    return made
 
 
 def _answers(
-    route: _Route, q: _Question, states: list[dict[str, Any]], session: Session | None
+    route: _Route, q: _Question, states: list[_State], session: Session | None, allow: Callable[..., None] | None
 ) -> tuple[list[dict[str, Any] | ProviderError], dict[str, Any]]:
     """The checked answer or the failure of every state, and what is known about the call.
 
     Equal states are asked once. What an answer cost is stored as it arrives, so an interrupted call can go on.
     """
     mode, record, name = _config.get("replay"), route.record, route.model.id
-    digest = None
+    digest, silent = None, None
     if record and route.on_ollama and mode != "replay":
-        digest = _digest(record, name)
-        record = record if digest else None  # nothing would tell a new pull from this one
+        try:
+            digest = _digest(record, name)
+            record = record if digest else None  # nothing would tell a new pull from this one
+        except SetupError as error:  # its old answers count until a new one is needed
+            silent = error
     folder = cache._folder()
     asked: dict[str, Any] = {"schema": 1}
     if record:
         asked |= {"salt": cache._salt(folder), "address": record.base_url or record.api}
-    asked |= {"model": route.ref, "question": q.wire, "options": q.options}  # sorted keys lose the order of options
+    ref = route.ref.removesuffix(":latest") if route.ollama else route.ref  # Ollama adds it when it can be asked
+    asked |= {"model": ref, "question": q.wire, "options": q.options}  # sorted keys lose the order of options
     start = _dumps(asked)
-    texts = [_dumps(state) for state in states]
+    texts = [state.text for state in states]
     unique = dict(zip(texts, states, strict=True))
     keys = {text: hashlib.sha256(f"{start}\n{text}".encode("utf-8", "replace")).hexdigest() for text in unique}
     known: dict[str, dict[str, Any] | ProviderError] = {}
@@ -967,9 +1071,11 @@ def _answers(
                 usage.cost = price(usage, route.model)
             ledger.add(usage)
 
+        state = unique[text]
+        more = {"images": state.images} if state.images else {}
         with trusted():
             try:
-                reply = route.ask(unique[text], q.wire, cancel=cancel, charge=charge)
+                reply = route.ask(state.values, q.wire, cancel=cancel, charge=charge, **more)
                 answer = _parse(reply, q, ollama=route.ollama)
             except ProviderError as error:
                 if not charged and error.status is None and "Cannot reach" not in error.message:
@@ -995,6 +1101,11 @@ def _answers(
                 f"{waiting} of {len(states)} System 1 answers are not in the cache, and replay calls no model.",
                 hint='Ask the model with replay="live".',
             )
+        chosen = route.ready()
+        if silent:
+            raise silent
+        if allow:
+            allow(*chosen)
         provider = route.model.provider
         if not route.model.local and not _config.consent(provider):
             raise SetupError(
@@ -1050,15 +1161,18 @@ def decide(
     uncertain: Any,
     returns: Any,
     session: Session | None,
+    images: Iterable[Image] | None = None,
+    allow: Callable[[Provider, ModelInfo], None] | None = None,
 ) -> Any:
     """Ask a System 1 model one question about each input. `peter()` calls this.
 
     A list, tuple, 1-D array or Series gives one answer per element and a table one per row; anything else is one
-    input. Several inputs are combined element by element, and one of length 1 goes with every element.
+    input: `{"table": df}` judges a whole table at once. Several inputs are combined element by element, and one of
+    length 1 goes with every element. Answers that are in the cache need no key, no consent and no network.
 
     Args:
         question: The question.
-        data: The inputs.
+        data: The inputs. An `Image` is one too, and a list of them gives one answer per image.
         named: Inputs the model knows by a name.
         model: A model reference or provider; None is the configured System 1 model. `emulate:` before a chat
             model's name asks that model for the probabilities.
@@ -1070,13 +1184,16 @@ def decide(
             `f(state, answer)` that gives one of these, or "stop" to raise an error that holds all answers.
         returns: bool, or an Enum or Literal in place of `choices`.
         session: The session that pays and is told about progress.
+        images: Images that go with every input. Without other input they are the input.
+        allow: Called with the provider and the model before the first request, to ask the person for consent. It
+            raises when they refuse.
 
     Returns:
         A `Decision` for one input, `Decisions` for several, and a Series for a pandas or polars input.
 
     Raises:
-        ConfigError: An argument is wrong. Nothing was sent.
-        SetupError: The model is not set up. Nothing was sent.
+        ConfigError: An argument is wrong, or the model takes no images. Nothing was sent.
+        SetupError: The model is not set up, and an answer is not in the cache. Nothing was sent.
         ProviderError: The request failed, or all of them did, or many in a row for a reason other than their input.
             The answers so far are in the cache.
         NoAnswerError: `uncertain="stop"` and an answer is uncertain.
@@ -1095,12 +1212,18 @@ def decide(
         uncertain = _given(uncertain, q)
     from ._gate import trusted
 
+    images = list(images or ())
+    if images and not data and not named:
+        data, images = (images[0],), images[1:]
     states, several, table, labels = _states(data, named)
+    if session is not None and hasattr(table, "columns") and len(states) > 1 and ROWS_TEXT not in _told:
+        _told.add(ROWS_TEXT)
+        session.emit("notice", text=ROWS_TEXT.format(len(states)), level="info")
     quoted = [f"`{label}`" for label in labels]
     inputs = f"{', '.join(quoted[:-1])} and {quoted[-1]}" if len(quoted) > 1 else quoted[0]
     q.wire["instructions"] += f" The input{'s are' if len(quoted) > 1 else ' is'} in {inputs}."
     with trusted():
-        answers, meta = _answers(route, q, states, session)
+        answers, meta = _answers(route, q, _pictured(states, images, route), session, allow)
     failed = [answer for answer in answers if isinstance(answer, ProviderError)]
     if failed and len(failed) == len(answers):
         raise failed[0]
@@ -1125,6 +1248,12 @@ def decide(
             if not stop:
                 value = _escalate(uncertain, states[i], value, answer, q)
         values.append(value)
+    if session is not None:
+        plain = [value for value in values._values() if value is not None]
+        counts = Counter(str(value).lower() if q.kind == "noul" else value for value in plain)
+        said = {"answers": dict(counts)} if q.kind != "score" else {}
+        about = {"question": redact(question), "ref": route.ref, "kind": q.kind, "cached": sum(meta["cached"])}
+        session.emit("decision", **about, inputs=len(values), missing=len(values) - len(plain), **said)
     if stop and unsure:
         error = NoAnswerError(
             f"{len(unsure)} of {len(values)} System 1 answers have a confidence below {min_confidence} or none.",

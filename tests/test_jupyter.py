@@ -16,12 +16,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from pyptr import _config, _jupyter
-from pyptr._errors import BudgetExceeded, Cancelled
+from pyptr import _config, _gateway, _jupyter
+from pyptr._errors import BudgetExceeded, Cancelled, ConfigError
 from pyptr._gateway import peter
-from pyptr._jupyter import BLOCKS, NotebookUI, Stopped, _here, _magic, _quoted, chat, shown, ui
+from pyptr._jupyter import BLOCKS, NotebookUI, Stopped, _here, _magic, _questions, _quoted, chat, shown, ui
 from pyptr._providers.fake import fake
-from pyptr._types import Approval, EvalResult, Event, Image, Question, Text, ToolResult
+from pyptr._team import parallel
+from pyptr._types import Approval, EvalResult, Event, Image, Message, Question, Text, Thinking, ToolResult
 
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
@@ -126,6 +127,10 @@ def notebook(monkeypatch):
     yield note
     assert signal.getsignal(signal.SIGINT) == before
     assert not _jupyter._boxes.locked()
+
+
+def code(text):
+    return {"name": "python", "args": {"code": text}}
 
 
 def text(front, *deltas):
@@ -313,14 +318,14 @@ def test_a_shared_display_holds_no_html_of_others(notebook):
     """There an open fence of one text would turn the code of the next one into HTML."""
     front = notebook.ui()
     for i in range(BLOCKS + 5):
-        text(front, "```\nopen <i>")
+        text(front, "```\nopen <i>" if i % 2 else "![x](https://example.org/a.png)")
         front.emit(Event("message", data={}))
         start(front, "a = '````'\nb = '<script>x</script>'", id=f"c{i}")
         end(front, "```\n<img src=x onerror=y>", id=f"c{i}")
     last = notebook.pub.shown[-1]
     for ours in ("<details>", "</details>", "<summary>", "</summary>", "<pre>", "</pre>"):
         last = last.replace(ours, "")
-    assert "script" in last and not _jupyter._TAG.search(last)
+    assert "script" in last and "![x](https:" not in last and not _jupyter._TAG.search(last)
 
 
 def test_a_shared_display_does_not_grow_without_end(notebook):
@@ -362,8 +367,9 @@ def test_nothing_of_others_is_live_in_any_block(notebook):
     for block in seen:
         for token in MarkdownIt().enable("table").parse(block):
             for each in (token, *(token.children or ())):
+                assert each.type != "image", block  # the browser would load it
                 if each.type in ("html_block", "html_inline"):
-                    assert not _jupyter._TAG.search(ours.sub("", each.content)), block
+                    assert not re.search("<[a-zA-Z/!?]", ours.sub("", each.content)), block
 
 
 def test_dollars_are_no_formula(notebook):
@@ -705,6 +711,57 @@ def test_a_run_from_start_to_end(notebook):
     assert not shown(session)
 
 
+def test_reasoning_is_a_fold_for_those_who_want_it(notebook, monkeypatch):
+    script = [Message("assistant", [Thinking("I <b>add</b>."), Text("Two.")])]
+    run_of(notebook, script)
+    assert len(notebook.pub.shown) == 2 and "add" not in str(notebook.pub.shown)
+    monkeypatch.setitem(_config.DEFAULTS, "verbose", "all")
+    notebook.pub.outputs.clear()
+    run_of(notebook, script)
+    fold, answer, _ = notebook.pub.shown
+    assert fold == "<details><summary>thinking · done</summary>\n\n```\nI <b>add</b>.\n```\n\n</details>"
+    assert answer == "Two."
+
+
+def test_a_team_shows_each_member_in_one_block(notebook):
+    """The members take turns, use the same call id, and ask."""
+    begun, ended = threading.Event(), threading.Event()
+
+    def last(request):
+        ended.set()
+        return "# First\n<script>x</script> ![x](http://a.b/c)"
+
+    def slow(request):
+        begun.set()
+        assert ended.wait(60)
+        return code("open('.env').read()")
+
+    scripts = {"a": [lambda request: begun.wait(60) and code("x = 1\nx"), last], "b": [slow, "Second."]}
+    members = {name: peter("Go", model=fake(script), run=False, ns={}) for name, script in scripts.items()}
+    notebook.answers = ["n"]
+    open(".env", "w").close()
+    _config.trust()
+    team = parallel(members)
+    a, b, question, status = notebook.pub.shown
+    assert a.startswith("<div><b>a</b></div>\n\n") and b.startswith("<div><b>b</b></div>\n\n")
+    assert "started" in a and "python · x = 1 · 0." in a and "# First\n&lt;script>" in a and "done (1/2)" in a
+    assert "![" not in a and "Second" not in a and "First" not in b
+    assert "refused" in b and b.index("refused") < b.index("Second.") < b.index("done (2/2)")
+    assert "sub-agent b" in question and "refused" in question and "<small>done · " in status
+    assert shown(team) and shown(team.members["a"])
+
+
+def test_a_member_named_by_the_data_is_one_line(notebook):
+    """`parallel=` over a table names the members by its index."""
+    bad = "<b>\n\n![x](http://e.c/d) $x$\x1b[2J"
+    parallel({bad: peter("Go", model=fake("Hi."), run=False, ns={})})
+    title, _, rest = notebook.pub.shown[0].partition("\n\n")
+    assert title == (
+        "<div><b>&lt;b&gt; ![x](http://e.c/d) <span>&#36;</span>x<span>&#36;</span>&lt;U+001B&gt;[2J</b></div>"
+    )
+    assert rest.count("Hi.") == 1
+
+
 def test_shown_is_about_this_answer(notebook):
     session = run_of(notebook, ["One.", "Two."])
     session("Again", quiet=True)
@@ -715,6 +772,7 @@ def test_shown_is_about_this_answer(notebook):
 def test_agent_code_that_asks(notebook, isolated):
     """The gate asks from inside the code: nothing of the question ends up in the code's own output."""
     (isolated / ".env").write_text("A=1")
+    _config.trust()
     look = {"name": "python", "args": {"code": "print('before')\nname = '.env'\nopen(name).read()"}}
     notebook.answers = ["n"]
     session = run_of(notebook, [look, "I did not look."], mode="auto")
@@ -734,13 +792,13 @@ def test_the_chat(notebook):
     assert chat(session.fork(0)) is None
 
 
-def test_an_error_does_not_end_the_chat(notebook):
-    class Failing(SimpleNamespace):
-        def __call__(self, text):
-            raise BudgetExceeded("The budget is used up.", kind="turns", limit=1, used=1)
+def test_an_error_does_not_end_the_chat(notebook, monkeypatch):
+    def refuse(text, session):
+        raise BudgetExceeded("The budget is used up.", kind="turns", limit=1, used=1)
 
+    monkeypatch.setattr(_gateway, "typed", refuse)
     notebook.answers = ["One", ""]
-    chat(Failing(state={}, turns=0, _run=None))
+    chat(SimpleNamespace(state={}, turns=0, _run=None))
     assert notebook.pub.shown == ["<div><small>The budget is used up.</small></div>"]
 
 
@@ -756,6 +814,39 @@ def test_magics_go_on_with_the_session_of_the_notebook(notebook):
     other = peter("Something else", model=notebook.shell.user_ns["m"], ns={})
     assert _magic("Go on") is other
     assert _magic("session=None, model=m", "Start again") is not other
+
+
+def test_a_team_starts_anew_in_a_notebook_with_a_session(notebook, monkeypatch):
+    calls = []
+    monkeypatch.setattr(_gateway, "typed", lambda text, **options: calls.append(options))
+    monkeypatch.setattr(_jupyter, "_current", first := SimpleNamespace(status="done"))
+    _magic("agents=['explorer', 'reviewer']", "Compare")
+    _magic("parallel=2", "Compare")
+    _magic("mode='plan'", "Go on")
+    assert [options.get("session") for options in calls] == [None, None, first]
+
+
+def test_goal_and_loop_in_a_cell(notebook):
+    notebook.shell.user_ns["m"] = fake("Nothing left to do.")
+    session = _magic("model=m", "/loop say hi")
+    assert "Round 1 of 5" in str(notebook.pub.shown) and session.messages[0].text.count("<repeat_loop>") == 1
+    notebook.pub.outputs.clear()
+    assert _magic("/loop again") is session and "Round 1 of 5" in str(notebook.pub.shown)
+    notebook.answers = ["/loop once more", ""]
+    notebook.pub.outputs.clear()
+    chat(session)
+    assert "Round 1 of 5" in str(notebook.pub.shown)
+
+
+def test_goal_and_loop_are_read_as_in_the_chat(notebook):
+    notebook.shell.user_ns["m"] = fake("Nothing left to do.")
+    assert "Round 1 of 5" not in str(_magic("model=m", "/loops say hi")) + str(notebook.pub.shown)
+    _magic("session=None, model=m", "\n/loop\nsay hi\n")
+    assert "Round 1 of 5" in str(notebook.pub.shown)
+    session = _magic("session=None, model=m, rows=[1, 2]", "/loop say hi")
+    assert session.ns["rows"] == [1, 2] and "rows" not in session.settings
+    with pytest.raises(ConfigError, match="Usage: /goal"):
+        _magic("/goal")
 
 
 def test_magic_steers_a_run_that_goes_on(notebook):
@@ -778,10 +869,30 @@ def test_magic_steers_a_run_that_goes_on(notebook):
 def test_load_ipython_extension():
     pytest.importorskip("IPython")
     registered = []
-    shell = SimpleNamespace(register_magic_function=lambda *args: registered.append(args))
+    shell = SimpleNamespace(
+        register_magic_function=lambda *args: registered.append(args), input_transformers_cleanup=[]
+    )
     _jupyter.load_ipython_extension(shell)
     ((fn, kind, name),) = registered
     assert (kind, name) == ("line_cell", "peter") and fn._ipython_magic_no_var_expand
+    assert shell.input_transformers_cleanup == [_questions]
+
+
+def test_a_question_mark_does_not_ask_ipython_for_help():
+    transform = pytest.importorskip("IPython.core.inputtransformer2").TransformerManager()
+    transform.cleanup_transforms.append(_questions)
+
+    def magics(cell):
+        return re.findall(r"run_(?:line|cell)_magic\((.*)\)", transform.transform_cell(cell))
+
+    assert magics("%peter why is {x} 'so' large?") == ["'peter', \"why is {x} 'so' large?\""]
+    assert magics("for x in y:\n    %peter is it?  \n    f(x)\n%peter go on") == [
+        "'peter', 'is it?'",
+        "'peter', 'go on'",
+    ]
+    assert magics("%peter?") == magics("?%peter") == ["'pinfo', '%peter'"]
+    assert magics("%%peter\n%peter why?") == ["'peter', '', '%peter why?\\n'"]
+    assert transform.transform_cell("\n") == "\n" and _questions([]) == []
 
 
 # ---------------------------------------------------------------- a real kernel
@@ -842,10 +953,8 @@ class Kernel:
 
 
 SETUP = """
-from pyptr import _jupyter
-from pyptr._gateway import peter
-from pyptr._providers.fake import fake
-_jupyter.load_ipython_extension(get_ipython())
+from pyptr import fake, peter
+%load_ext pyptr
 import time
 def code(text): return {"name": "python", "args": {"code": text}}
 """
@@ -860,6 +969,7 @@ def test_a_real_kernel(isolated, monkeypatch):
         kernel.run(SETUP)
 
         (isolated / ".env").write_text("A=1")
+        _config.trust()
         script = """
 look = code("print('before')\\nname = '.env'\\nn = len(open(name).read())\\nn")
 m = fake([
@@ -883,6 +993,13 @@ m = fake([
         assert "refused" in outputs[0]["text/markdown"]
         assert "Not done." in str(kernel.run("s")[0])
 
+        outputs, _ = kernel.run("%peter Is it {x} or not?")
+        assert "Not done." in str(outputs) and kernel.run("s.turns")[0][0]["data"]["text/plain"] == "2"
+
+        outputs, asked = kernel.run("m = fake(['Hello.'])\npeter(model=m)", "Hi", "")
+        assert asked == ["you> ", "you> "] and "Hello." in str(outputs) and "peter>" not in str(outputs)
+        assert kernel.run("%peter", "")[1] == ["you> "]
+
         # the stop button: a steer, then an end that the cells below notice
         kernel.run(
             'slow = code(\'import os\\nopen("busy", "w").close()\\nwhile not os.path.exists("go"): time.sleep(0.05)\\nleft = 1\')'
@@ -904,5 +1021,22 @@ m = fake([
             assert outputs[-1]["traceback"] == ["stopped"]
             assert len(asked) == len(answers) and "aborted" in str(outputs)
         kernel.run("left", error="NameError")
+
+        # a team: a display for each member, and one press ends them all
+        kernel.run("import pyptr")
+        pair = "pyptr.parallel({'a': 'Go', 'b': 'Go'}, model=fake(lambda request: %s))"
+        outputs, _ = kernel.run(pair % "'Said by one.'")
+        members = [data["text/markdown"] for data in outputs][:2]
+        assert [text[:13] for text in members] == ["<div><b>a</b>", "<div><b>b</b>"]
+        assert all(text.count("Said by one.") == 1 for text in members)
+        outputs, _ = kernel.run(pair % "slow", stdin=False, press_at=isolated / "busy", error="Stopped")
+        assert outputs[-1]["traceback"] == ["stopped"]
     finally:
         kernel.close()
+
+
+def test_the_marks_around_a_plan_are_not_shown(notebook):
+    front = notebook.ui()
+    text(front, "Before.\n<proposed_plan>\n1. Read.\n</proposed_plan>\n", "The word proposed_plan stays.")
+    front.emit(Event("message", data={}))
+    assert notebook.pub.shown == ["Before.\n1. Read.\nThe word proposed_plan stays."]

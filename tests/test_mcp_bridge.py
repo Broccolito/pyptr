@@ -16,11 +16,14 @@ from pathlib import Path
 import pytest
 
 import pyptr
-from pyptr._mcp import server
+from pyptr._mcp import bridge, server
 from pyptr._mcp.client import LEGACY, MODERN, Connection
 from pyptr._mcp.config import ServerSpec
 
 REPOSITORY = Path(__file__).parents[1]
+ENDS = (  # a process that ends with the one that started it, however that ends
+    "import os as o, threading as t\nt.Thread(target=lambda: o.read(0, 1) or o._exit(1), daemon=True).start()"
+)
 BRIDGE = [sys.executable, "-m", "pyptr._mcp.bridge"]
 
 
@@ -79,8 +82,9 @@ def session():
     children = []
 
     def begin(code="x = 1", cwd=None, **options):
-        text = f"{code}\nimport pyptr._mcp.server as s\ns.serve(block=True, **{options!r})"
-        child = subprocess.Popen([sys.executable, "-c", text], cwd=cwd, stdout=subprocess.DEVNULL)
+        text = f"{ENDS}\n{code}\nimport pyptr._mcp.server as s\ns.serve(block=True, **{options!r})"
+        command = [sys.executable, "-c", text]
+        child = subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
         children.append(child)
         while child.pid not in [record["pid"] for record in server.records()]:
             assert child.poll() is None
@@ -91,6 +95,7 @@ def session():
     for child in children:
         child.kill()
         child.wait()
+        child.stdin.close()
 
 
 # ---------------------------------------------------------------- alone
@@ -107,6 +112,7 @@ def test_alone_it_has_a_namespace_of_its_own(start):
     text, failed = client.tool("python", code="n = 20\nn + 1")
     assert not failed and "\n21\n" in text and "none of the user's objects" in text and "pyptr.serve()" in text
     assert "20" in client.tool("inspect", names=["n"])[0]
+    assert client.tool("inspect", code="n * 2")[0].endswith("\n40")
     assert "pyptr mcp" in client.tool("status")[0]
     assert "(none)" in client.tool("sessions")[0]
     assert "pyptr setup" in client.tool("setup_guide")[0]
@@ -212,7 +218,7 @@ def test_calls_go_to_the_served_session(start, session):
     text, failed = client.tool("python", code="n = 5", session=client.process.pid)  # on purpose, in its own process
     assert not failed and "none of the user's objects" in text
     assert client.tool("inspect", names=["cells"])[1]  # it stays where the last call went
-    assert not client.tool("inspect", names=["cells"], session=child.pid)[1]
+    assert client.tool("inspect", code="sum(cells)", session=child.pid)[0] == f"{label}\n10"
     assert "Nothing in this call ran" not in client.tool("status")[0]
     out, err = client.end()
     assert out == b"" and child.poll() is None
@@ -250,6 +256,7 @@ def test_several_sessions_are_listed_for_the_user_to_choose(start, session):
     client = start()
     text, failed = client.tool("python", code="who")
     assert failed and "Several sessions" in text and "Ask the user" in text
+    assert text.endswith(f"Do not choose one yourself. {bridge.OWN_TEXT.format(client.process.pid)}")
     assert str(one.pid) in text and str(two.pid) in text
     assert "'two'" in client.tool("python", code="who", session=two.pid)[0]
     assert "'two'" in client.tool("python", code="who", session=str(two.pid))[0]
@@ -342,6 +349,10 @@ def test_manifests():
         assert (manifest["name"], manifest["version"]) == ("pyptr", pyptr.__version__)
         started = manifest["mcpServers"]["pyptr"]
         assert [started["command"], *started["args"]] == command
+    listed = json.loads((folder / "server.json").read_text())
+    package = listed["packages"][0]
+    assert (listed["version"], package["version"], package["identifier"]) == (*[pyptr.__version__] * 2, "pyptr")
+    assert [part["value"] for part in package["packageArguments"]] == ["mcp"]
     manifest = json.loads((folder / "manifest.json").read_text())
     assert manifest["version"] == pyptr.__version__ and manifest["tools_count"] == len(server.TOOLS)
     skill = (folder / "skills" / "pyptr-live-python" / "SKILL.md").read_text()
@@ -349,15 +360,33 @@ def test_manifests():
     assert all(f"`{name}`" in skill for name in server.TOOLS)
 
 
+def test_the_repository_has_the_current_plugin_files():
+    """`claude plugin marketplace add` and `codex plugin marketplace add` read them from there."""
+    done = subprocess.run([sys.executable, "dev/plugins.py", "--check"], cwd=REPOSITORY, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_release_is_published_only_by_hand():
+    import yaml
+
+    text = (REPOSITORY / ".github/workflows/release.yml").read_text()
+    jobs = yaml.safe_load(text)["jobs"]
+    assert jobs["github"]["if"] == "github.event_name == 'push'" and "publish" not in str(jobs["github"])
+    assert jobs["pypi"]["if"] == "github.event_name == 'workflow_dispatch'" and jobs["pypi"]["environment"] == "pypi"
+
+
 def test_bundle(copy, tmp_path, session):
     _, run = copy
     first, second = tmp_path / "a", tmp_path / "b"
+    first.mkdir()
+    (first / "pyptr-1.tar.gz").write_bytes(b"sdist")
     for folder in (first, second):
         done = run("--out", folder)
         assert done.returncode == 0, done.stderr
     data = (first / "pyptr.brxt").read_bytes()
     assert data == (second / "pyptr.brxt").read_bytes()  # the same sources give the same bytes
-    assert (first / "SHA256SUMS").read_text() == f"{hashlib.sha256(data).hexdigest()}  pyptr.brxt\n"
+    lines = [f"{hashlib.sha256(d).hexdigest()}  {n}" for d, n in ((b"sdist", "pyptr-1.tar.gz"), (data, "pyptr.brxt"))]
+    assert (first / "SHA256SUMS").read_text().splitlines() == lines
     unpacked = tmp_path / "extension"
     with zipfile.ZipFile(first / "pyptr.brxt") as bundle:
         names = bundle.namelist()

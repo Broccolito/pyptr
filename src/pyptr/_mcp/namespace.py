@@ -329,7 +329,7 @@ def mcp(server: str | None = None, *, tools: bool = False, refresh: bool = False
     """List the MCP servers of pyptr and of the other agents on this computer, or their tools.
 
     Args:
-        server: Only this server.
+        server: Only this server. While it is connected, the last of its log is printed too.
         tools: List tools. What is not known yet is asked, which starts or contacts the servers. Without it nothing
             is started.
         refresh: Connect again and ask for the tools again.
@@ -373,7 +373,10 @@ def mcp(server: str | None = None, *, tools: bool = False, refresh: bool = False
             rows.append(row | {"tokens": _text.tokens(line)})
     if tools:
         return rows
-    return _servers(specs.values())
+    rows = _servers(specs.values())
+    if server is not None and (live := opened(*specs.values())):
+        rows.footer = f"{_printable(live.said())}\n{rows.footer}".strip()
+    return rows
 
 
 def _servers(specs: Iterable[ServerSpec]) -> Listing:

@@ -41,10 +41,12 @@ count = iter(range(10**6))
 
 
 class Calls:
-    """A session's python calls, as the tool makes them, in auto mode."""
+    """A session's python calls, as the tool makes them, in auto mode. `keep`: a folder for the files."""
 
-    def __init__(self, **ns):
+    def __init__(self, keep=None, **ns):
         self.ns, self.undo, self.turn = ns, Checkpoints(), 0
+        if keep:
+            self.undo.keep(keep)
 
     def __call__(self, code, during=None, fails=None):
         self.turn += 1
@@ -61,11 +63,11 @@ class Calls:
         self.notes = self.undo.after(self.ns, spawned=g.spawned)
         return id
 
-    def rewind(self, to=None):
-        return self.undo.rewind(self.ns, to)
+    def rewind(self, to=None, **how):
+        return self.undo.rewind(self.ns, to, **how)
 
-    def redo(self):
-        return self.undo.redo(self.ns)
+    def redo(self, **how):
+        return self.undo.redo(self.ns, **how)
 
 
 # ---- objects
@@ -799,3 +801,344 @@ def test_a_file_is_changed_also_when_its_copy_cannot_be_stored(box, monkeypatch)
     calls = Calls()
     calls("open('a', 'w').write('new')")
     assert (box / "a").read_text() == "new" and "without an undo copy" in calls.notes[0]
+
+
+# ---- how a rewind goes
+
+
+def test_force_puts_back_what_changed_since(box):
+    (box / "a.txt").write_text("old")
+    calls = Calls(x=1, y=[1])
+    calls("x = 2\ny.append(2)\nopen('a.txt','w').write('new')")
+    calls.ns["x"], held = 3, calls.ns["y"]
+    held.append(3)
+    (box / "a.txt").write_text("mine")
+    report = calls.rewind(preview=True, force=True)
+    assert not report.not_restored and calls.ns["x"] == 3, "a preview changes nothing"
+    assert not calls.rewind(force=True).not_restored
+    assert calls.ns["x"] == 1 and held == [1] and (box / "a.txt").read_text() == "old"
+    assert not calls.redo().not_restored
+    assert calls.ns["x"] == 3 and held == [1, 2, 3] and (box / "a.txt").read_text() == "mine"
+
+
+def test_a_preview_tells_what_a_rewind_does(box):
+    (box / "a.txt").write_text("old")
+    calls = Calls(x=1, y=[1])
+    first = calls("x = 2\ny.append(2)\nz = 1\nopen('a.txt','w').write('new')\nopen('b.txt','w').close()")
+    calls("x = 3\ny.append(3)\nopen('a.txt','w').write('newer')")
+    calls("w = 1")
+    calls.ns["w"] = 2
+    ns = dict(calls.ns)
+    told = calls.rewind(first, preview=True)
+    assert calls.ns == ns and calls.ns["y"] == [1, 2, 3] and (box / "a.txt").read_text() == "newer"
+    did = calls.rewind(first)
+    assert told.not_restored == did.not_restored == {"object w": CONFLICT_TEXT}
+    assert told.checkpoints == did.checkpoints and told.restored.keys() == did.restored.keys()
+    assert told.restored["object z"] == "would be removed" and told.restored["file a.txt"] == "would be restored"
+    assert calls.ns["y"] == [1] and (box / "a.txt").read_text() == "old" and not (box / "b.txt").exists()
+
+
+def test_files_outside_the_project_are_confirmed(box, tmp_path):
+    outside = tmp_path / "theirs.csv"
+    outside.write_text("old")
+    (box / "a.txt").write_text("old")
+    calls, asked = Calls(), []
+    code = f"for p in ('a.txt', {str(outside)!r}): open(p, 'w').write('new')"
+    calls(code)
+    report = calls.rewind(confirm=lambda path: asked.append(Path(path)))  # no answer is a no
+    assert [p.name for p in asked] == ["theirs.csv"] and list(report.not_restored.values()) == [U.OUTSIDE_TEXT]
+    assert outside.read_text() == "new" and (box / "a.txt").read_text() == "old"
+    outside.write_text("old")
+    calls(code)
+    assert not calls.rewind(confirm=lambda path: True).not_restored
+    assert outside.read_text() == "old"
+
+
+def test_model_code_undoes_a_session_only_when_the_person_agrees(box):
+    from pyptr import _lane
+    from pyptr._errors import PermissionDenied
+
+    calls = Calls(w=[1])
+    calls("w.append(2)")
+    with _lane.agent_code():
+        for change in (calls.rewind, calls.redo):
+            with pytest.raises(PermissionDenied, match="rewind"):
+                change()
+        assert calls.rewind(preview=True).restored
+    assert calls.ns["w"] == [1, 2]
+    calls.rewind()
+    assert calls.ns["w"] == [1]
+
+
+# ---- the files outlive the session
+
+
+def test_undo_of_files_in_a_later_process(box, tmp_path):
+    """The folder is what a new process finds. Objects of the first one are named as lost."""
+    keep = tmp_path / "undo" / "s1"
+    code = f"""
+import os, sys
+sys.path.insert(0, {str(Path(__file__).parent)!r})
+from pathlib import Path
+from test_undo import Calls
+calls = Calls(Path({str(keep)!r}), df=[1])
+calls.undo.position = 4
+calls("open('a.txt','w').write('new'); open('b.txt','w').close(); df.append(2)")
+calls.undo.position = 7
+calls("import os; os.rename('d', 'e')")
+calls("y = 1")
+"""
+    import subprocess
+
+    (box / "a.txt").write_text("old")
+    (box / "d").mkdir()
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=box)
+    assert not out.returncode, out.stderr
+    later = Calls(keep)
+    rows = later.undo.list()
+    assert [(row["id"], row["files"]) for row in rows] == [(1, ["a.txt", "b.txt"]), (2, ["e"])]
+    assert rows[0]["lost"] == ["df"] and later.undo.places == {1: 4, 2: 7}
+    id = later("open('a.txt','w').write('third')")
+    assert id == 3, "ids go on"
+    report = later.rewind(1)
+    assert (box / "a.txt").read_text() == "old" and (box / "d").is_dir() and not (box / "b.txt").exists()
+    assert report.not_restored == {"object df": f"it may have changed; {U.EARLIER_TEXT}"}
+    assert Calls(keep).undo.list() == [], "undone in every later process"
+    later.redo()
+    assert (box / "a.txt").read_text() == "third"
+    assert len(Calls(keep).undo.list()) == 3
+
+
+def test_files_of_an_earlier_process_outside_the_project_need_a_yes(box, tmp_path):
+    outside = tmp_path / "theirs.csv"
+    for i, (confirm, text) in enumerate(((None, "new"), (lambda path: True, "old"))):
+        outside.write_text("old")
+        Calls(tmp_path / f"undo/s{i}")(f"open({str(outside)!r}, 'w').write('new')")
+        later = Calls(tmp_path / f"undo/s{i}")
+        assert bool(later.rewind(preview=True, confirm=confirm).restored) == bool(confirm), "it asks nothing"
+        later.rewind(confirm=confirm)
+        assert outside.read_text() == text
+
+
+def test_what_a_kept_folder_holds_is_limited(box, tmp_path):
+    keep = tmp_path / "undo" / "s1"
+    (box / "small.txt").write_text("old")
+    (box / "large.bin").write_bytes(b"x" * 5000)
+    setting("undo.capture_max", 1000)
+    old = tmp_path / "undo" / "s0"
+    old.mkdir(parents=True)
+    os.utime(old, (0, 0))
+    calls = Calls(keep)
+    calls("import os; os.remove('small.txt'); os.remove('large.bin')")
+    assert not old.exists(), "nobody used it for long"
+    del calls
+    import gc
+
+    gc.collect()
+    report = Calls(keep).rewind()
+    assert (box / "small.txt").read_text() == "old" and not (box / "large.bin").exists()
+    assert "undo.capture_max" in report.not_restored["file large.bin"]
+
+
+def test_a_damaged_folder_is_no_obstacle(box, tmp_path):
+    keep = tmp_path / "undo" / "s1"
+    for id, text in enumerate(("", "[]", '{"turn": 1}', '{"files": [[1]], "objects": [], "place": 0}'), start=1):
+        (keep / str(id)).mkdir(parents=True)
+        (keep / str(id) / "undo.json").write_text(text)
+    calls = Calls(keep)
+    assert calls.undo.list() == [] and calls("x = 1") == 5
+
+
+def test_a_new_folder_of_compiled_code_goes_with_what_is_in_it(box):
+    calls = Calls()
+    calls.undo.before(calls.ns, "", label="", turn=1)
+    calls.undo.save_file(box / "out")
+    (box / "out/k=1").mkdir(parents=True)
+    (box / "out/k=1/part.csv").write_text("1")
+    calls.undo.after(calls.ns)
+    assert not calls.rewind().not_restored and not (box / "out").exists()
+    calls.redo()
+    assert (box / "out/k=1/part.csv").read_text() == "1"
+
+
+def test_the_memory_of_undo_counts_unevenly_filled_objects():
+    calls = Calls(x=["a"] * 500 + [str(i) * 50_000 for i in range(5)])
+    setting("undo.memory", 100_000)
+    calls("x = 1")
+    calls("y = 1")
+    assert calls.notes == ["note: Undo no longer covers x = 1 (undo.memory)."]
+
+
+# ---- what a rewind leaves, and what it only tells
+
+
+def test_a_rewind_that_left_something_can_be_forced_after_a_redo(box):
+    calls = Calls(d={"a": 1}, n=1)
+    (box / "f").write_text("0")
+    (box / "secret.env").write_text("K=1")
+    calls("d['b'] = 2; n = 2; open('f', 'w').write('1'); open('secret.env', 'w').write('')", during=None)
+    calls.ns["n"], calls.ns["d"]["mine"] = 3, 3
+    (box / "f").write_text("mine")
+    for _ in range(2):
+        left = calls.rewind().not_restored
+        assert left.keys() == {"object d", "object n", "file f", "file secret.env"}
+        assert list(left.values()).count(CONFLICT_TEXT) == 3
+        calls.redo()
+    assert not calls.rewind(force=True).not_restored.keys() - {"file secret.env"}
+    assert calls.ns["d"] == {"a": 1} and calls.ns["n"] == 1 and (box / "f").read_text() == "0"
+    calls.redo()
+    assert calls.ns["n"] == 3 and "mine" in calls.ns["d"] and (box / "f").read_text() == "mine"
+
+
+def test_a_preview_tells_what_a_rewind_of_several_calls_does(box):
+    for mine in (False, True):
+        calls = Calls(d={"a": 1})
+        (box / "f").write_text("0")
+        first = calls("x = 1; open('f', 'w').write('1'); d['b'] = 1; import os; os.mkdir('out')")
+        calls("os.rename('f', 'g'); os.rename('g', 'f')")
+        if mine:
+            calls.ns["x"] = 5
+            (box / "f").write_text("mine")
+        calls("x = 2; open('f', 'w').write('2'); d['c'] = 1; open('out/a', 'w').write('1')")
+        told = calls.rewind(first, preview=True)
+        assert len(calls.undo.list()) == 3 and calls.ns["x"] == 2 and (box / "f").read_text() == "2"
+        assert "unless it was changed between" in told.restored["object d"]
+        done = calls.rewind(first)
+        assert told.restored.keys() == done.restored.keys() and told.not_restored == done.not_restored
+        assert done.not_restored.keys() == ({"object x", "file f", "file g"} if mine else set())
+
+
+def test_an_interrupted_question_leaves_the_call_and_the_redo(box, tmp_path):
+    outside = tmp_path / "theirs.csv"
+    outside.write_text("old")
+    calls = Calls(d=[1])
+    first = calls(f"d.append(2); open({str(outside)!r}, 'w').write('new')")
+    calls("y = 1")
+
+    def leave(path):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        calls.rewind(first, confirm=leave)
+    assert calls.ns["d"] == [1, 2] and "y" not in calls.ns
+    calls.redo()
+    assert calls.ns["y"] == 1
+    assert not calls.rewind(first, confirm=lambda path: True).not_restored
+    assert calls.ns["d"] == [1] and outside.read_text() == "old"
+    with pytest.raises(KeyboardInterrupt):
+        calls.redo(confirm=leave)
+    assert not calls.redo(confirm=lambda path: True).not_restored
+    assert calls.ns["d"] == [1, 2] and calls.ns["y"] == 1 and outside.read_text() == "new"
+
+
+@posix
+def test_a_link_made_by_one_call_and_deleted_by_the_next(box):
+    calls = Calls()
+    first = calls("import os; os.symlink('t', 'l')")
+    os.utime("l", ns=(1, 1), follow_symlinks=False)
+    calls.undo._done[-1].files.entries[-1].after = U._signature(str(box / "l"))
+    calls("os.remove('l')")
+    assert not calls.rewind(first).not_restored and not os.path.lexists("l")
+
+
+@posix
+def test_kept_files_are_never_links(box, tmp_path):
+    """Somebody who can write in the folder could have a file of the person copied into the project."""
+    private, notes = tmp_path / "private", box / "notes.txt"
+    private.write_text("private")
+    notes.write_text("old")
+    calls = Calls(tmp_path / "undo/s1")
+    calls("open('notes.txt', 'w').write('new')")
+    (kept,) = (path for path in (tmp_path / "undo/s1/1").iterdir() if path.name != "undo.json")
+    kept.unlink()
+    kept.symlink_to(private)
+    assert "file notes.txt" in Calls(tmp_path / "undo/s1").rewind().not_restored
+    assert notes.read_text() == "new"
+
+
+def test_forged_notes_stop_nothing(box, tmp_path):
+    import json
+
+    path = str(box / "q")
+    for n, entry in enumerate([
+        [path, "weird", "", [33188, 1, 1], None],
+        [path, "symlink", "\0", [41453, 1, 1], None],
+        [path, "moved", "\0", None, None],
+        ["a\0b", "absent", "", None, None],
+        [str(box / ".pyptr/settings.json"), "symlink", "x", [41453, 1, 1], None],
+    ]):  # fmt: skip
+        folder = tmp_path / f"undo/s{n}"
+        (folder / "1").mkdir(parents=True)
+        row = {"turn": 1, "label": "", "time": 1, "place": 0, "objects": [], "files": [entry]}
+        (folder / "1/undo.json").write_text(json.dumps(row))
+        calls = Calls(folder)
+        calls.rewind(preview=True)
+        calls.rewind()
+        assert os.listdir(box) == [".git"] or not os.path.lexists(box / ".pyptr/settings.json"), entry
+
+
+@posix
+@pytest.mark.skipif(os.name != "nt" and os.geteuid() == 0, reason="root may write everywhere")
+def test_a_folder_that_became_read_only_stops_no_rewind(box, tmp_path):
+    (box / "f").write_text("0")
+    calls = Calls(tmp_path / "undo/s1", n=1)
+    calls("n = 2; open('f', 'w').write('1')")
+    folder = tmp_path / "undo/s1/1"
+    folder.chmod(0o500)
+    try:
+        assert not calls.rewind().not_restored and calls.ns["n"] == 1 and (box / "f").read_text() == "0"
+    finally:
+        folder.chmod(0o700)
+
+
+def test_many_threads_of_one_call_keep_each_file_once(box):
+    for n in range(40):
+        (box / f"{n}.txt").write_text("old")
+    calls = Calls()
+    calls(
+        "import threading\n"
+        "def work(k):\n"
+        "    for n in range(40):\n"
+        "        open(f'{n}.txt', 'a').write(str(k))\n"
+        "ts = [threading.Thread(target=work, args=(k,)) for k in range(8)]\n"
+        "for t in ts: t.start()\n"
+        "for t in ts: t.join()"
+    )
+    assert not calls.rewind().not_restored
+    assert {(box / f"{n}.txt").read_text() for n in range(40)} == {"old"}
+
+
+# ---- through a session
+
+
+def test_sessions_undo_after_a_resume_and_not_for_each_other(box):
+    from pyptr import _store
+    from pyptr._gateway import peter
+    from pyptr._providers.fake import fake
+
+    def said(code):
+        return fake([{"name": "python", "args": {"code": code}}, "ok"])
+
+    (box / "f").write_text("0")
+    w = [1]
+    first = peter("a", ns={"w": w}, model=said("w.append(2); open('f', 'w').write('1')"))
+    second = peter("b", ns={"first": first, "w": w}, model=said("first.rewind()"))
+    assert "rewind is a critical action" in second.messages[2].text and w == [1, 2]
+    second = peter("b", ns={"first": first, "w": w}, model=said("print(first.rewind(preview=True))"))
+    assert "object w: would be restored" in second.messages[2].text and w == [1, 2]
+    later = _store.resume(first.id)
+    assert not later.rewind().not_restored.keys() - {"object w"} and (box / "f").read_text() == "0"
+    later.redo()
+    assert (box / "f").read_text() == "1"
+
+
+def test_undo_of_the_folder_that_the_code_works_in(box):
+    from pyptr._gateway import peter
+    from pyptr._providers.fake import fake
+
+    code = "import os\nos.mkdir('new')\nos.chdir('new')\nopen('f', 'w').close()"
+    session = peter("a", ns={}, model=fake([{"name": "python", "args": {"code": code}}, "ok"]))
+    try:
+        assert not session.rewind().not_restored and not (box / "new").exists()
+    finally:
+        os.chdir(box)

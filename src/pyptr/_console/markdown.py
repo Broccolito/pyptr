@@ -38,7 +38,7 @@ _CONTEXT = 60  # lines before a line of code that its colours depend on
 _INLINE = MarkdownIt("commonmark").enable("strikethrough")
 _STYLES = {"strong": "bold", "em": "italic", "s": "strike", "link": BLUE}
 _FENCE = re.compile(r"\s*(`{3,}(?!.*`)|~{3,})\s*([\w+-]*)")
-_PLAN = "<proposed_plan>", "</proposed_plan>"  # rows of their own around the plan of plan mode
+PLAN = "<proposed_plan>", "</proposed_plan>"  # rows of their own around the plan of plan mode
 _BLOCK = re.compile(r"(\s*)(#{1,6} |> ?|[-*+] |\d+[.)] )?(.*)")
 
 
@@ -110,7 +110,7 @@ class MarkdownStream:
 
     def _line(self, line: str) -> str:
         line = clean(line.removesuffix("\r"))
-        if line.strip() in _PLAN:
+        if line.strip() in PLAN:
             return ""
         if not self.fence and line.startswith("|"):
             self.table.append(line)

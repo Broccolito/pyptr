@@ -1,7 +1,8 @@
 """Prepare the plugins for other agents: `uv run dev/plugins.py`.
 
 It writes the package's version into the manifests under plugins/ and the two marketplace files that Claude Code and
-Codex read at the root of the repository, and builds the Biorouter extension dist/pyptr.brxt with its checksum.
+Codex read at the root of the repository, and builds the Biorouter extension dist/pyptr.brxt. dist/SHA256SUMS then has
+the checksums of the extension and of the wheel and the sdist that `uv build` has put there.
 `--check` only tells whether a file is out of date; `--out` names another folder than dist/.
 """
 
@@ -51,7 +52,7 @@ def texts() -> dict[Path, str]:
         ROOT / ".claude-plugin" / "marketplace.json": json.dumps(CLAUDE, indent=2) + "\n",
         ROOT / ".agents" / "plugins" / "marketplace.json": json.dumps(CODEX, indent=2) + "\n",
     }
-    for name in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "manifest.json"):
+    for name in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "manifest.json", "server.json"):
         text = (PLUGIN / name).read_text(encoding="utf-8")
         found[PLUGIN / name] = re.sub(r'("version": "|"pyptr@)[^"]+', rf"\g<1>{version}", text)
     return found
@@ -77,8 +78,8 @@ def build(out: Path) -> Path:
             entry = zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0))
             entry.create_system, entry.external_attr = 3, 0o100644 << 16
             archive.writestr(entry, data, zipfile.ZIP_DEFLATED, 9)
-    digest = hashlib.sha256(target.read_bytes()).hexdigest()
-    (out / "SHA256SUMS").write_text(f"{digest}  {target.name}\n", encoding="utf-8")
+    sums = (f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in sorted(out.glob("pyptr*")))
+    (out / "SHA256SUMS").write_text("".join(sums), encoding="utf-8")
     return target
 
 

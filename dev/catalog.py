@@ -1,85 +1,87 @@
-"""Build src/pyptr/data/models.json.gz from gptr's catalogue, which derives from models.dev (MIT).
+"""Build src/pyptr/data/models.json.gz from the list of models.dev (MIT) and the reviewed facts below.
 
-    python dev/catalog.py ../gptr/inst/extdata/models.json.gz
+    uv run python dev/catalog.py            fetch https://models.dev/api.json
+    uv run python dev/catalog.py api.json   use a copy
 
-Shape: {source, generated, aliases: {name: ref}, models: {provider: {id: row}}}. A row holds the ModelInfo
-fields that differ from their defaults (unknown limits are left out) and the facts adapters need:
-  prices      [[from, above, input, output, cache_read, cache_write], ...], USD per million tokens; `from` is an
-              ISO date or "", `above` the prompt size in tokens the row starts at
-  levels      thinking levels the model takes       effort   true when it takes them by name
-  budget      {min, max} of a thinking token budget  structured, temperature   true when accepted
-  cache_min   smallest cacheable prompt              caps     reviewed exceptions
-  decision    limits of a local decision model       owner    who made it
+`pyptr.models(refresh=True)` does the same on the person's computer, with the reviewed facts of the shipped file.
 """
 
 from __future__ import annotations
 
-import gzip
 import json
 import sys
+import urllib.request
 from pathlib import Path
 from typing import Any
 
+from pyptr._providers import _catalog
+
 OUT = Path(__file__).parents[1] / "src/pyptr/data/models.json.gz"
-SKIP = {"lmstudio"}  # the local server lists what it has
+# a short name to a provider and the family whose newest release it means, or to one model
+FAMILIES = {
+    "sonnet": ["anthropic", "claude-sonnet"],
+    "opus": ["anthropic", "claude-opus"],
+    "haiku": ["anthropic", "claude-haiku"],
+    "gemini": ["google", "gemini"],
+    "flash": ["google", "gemini-flash"],
+    "gpt": ["openai", "gpt-sol"],
+    "jev": ["typesafe", "jev-latest"],
+}
+# platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages, read 2026-12-29
+MID_SYSTEM = (
+    *("claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5"),
+    *("claude-opus-4-8", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5"),
+)
+DECISION: dict[str, Any] = {"kind": "decision", "tools": False}
+JEV: dict[str, Any] = {**DECISION, "context_window": 64000, "prices": [["", 0, 0.042, 0, 0, None]]}
+CLEF: dict[str, Any] = {
+    **DECISION,
+    "images": True,
+    "decision": {"max_options": 26},
+    "local": True,
+    "prices": [["", 0, 0, 0, 0, 0]],
+}
+REVIEWED: dict[str, dict[str, dict[str, Any]]] = {
+    "anthropic": {
+        **{id: {"mid_system": True} for id in MID_SYSTEM},
+        "claude-mythos-5-2": {
+            "name": "Claude Mythos 5.2",
+            "context_window": 1000000,
+            "max_output": 128000,
+            "images": True,
+            "thinking": True,
+            "prices": [["", 0, 8, 40, None, None]],
+            "levels": ["low", "medium", "high", "xhigh", "max"],
+            "effort": True,
+            "mid_system": True,
+            "owner": "anthropic",
+        },
+    },
+    # the lower price ends with the year
+    "google": {
+        "gemini-3.8-flash": {"prices": [["", 0, 0.75, 3.75, 0.075, None], ["2027-01-01", 0, 1.5, 7.5, 0.15, None]]}
+    },
+    "typesafe": {
+        "jev-1.13.0": {"name": "Jev 1.13", **DECISION, "context_window": 64000},
+        "jev-1.14.0": {"name": "Jev 1.14", **JEV},
+        "jev-latest": {"name": "Jev", **JEV},
+    },
+    "ollama": {"clef": {"name": "Clef", **CLEF}, "clef-flash": {"name": "Clef Flash", **CLEF}},
+}
 
 
-def price(p: dict[str, Any]) -> list[Any]:
-    above = 0 if p["tier"] == "default" else int(p["tier"].removeprefix(">").removesuffix("k")) * 1000
-    start = "" if p["from"] == "2000-01-01" else p["from"]
-    return [start, above, p["input"], p["output"], p.get("cache_read"), p.get("cache_write_5m")]
-
-
-def row(m: dict[str, Any]) -> dict[str, Any]:
-    decision = m.get("type") == "classifier"
-    out = {
-        "name": m["name"],
-        "kind": "decision" if decision else None,
-        "context_window": m.get("context"),
-        "max_output": m.get("max_output"),
-        "images": "image" in m["input"],
-        "thinking": m["reasoning"],
-        "prices": [price(p) for p in m.get("prices") or []],
-        "levels": m["thinking_levels"] if m["reasoning"] else None,
-        "effort": m.get("thinking_effort") if m["reasoning"] else None,
-        "budget": m.get("thinking_budget"),
-        "structured": m.get("structured_output"),
-        "temperature": m.get("temperature"),
-        "cache_min": m.get("cache_min"),
-        "caps": m.get("capabilities"),
-        "decision": m.get("decision"),
-        "owner": m.get("owner"),
-    }
-    out = {k: v for k, v in out.items() if v not in (None, False, [], {}, 0)}
-    if m["provider"] == "ollama":
-        out |= {"local": True, "prices": [["", 0, 0, 0, 0, 0]]}
-    return out | {"tools": False} if decision or not m["tool_call"] else out
-
-
-def newest(models: list[dict[str, Any]], alias: dict[str, str]) -> str:
-    """The alias target: newest release of the family, active before preview, then the shortest id."""
-    if "ref" in alias:
-        return alias["ref"]
-    family = [m for m in models if m["provider"] == alias["provider"] and m.get("family") == alias["family"]]
-    family.sort(key=lambda m: len(m["id"]))
-    best = max(family, key=lambda m: (m["status"] == "active", m["release_date"]))
-    return f"{best['provider']}/{best['id']}"
-
-
-def main(source: str) -> None:
-    data = json.loads(gzip.decompress(Path(source).read_bytes()))
-    kept = [m for m in data["models"] if m["provider"] not in SKIP and m["status"] != "deprecated"]
-    models: dict[str, dict[str, Any]] = {}
-    for m in kept:
-        models.setdefault(m["provider"], {})[m["id"]] = row(m)
-    aliases = {
-        name: newest(kept, alias) for name, alias in data["aliases"].items() if name not in ("claude_code", "codex")
-    }
-    catalog = {"source": data["source"], "generated": data["generated"], "aliases": aliases, "models": models}
-    text = json.dumps(catalog, separators=(",", ":"), ensure_ascii=False)
-    OUT.write_bytes(gzip.compress(text.encode(), 9, mtime=0))
-    print(f"{len(kept)} models, {OUT.stat().st_size} bytes, aliases {aliases}")
+def main(source: str | None = None) -> None:
+    if source:
+        data = Path(source).read_bytes()
+    else:
+        request = urllib.request.Request(_catalog.SOURCE, headers={"user-agent": "pyptr"})
+        with urllib.request.urlopen(request, timeout=60) as reply:
+            data = reply.read()
+    made = _catalog.convert(json.loads(data), FAMILIES, REVIEWED)
+    OUT.write_bytes(_catalog.packed(made))
+    count = sum(map(len, made["models"].values()))
+    print(f"{count} models, {OUT.stat().st_size} bytes, aliases {made['aliases']}")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(*sys.argv[1:])

@@ -16,7 +16,7 @@ from typing import IO, Any
 
 from .. import _config
 from .._errors import McpError
-from .client import Connection, _encoded, _NoAnswer
+from .client import Connection, NoReply, encoded
 from .config import ServerSpec
 from .server import BUSY, GRACE, LIMIT, MOST, TOOLS, Target, dispatch, listing, pump, records
 
@@ -27,7 +27,7 @@ OWN_LABEL = (
     "pyptr's own Python process, session {}: it has none of the user's objects. To let you work on those, the user runs "
     "in their Python session: import pyptr; pyptr.serve()"
 )
-OWN_TEXT = "or session={} for pyptr's own process, which has none of the user's objects"
+OWN_TEXT = "session={} is pyptr's own process, which has none of the user's objects."
 ASK_TEXT = "Ask the user which one to work in, then give its number as `session`. Do not choose one yourself."
 _SESSION = {
     "type": "integer",
@@ -68,12 +68,12 @@ class Bridge:
             return _text(self.tools[name].fn(None).text)
         if name == "sessions":
             return _text(self._listing())
-        from .._tools import _fit
+        from .._tools import fit
 
         arguments = dict(arguments)
         wanted = arguments.pop("session", None)
         try:
-            record = self._choose(None if wanted is None else _fit(wanted, _SESSION, "session"))
+            record = self._choose(None if wanted is None else fit(wanted, _SESSION, "session"))
         except (_Unclear, ValueError) as why:
             return _text(str(why), error=True)
         if record is not None and name not in record["tools"]:
@@ -99,7 +99,7 @@ class Bridge:
             return None
         if pid in by_pid:
             return by_pid[pid]
-        others = f"{listing(served)}\n{ASK_TEXT} It can also be {OWN_TEXT.format(os.getpid())}."
+        others = f"{listing(served)}\n{ASK_TEXT} {OWN_TEXT.format(os.getpid())}"
         if pid is not None:
             raise _Unclear(f"Session {pid} is not served (any more), so nothing ran. Served now:\n{others}")
         here = [record for record in served if record["here"]]
@@ -120,7 +120,7 @@ class Bridge:
             text += f"\nOf other folders:\n{listing(away, self.attached)}"
         if not served:
             text += "\nThe user serves one by running in it: import pyptr; pyptr.serve()"
-        return f"{text}\nName the one for a call as `session`, {OWN_TEXT.format(os.getpid())}."
+        return f"{text}\nName the one for a call as `session`; {OWN_TEXT.format(os.getpid())}"
 
     def cancel(self, id: Any = None) -> None:
         """Stop calls in the own namespace. Code in the user's session is theirs to stop."""
@@ -151,7 +151,7 @@ def _forward(record: Mapping[str, Any], name: str, arguments: dict[str, Any]) ->
     connection.spec = replace(spec, timeout=wait)
     try:
         result = connection._request("tools/call", {"name": name, "arguments": arguments}, headers={"mcp-name": name})
-    except _NoAnswer:
+    except NoReply:
         text = f"The Python {who} did not answer within {wait:g} s. It may still run the code"
     except McpError as error:
         text = f"The connection to the Python {who} ended before it answered, and the code may have run. {error}\nIt may run on"
@@ -212,7 +212,7 @@ class _Client:
 
     def _send(self, message: dict[str, Any]) -> None:
         with self._write, suppress(OSError, ValueError):  # the client may be gone
-            self.sink.write(_encoded(message) + b"\n")
+            self.sink.write(encoded(message) + b"\n")
             self.sink.flush()
 
 

@@ -221,7 +221,7 @@ _LOADERS = {
     ".npy": "numpy.load()",
     ".npz": "numpy.load()",
     ".h5": "h5py.File()",
-    ".rds": 'peter.r("readRDS(...)")',
+    ".rds": "pyreadr.read_r()",
     ".pdf": "pypdf.PdfReader()",
     ".zip": "zipfile.ZipFile().namelist()",
     ".gz": "gzip.open()",
@@ -251,7 +251,7 @@ def read(path: str | os.PathLike[str], *, offset: int | None = None, limit: int 
             head = f.read(4100)
             if not head:
                 return ToolResult.of(f"[File is empty: {shown}]", path=str(p))
-            if media_type := _sniff(head):
+            if media_type := sniff(head):
                 return _read_image(head + f.read(), media_type, p)
             source: BinaryIO = f
             notices = []
@@ -361,7 +361,7 @@ def _notebook(data: bytes) -> str | None:
     return "\n\n".join(parts) or "[Notebook without cells]"
 
 
-def _sniff(head: bytes) -> str | None:
+def sniff(head: bytes) -> str | None:
     """The media type of an image, by its first bytes."""
     if head.startswith(b"\xff\xd8\xff") and head[3:4] != b"\xf7":
         return "image/jpeg"

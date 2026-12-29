@@ -10,7 +10,7 @@ import select
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -19,11 +19,12 @@ from .._describe import shape_of, size_text
 from .._errors import MaxTurns, SetupError
 from .._redact import redact
 from .grammar import choices, mentions, parse
-from .markdown import _PLAN, Text, clean, render
+from .markdown import PLAN, Text, clean, render
 from .render import Renderer, save_images
 
 if TYPE_CHECKING:
     from .._session import Session
+    from .._types import Image
 
 RAN_TOKENS = 300
 RAN_TEXT = "The user ran this Python code in the session (output as #> lines):"
@@ -33,6 +34,7 @@ YOLO_TEXT = (
     "Mode yolo: actions run without approval, also installing packages and changing files anywhere. You are still asked "
     "before a secret goes over the network or the project is deleted. The gate reads code; it is not a sandbox."
 )
+_AT_WORK = "running", "waiting"
 _MODES = {"a": "auto", "e": "edits", "m": "manual"}
 
 
@@ -163,6 +165,7 @@ def _ran(session: Session) -> str | None:
     """The prompt block about the code the person ran since the last prompt, the newest first when room is short."""
     kept: list[str] = []
     ran, left = session.state.pop("ran", []), RAN_TOKENS
+    session.state.setdefault("told", {})[session.turns + 1] = ran  # for /retry
     for code, output in reversed(ran):
         note = "> " + code.strip("\n").replace("\n", "\n  ")
         if output.strip():
@@ -221,7 +224,6 @@ class Chat:
         _registry.prompt_block("user_ran", _ran, when="turn")
         _registry.prompt_block("user_skills", _wanted, when="turn")
         self.left = False  # /quit
-        self.undone: list[tuple[bool, list[Any], list[int], dict[int, int]]] = []  # what /redo brings back
         self._off: Callable[[], None] = lambda: None
         self.begin()
 
@@ -233,7 +235,6 @@ class Chat:
         session = self.session if session is None else session
         self.session = session
         self._off = session.on("run_start", lambda event: self._started())
-        self.undone.clear()
         self.unrecorded: list[dict[str, Any]] = []  # code of the person, until the session has a file
         self.first = {key: session.settings[key] for key in ONE_CALL if key in session.settings}  # for one prompt
 
@@ -263,6 +264,11 @@ class Chat:
                     self.renderer.kind = "person"
                     self._work(self.take, text)
                     self.term.write("\n")
+            at_work = [
+                f"{row['kind']} {row['name'] or row['id']}" for row in _store.jobs() if row["status"] in _AT_WORK
+            ]
+            if at_work:
+                self.renderer.say(f"still running: {', '.join(at_work)} · pyptr.jobs() lists them")
         return self.session if self.session.turns else None
 
     def _label(self) -> str:
@@ -362,17 +368,17 @@ class Chat:
     def setup(self, what: str | None = None) -> bool:
         """`pyptr.setup()` with the questions of the chat."""
         from .._setup import setup
-        from .._tools.members import _Ask
+        from .._tools.members import AskThrough
 
-        result = setup(what, ask=_Ask(self.renderer))
+        result = setup(what, ask=AskThrough(self.renderer))
         self.renderer.say(result.message if result else f"{result.message} /setup starts it again.")
         return bool(result)
 
     # ---- a prompt
 
-    def prompt(self, text: str) -> None:
+    def prompt(self, text: str, images: Sequence[Image] = ()) -> None:
         """Send a prompt, and offer to carry out a plan."""
-        from .._gateway import _undone
+        from .._gateway import undone
         from .._session import Input
 
         session = self.session
@@ -387,13 +393,13 @@ class Chat:
         runs = session.runs
         before = session.configure({"max_turns": _config.get("max_turns_console"), **self.first})
         try:
-            with _undone(session, before):
-                session.put(Input("prompt", text))
+            with undone(session, before):
+                session.put(Input("prompt", text, list(images)))
                 session.go()
         finally:
             if session.runs > runs:
                 self.first = {}
-        planned = session.mode == "plan" and session.status == "done" and _PLAN[0] in session.text
+        planned = session.mode == "plan" and session.status == "done" and PLAN[0] in session.text
         if planned and self.term.person and not self.term.queued():
             self._after_plan()
 
@@ -479,7 +485,7 @@ class Chat:
 
     def _started(self) -> None:
         """A run begins: what the person ran before it is recorded first."""
-        self.undone.clear()
+        self.session._undone.clear()
         self._record()
 
     def _record(self) -> None:

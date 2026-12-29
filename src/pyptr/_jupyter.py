@@ -29,7 +29,10 @@ SHARED = 100_000  # characters of a shared display, which is sent whole each tim
 OUTPUT_TOKENS = 1000  # of a result that are shown
 PAUSED_TEXT = "Paused. Enter continues, text steers, stop ends the run:"
 
-_TAG = re.compile("<(?=[a-zA-Z/!?])")
+_PLAN = re.compile(r"^\s*</?proposed_plan>\s*$\n?", re.MULTILINE)  # rows of their own around a plan
+_TAG = re.compile(r"<(?=[a-zA-Z/!?])|!(?=\[)")  # HTML, and images, which the browser would load
+_QUESTION = re.compile(r"(\s*)%peter\s+(.*\?)\s*")
+_INERT = {"<": "&lt;", "!": "&#33;"}
 _RASTER = ("image/png", "image/jpeg", "image/gif")  # SVG can hold scripts
 _LANGUAGES = {"python": "python", "edit": "diff"}
 _boxes = threading.Lock()  # the kernel has one channel for answers
@@ -129,9 +132,11 @@ class NotebookUI(PlainUI):
     Questions are worded and read as in the terminal. They can come from inside the agent's code and from its
     threads, where the cell is not known, so what belongs to the cell is kept from the start. While one is open
     nothing else is drawn.
+
+    Each member of a team has one of these for itself, with its name as the `title`: all it does is in one display.
     """
 
-    def __init__(self, session: Session, shell: Any, parent: dict[str, Any]) -> None:
+    def __init__(self, session: Session, shell: Any, parent: dict[str, Any], title: str = "") -> None:
         super().__init__(
             can_ask=_config.get("interactive") is not False and parent["content"].get("allow_stdin", False)
         )
@@ -144,8 +149,11 @@ class NotebookUI(PlainUI):
             _displays.clear()
         self._blocks = _displays.setdefault(self._cell, {})  # also those of the runs before in this cell
         self._drawing = threading.RLock()
+        self._title = f"<div><b>{_html(' '.join(safe(title).split()))}</b></div>\n\n" if title else ""
+        self._members: dict[str, NotebookUI] = {}
         self._next()
         self._text = ""  # of the model, in the live block
+        self._thought = ""  # its reasoning, for a person who wants to see it
         self._drawn, self._every = 0.0, EVERY
         self._call: _Call | None = None  # the one that runs
         self._held: list[str] = []  # lines that wait for its end
@@ -166,19 +174,23 @@ class NotebookUI(PlainUI):
     def _emit(self, kind: str, data: dict[str, Any]) -> None:
         while self._typed:  # not where it was typed: a signal handler may take no lock
             self._context.copy().run(self.session.steer, self._typed.pop(0))
-        if kind == "run_start":
+        if name := data.get("member"):
+            self._member(name)._emit(kind, {key: value for key, value in data.items() if key != "member"})
+        elif kind == "run_start" and not self._title:
             self._begin()
         elif kind == "text":
             self._text += data["delta"]
             if time.monotonic() - self._drawn >= self._every:
                 self._show_text()
+        elif kind == "thinking" and _config.get("verbose") == "all":
+            self._thought += data["delta"]
         elif kind == "message":
             self._show_text(done=True)
         elif kind == "tool_start" and "/" not in data["id"]:  # else a call by the code of another
-            from ._tools import _detail
+            from ._tools import detail
 
             self._show_text(done=True)
-            code = _redact.redact(_detail(data["name"], data["args"]))
+            code = _redact.redact(detail(data["name"], data["args"]))
             self._call = _call(data["id"], data["name"], data["preview"], code)
             self._show(self._call.fold("running", shared=self._shared))
         elif kind == "tool_end" and self._call and data["id"] == self._call.id:
@@ -196,6 +208,12 @@ class NotebookUI(PlainUI):
         elif kind == "run_end":
             self._end(data["status"])
 
+    def _member(self, name: str) -> NotebookUI:
+        if name not in self._members:
+            self._members[name] = NotebookUI(self.session.members[name], self._shell, self._parent, name)  # type: ignore[attr-defined]
+            self._members[name]._context = self._context
+        return self._members[name]
+
     def _begin(self) -> None:
         global _current
         _current = self.session
@@ -211,6 +229,8 @@ class NotebookUI(PlainUI):
         if self._call:
             self._show(self._call.fold("stopped", shared=self._shared), done=True)
             self._call = None
+        if self._title:  # the team says how its members ended
+            return self._say()
         parts, spent = [status, self.session.model], Ledger()
         spent.rows = self.session.usage.rows[self._since :]
         if n := len(spent.rows):
@@ -249,8 +269,8 @@ class NotebookUI(PlainUI):
     def _next(self) -> None:
         """What follows gets a display of its own, or one that it shares when the cell has too many."""
         self._live: str | None = None  # the display that still changes
-        self._past = ""  # the finished blocks in it
-        self._shared = len(self._blocks) >= BLOCKS - 1
+        self._past = self._title  # the finished blocks in it
+        self._shared = bool(self._title) or len(self._blocks) >= BLOCKS - 1
 
     def _show(self, markdown: str, *, done: bool = False) -> None:
         """Draw the live block. After it is done, what follows gets the next one."""
@@ -271,12 +291,16 @@ class NotebookUI(PlainUI):
 
     def _show_text(self, *, done: bool = False) -> None:
         """Draw what the model wrote, with its HTML made harmless: a notebook runs scripts found in Markdown."""
+        if thought := self._thought:
+            self._thought = ""
+            self._show(_Call("", "thinking", safe(thought), "").fold("done", shared=self._shared), done=True)
         if self._text.strip():
             from ._notebook import defang
 
-            begun, text = time.monotonic(), safe(self._text)
-            # Next to other blocks a text can turn code of another one into HTML, so there no tag is left at all.
-            self._show(_TAG.sub("&lt;", text) if self._shared else defang(text), done=done)
+            begun, text = time.monotonic(), defang(safe(_PLAN.sub("", self._text)))
+            if self._shared:  # next to other blocks a text can turn code of another one into HTML: no tag is left
+                text = _TAG.sub(lambda mark: _INERT[mark[0]], text)
+            self._show(text, done=done)
             self._every = max(EVERY, 10 * (self._drawn - begun))  # a long text takes a while to parse
         if done:
             self._text = ""
@@ -402,10 +426,12 @@ class NotebookUI(PlainUI):
 
 def chat(session: Session) -> Session | None:
     """`peter()` in a cell: one question after the other in the input box, until an empty one."""
+    from ._gateway import typed
+
     here = ui(session)
     while here and (text := here._box("you>")):
         try:
-            session(text)
+            typed(text, session=session)
         except PyptrError as error:
             here._say(str(error))
     return session if session.turns else None
@@ -419,27 +445,38 @@ def _magic(line: str, cell: str | None = None) -> Any:
     %%peter [OPTIONS]
     QUESTION
 
-    It goes on with the last session that ran in the notebook; %%peter session=None starts a new one. The options are
-    those of peter(), written as in Python: %%peter model="opus", mode="plan". While a run goes on, which only a subshell
-    console can see, the text steers it. Without a question it opens the chat.
+    It goes on with the last session that ran in the notebook; %%peter session=None starts a new one, and so do agents=
+    and parallel=. The options are those of peter(), written as in Python: %%peter model="opus", mode="plan". A question
+    that starts with /goal or /loop is worked on in rounds. While a run goes on, which only a subshell console can see,
+    the text steers it. Without a question it opens the chat.
     """
     global _current, _owned
-    from ._gateway import peter
+    from ._gateway import typed
     from ._session import Session
 
     shell = _shell()
-    options: dict[str, Any] = {"session": _current} | ({} if cell is None else eval(f"dict({line}\n)", shell.user_ns))
-    text, session = (line if cell is None else cell).strip() or None, options["session"]
+    options: dict[str, Any] = {} if cell is None else eval(f"dict({line}\n)", shell.user_ns)
+    if options.get("agents") is None and options.get("parallel") is None:
+        options.setdefault("session", _current)
+    text, session = (line if cell is None else cell).strip() or None, options.get("session")
     if text and session is not None and session.status in ("running", "waiting"):
-        peter(text, **options)
+        typed(text, **options)
         shell.display_pub.publish({"text/plain": f"↳ {safe(text)}"})
         return None
     if cell is not None and (here := _here()):
         _owned = here[1]["header"]["msg_id"]
-    result = peter(text, **{"ns": shell.user_ns} | options)
+    result = typed(text, **{"ns": shell.user_ns} | options)
     if isinstance(result, Session):
         _current = result
     return result
+
+
+def _questions(lines: list[str]) -> list[str]:
+    """Code for `%peter why?`: IPython takes a question mark at the end for a request for help, here on `why`."""
+    if lines and lines[0].startswith("%%"):
+        return lines
+    found = [(_QUESTION.fullmatch(line), line) for line in lines]
+    return [f"{m[1]}get_ipython().run_line_magic('peter', {m[2]!r})\n" if m else line for m, line in found]
 
 
 def load_ipython_extension(ipython: Any) -> None:
@@ -448,3 +485,4 @@ def load_ipython_extension(ipython: Any) -> None:
 
     # Without it IPython replaces {x} and $x in the question.
     ipython.register_magic_function(no_var_expand(_magic), "line_cell", "peter")
+    ipython.input_transformers_cleanup.append(_questions)

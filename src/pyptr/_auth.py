@@ -20,7 +20,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from . import _config
 from ._errors import ConfigError, PermissionDenied, ProviderError, SetupError
 from ._lane import in_agent
-from ._providers import LOOPBACK, ProviderRecord, _address, record
+from ._providers import LOOPBACK, ProviderRecord, origin_of, record
 from ._redact import is_secret_name, register_secret
 
 if TYPE_CHECKING:
@@ -92,6 +92,15 @@ def lookup(key: str) -> dict[str, Any] | None:
         register_secret(f"{key} {field}", secret)
         return record
     return None
+
+
+def known() -> None:
+    """Let redaction know every stored credential, also those that this process has not used."""
+    from ._gate import trusted
+
+    with contextlib.suppress(ConfigError), trusted():
+        for key in _config.read_object(_file()):
+            lookup(key)
 
 
 def store(key: str, record: Mapping[str, Any], *, scope: str = "user") -> None:
@@ -217,7 +226,7 @@ def _keyring() -> Any:
 
 def shown(url: str | None) -> str:
     """An address without user, password, query and fragment; '' for none or a malformed one."""
-    if not _address(url)[1]:
+    if not origin_of(url)[1]:
         return ""
     parts = urlsplit(url or "")
     return urlunsplit((parts.scheme, parts.netloc.rpartition("@")[2], parts.path, "", ""))
@@ -236,13 +245,44 @@ def key_of(rec: ProviderRecord) -> str | None:
     """`stored_key()` for a provider record, whose address may not be saved yet."""
     found = lookup(rec.name)
     if found and found.get("type") == "api_key":
-        home, now, domain = _address(found.get("resource")), _address(rec.base_url), rec.extra.get("key_domain")
+        home, now, domain = origin_of(found.get("resource")), origin_of(rec.base_url), rec.extra.get("key_domain")
         same_cloud = domain and home[1].endswith(domain) and now[1].endswith(domain)
         if not found.get("resource") or not rec.base_url or home == now or same_cloud:
             return found["key"]
     if not rec.env:
         return None
     return next(filter(None, map(_env.get, rec.env)), None) or _project_key(rec.env)
+
+
+KEY_PAIR = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
+CHILD_KEY = "PYPTR_CHILD_KEY"  # the variable for a provider that names none
+
+
+def key_pair(rec: ProviderRecord) -> dict[str, str]:
+    """The variables that sign requests to Bedrock: the id, the secret and a session token if there is one.
+
+    All come from the environment, else from `load_env(set_env=False)`. Empty when neither holds a whole pair.
+    """
+    pair = rec.extra.get("env_pair", KEY_PAIR)
+    for source in (os.environ, _env):
+        found = {name: source.get(name, "").strip() for name in (*pair, "AWS_SESSION_TOKEN")}
+        if rec.api == "bedrock" and all(map(found.get, pair)):
+            found = {name: value for name, value in found.items() if value}
+            for name, value in found.items():
+                register_secret(name, value)
+            return found
+    return {}
+
+
+def child_keys(provider: str) -> dict[str, str]:
+    """The environment variables with the key of a provider, for a run in another process and another folder."""
+    rec = record(provider)
+    if found := {name: os.environ[name] for name in rec.env if os.environ.get(name)}:
+        return found
+    if provider not in _memory and lookup(provider):
+        return {}  # the other process finds it in auth.json
+    key = key_of(rec)
+    return {next(iter(rec.env), CHILD_KEY): key} if key else key_pair(rec)
 
 
 # ---------------------------------------------------------------- .env files
@@ -494,7 +534,7 @@ def _metadata(issuer: str) -> dict[str, Any]:
 
 def _safe(url: str) -> bool:
     """https, or this computer. A browser is never sent to another kind of address."""
-    scheme, host, _ = _address(url)
+    scheme, host, _ = origin_of(url)
     return bool(host) and (scheme == "https" or (scheme == "http" and host in LOOPBACK))
 
 
@@ -604,7 +644,7 @@ def _code(address: str, redirect: str, issuer: str, *, state: str | None = None,
     def refused(why: str) -> SetupError:
         return SetupError(f"The sign-in was refused: {why}.", hint="Nothing was stored. Try again.")
 
-    if _address(address) != _address(redirect) or urlsplit(address).path != urlsplit(redirect).path:
+    if origin_of(address) != origin_of(redirect) or urlsplit(address).path != urlsplit(redirect).path:
         raise refused("the browser did not come back to the address pyptr gave")
     query = dict(parse_qsl(urlsplit(address).query, keep_blank_values=True))
     if "error" in query:

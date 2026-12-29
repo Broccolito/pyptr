@@ -131,7 +131,7 @@ def main():
     log(argv=argv, env=dict(os.environ), system=text, pid=os.getpid())
     with open(script_file, encoding="utf-8") as file:
         script = json.load(file)
-    if "--no-session-persistence" in argv:
+    if system is None:
         list_models(script.get("models"))
         return
     steps = script["runs"][started]

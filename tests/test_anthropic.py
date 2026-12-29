@@ -98,6 +98,7 @@ def claude(web, monkeypatch):
     """Resolves a model of the Anthropic provider whose address is the test server."""
     monkeypatch.setattr(_providers, "_origins", {})
     monkeypatch.setattr(anthropic, "_tails", {})
+    monkeypatch.setattr(anthropic, "_changed", set())
     monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
 
     def make(ref="sonnet", **settings):
@@ -197,12 +198,12 @@ def test_text(web, claude):
     web.replies = [reply(HELLO)]
     deltas, message = run(claude())
     assert deltas == [Delta("text", "Hello", 0)]
-    assert (message.role, message.provider, message.model) == ("assistant", "anthropic", "claude-sonnet-5-5")
+    assert (message.role, message.provider, message.model) == ("assistant", "anthropic", "claude-sonnet-5-6")
     assert (message.content, message.stop_reason, message.error) == ([Text("Hello")], "stop", None)
     usage = message.usage
     assert (usage.input, usage.output, usage.cache_read, usage.cache_write) == (25, 7, 0, 0)
     assert usage.cost == pytest.approx((25 * 2 + 7 * 10) / 1e6)
-    assert (usage.provider, usage.model, usage.request_id) == ("anthropic", "claude-sonnet-5-5", "msg_1")
+    assert (usage.provider, usage.model, usage.request_id) == ("anthropic", "claude-sonnet-5-6", "msg_1")
 
 
 def test_thinking_tools_and_usage(web, claude):
@@ -430,7 +431,7 @@ def test_the_request_byte_for_byte(web, claude):
     path, headers, body = web.seen[0]
     assert path == "/v1/messages"
     assert body.decode() == (
-        '{"model":"claude-sonnet-5-5","max_tokens":4096,"stream":true,"cache_control":{"type":"ephemeral"},'
+        '{"model":"claude-sonnet-5-6","max_tokens":4096,"stream":true,"cache_control":{"type":"ephemeral"},'
         '"thinking":{"type":"adaptive","display":"omitted"},"output_config":{"effort":"high"},'
         '"tools":[{"name":"python","description":"Run code.","input_schema":{"type":"object",'
         '"properties":{"code":{"type":"string"}}}}],'
@@ -442,6 +443,19 @@ def test_the_request_byte_for_byte(web, claude):
     assert headers["anthropic-version"] == "2026-10-21"
     assert headers["x-api-key"] == KEY
     assert not {"authorization", "anthropic-beta"} & set(headers)
+
+
+def test_a_conversation_that_was_changed_goes_on_without_the_old_thinking(web, claude):
+    why = "messages.1.content.0: the thinking block is bound to a different conversation"
+    refused = reply({"type": "error", "error": {"type": "invalid_request_error", "message": why}}, status=400)
+    web.replies = [refused, reply(HELLO)]
+    made = claude("sonnet")
+    assert run(made, session_id="s")[1].text == "Hello"
+    run(made, session_id="s")  # and is not refused again
+    dropped = {"prefix_mismatch_behavior": "drop_block"}
+    assert [web.body(n)["thinking"].get("block_binding") for n in range(3)] == [None, dropped, dropped]
+    assert web.seen[1][1]["anthropic-beta"] == "thinking-binding-controls-2026-08-01"
+    assert "anthropic-beta" not in web.seen[0][1]
 
 
 def test_a_conversation_goes_back_unchanged(web, claude):
@@ -888,3 +902,30 @@ def test_retries_stop_at_the_limit(web, claude):
     web.replies = [reply(b"", 529, retry_after="0")]
     message = run(claude())[1]
     assert (message.stop_reason, len(web.seen)) == ("error", _config.get("max_attempts"))
+
+
+def test_a_changed_conversation_that_does_not_think_leaves_the_old_thinking_out(web, claude):
+    why = "messages.1.content.0: Invalid `signature`. The block is bound to a different conversation."
+    refused = reply({"type": "error", "error": {"type": "invalid_request_error", "message": why}}, status=400)
+    made = claude("haiku")
+    past = [Thinking("Hm.", "sig"), Text("One.")]
+    talk = [
+        Message("user", [Text("Hi")]),
+        Message("assistant", past, provider="anthropic", model=made[1].id, stop_reason="stop"),
+        Message("user", [Text("Go on")]),
+    ]
+    web.replies = [refused, reply(HELLO)]
+    # the setting is refused with thinking off, so the blocks have to go
+    assert run(made, *talk, session_id="s", thinking="off")[1].text == "Hello"
+    kinds = [[part["type"] for part in web.body(n)["messages"][1]["content"]] for n in range(2)]
+    assert kinds == [["thinking", "text"], ["text"]]
+    assert "block_binding" not in web.body(1)["thinking"] and "anthropic-beta" not in web.seen[1][1]
+    assert talk[1].content == past
+
+
+def test_a_conversation_refused_twice_ends_with_the_error(web, claude):
+    why = "The block is bound to a different conversation."
+    refused = reply({"type": "error", "error": {"type": "invalid_request_error", "message": why}}, status=400)
+    web.replies = [refused]
+    message = run(claude("sonnet"), session_id="s")[1]
+    assert (message.stop_reason, len(web.seen)) == ("error", 2) and why in message.error

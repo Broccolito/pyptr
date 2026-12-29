@@ -13,7 +13,7 @@ from prompt_toolkit.data_structures import Size
 from prompt_toolkit.input import create_pipe_input
 
 from ptyterm import CTRL_C, CTRL_D, CTRL_U, CTRL_Z, ENTER, ESC, TAB, UP, Term, paste
-from pyptr import _config, _console
+from pyptr import _config, _console, peter
 from pyptr._console import composer
 from pyptr._console.chat import Chat
 from pyptr._console.composer import Composer, FrameOutput
@@ -178,7 +178,7 @@ def test_ctrl_c_stops_the_run_and_keeps_the_draft(talk):
     screen = talk(
         [python("import time\ntime.sleep(300)"), "Back again."],
         ("peter>", "go" + ENTER),
-        ("python 0s", "a steer" + ENTER),
+        ("▌ python", "a steer" + ENTER),
         ("1 steer queued", "half a thought"),
         ("half a thought", CTRL_C),
         ("stopped · the session is kept", ENTER),
@@ -193,7 +193,7 @@ def test_ctrl_c_stops_the_run_and_keeps_the_draft(talk):
 def test_ctrl_c_stops_code_that_catches_it(talk):
     code = "import time\ntry: time.sleep(300)\nexcept BaseException: print('caught')"
     screen = talk(
-        [python(code), "Never shown."], ("peter>", "go" + ENTER), ("python 0s", CTRL_C), ("stopped · the session", "")
+        [python(code), "Never shown."], ("peter>", "go" + ENTER), ("▌ python", CTRL_C), ("stopped · the session", "")
     )
     assert "Never shown" not in screen.text and screen.session.status == "aborted"
 
@@ -206,7 +206,7 @@ def test_a_draft_never_answers_an_approval(talk, isolated):
     screen = talk(
         [python("import os\nos.remove('pyproject.toml')"), "ok"],
         ("peter[manual]>", "go" + ENTER),
-        ("python 0s", "y"),
+        ("▌ python", "y"),
         ("Allow python?", "maybe" + ENTER),
         ("not an answer", "n keep it" + ENTER),
         ("not run · you denied it", ""),
@@ -246,7 +246,7 @@ def test_nothing_queued_is_sent_after_a_signal(talk):
     screen = talk(
         [python("import time\ntime.sleep(300)"), "Never shown."],
         ("peter>", "go" + ENTER),
-        ("python 0s", "a prompt\x1b[200~\n\nof lines\x1b[201~" + TAB),
+        ("▌ python", "a prompt\x1b[200~\n\nof lines\x1b[201~" + TAB),
         ("1 follow-up queued", lambda: os.kill(os.getpid(), 2)),
         ("kept in history ↑ · a prompt of lines", ""),
         ("stopped · the session is kept", ""),
@@ -398,6 +398,19 @@ def test_a_background_session_asks_in_the_chat(talk):
     assert other.status == "done" and not os.path.exists("pyproject.toml"), screen.text
 
 
+@pytest.mark.parametrize("leave", ["/quit" + ENTER, CTRL_D])
+def test_leaving_names_what_goes_on(talk, leave):
+    go = threading.Event()
+    slow = peter("go", model=fake(lambda request: go.wait(SECONDS) and "ok"), ns={}, name="fit", background=True)
+    try:
+        screen = talk("x", ("peter>", leave))
+    finally:
+        go.set()
+        slow.wait()
+    assert "still running: session fit · pyptr.jobs() lists them\n" in screen.text
+    assert "still running" not in talk("x", ("peter>", leave)).text
+
+
 def test_the_chat_leaves_nothing_behind(talk):
     import builtins
     import signal
@@ -460,7 +473,7 @@ def test_a_steady_input_line_below_a_streaming_answer():
             seen.append(sum(row == "peter> my draft" for row in t.rows))
 
     with terminal(each_frame=check) as t:
-        t.at("peter>").send("demo", ENTER).wait("python 0s").send("my draft").wait("my draft").wait("done · fake")
+        t.at("peter>").send("demo", ENTER).wait("▌ python").send("my draft").wait("my draft").wait("done · fake")
         assert set(seen) == {1}  # in every frame, once
         rows = t.transcript.split("\n")
         assert [row for row in rows if row.startswith("    row")] == [f"    row {i}" for i in range(4)]
@@ -470,7 +483,7 @@ def test_a_steady_input_line_below_a_streaming_answer():
 @pytest.mark.parametrize("scene", ["sleep", "spin", "child"])
 def test_ctrl_c_in_a_terminal(scene):
     with terminal() as t:
-        t.at("peter>").send(scene, ENTER).wait("python 0s").send("a draft").at("peter> a draft").send(CTRL_C)
+        t.at("peter>").send(scene, ENTER).wait("▌ python").send("a draft").at("peter> a draft").send(CTRL_C)
         t.wait("stopped · the session is kept").wait("▌", gone=True).at("peter> a draft")
         t.send(CTRL_U, "hello", ENTER).wait("You said: hello").wait("▌", gone=True).send("/quit", ENTER)
         assert t.exit_status() == 0
@@ -560,7 +573,7 @@ def test_from_a_repl(repl, tmp_path):
         t.send("s = peter(model=fake(script))", ENTER).wait("twice leaves").at("peter>").send(
             "!answer = fitted * 6", ENTER
         )
-        t.at("peter>").pump(0.5).send("sleep", ENTER).wait("python 0s").send("draft", CTRL_C).wait("stopped").at(
+        t.at("peter>").pump(0.5).send("sleep", ENTER).wait("▌ python").send("draft", CTRL_C).wait("stopped").at(
             "peter> draft"
         )
         t.send(CTRL_U, "/quit", ENTER).at(prompt.format(3)).pump(0.5)

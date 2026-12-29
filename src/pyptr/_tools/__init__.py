@@ -6,7 +6,9 @@ import functools
 import itertools
 import json
 import os
+import re
 import reprlib
+import shlex
 import time
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
@@ -22,7 +24,6 @@ from . import files, output
 if TYPE_CHECKING:
     from .._loop import Run
 
-RESULT_TOKENS = 4000  # of one result
 _ROOM = 500  # tokens for the notes on top of a result that was already cut
 _DIFF_TOKENS = 4000  # of a diff that is recorded
 
@@ -74,7 +75,8 @@ def _builtin() -> tuple[Tool, ...]:
 def for_run(run: Run) -> dict[str, Tool]:
     """The tools the model gets in a run, by name: the built-in ones, the registered ones, then those of MCP servers.
 
-    The session's `tools` setting selects: names and `Tool` records keep only these, and `-name` leaves one out.
+    The session's `tools` setting selects: names and `Tool` records keep only these. `+name` adds one to the usual
+    tools, also one that is registered for code only, and `-name` leaves one out.
 
     Raises:
         ConfigError: The setting names a tool that does not exist.
@@ -92,17 +94,19 @@ def for_run(run: Run) -> dict[str, Tool]:
 def _chosen(tools: dict[str, Tool], wanted: Iterable[Any]) -> dict[str, Tool]:
     wanted = list(wanted)
     added = {tool.name: tool for tool in wanted if isinstance(tool, Tool)}
-    tools = tools | added
+    known = tools | {name: tool for name, tool in _registry.tools().items() if name not in tools} | added
     names = [getattr(x, "__name__", str(x)) for x in wanted if not isinstance(x, Tool)]  # or a registered function
-    for name in (name.removeprefix("-") for name in names):
-        if name not in tools and name != "ask":  # there is no `ask` while nobody can answer
-            near = _text.closest(name, tools)
-            hint = f'Did you mean "{near}"?' if near else f"Tools: {', '.join(tools)}."
+    signed: dict[str, set[str]] = {"": set(), "+": set(), "-": set()}
+    for name in names:
+        sign = name[0] if name.startswith(("+", "-")) else ""
+        name = name[len(sign) :]
+        if name not in known and name != "ask":  # there is no `ask` while nobody can answer
+            near = _text.closest(name, known)
+            hint = f'Did you mean "{near}"?' if near else f"Tools: {', '.join(known)}."
             raise ConfigError(f'There is no tool "{name}".', hint=hint)
-    kept = {name for name in names if not name.startswith("-")}
-    if names and not kept:
-        kept = tools.keys() - {name[1:] for name in names}
-    return {name: tool for name, tool in tools.items() if name in kept or name in added}
+        signed[sign].add(name)
+    kept = (signed[""] or (tools.keys() if names else set())) - signed["-"] | signed["+"]
+    return {name: tool for name, tool in known.items() if name in kept or name in added}
 
 
 def read_file(path: str, *, offset: int | None = None, limit: int | None = None) -> ToolResult:
@@ -121,11 +125,13 @@ def saved(run: Run | None, op: str, path: str, change: Callable[[], ToolResult])
     """Change a file. In a run its old content is kept for undo, and the change is recorded."""
     if run is None:
         return change()
-    session = run.session
+    session, real = run.session, os.path.realpath(files.resolve(path))
     if run.guard.on_write:
-        run.guard.on_write(Path(os.path.realpath(files.resolve(path))), going=True)  # it is replaced as a whole
+        run.guard.on_write(Path(real), going=True)  # it is replaced as a whole
     result = change()
     if not result.is_error:
+        if _gate.secret_file(real) and result.details.pop("diff", ""):  # it shows lines that nobody may have read
+            result.content = [Text(result.text.partition("\n")[0])]
         diff = _text.middle(result.details.get("diff", ""), _DIFF_TOKENS)[0]
         place = {"turn": session.turns, "call": run.call_id}
         session.append({"type": "file", **place, "op": op, "path": result.details["path"], "diff": diff})
@@ -183,7 +189,7 @@ def _mended(x: Any, kind: str) -> Any:
     return [x] if kind == "array" and not isinstance(x, list | None) else x
 
 
-def _fit(x: Any, schema: Any, where: str) -> Any:
+def fit(x: Any, schema: Any, where: str) -> Any:
     """The value as its JSON Schema wants it. ValueError says what is wrong with which argument."""
     if not isinstance(schema, dict):  # `true` is a schema too
         return x
@@ -191,7 +197,7 @@ def _fit(x: Any, schema: Any, where: str) -> Any:
         problems = []
         for option in sorted(options, key=lambda option: not (isinstance(option, dict) and _is(x, option.get("type")))):
             try:
-                return _fit(x, option, where)
+                return fit(x, option, where)
             except ValueError as error:
                 problems.append(str(error))
         raise ValueError(" or ".join(dict.fromkeys(problems)))
@@ -211,7 +217,7 @@ def _fit(x: Any, schema: Any, where: str) -> Any:
         if not least <= len(x) <= most:
             limit = f"at least {least}" if len(x) < least else f"at most {most}"
             raise ValueError(f"{where} must have {limit} item(s), not {len(x)}")
-        return [_fit(item, schema.get("items"), f"{where}[{i}]") for i, item in enumerate(x)]
+        return [fit(item, schema.get("items"), f"{where}[{i}]") for i, item in enumerate(x)]
     if isinstance(x, dict) and isinstance(properties := schema.get("properties"), dict):
         return _fit_object(x, schema, properties, where)
     return x
@@ -226,7 +232,7 @@ def _fit_object(x: dict[str, Any], schema: Mapping[str, Any], properties: Mappin
         if name not in properties and schema.get("additionalProperties") is False:
             raise ValueError(f"there is no argument {prefix}{name}; the arguments are {', '.join(properties)}")
         try:
-            fitted[name] = _fit(value, properties.get(name), prefix + name)
+            fitted[name] = fit(value, properties.get(name), prefix + name)
         except ValueError:
             if value is not None or name in required:  # None stands for an argument that was left out
                 raise
@@ -246,13 +252,13 @@ def _short(x: Any) -> str:
     return text if len(text) <= 60 else text[:57] + "..."
 
 
-def _arguments(tool: Tool, args: Any) -> dict[str, Any]:
+def checked_args(tool: Tool, args: Any) -> dict[str, Any]:
     schema = tool.schema
     if tool.source == "builtin":
         schema = schema | {"additionalProperties": False}
         if tool.name == "edit":  # files.edit takes more forms and says better what is wrong with them
             schema["properties"] = schema["properties"] | {"edits": {}}
-    fitted = _fit(args, schema | {"type": "object"}, "")
+    fitted = fit(args, schema | {"type": "object"}, "")
     return fitted if fitted is not args else dict(args)
 
 
@@ -287,17 +293,17 @@ def _dispatch(run: Run, tool: Tool, call: ToolCall) -> ToolResult:
     if call.error:
         return ToolResult.of(invalid + call.error, is_error=True)
     try:
-        args = _arguments(tool, call.args)
+        args = checked_args(tool, call.args)
     except ValueError as error:
         return ToolResult.of(f"{invalid}{error}.", is_error=True)
-    begun, ran, refused = time.perf_counter(), False, False
+    begun, ran, refused = _clock(run), False, False
     interrupt: KeyboardInterrupt | None = None
     try:
         given, why = _start(run, call.id, name, args, _preview(args))
         if why:
             raise _Refused(BLOCKED_TEXT.format(why))
         try:
-            args = _arguments(tool, given)  # as the hooks left them
+            args = checked_args(tool, given)  # as the hooks left them
         except ValueError as error:
             raise _Refused(f"{invalid}{error}.") from None
         if tool.fn is python.run:
@@ -316,22 +322,27 @@ def _dispatch(run: Run, tool: Tool, call: ToolCall) -> ToolResult:
     except (KeyboardInterrupt, Cancelled) as error:
         interrupt = error if isinstance(error, KeyboardInterrupt) else None
         found = getattr(error, "result", None)
-        text = INTERRUPTED_TEXT.format(time.perf_counter() - begun) if ran else NOT_RUN_TEXT
+        text = INTERRUPTED_TEXT.format(_clock(run) - begun) if ran else NOT_RUN_TEXT
         result = found if isinstance(found, ToolResult) else ToolResult.of(text, is_error=True)
     except (Exception, SystemExit, Denied) as error:
         result = ToolResult.of(f"{type(error).__name__}: {error}", is_error=True)
     result = _redacted(result)
     if (patched := _end(run, call.id, name, result, begun, refused)) is not result:
         result = _redacted(patched)
-    most = (files.MAX_TOKENS if name == "read" else RESULT_TOKENS) + _ROOM
+    most = (files.MAX_TOKENS if name == "read" else _config.get("result.tokens")) + _ROOM
     result.content = [Text(output.cap(b.text, most)) if isinstance(b, Text) else b for b in result.content]
-    result.terminate |= run.guard.blocked
+    result.terminate |= bool(run.guard.blocked)
     if tool.fn is python.run and refused and not ran:
         python.append(run, args.get("code", ""), EvalResult("blocked", result.text))
     if interrupt:
         interrupt.result = result  # type: ignore[attr-defined]
         raise interrupt
     return result
+
+
+def _clock(run: Run) -> float:
+    """Seconds, without those in which the person was asked."""
+    return time.perf_counter() - run.guard.waited
 
 
 def _start(run: Run, id: str, name: str, args: dict[str, Any], preview: str) -> tuple[dict[str, Any], str]:
@@ -345,7 +356,7 @@ def _start(run: Run, id: str, name: str, args: dict[str, Any], preview: str) -> 
 
 def _end(run: Run, id: str, name: str, result: ToolResult, begun: float, refused: bool = False) -> ToolResult:
     """Announce the end of a call. Returns the result, or what a hook puts in its place."""
-    elapsed = time.perf_counter() - begun
+    elapsed = _clock(run) - begun
     for answer in run.session.emit("tool_end", id=id, name=name, result=result, elapsed=elapsed, refused=refused):
         result = answer.get("result", result)
     return result
@@ -362,10 +373,10 @@ def _refusal(verdict: _gate.Verdict, guard: _gate.Guard, name: str, args: Mappin
     """What is against a call, after asking the person where that is needed."""
     if verdict.action == "allow":
         return None
-    return _gate.decide(verdict, guard, tool=name, detail=_detail(name, args))
+    return _gate.decide(verdict, guard, tool=name, detail=detail(name, args))
 
 
-def _detail(name: str, args: Mapping[str, Any]) -> str:
+def detail(name: str, args: Mapping[str, Any]) -> str:
     """What the person sees when asked about a call."""
     if name in ("python", "write"):
         return str(args.get("code" if name == "python" else "content", ""))
@@ -431,7 +442,7 @@ def gated[T](
         with _gate.trusted():
             _permit(guard, name, args, level, summary)
             return fn()
-    id, begun = f"{run.call_id}/{next(_numbers)}", time.perf_counter()
+    id, begun = f"{run.call_id}/{next(_numbers)}", _clock(run)
     with _gate.trusted():
         given, why = _start(run, id, name, args, summary or _preview(args))  # type: ignore[arg-type]
         refused = True
@@ -456,7 +467,12 @@ def gated[T](
 
 
 def _permit(guard: _gate.Guard, name: str, args: Mapping[str, Any], level: int | None, summary: str) -> None:
-    verdict = _gate.check_tool(name, args, guard, level=level)
+    judged = args
+    if name in ("sh", "bg") and args.get("input"):
+        line = args["cmd"] if isinstance(args["cmd"], str) else shlex.join(map(str, args["cmd"]))
+        if re.search(rf"(?<![\w.-])({'|'.join(_gate.table()['shells'])})(?![\w.-])", line):  # it runs what it reads
+            judged = {**args, "cmd": f"{line}\n{args['input']}"}
+    verdict = _gate.check_tool(name, judged, guard, level=level)
     verdict.summary = summary or verdict.summary
     if refusal := _refusal(verdict, guard, name, args):
         raise PermissionDenied(refusal.removesuffix(_gate.BEFORE_TEXT))  # lines before it did run

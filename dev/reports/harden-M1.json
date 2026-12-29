@@ -1,0 +1,49 @@
+{
+ "files": [
+  "src/pyptr/_lane.py",
+  "src/pyptr/_session.py",
+  "src/pyptr/_config.py",
+  "src/pyptr/_tools/proc.py",
+  "tests/conftest.py",
+  "tests/test_session.py",
+  "tests/test_northstar.py",
+  "dev/INTEGRATION.md"
+ ],
+ "code_lines": 190,
+ "tests_passed": 4566,
+ "tests_failed": 1,
+ "lint_clean": true,
+ "defects_fixed": [
+  "Deadlock: agent code called bg.wait(timeout) on a background session the person had started, and that session's code asked a question after the timeout. wait() then blocked on the lane and nobody answered. Reproduced in a child process with thread dumps. Now the question is answered until that code has ended (Session.wait, Session._ended, _lane.Turns.inside). The new test test_a_question_after_code_stopped_waiting hangs on the old code.",
+  "Lane race: code could take a lock that had just stopped being the current one, so two pieces of agent code could overlap. Turns.acquire() now checks the lock again after taking it. Found by reading; not reproduced.",
+  "peter('...', mode='fast') ended in a bare KeyError: 'fast'. new_session() now checks the name and raises ConfigError listing the modes. test_mode_is_checked was extended and fails on the old code.",
+  "Code that waits for the session running it would wait for ever in a background run. It now gets ConfigError 'Code cannot wait for the session that runs it.' Tested for foreground and background. Found by reading; I did not run the old code.",
+  "idle_timeout is 300 s instead of 90 s. Brief 05 says high-effort reasoning may need 300 s of silence, and a timeout is not retried, so the run would be lost. Not checked live.",
+  "Test leak that would have appeared in the final integration: pyptr.record() in one test stayed bound, and later tests were answered from that recording. With the late names exported, 14 tests in test_skills and test_store failed. The `isolated` fixture now clears it.",
+  "North-star example 6 used len(Team), which Team does not have. It now uses len(summaries.members). It only showed once the late names were exported.",
+  "Removed the aliases proc._spawn and proc._kill: _coach.py in the working tree uses the public names."
+ ],
+ "needs_from_others": [
+  "Owner of dev/cheatsheet.py: test_the_printed_sheet_fits hangs because of run_chrome(). Chrome writes the PDF in about 1 s and exits after about 11 s, but leaves a helper process that keeps the inherited stdout pipe open. capture_output=True then waits for ever, even past its own timeout. Fix: send stdout to a temporary file, start Chrome with start_new_session=True, and kill its process group at the end.",
+  "K1 or final integration: add the late names to _PUBLIC in src/pyptr/__init__.py. I tried this with a scratch plugin at commit 197a2da: all north-star examples, cheat sheet rows and documentation examples then run and pass, with the two test fixes above.",
+  "P8 (_coach.py): commit your change to proc.spawn and proc.kill together with mine. The committed _coach.py still uses the removed aliases."
+ ],
+ "contract_changes": [
+  "_lane.Turns.inside(self) -> Iterator[Callable[[], bool]] (context manager): now yields a function that is true when none of the session's code runs in that call; it no longer waits for that code itself",
+  "Session._ended(self, over: Callable[[], bool]) -> bool (private; was end: float | None)",
+  "Session.wait() raises ConfigError when agent code waits for its own session or one above it",
+  "new_session(mode=...) raises ConfigError for an unknown mode",
+  "Default: idle_timeout = 300.0 (was 90.0)",
+  "_tools.proc: the aliases _spawn and _kill are gone"
+ ],
+ "concerns": [
+  "The one failure counted is test_the_printed_sheet_fits, which timed out in both runs where I checked it. I left it out of the final full run.",
+  "The final full run used a copy of commit 197a2da plus my files, because other engineers were editing the gate, providers and other modules. It came before the own-session check in wait(), its two test cases, and the removal of the proc aliases. The affected test files passed afterwards, also in the live tree.",
+  "After Ctrl-C while agent code waits for a background session, that session's running code goes on without holding the lane, so a new foreground call could overlap with it. By reading only; not fixed.",
+  "pyptr.jobs(kill=True), job.kill() and os.kill() in agent code stop the person's own jobs in auto mode without a question; jobs(kill=True) also cancels the person's background sessions. This matches the gate's current policy; the maintainer should confirm it.",
+  "cancel() cannot stop a blocking call off the main thread: a background time.sleep(30) ended 29 s later. Known limit.",
+  "If the person turns warnings into errors, a broken late module does raise in a plain peter() call.",
+  "Orphaned Chrome helper processes from runs of the cheat sheet test remain on the machine (PIDs 4467, 5848, 7880, 19012 and 47297 when I looked). I could not tell whether they were mine, so I left them. The one I could identify was killed."
+ ],
+ "notes": "I read the contract, the ledger, brief 15 section 5 (in part), the M1 diff and the kernel, then tried to break it with scratch scripts. Covered: Ctrl-C at 8 stages and at 40 random moments, 40 threads and 40 background sessions, aio and IPython, sub-agents from pools, hostile objects and Unicode, secrets, broken late modules, configuration changes by agent code, rewind, fork, compaction and resume in a second process. Every interrupted run ended exactly once.\n\nFinal full run: 4566 passed, 3 skipped (north-star 6, 7 and 10, late names), the Chrome test left out. Ruff is clean on my files; mypy is clean on the whole package. `import pyptr` takes about 4 ms by -X importtime. The wheel holds all 25 data files.\n\nEnd-to-end check repeated in two processes: python, write, edit, ask, python; delete refused in manual mode with the report kept; rewind restored df and removed control; the second process resumed and answered \"There are 2 lines.\"\n\nContract signatures were compared with the code by script. Differences: the added keyword arguments the implementer listed, and `ask=` on setup and login, which the contract mentions in its text.\n\nCode lines are an estimate: the implementer's 175 plus about 15 net. The budget was 150."
+}

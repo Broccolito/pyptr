@@ -138,10 +138,16 @@ def spawn(cmd: Command, cwd: Any, env: Mapping[str, str] | None, **streams: Any)
     group: dict[str, Any] = {"start_new_session": True}
     if WINDOWS:
         group = {"creationflags": 0x08000200}  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+    process: Any = subprocess.Popen.__new__(subprocess.Popen)
     try:
-        return subprocess.Popen(cmd, shell=isinstance(cmd, str), cwd=folder, env=environment, **group, **streams)
+        process.__init__(cmd, shell=isinstance(cmd, str), cwd=folder, env=environment, **group, **streams)
     except FileNotFoundError:
         raise FileNotFoundError(f"Program not found: {cmd if isinstance(cmd, str) else cmd[0]}.") from None
+    except BaseException:
+        if getattr(process, "pid", None) and process.returncode is None:  # a Ctrl-C while it was starting
+            kill(process)
+        raise
+    return process
 
 
 def kill(process: subprocess.Popen[bytes]) -> None:
@@ -155,9 +161,6 @@ def kill(process: subprocess.Popen[bytes]) -> None:
         process.kill()
     with suppress(subprocess.TimeoutExpired):
         process.wait(5)
-
-
-_spawn, _kill = spawn, kill  # for _coach.py, until it uses the public names
 
 
 def _content(file: IO[bytes]) -> str:
@@ -187,13 +190,14 @@ _jobs: dict[str, Job] = {}
 class Job:
     """A program that runs in the background. Made by `bg`."""
 
-    def __init__(self, cmd: Command, name: str | None, cwd: Any) -> None:
+    def __init__(self, cmd: Command, name: str | None, cwd: Any, stdin: bool) -> None:
         self.id = f"j{os.urandom(3).hex()}"
-        self.cmd = cmd
+        self.cmd, self._cwd = cmd, str(resolve(cwd or "."))
         handle, file = tempfile.mkstemp(prefix=f"pyptr-{self.id}-", suffix=".log")
         self._file = Path(file)
         try:
-            self._process = spawn(cmd, cwd, None, stdin=subprocess.DEVNULL, stdout=handle, stderr=subprocess.STDOUT)
+            source = subprocess.PIPE if stdin else subprocess.DEVNULL
+            self._process = spawn(cmd, cwd, None, stdin=source, stdout=handle, stderr=subprocess.STDOUT)
         except BaseException:
             os.close(handle)
             self._file.unlink(missing_ok=True)
@@ -205,6 +209,8 @@ class Job:
         self._begun = time.monotonic()
         self._ended: float | None = None
         self._stopped = False
+        self._writing = threading.Lock()
+        self._line = ""  # what was sent of a line that has not ended
         self._owner = os.getpid()
         threading.Thread(target=self._watch, name=f"pyptr-{self.id}", daemon=True).start()
 
@@ -212,6 +218,9 @@ class Job:
         """Note when the job ends, not when somebody looks."""
         self._process.wait()
         self._ended = time.monotonic()
+        if self._process.stdin:
+            with self._writing:
+                self._process.stdin.close()
 
     @property
     def status(self) -> str:
@@ -241,11 +250,48 @@ class Job:
             text = clean(_content(f))
         return text if lines is None else "".join(text.splitlines(keepends=True)[-lines:] if lines > 0 else [])
 
-    def wait(self, timeout: float | None = None) -> Job:
-        """Wait until the job ends or the seconds are over, and return the job."""
-        with suppress(subprocess.TimeoutExpired):
-            self._process.wait(timeout)
+    def wait(self, timeout: float | None = None, *, until: str | None = None) -> Job:
+        """Wait until the job ends or the seconds are over, and return the job.
+
+        Args:
+            timeout: Most seconds to wait.
+            until: Also stop waiting when this regular expression is found in the output.
+        """
+        begun, seen = time.monotonic(), -1
+        while self._process.poll() is None:  # in short pauses, so that a stop reaches every thread
+            if until is not None and (size := self._file.stat().st_size) != seen:
+                seen = size
+                if re.search(until, self.output(), re.MULTILINE):
+                    break
+            spent = time.monotonic() - begun
+            if timeout is not None and spent >= timeout:
+                break
+            time.sleep(min(0.05 if until is None else 0.5, 0.001 + spent / 10))
         return self
+
+    def write(self, text: str) -> None:
+        """Send text to a job that was started with `stdin=True`. A program that reads lines needs the line end.
+
+        Raises:
+            ValueError: Its input is not open.
+            BrokenPipeError: The job has ended or does not read any more.
+        """
+        from . import gated
+
+        pipe = self._process.stdin
+        if pipe is None:
+            raise ValueError("This job has no input: start it with peter.bg(..., stdin=True).")
+
+        def send() -> None:
+            data = memoryview(text.encode("utf-8", "surrogateescape"))
+            with self._writing:
+                if pipe.closed:
+                    raise BrokenPipeError("The job has ended.")
+                while data:
+                    data = data[os.write(pipe.fileno(), data) :]
+            self._line = re.split(r"(?<!\\)\n", self._line + text)[-1]
+
+        gated("bg", {"cmd": self.cmd, "cwd": self._cwd, "input": self._line + text}, send)
 
     def kill(self) -> None:
         """Stop the job and everything it started. An ended job stays as it is."""
@@ -257,26 +303,27 @@ class Job:
         return f"<job {self.id} {self.name} {self.status} {self.seconds:.1f}s pid {self.pid}>"
 
 
-def bg(cmd: Command, *, name: str | None = None, cwd: str | os.PathLike[str] | None = None) -> Job:
+def bg(cmd: Command, *, name: str | None = None, cwd: str | os.PathLike[str] | None = None, stdin: bool = False) -> Job:
     """Start a program in the background. It is killed when Python exits.
 
     Args:
         cmd: A list of arguments, or a string for the shell, as in `sh`.
         name: A name for the list of jobs. The default is the program.
         cwd: The folder to run in.
+        stdin: Open its standard input for `job.write()`. It is empty otherwise.
 
     Returns:
-        The job, with `status`, `output()`, `wait()` and `kill()`.
+        The job, with `status`, `output()`, `wait()`, `write()` and `kill()`.
 
     Raises:
         FileNotFoundError: The program or the folder does not exist.
 
     Examples:
-        >>> job = bg(["python", "train.py"])  # doctest: +SKIP
+        >>> job = bg(["python", "-m", "http.server"]).wait(30, until="Serving")  # doctest: +SKIP
     """
-    job = Job(cmd, name, cwd)
+    job = Job(cmd, name, cwd, stdin)
     if not _jobs:
-        atexit.register(_stop_all)
+        atexit.register(stop_all)
     _jobs[job.id] = job
     return job
 
@@ -291,8 +338,8 @@ def jobs() -> list[Job]:
     return list(_jobs.values())
 
 
-def _stop_all() -> None:
-    """At exit. A forked child has the list too, but the jobs are not its own."""
+def stop_all() -> None:
+    """Kill the jobs, at exit. A forked child has the list too, but the jobs are not its own."""
     for job in jobs():
         if job._owner == os.getpid():
             job.kill()

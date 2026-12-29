@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pyptr cheatsheet</title>
+<title>Cheat sheet - pyptr</title>
 <meta name="description" content="Agents in your Python session with pyptr, a coding agent that lives inside Python: setup, the console, peter() calls, System 1 and System 2 models, providers, permissions, recorded notebooks and replay, tools, MCP, teams and coached harnesses.">
 <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
 <script>
@@ -90,7 +90,7 @@ figure svg { display: block; width: 100%; max-width: 360px; height: auto; }
 .tl { fill: var(--muted); font: calc(8.3px * var(--fig)) var(--sans); }
 .fn { font: 700 calc(9.1px * var(--fig)) var(--sans); }
 
-@media (min-width: 1460px) {
+@media (min-width: 1400px) {
   .cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 28px; }
   .col { display: block; }
 }
@@ -188,7 +188,7 @@ figure svg { display: block; width: 100%; max-width: 360px; height: auto; }
   key="~/keys/openai.txt")</dt><dd>The same with nobody to ask: a key file, and <code>ack</code> for your consent.</dd>
           <dt data-kind="shell">pyptr setup openai --ack</dt><dd>From a shell. Without consent, an unattended call to a remote provider fails.</dd>
           <dt>pyptr.providers()
-pyptr.models("gpt")</dt><dd>Routes, and what each still needs; search the offline model catalogue.</dd>
+pyptr.models("gpt")</dt><dd>Routes, and what each still needs; search the offline model catalog.</dd>
           <dt>pyptr.config(model="sonnet",
   scope="user")</dt><dd>Without <code>scope</code>, for this process only.</dd>
           <dt>pyptr.trust()</dt><dd>Use this project's settings, instructions, skills, plugins, MCP servers and <code>.env</code>.</dd>
@@ -336,7 +336,7 @@ cars[heavy]</dt><dd>One answer per row, on the same index.</dd>
         <h3>System 2: agents</h3>
         <dl>
           <dt>peter("Plan an mpg analysis.", cars,
-  model="opus", thinking="high")</dt><dd><code>off</code>, <code>low</code>, <code>medium</code>, <code>high</code> or <code>max</code>; also <code>"opus:high"</code>.</dd>
+  model="opus", thinking="high")</dt><dd><code>off</code>, <code>minimal</code>, <code>low</code>, <code>medium</code>, <code>high</code>, <code>xhigh</code> or <code>max</code>; also <code>"opus:high"</code>.</dd>
         </dl>
       </section>
     </div>

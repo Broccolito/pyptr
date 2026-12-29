@@ -5,8 +5,10 @@ import math
 import os
 import re
 import sys
+import threading
 import types
 import weakref
+from collections import deque
 
 import pytest
 
@@ -147,11 +149,131 @@ def test_changes_in_place_that_no_signature_shows():
     before = "import numpy as np, pandas as pd\na = np.zeros(5)\ndf = pd.DataFrame({'k': [2, 1, 3]})\nb = df"
     assert changes(before, "a[0] = 1") == ([], ["a"], [])
     assert changes(before, "a += 1") == ([], ["a"], [])
-    assert changes(before, "df.loc[0, 'k'] = 9") == ([], ["df"], [])
-    assert changes(before, "df.sort_values('k', inplace=True)") == ([], ["df"], [])
-    assert changes(before, "df['m'] = 1") == ([], ["b", "df"], [])  # b is the same object
+    assert changes(before, "df.loc[0, 'k'] = 9") == ([], ["b", "df"], [])
+    assert changes(before, "df.sort_values('k', inplace=True)") == ([], ["b", "df"], [])  # b is the same object
+    assert changes(before, "df['m'] = 1") == ([], ["b", "df"], [])
+    assert changes(before + "\ndef bump(d): d['k'] += 1", "bump(df)\na.sort()\na[:] = 3") == ([], ["a", "b", "df"], [])
     assert changes(before, "def f():\n    a[0] = 1\ng = [a for a in range(3)]") == (["f", "g"], [], [])
     assert changes(before, "1/0\na[0] = 1") == ([], [], [])  # that line did not run
+
+
+def edited(x, edit):
+    """What a change made at the prompt, where no code is seen, gives."""
+    before = snapshot({"x": x})
+    assert not diff(before, snapshot({"x": x}))
+    edit(x)
+    return diff(before, snapshot({"x": x})).modified == ["x"]
+
+
+def test_edits_of_arrays_and_frames_between_prompts():
+    np, pd = pytest.importorskip("numpy"), pytest.importorskip("pandas")
+
+    def put(key, value):
+        return lambda x: x.__setitem__(key, value)
+
+    assert edited(np.zeros(1000), put(500, 1)) and edited(np.zeros((50, 50))[::2, ::3], put((3, 4), 1))
+    assert edited(np.array(["a", "b"], dtype=object), put(1, "c"))
+    large = np.zeros(1_000_000)
+    assert edited(large, put(5, 1)) and edited(large, put(-1, 2)) and edited(large, np.random.default_rng(1).shuffle)
+    assert not edited(large, lambda x: x.sum())
+
+    def frame():
+        return pd.DataFrame(
+            {
+                "i": range(100),
+                "s": [f"row {i}" for i in range(100)],
+                "t": pd.date_range("2024-01-01", periods=100, tz="UTC"),
+                "c": pd.Categorical(["a", "b"] * 50),
+                "n": pd.array([1, None] * 50, dtype="Int64"),
+                "o": [object()] * 100,
+            }
+        )
+
+    values = {"i": 7, "s": "other", "t": pd.Timestamp("2030-01-01", tz="UTC"), "c": "b", "n": 5, "o": 1}
+    for column, value in values.items():
+        assert edited(frame(), lambda x, c=column, v=value: x.__setitem__(c, x[c].where(x.index != 50, v))), column
+        assert edited(frame(), lambda x, c=column, v=value: x.loc.__setitem__((50, c), v)), column
+    assert edited(frame()["i"], put(50, 7)) and edited(frame(), lambda x: x.rename(columns={"i": "j"}, inplace=True))
+    for read in (pd.DataFrame.describe, pd.DataFrame.to_numpy, pd.DataFrame.copy, repr, lambda x: x.isna().sum()):
+        assert not edited(frame(), read)
+    replaced = {  # the same codes, the same bytes, and columns without an array of their own
+        "c": lambda x: x["c"].cat.rename_categories(["u", "v"]),
+        "i": lambda x: x["i"].astype("uint64"),
+        "s": lambda x: pd.interval_range(0, 100),
+    }
+    for column, make in replaced.items():
+        assert edited(frame(), lambda x, c=column, make=make: x.__setitem__(c, make(x))), column
+    spans = pd.DataFrame({"i": pd.interval_range(0, 3), "z": pd.arrays.SparseArray([0, 0, 1])})
+    assert edited(spans, lambda x: x.__setitem__("i", pd.interval_range(1, 4)))
+    assert edited(spans, lambda x: x.__setitem__("z", pd.arrays.SparseArray([0, 0, 2])))
+    for read in (repr, pd.Series.describe, pd.Series.to_numpy, pd.Series.unique):
+        assert not any(edited(frame()[c], read) for c in "istcn")
+    apart = pd.DataFrame({"a": [1]})
+    apart["b"] = [2]
+    assert not edited(apart, lambda x: x._consolidate_inplace())  # pandas does this when it reads
+    assert edited(pd.DataFrame(np.zeros((3, 20_000))), lambda x: x.iloc.__setitem__((slice(None), slice(None)), 1))
+
+
+def test_edits_of_other_objects_between_prompts():
+    assert edited([1, 2, 3], lambda x: x.__setitem__(1, 9)) and edited({"a": 1}, lambda x: x.update(a=2))
+    assert edited({"a": 1}, lambda x: x.update(b=x.pop("a")))  # another key, the same value
+    assert edited({1, 2}, lambda x: (x.remove(1), x.add(3))) and edited(deque([1, 2]), lambda x: x.rotate(1))
+
+    class Slots:
+        __slots__ = ("a", "b")
+
+    assert edited(Slots(), lambda x: setattr(x, "a", 1))
+    pl = pytest.importorskip("polars")
+    assert edited(pl.DataFrame({"a": [1, 2]}), lambda x: x.__setitem__((0, "a"), 5))
+    assert edited(pl.Series([1, 2]), lambda x: x.__setitem__(0, 5))
+    assert edited(pl.DataFrame({"a": [1]}), lambda x: setattr(x, "columns", ["b"]))
+    long = pl.DataFrame({"s": ["x" * 100] * 50_000})
+    assert edited(long, lambda x: x.replace_column(0, pl.Series("s", ["y" * 100] * 50_000)))
+    odd = {"o": pl.Series([object()], dtype=pl.Object), "l": [[1]], "s": [{"a": 1}], "n": [None], "b": [b"x"]}
+    assert edited(pl.DataFrame(odd), lambda x: x.insert_column(0, pl.Series("z", [1])))
+    np, pd = pytest.importorskip("numpy"), pytest.importorskip("pandas")
+    base = type("spmatrix", (), {"__module__": "scipy.sparse"})
+    matrix = type("csr_matrix", (base,), {"__module__": "scipy.sparse"})()
+    matrix.shape, matrix.data = (2, 2), np.ones(3)
+    assert edited(matrix, lambda x: x.data.__setitem__(1, 5))
+    data = type("AnnData", (), {"__module__": "anndata._core.anndata"})()
+    data.shape, data.X, data.layers = (3, 2), matrix, {}
+    data.obs, data.var = pd.DataFrame({"a": [1, 2, 3]}), pd.DataFrame(index=["g", "h"])
+    assert edited(data, lambda x: x.obs.__setitem__("cluster", 1))  # as scanpy does
+    assert edited(data, lambda x: x.layers.update(raw=np.ones((3, 2))))
+    assert edited(data, lambda x: x.X.data.__setitem__(0, 9))
+
+
+def test_a_changed_folder_is_noticed_between_prompts(tmp_path, monkeypatch):
+    before = snapshot({})
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TOKEN_X", "a-secret-value")
+    found = diff(before, snapshot({}))
+    assert found and found.state[0].endswith(f"-> {os.getcwd()}")
+    assert found.state[1] == "Environment variables changed: TOKEN_X" and "a-secret" not in repr(snapshot({}))
+
+
+def test_snapshots_while_other_threads_change_the_environment(monkeypatch):
+    over = threading.Event()
+
+    def churn(name):
+        while not over.is_set():
+            os.environ[name] = "1"
+            del os.environ[name]
+
+    threads = [threading.Thread(target=churn, args=(f"CHURN_{i}",)) for i in range(4)]
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        for thread in threads:
+            thread.start()
+        for _ in range(1000):
+            snapshot({})
+    finally:
+        over.set()
+        sys.setswitchinterval(interval)
+        for thread in threads:
+            thread.join()
 
 
 def test_snapshot_holds_nothing_and_never_raises():
@@ -238,6 +360,13 @@ def test_environment_block(monkeypatch):
     assert f"Python {sys.version.split()[0]}" in block and tokens(block) < 450
     monkeypatch.setitem(sys.modules, "numpy", types.SimpleNamespace(__version__="9.9"))
     assert "numpy 9.9 (imported)" in environment_block()
+    monkeypatch.setattr(_workspace, "_versions", lambda folders: {"scipy": "1.2"})
+    lines = environment_block().split("\n")
+    installed, absent = (line for line in lines if "nstalled" in line)
+    assert installed == "Installed: numpy 9.9 (imported), scipy 1.2" or "scipy 1.2" in installed
+    assert absent.startswith("Not installed (ask before you install one): ") and " scanpy" in absent
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    assert "8 cores (use at most 7 workers)" in environment_block()
 
 
 def test_environment_block_in_a_deleted_folder(tmp_path):
@@ -250,6 +379,17 @@ def test_environment_block_in_a_deleted_folder(tmp_path):
 
 def test_user_ran_without_ipython():
     assert user_ran(0) == [] and user_ran(None) == []
+
+
+def test_user_ran_at_the_python_prompt(monkeypatch):
+    lines = ["old = 1", "y = [1, 2]", "y.append(4)", "y", "for i in y:", "peter('go')"]
+    history = types.SimpleNamespace(
+        get_current_history_length=lambda: len(lines), get_history_item=lambda i: lines[i - 1]
+    )
+    monkeypatch.setitem(sys.modules, "_pyrepl.readline", history)
+    assert _workspace.mark() == 0  # a script
+    monkeypatch.setattr(sys, "ps1", ">>> ", raising=False)
+    assert _workspace.mark() == 6 and user_ran(1) == ["y = [1, 2]", "y.append(4)"]
 
 
 def test_user_ran(monkeypatch):
@@ -270,3 +410,26 @@ def test_user_ran(monkeypatch):
     assert len(user_ran(0)) == 1 and "sk-" not in user_ran(0)[0]
     monkeypatch.setattr(_workspace, "_cells", lambda: [f"x = {i}" for i in range(50)])
     assert len(user_ran(0)) == 20 and user_ran(49) == ["x = 49"]
+
+
+# ---------------------------------------------------------------- in a session
+
+
+def test_the_model_and_the_recording_learn_of_edits_in_place():
+    from pyptr import fake, peter
+
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"a": [1, 2, 3]})
+    ns = {"df": df, "pd": pd}
+    code = "def bump(d): d['a'] += 1\nbump(df)\nfit = df.describe()"
+    model = fake([{"name": "python", "args": {"code": code, "record": False}}, "Done.", "Seen."])
+    session = peter("Bump it", ns=ns, model=model, quiet=True)
+    assert "[Names added: bump, fit (DataFrame 8 x 1); changed: df]" in session.messages[-2].text
+    entries = [json.loads(line) for line in session.file.read_text("utf-8").splitlines()]
+    assert [e["record"] for e in entries if e["type"] == "code"] == [True]
+    df.loc[0, "a"] = 99
+    ns["session"] = session  # it changes with every turn, which is no news
+    model.requests.clear()
+    session("And now?")
+    prompt = "".join(m.text for m in model.requests[-1].messages if m.role == "user").rpartition("Bump it")[2]
+    assert "\n~ df  DataFrame  3 x 1" in prompt and "\n~ fit" not in prompt and "~ session" not in prompt

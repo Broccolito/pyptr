@@ -27,6 +27,7 @@ import itertools
 import json
 import linecache
 import logging
+import numbers
 import os
 import reprlib
 import signal
@@ -51,7 +52,6 @@ OUTPUT_LIMIT = 1_000_000  # characters printed that are kept per call
 VALUE_LIMIT = 100_000  # characters of one value or error message
 RICH_LIMIT = 10_000_000  # characters of one HTML, image or other rich form; a longer one is left out
 FIGURE_LIMIT = 50  # figures drawn per call
-IMAGE_SIDE = 1568  # longest side of a figure, in pixels
 _POLL = 0.05  # seconds between two looks at the cancel event, and between two tries to stop
 _AGAIN = 1.0  # seconds after which a stop that the code swallowed is sent again
 
@@ -94,15 +94,18 @@ def evaluate(
 
     Raises:
         KeyboardInterrupt: The person pressed Ctrl-C. Its attribute `result` is the EvalResult.
+        ValueError: The timeout is not a number of seconds. Nothing ran.
 
     Examples:
         >>> evaluate("x = 20\\nx + 1", {}).output
         '21\\n'
     """
+    if timeout is not None and not (isinstance(timeout, numbers.Real) and timeout >= 0):  # it would limit nothing
+        raise ValueError(f"timeout must be a number of seconds, not {timeout!r}.")
     run = _Evaluation(code, ns, cancel, on_output, loop)
     with _CtrlC(run) as held:
         result, interrupt = run.run(timeout)
-    if interrupt := held.late() or interrupt:
+    if interrupt := held.late() or interrupt or held.hit:
         interrupt.result = result  # type: ignore[attr-defined]
         try:
             raise interrupt
@@ -117,6 +120,7 @@ class _CtrlC:
     def __init__(self, run: _Evaluation) -> None:
         self.run = run
         self.before: Any = None
+        self.hit: BaseException | None = None  # what was raised in the code, which may have caught it
 
     def __enter__(self) -> _CtrlC:
         if threading.current_thread() is threading.main_thread() and callable(signal.getsignal(signal.SIGINT)):
@@ -128,10 +132,16 @@ class _CtrlC:
             signal.signal(signal.SIGINT, self.before)
 
     def _handle(self, signum: int, frame: Any) -> None:
-        if self.run.open:
-            self.before(signum, frame)
-        else:
+        if not self.run.open:
             self.run.pressed = True
+            return
+        try:
+            self.before(signum, frame)
+        except KeyboardInterrupt as error:  # a front end may have asked instead
+            self.hit = type(error)(*error.args)  # a copy, as the traceback holds the objects of the code
+            self.run._sent = time.monotonic()
+            self.run._why = self.run._why or "interrupt"  # the watcher stops code that goes on
+            raise
 
     def late(self) -> BaseException | None:
         """What a Ctrl-C that had to wait raises."""
@@ -171,7 +181,7 @@ def aside() -> Iterator[None]:
 
 
 def result_text(result: EvalResult, *, budget: int) -> str:
-    """What the model reads about a call: the output, then how the code ended and which names changed.
+    """What the model reads about a call: the output, then how the code ended and which names and settings changed.
 
     Secrets are removed. Output over the budget loses its middle, and a line says how to get all of it.
 
@@ -192,18 +202,17 @@ def result_text(result: EvalResult, *, budget: int) -> str:
         "syntax": "[Syntax error; nothing ran.]",
     }[result.status]
     changes = result.changes
-    kinds = (("added", changes.added), ("changed", changes.modified), ("removed", changes.removed))
-    if names := "; ".join(f"{kind}: {_some(names)}" for kind, names in kinds if names):
-        tail = f"{tail}\n[Names {names}]".lstrip()
+    kinds = getattr(changes, "kinds", {})
+    added = [f"{name} ({kinds[name]})" if name in kinds else name for name in changes.added]
+    parts = (("added", added), ("changed", changes.modified), ("removed", changes.removed))
+    if names := "; ".join(f"{part}: {_workspace.listed(names)}" for part, names in parts if names):
+        tail += f"\n[Names {names}]"
+    tail = "\n".join([tail, *(f"[{line}]" for line in getattr(changes, "state", ()))]).strip()
     body = _redact.redact(output.clean(result.output)).rstrip("\n")
     if not body.strip() and not tail:
         return "[no output]"
     body = output.cap(body, max(budget - _text.tokens(tail) - 40, 50))  # 40: the line that cap() adds
     return "\n".join(part for part in (body, tail) if part)
-
-
-def _some(names: list[str], most: int = 12) -> str:
-    return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
 
 
 class _Evaluation:
@@ -281,8 +290,10 @@ class _Evaluation:
             result.value = self.value
         self.value = None
         if self.total:
-            result.changes = _workspace.diff(before, _workspace.snapshot(self.ns))
-            _workspace.add_assigned(result.changes, before, self.body[: self.done + 1])
+            result.changes = changes = _workspace.diff(before, _workspace.snapshot(self.ns))
+            _workspace.add_assigned(changes, before, self.body[: self.done + 1])
+            kinds = {name: _workspace.kind_of(self.ns.get(name)) for name in changes.added[:12]}
+            changes.kinds = {name: kind for name, kind in kinds.items() if kind}
         return result, interrupt
 
     def _run(self, timeout: float | None) -> None:
@@ -334,7 +345,13 @@ class _Evaluation:
             for unit in units:
                 if self.cancel and self.cancel.is_set():
                     self._why = self._why or "interrupt"
-                if self._why or self.pressed:  # stopped before it began, or the last statement swallowed the stop
+                if self.pressed:  # before the code began: now a front end can ask what the person wants
+                    self.pressed = False
+                    if hasattr(signal, "pthread_kill"):  # the main thread may be waiting for this one
+                        signal.pthread_kill(cast(int, threading.main_thread().ident), signal.SIGINT)
+                    else:
+                        signal.raise_signal(signal.SIGINT)
+                if self._why:  # stopped before it began, or the last statement swallowed the stop
                     raise _Stop
                 value = eval(unit, self.ns)
                 if unit.co_flags & inspect.CO_COROUTINE:
@@ -535,14 +552,17 @@ def _chain(error: BaseException) -> Iterator[BaseException]:
 
 def _traceback(error: BaseException) -> list[str]:
     """The traceback as Python prints it, without pyptr's own frames."""
-    whole = traceback.TracebackException.from_exception(error)
-    todo: list[Any] = [whole]
-    while todo:
-        each = todo.pop()
-        if each is not None:
-            each.stack[:] = [frame for frame in each.stack if not frame.filename.startswith(_PACKAGE)]
-            todo += [each.__cause__, each.__context__, *(each.exceptions or ())]
-    return [_cut(line) for line in whole.format()]
+    from ._gate import trusted
+
+    with trusted():  # it reads the source of each frame
+        whole = traceback.TracebackException.from_exception(error)
+        todo: list[Any] = [whole]
+        while todo:
+            each = todo.pop()
+            if each is not None:
+                each.stack[:] = [frame for frame in each.stack if not frame.filename.startswith(_PACKAGE)]
+                todo += [each.__cause__, each.__context__, *(each.exceptions or ())]
+        return [_cut(line) for line in whole.format()]
 
 
 def _message(error: BaseException) -> str:
@@ -589,6 +609,8 @@ _RICH = {
 
 def _mimebundle(value: Any) -> dict[str, Any]:
     """{"text/plain": ..., "text/html": ...}, from the methods Jupyter uses."""
+    if isinstance(value, Image):  # of a tool: its repr would be all of its bytes
+        return _bounded({"text/plain": f"<Image {value.media_type}>", value.media_type: value.data})
     data: dict[str, Any] = {"text/plain": _repr(value)}
     cls = type(value)  # looked up on the class: some objects answer to any attribute
     if hasattr(cls, "_repr_mimebundle_"):
@@ -629,8 +651,13 @@ def _images(outputs: list[dict[str, Any]]) -> list[Image]:
 
 
 def _png(figure: Any) -> bytes:
+    from . import _config
+    from ._gate import trusted
+
+    with trusted():
+        side = _config.get("result.image_side")
     file = io.BytesIO()
-    dpi = min(figure.dpi, IMAGE_SIDE / (max(figure.get_size_inches()) + 0.2))  # the margin "tight" adds
+    dpi = min(figure.dpi, side / (max(figure.get_size_inches()) + 0.2))  # the margin "tight" adds
     figure.savefig(file, format="png", dpi=dpi, bbox_inches="tight")
     figure.stale = False  # savefig leaves it True; from here on True means changed since it was shown
     return file.getvalue()
@@ -894,7 +921,10 @@ def _switch(original: Any) -> Any:
         if _active() is None:
             original(*args, **kwargs)
         elif not any(isinstance(x, str) for x in (*args, *kwargs.values())):
-            contextvars.Context().run(original, *args)  # matplotlib finds out which backend the person has
+            from ._gate import trusted
+
+            with trusted():
+                contextvars.Context().run(original, *args)  # matplotlib finds out which backend the person has
 
     return switch
 

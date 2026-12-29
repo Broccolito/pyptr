@@ -1,0 +1,38 @@
+{
+ "files": [
+  "docs/guide/skills-plugins.md",
+  "docs/guide/mcp.md",
+  "docs/guide/extending.md",
+  "docs/reference/extension.md"
+ ],
+ "code_lines": 0,
+ "tests_passed": 98,
+ "tests_failed": 1,
+ "lint_clean": true,
+ "notes": "All four pages are written in full; every runnable example passes in tests/test_docs.py. The acceptance is NOT fully met: test_pages_use_only_public_names fails because it rejects the `::: pyptr._x` lines the unit asks for. It stops at ask-peter.md, but extension.md has the same lines. With those lines ignored, no page breaks the rule. One earlier full run had a second failure I did not identify; it was gone in the next run.\n\nThe strict build reports no issues. I built in a scratch copy, because others were writing too. All pages were screenshotted at 1280 and 390 px, light and dark; I looked at a selection, not every image. After the last screenshots I changed only two sentences in extending.md.\n\nlint_clean: ruff and mypy were not run, since the files are Markdown only.\n\nChoices: \"Prompt templates and project instructions\" became two sections. \"Other kinds\" became objects, undo and models. extending.md ends its examples by removing its additions, because a leftover provider broke the coach() example in harnesses.md.\n\nInstalls used temporary configurations. The Claude Code and Codex plugin and `mcp add` commands worked from the local folder, not from GitHub. `pyptr mcp` was driven by a small JSON-RPC client against a real served session.",
+ "needs_from_others": [
+  "tests/test_docs.py, test_pages_use_only_public_names: ignore mkdocstrings lines, e.g. `text = re.sub(r\"(?m)^::: .*\", \"\", path.read_text())`. It fails now on every reference page that uses `::: pyptr._module.name`.",
+  "src/pyptr/_registry.py policy(): the example returns Verdict(...), which is not public. Replace its last line with `...         return {\"action\": \"deny\", \"reason\": \"Raw data stays as it is.\"}` and the text of fn with: \"Called with each operation that is about to happen; `op.kind`, `op.target` and `op.detail` describe it. It returns None for no opinion, or a dict of `action` (\\\"allow\\\", \\\"ask\\\" or \\\"deny\\\") and `reason`. Raising PermissionDenied also denies, and so does a policy that fails. It is returned unchanged.\" Then `show_docstring_examples: false` can go from docs/reference/extension.md.",
+  "src/pyptr/_registry.py hook(): after the sentence on \"tool_start\" add: \"On \\\"tool_end\\\", `{\\\"result\\\": ...}` replaces what the model gets.\"",
+  "src/pyptr/_registry.py command(): add to fn: \"A text that it returns is shown, and `{\\\"prompt\\\": \\\"...\\\"}` is sent to the model.\"",
+  "src/pyptr/_types.py, classes without a docstring. Text: \"Text that the model reads or writes.\" Image: \"An image: the bytes of the file and their media type.\" ToolCall: \"A tool call of the model. `error` says why its arguments could not be read.\" Message: \"One message. `content` is a list of blocks; `text` joins the text blocks.\" EvalResult: \"What running a piece of code gave.\" Answer: \"The person's answer. `text` is what they said instead of a plain no.\" Question: \"A question of the agent to the person. With `multi`, several options may be chosen.\"",
+  "src/pyptr/_gate.py: Kind lists \"import\", but I found no place that makes such an operation, so the pages leave it out. Remove it or emit it.",
+  "src/pyptr/_gate.py: `inspect(code=\"list(map(xs.append,[1]))\")` still passes as read-only (I ran it through `pyptr mcp`). mcp.md lists it under Limits; delete that line when it is fixed.",
+  "A ToolResult's `details` are not in the saved session (.jsonl or .ipynb). If the contract wants them stored, the code needs a change; extension.md says only that hooks see them and they are not sent."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Not verified: that Claude Code or Codex actually connects to `pyptr mcp` and calls its tools. `claude mcp list` did not check the server because the scratch folder was not trusted, and no live model was used.",
+  "Not verified: the plugins' own start command `uvx pyptr@0.1.0 mcp`, which needs pyptr on PyPI, and the marketplace commands with `Broccolito/pyptr` on GitHub.",
+  "`biorouter extension install pyptr.brxt` did not complete: with uv offline, `uv sync` could not find httpx2. The page gives the command as the plain install line.",
+  "Not tried: Claude Desktop, Cursor and VS Code. Their JSON entries are written from the known formats.",
+  "Not verified: pyptr.login(\"mcp:...\") in a browser, scope=\"keyring\", token renewal, slot= and storing a key again after an entry changes. These come from the source and the units' reports.",
+  "Not run by me: serving from Jupyter or IPython, the one-hour maximum, and code running on after a client cancels. These come from the C8 report and the source.",
+  "Not run by me: which skills lose their descriptions first when the budget is exceeded, `when_to_use`, `disable-model-invocation` in a user's own skill, and `pyptr.setup(\"project\")`.",
+  "Not run by me: that an agent never gets a looser mode than its caller, that a built-in slash command wins over an added one of the same name, prompt_block(when=\"turn\"), and describers for AnnData and fitted models.",
+  "The page says describers and undo copiers of a plugin stay after it is turned off. That is from the C11 report; I only saw that registry() neither lists nor removes them.",
+  "When the default model is a Claude Code or Codex login, a router whose function fails or gives None ends in ConfigError. I saw this for a failing function; extending.md lists it as a limit."
+ ],
+ "defects_fixed": [],
+ "parity_lines": []
+}

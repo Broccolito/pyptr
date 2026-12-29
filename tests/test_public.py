@@ -45,7 +45,11 @@ def test_every_public_name_is_there():
 
 def test_the_contract_names_every_public_name():
     classes = {name for name, place in pyptr._PUBLIC.items() if place.startswith(("_errors:", "_types:"))}
-    assert set(pyptr.__all__) - classes <= contract_names()
+    assert set(pyptr.__all__) - classes <= contract_names() <= set(pyptr.__all__)
+
+
+def test_ipython_finds_the_extension():
+    assert callable(pyptr.load_ipython_extension) and "load_ipython_extension" not in pyptr.__all__
 
 
 def test_the_module_can_be_reloaded():

@@ -46,7 +46,7 @@ class _Refused(McpError):
     data: Any = None
 
 
-class _NoAnswer(McpError):
+class NoReply(McpError):
     """The time is over."""
 
 
@@ -109,7 +109,7 @@ class _Stdio:
         self._awaited = 0
         self._answers: queue.SimpleQueue[Message | None] = queue.SimpleQueue()  # None: the process has ended
         self._outgoing: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()  # None: close its input
-        self._said: deque[bytes] = deque(maxlen=8)  # the last it wrote that is no message
+        self.said: deque[bytes] = deque(maxlen=50)  # the last it wrote that is no message
         for work in (self._write, self._read, self._drain):
             thread = threading.Thread(target=work, name=f"pyptr-mcp-{spec.name}", daemon=True)
             thread.start()
@@ -131,7 +131,7 @@ class _Stdio:
                 for line in stdout:
                     messages = _decoded(line)
                     if messages is None:
-                        self._said.append(line[-65536:])
+                        self.said.append(line[-65536:])
                     for message in messages or ():
                         if "method" not in message and message.get("id") == self._awaited:
                             self._answers.put(message)
@@ -144,7 +144,7 @@ class _Stdio:
     def _drain(self) -> None:
         with self._process.stderr as stderr:  # type: ignore[union-attr]
             while chunk := os.read(stderr.fileno(), 65536):
-                self._said.append(chunk)
+                self.said.append(chunk)
 
     def exchange(self, message: Message, clock: _Clock, headers: Mapping[str, str]) -> Message:
         """Send a request and wait for its answer, in short steps so that Ctrl-C works everywhere."""
@@ -160,10 +160,10 @@ class _Stdio:
                 raise _Exited(self._ending())
             if answer["id"] == self._awaited:  # not a late one
                 return answer
-        raise _NoAnswer("")
+        raise NoReply("")
 
     def send(self, message: Message, headers: Mapping[str, str]) -> None:
-        self._outgoing.put(_encoded(message) + b"\n")
+        self._outgoing.put(encoded(message) + b"\n")
 
     def _ending(self) -> str:
         """How the process ended, with its last words."""
@@ -171,12 +171,8 @@ class _Stdio:
         with suppress(subprocess.TimeoutExpired):
             self._process.wait(1)
         code = self._process.returncode
-        said = redact(b"".join(self._said).decode("utf-8", "replace")).strip()[-4000:]
-        return (
-            f"MCP server {self._name} has stopped"
-            + (f" with exit code {code}." if code is not None else ".")
-            + (f" Its last output:\n{said}" if said else "")
-        )
+        ended = f" with exit code {code}" if code is not None else ""
+        return f"MCP server {self._name} has stopped{ended}. {_last(self.said)}".strip()
 
     def hang_up(self) -> None:
         self._end = self._end or time.monotonic() + GRACE
@@ -199,6 +195,7 @@ class _Http:
     def __init__(self, spec: ServerSpec, handle: Callable[[Any, Message], None]) -> None:
         self.alive = True
         self.session: str | None = None
+        self.said: deque[bytes] = deque(maxlen=50)  # its log messages
         self._name, self._handle = spec.name, handle
         self._url = expand(spec.url or "")
         self._headers = {}
@@ -237,7 +234,7 @@ class _Http:
                 "POST",
                 self._url,
                 headers=sent,
-                json=_encoded(message),
+                json=encoded(message),
                 cancel=clock,
                 timeout=HARD_LIMIT * clock.timeout,
                 on_headers=self._opened if message["method"] == "initialize" else None,
@@ -266,7 +263,7 @@ class _Http:
                 f'MCP server {self._name} needs a sign-in. Run pyptr.login("mcp:{self._name}"), then retry.'
             )
         if error.status is None and clock.is_set():
-            return _NoAnswer("")
+            return NoReply("")
         failure = _Refused(f"MCP server {self._name}: {error.message}")
         failure.status = error.status
         return failure
@@ -278,7 +275,7 @@ class _Http:
         limit = GRACE if message.get("method") == "notifications/cancelled" else 10
         with suppress(PyptrError):
             sent = self._all_headers(headers)
-            _http.send("POST", self._url, headers=sent, json=_encoded(message), timeout=limit)
+            _http.send("POST", self._url, headers=sent, json=encoded(message), timeout=limit)
 
     def hang_up(self) -> None:
         pass
@@ -292,7 +289,12 @@ class _Http:
                 _http.send("DELETE", self._url, headers=self._all_headers({}), timeout=GRACE)
 
 
-def _encoded(message: Message) -> bytes:
+def _last(said: deque[bytes]) -> str:
+    text = redact(b"".join(said.copy()).decode("utf-8", "replace")).strip()[-4000:]
+    return f"Its last output:\n{text}" if text else ""
+
+
+def encoded(message: Message) -> bytes:
     """ASCII only: some servers read their input in another encoding."""
     return json.dumps(message, separators=(",", ":"), allow_nan=False).encode()
 
@@ -412,6 +414,10 @@ class Connection:
     def close(self) -> None:
         self._link.close()
 
+    def said(self) -> str:
+        """What the server wrote to its log lately."""
+        return _last(self._link.said)
+
     # ---- the protocol version
 
     def _handshake(self, *, cached: bool = True) -> None:
@@ -428,7 +434,7 @@ class Connection:
         if want != "legacy":
             try:
                 found = self._discover(PROBE_TIMEOUT if want == "auto" else self.spec.timeout)
-            except _NoAnswer:
+            except NoReply:
                 if want == "modern":
                     raise
                 found, silent = False, True
@@ -463,7 +469,7 @@ class Connection:
         return True
 
     def _initialize(self) -> None:
-        hello = {"protocolVersion": LEGACY[0], "capabilities": {}, "clientInfo": _client_info()}
+        hello = {"protocolVersion": LEGACY[0], "capabilities": {}, "clientInfo": client_info()}
         version = self._exchange("initialize", hello).get("protocolVersion")
         if version not in LEGACY:
             raise McpError(f"MCP server {self.spec.name} speaks protocol version {version}, which pyptr does not.")
@@ -479,7 +485,7 @@ class Connection:
             answer = self._exchange(method, params, headers=headers)
             self._assumed = False
             return answer
-        except (_Refused, _NoAnswer, _Exited) as error:
+        except (_Refused, NoReply, _Exited) as error:
             status = error.status if isinstance(error, _Refused) else None
             # some servers say 400 for this, which can also be the answer to a call
             lost = status == 404 or (status == 400 and re.search(r"session|initializ", str(error), re.I))
@@ -509,7 +515,7 @@ class Connection:
             meta |= {
                 META + "protocolVersion": MODERN,
                 META + "clientCapabilities": {},
-                META + "clientInfo": _client_info(),
+                META + "clientInfo": client_info(),
             }
             sent = {"mcp-protocol-version": MODERN, "mcp-method": method, **(headers or {})}
         message = {"jsonrpc": "2.0", "id": id, "method": method, "params": {**params, "_meta": meta}}
@@ -517,9 +523,9 @@ class Connection:
         self._running = (f"p{id}", clock)
         try:
             answer = self._link.exchange(message, clock, sent)
-        except _NoAnswer:
+        except NoReply:
             self._cancel(message, "timeout")
-            raise _NoAnswer(f"MCP server {self.spec.name} did not answer {method} within {timeout:g} s.") from None
+            raise NoReply(f"MCP server {self.spec.name} did not answer {method} within {timeout:g} s.") from None
         except (KeyboardInterrupt, Cancelled):
             self._cancel(message, "user interrupt")
             raise
@@ -554,6 +560,10 @@ class Connection:
                 link.send({"jsonrpc": "2.0", "id": message["id"], **answer}, self._headers())
         elif method == "notifications/tools/list_changed":
             self._stale = True
+        elif method == "notifications/message" and isinstance(params, dict):
+            said = params.get("data")
+            text = said if isinstance(said, str) else json.dumps(said, ensure_ascii=False)
+            link.said.append(text.encode("utf-8", "replace")[-65536:] + b"\n")
         elif method == "notifications/progress" and isinstance(params, dict):
             running = self._running
             if running and params.get("progressToken") == running[0]:
@@ -604,7 +614,7 @@ class Connection:
             _config.write_file(_cache_file(self.spec), json.dumps(self._cache), private=True)
 
 
-def _client_info() -> dict[str, str]:
+def client_info() -> dict[str, str]:
     from .. import __version__
 
     return {"name": "pyptr", "version": __version__}

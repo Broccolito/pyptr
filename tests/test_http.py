@@ -305,7 +305,7 @@ def test_the_headers_of_a_reply_are_reported(server):
 
 @pytest.mark.parametrize("first", [b"", b"data: 1\n\n"])
 def test_cancel_takes_effect_while_the_server_is_silent(server, first):
-    gone = threading.Event()
+    gone, over = threading.Event(), threading.Event()
 
     def slow(handler):
         if first:
@@ -318,7 +318,8 @@ def test_cancel_takes_effect_while_the_server_is_silent(server, first):
             if handler.connection.recv(1) == b"":
                 gone.set()
         else:
-            time.sleep(4)
+            over.wait(4)
+            handler.close_connection = True  # else the thread that reads waits for its first byte for minutes
 
     server.replies = [slow]
     cancel = threading.Event()
@@ -327,6 +328,7 @@ def test_cancel_takes_effect_while_the_server_is_silent(server, first):
     with pytest.raises(ProviderError, match="cancelled"):
         list(events(server, cancel))
     assert time.perf_counter() - start < 2
+    over.set()
     if first:
         assert gone.wait(2)  # the server sees the connection close
 

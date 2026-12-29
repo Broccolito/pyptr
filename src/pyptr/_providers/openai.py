@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import time
+import warnings
 from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import dataclass, field, replace
@@ -37,7 +38,8 @@ REASONING_FIELDS = ("reasoning_content", "reasoning", "reasoning_text")
 Kind = Literal["text", "thinking"]
 CONTEXT_FIELDS = ("context_length", "max_context_length", "max_model_len", "context_window")
 
-_listings: dict[str, tuple[float, list[ModelInfo]]] = {}  # by address
+_told: set[str] = set()  # notices given in this process
+_listings: dict[tuple[str, str], tuple[float, list[ModelInfo]]] = {}  # by name and address
 
 
 # ---------------------------------------------------------------- the reply being streamed
@@ -378,7 +380,7 @@ class OpenAIResponses(Adapter):
             body["prompt_cache_options"] = {"mode": "implicit"}
         level = _catalog.level(model, request.thinking)
         if level == "off":
-            if "off" in facts.get("levels", ()):
+            if "off" in facts.get("levels", ()) or (model.thinking and not facts):
                 body["reasoning"] = {"effort": "none"}
         elif level or model.thinking:
             body["reasoning"] = {**({"effort": level} if level else {}), "summary": "auto"}
@@ -456,6 +458,10 @@ class OpenAIResponses(Adapter):
                 parts.update({key: part for key in (index, item.get("id")) if key is not None})
             return part
 
+        def gap(part: Part) -> str:
+            """What separates a message from an earlier one of the same reply."""
+            return "\n\n" if any(p.kind == "text" and p.chunks for p in reply.parts[: part.index]) else ""
+
         def finish(index: Any, item: dict[str, Any]) -> Iterator[Delta]:
             nonlocal refused
             part = start(index, item)
@@ -465,7 +471,8 @@ class OpenAIResponses(Adapter):
                 part.phase = item.get("phase") or part.phase
                 content = item.get("content") or []
                 refused = refused or any(c.get("type") == "refusal" for c in content)
-                yield from reply.settle(part, "".join(c.get("text") or c.get("refusal") or "" for c in content))
+                text = "".join(c.get("text") or c.get("refusal") or "" for c in content)
+                yield from reply.settle(part, text and gap(part) + text)
             elif item["type"] == "function_call":
                 yield from reply.settle(part, item.get("arguments"))
             else:
@@ -481,6 +488,8 @@ class OpenAIResponses(Adapter):
                 part = find(event.get("output_index"), event.get("item_id"))
                 if part and part.kind == STREAMED[type]:
                     refused = refused or type == "response.refusal.delta"
+                    if part.kind == "text" and not part.chunks and event["delta"]:
+                        yield from reply.add(part, gap(part))
                     yield from reply.add(part, event["delta"])
             elif type == "response.output_item.added":
                 item = event["item"]
@@ -606,7 +615,22 @@ class OpenAIChat(Adapter):
         return body
 
     def _thinking(self, request: Request) -> dict[str, Any]:
-        """The fields that set the thinking level."""
+        """The fields that set the thinking level. The person is told, once per model, when it cannot be sent."""
+        fields, wanted, ref = self._thinking_fields(request), request.thinking, request.model.ref
+        text = ""
+        if wanted == "off":
+            if not fields and request.model.thinking:
+                text = f"{ref} cannot be told not to think, so it may."
+        elif wanted and not fields:
+            text = f"The thinking level {wanted} is not sent: {ref} takes none."
+        elif wanted and not re.search("effort|max_tokens", compact(fields)):
+            text = f"Thinking is turned on, without the level {wanted}: {ref} takes none."
+        if text and text not in _told:
+            _told.add(text)
+            request.options.get("notice", warnings.warn)(text)
+        return fields
+
+    def _thinking_fields(self, request: Request) -> dict[str, Any]:
         model, facts = request.model, _catalog.facts(request.model)
         level = _catalog.level(model, request.thinking)
         if self.record.local and level:
@@ -782,11 +806,11 @@ class OpenAIChat(Adapter):
         if not self.record.local:
             return super().models()
         base = self.record.base_url or ""
-        asked, found = _listings.get(base, (0.0, []))
+        asked, found = _listings.get((self.name, base), (0.0, []))
         if not found or time.monotonic() - asked > LISTING_SECONDS:
-            # only Ollama has the local_only policy, and only Ollama lists models its own way
-            found = self._ollama(base.removesuffix("/v1")) if "local_only" in self.record.extra else self._listed(base)
-            _listings[base] = time.monotonic(), found
+            form = self._switch("listing")
+            found = getattr(self, f"_{form}")(base.removesuffix("/v1")) if form else self._listed(base)
+            _listings[self.name, base] = time.monotonic(), found
         return [replace(model) for model in found]
 
     def _ask(self, method: str, url: str, json: Any = None) -> dict[str, Any]:
@@ -808,7 +832,32 @@ class OpenAIChat(Adapter):
             sizes = [*map(row.get, CONTEXT_FIELDS), meta.get("n_ctx"), meta.get("n_ctx_train")]
             takes = _dict(row.get("architecture")).get("input_modalities") or ()
             if isinstance(row.get("id"), str):
-                found.append(self._local(row["id"], context_window=_size(*sizes), images="image" in takes))
+                found.append(self._local(row["id"], context_window=size_of(*sizes), images="image" in takes))
+        return found
+
+    def _lmstudio(self, root: str) -> list[ModelInfo]:
+        """LM Studio's own listing, which says what each model can do; an old version has only the other one."""
+        rows = None
+        try:
+            rows = self._ask("GET", f"{root}/api/v1/models").get("models")
+        except ProviderError as error:
+            if error.status is None:
+                raise
+        if rows is None:
+            return self._listed(f"{root}/v1")
+        found = []
+        for row in _rows(rows):
+            if row.get("type") != "llm" or not isinstance(row.get("key"), str):
+                continue
+            caps = _dict(row.get("capabilities"))
+            sizes = [_dict(one.get("config")).get("context_length") for one in _rows(row.get("loaded_instances"))]
+            known = {
+                "context_window": size_of(*sizes) or size_of(row.get("max_context_length")),
+                "images": caps.get("vision") is True,
+                "tools": caps.get("trained_for_tool_use") is not False,
+                "thinking": bool(caps.get("reasoning")),
+            }
+            found.append(self._local(row["key"], **known))
         return found
 
     def _ollama(self, root: str) -> list[ModelInfo]:
@@ -837,7 +886,7 @@ class OpenAIChat(Adapter):
                 }
             trained = [n for key, n in _dict(shown.get("model_info")).items() if key.endswith(".context_length")]
             set_to = re.search(r"^\s*num_ctx\s+(\d+)", str(shown.get("parameters") or ""), re.M)
-            window = _size(int(set_to[1]) if set_to else None, *trained)
+            window = size_of(int(set_to[1]) if set_to else None, *trained)
             away = any(row.get(key) for row in (tag, shown) for key in ("remote_host", "remote_model"))
             if away or re.search(r"[:-]cloud$", id):
                 known |= {"local": False, "price_in": None, "price_out": None}
@@ -848,7 +897,7 @@ class OpenAIChat(Adapter):
         return ModelInfo(self.name, id, id, **{"local": True, "price_in": 0.0, "price_out": 0.0, **known})
 
 
-def _size(*candidates: Any) -> int | None:
+def size_of(*candidates: Any) -> int | None:
     """The context window: the smallest of the sizes a server gives."""
     return min((n for n in candidates if type(n) is int and n > 0), default=None)
 

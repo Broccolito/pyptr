@@ -67,7 +67,9 @@ def test_what_a_run_shows(capsys):
     model = fake([["Let me look.", code("print('inside')\n1 / 0")], "It fails.\nThe end."])
     with _config.override(verbose=True):
         peter("go", ns={}, model=model)
-    out = capsys.readouterr().out
+    out, err = capsys.readouterr()
+    assert not out  # a script keeps its own output
+    out = err
     assert "Let me look." in out and out.endswith("It fails.\nThe end.\n")
     row = next(line for line in out.splitlines() if line.startswith("  python  "))
     assert "[failed, " in row and out.index("Let me look.\n") < out.index(row)

@@ -53,6 +53,8 @@ class NobodyToAsk(PermissionDenied):
 
 
 class BudgetExceeded(PyptrError):
+    """The run reached a limit of its budget: `kind` is which, `limit` how much and `used` how much was used."""
+
     def __init__(self, message: str, *, kind: str, limit: float, used: float, **kw: Any) -> None:
         super().__init__(message, **kw)
         self.kind, self.limit, self.used = kind, limit, used

@@ -1,4 +1,4 @@
-"""One registry for everything that can be added: tools, members, hooks, commands, providers, prompt blocks, policies."""
+"""One registry for everything that can be added: tools, hooks, commands, providers, prompt blocks, agents and others."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from ._errors import ConfigError, PermissionDenied
 from ._lane import in_agent
 from ._redact import redact
 from ._text import closest
-from ._types import EVENTS, Event, Image, Text, Tool, ToolResult
+from ._types import EVENTS, Event, Image, Message, ModelInfo, Request, Text, Tool, ToolResult
 
 Matcher = str | Callable[[Event], Any] | None
 
@@ -47,21 +47,44 @@ class _Hook:
 class _Entry:
     value: Any
     source: str
+    fn: Any = None  # what the person gave
 
 
-_KINDS = ("tool", "member", "hook", "command", "provider", "prompt", "policy")
-_tables: dict[str, dict[str, _Entry]] = {kind: {} for kind in _KINDS}  # inner dicts are replaced, never changed
+_KINDS = ("tool", "member", "hook", "command", "provider", "prompt", "policy", "agent")
+tables: dict[str, dict[str, _Entry]] = {kind: {} for kind in _KINDS}  # inner dicts are replaced, never changed
 _lock = threading.Lock()
-_loading: contextvars.ContextVar[str | None] = contextvars.ContextVar("pyptr_loading", default=None)
+_loading: contextvars.ContextVar[tuple[str, list[str]] | None] = contextvars.ContextVar("pyptr_loading", default=None)
 
 
-def _add(kind: str, name: str, value: Any, source: str) -> None:
-    """Add or replace. What pyptr brings never replaces what somebody else added under that name."""
+def add(kind: str, name: str, value: Any, source: str, fn: Any = None) -> bool:
+    """Add or replace. False when somebody else's entry of that name stays.
+
+    What pyptr brings replaces nothing of others, and what a plugin brings only what pyptr brought.
+    """
     with _lock:
-        table = _tables[kind]
-        if source == "builtin" and name in table and table[name].source != "builtin":
-            return
-        _tables[kind] = {**table, name: _Entry(value, source)}
+        table = tables[kind]
+        held = table[name].source if name in table else source
+        if held != source and (source == "builtin" or (source.startswith("plugin:") and held != "builtin")):
+            if (plugin := _loading.get()) and source != "builtin":
+                plugin[1].append(f"{kind} {name}")
+            return False
+        tables[kind] = {**table, name: _Entry(value, source, fn)}
+        return True
+
+
+def drop(chosen: Callable[[str, _Entry], bool]) -> bool:
+    """Take the chosen entries away. Returns whether there were any."""
+    gone = []
+    with _lock:
+        for kind, table in tables.items():
+            tables[kind] = {name: entry for name, entry in table.items() if not chosen(name, entry)}
+            gone += [(kind, name) for name in table.keys() - tables[kind].keys()]
+    for kind, name in gone:
+        if kind == "provider":
+            from . import _providers
+
+            _providers.registered.pop(name, None)
+    return bool(gone)
 
 
 def _allowed_source(kind: str, fn: Any) -> str:
@@ -74,33 +97,47 @@ def _allowed_source(kind: str, fn: Any) -> str:
     return source
 
 
-def _add_public(kind: str, name: str, value: Any, fn: Any) -> None:
-    _add(kind, name, value, _allowed_source(kind, fn))
+def _add_public(kind: str, name: str, value: Any, fn: Any) -> bool:
+    return add(kind, name, value, _allowed_source(kind, fn), fn)
 
 
 def _source(fn: Any) -> str:
     """Who adds it: the plugin being loaded, "builtin", "user" for a script or notebook, else the package."""
     package = (getattr(fn, "__module__", None) or "__main__").partition(".")[0]
-    return _loading.get() or {"pyptr": "builtin", "__main__": "user"}.get(package, package)
+    plugin = _loading.get()
+    return plugin[0] if plugin else {"pyptr": "builtin", "__main__": "user"}.get(package, package)
 
 
 @contextmanager
-def loading(source: str) -> Iterator[None]:
-    """Everything added inside belongs to `source`. When the block raises, nothing of it stays."""
-    before = dict(_tables)
-    token = _loading.set(source)
+def loading(source: str) -> Iterator[list[str]]:
+    """Everything added inside belongs to `source`. When the block raises, nothing of it stays.
+
+    Gives a list of what was not added because the person has something of that name.
+    """
+    before, taken = dict(tables), list[str]()
+    token = _loading.set((source, taken))
     try:
-        yield
+        yield taken
     except BaseException:
         with _lock:
-            _tables.update(before)
+            tables.update(before)
         raise
     finally:
         _loading.reset(token)
 
 
 def _values(kind: str) -> dict[str, Any]:
-    return {name: entry.value for name, entry in _tables[kind].items()}
+    return {name: entry.value for name, entry in tables[kind].items()}
+
+
+def agents() -> dict[str, tuple[Any, str]]:
+    """The agents that code defined, with their sources, by name."""
+    return {name: (entry.value, entry.source) for name, entry in tables["agent"].items()}
+
+
+def add_agent(name: str, agent: Any) -> None:
+    plugin = _loading.get()
+    add("agent", name, agent, plugin[0] if plugin else "user", agent)
 
 
 def _key(fn: Any) -> str:
@@ -185,12 +222,25 @@ def tool(
 
 def add_tool(tool: Tool) -> None:
     """Add a tool record. A later tool of the same name replaces it, but a built-in one never replaces another's."""
-    _add("tool", tool.name, tool, tool.source)
+    add("tool", tool.name, tool, tool.source)
 
 
 def tools() -> dict[str, Tool]:
     """All registered tools by name."""
     return _values("tool")
+
+
+def helpers() -> list[str]:
+    """A line for each tool that only code can call: `peter.count_rows(table, limit=10)  Count the rows of a table.`"""
+    lines = []
+    for name, tool in tools().items():
+        if not tool.model_facing:
+            given, needed = tool.schema.get("properties", {}), tool.schema.get("required", ())
+            defaults = {arg: about.get("default") if isinstance(about, dict) else None for arg, about in given.items()}
+            args = [arg if arg in needed else f"{arg}={default!r}" for arg, default in defaults.items()]
+            text = " ".join(tool.description.split("\n\n")[0].split())
+            lines.append(f"peter.{name}({', '.join(args)})  {text}".rstrip())
+    return lines
 
 
 _SECTION = re.compile(r"(Args|Arguments|Parameters|Returns|Yields|Raises|Examples?|Notes?|See Also|Attributes):\s*$")
@@ -331,8 +381,10 @@ def hook(event: str, fn: Callable[[Event], Any] | None = None, *, matcher: Match
     """Run a function when something happens in any session.
 
     The function gets the event. What it returns, a dict or None, goes back to the session: on "tool_start",
-    `{"decision": "block", "reason": "..."}` stops the call and `{"args": {...}}` changes it. A hook on
-    "tool_start" that fails also stops the call; any other failure is only reported.
+    `{"decision": "block", "reason": "..."}` stops the call and `{"args": {...}}` changes it; on "input", the same
+    stops a prompt and `{"text": "..."}` changes it; on "permission_request", `{"decision": "allow"}` answers for the
+    person. A hook on "tool_start" or "input" that fails also stops what it was asked about; any other failure is only
+    reported.
 
     Args:
         event: Event name, such as "tool_start", "tool_end" or "run_end".
@@ -363,6 +415,7 @@ def hook(event: str, fn: Callable[[Event], Any] | None = None, *, matcher: Match
     return fn
 
 
+_GUARDED = ("tool_start", "input")  # events before something happens
 _told: set[tuple[str, str]] = set()  # (session, hook and event) of failures already reported
 
 
@@ -370,10 +423,10 @@ def emit(event: Event, listeners: Iterable[Callable[[Event], Any]] = ()) -> list
     """Call listeners, then hooks in the order they were added, and return the dicts they gave back.
 
     A field of the event that a dict names is replaced, so the next hook and the caller see the change. A failing
-    hook becomes one "notice" event for the listeners; on "tool_start" it also blocks the call.
+    hook becomes one "notice" event for the listeners; on "tool_start" and "input" it also blocks what is to happen.
     """
     listeners = tuple(listeners)
-    hooks = [entry.value for entry in _tables["hook"].values() if entry.value.event == event.type]
+    hooks = [entry.value for entry in tables["hook"].values() if entry.value.event == event.type]
     answers: list[dict[str, Any]] = []
     for fn, matcher in (*((fn, None) for fn in listeners), *((h.fn, h.matcher) for h in hooks)):
         try:
@@ -385,7 +438,7 @@ def emit(event: Event, listeners: Iterable[Callable[[Event], Any]] = ()) -> list
                     answer = answer | {"result": as_result(answer["result"], event.data["result"])}
                 event.data.update({key: value for key, value in answer.items() if key in event.data})
                 answers.append(answer)
-            elif answer is not None and event.type == "tool_start":
+            elif answer is not None and event.type in _GUARDED:
                 raise TypeError(f"it returned {type(answer).__name__}, not a dict or None")
         except Exception as exc:
             try:
@@ -393,7 +446,7 @@ def emit(event: Event, listeners: Iterable[Callable[[Event], Any]] = ()) -> list
             except Exception:  # the error cannot be shown
                 why = type(exc).__name__
             text = redact(f"The hook {_label(fn)} on {event.type} failed: {why}")
-            if event.type == "tool_start":
+            if event.type in _GUARDED:
                 answers.append({"decision": "block", "reason": text})
             failure = (event.session, f"{_key(fn)} {event.type}")
             if event.type != "notice" and failure not in _told:
@@ -423,7 +476,7 @@ def matches(matcher: Matcher, event: Event) -> bool:
 
 def member(name: str, factory: Callable[[], Any]) -> None:
     """Add `peter.<name>`. `factory` is called on first use."""
-    _add("member", name, factory, _source(factory))
+    add("member", name, factory, _source(factory))
 
 
 def members() -> dict[str, Callable[[], Any]]:
@@ -485,22 +538,109 @@ def provider(name: str, factory: Callable[[], Any] | None = None, **meta: Any) -
     """
     if factory is None:
         return lambda f: provider(name, f, **meta)
-    from . import _providers
-
-    source = _allowed_source("provider", factory)
-    _providers.register(name, factory, **meta)
-    _add("provider", name, factory, source)
+    _add_provider(name, factory, factory, **meta)
     return factory
 
 
-def prompt_block(name: str, fn: Callable[[Any], str | None], *, when: str = "first") -> None:
-    """Add a text to the prompt. `fn(session)` gives it, or None for none.
+def _add_provider(name: str, factory: Callable[[], Any], fn: Any, **meta: Any) -> None:
+    from . import _providers
 
-    `when` is "system" (once, in the system prompt), "first" (with the first message) or "turn" (each prompt).
+    before = tables["provider"]
+    if _add_public("provider", name, factory, fn):
+        try:
+            _providers.register(name, factory, **meta)
+        except BaseException:
+            tables["provider"] = before
+            raise
+
+
+class _Router:
+    """A provider that passes each request on to the model a function chooses."""
+
+    def __init__(self, name: str, choose: Callable[[Any], str | None]) -> None:
+        self.name, self.choose = name, choose
+
+    def models(self) -> list[ModelInfo]:
+        return [ModelInfo(self.name, "auto", images=True, thinking=True, local=True)]  # the chosen one needs consent
+
+    def stream(self, request: Request) -> Iterator[Any]:
+        from . import _loop, _providers, _ui
+        from ._prompt import NO_IMAGE_TEXT
+        from ._providers import _catalog
+        from ._usage import price
+
+        try:
+            provider, model, thinking = _providers.resolve(self.choose(request))
+        except Exception as error:
+            text = f"The router {self.name} failed, and the default model answers: {type(error).__name__}: {error}"
+            if notice := request.options.get("notice"):
+                notice(text)
+            provider, model, thinking = _providers.resolve()
+        if isinstance(provider, _Router) or getattr(provider, "runs_tools", False):
+            raise ConfigError(f"The router {self.name} cannot use {model.ref}: it takes models that pyptr asks itself.")
+        _loop.consent(provider, model, _ui.QuietUI())
+        request = replace(request, model=model, thinking=thinking or _catalog.level(model, request.thinking))
+        if not model.images:
+            request.messages = [
+                replace(m, content=[Text(NO_IMAGE_TEXT) if isinstance(x, Image) else x for x in m.content])
+                for m in request.messages
+            ]
+        for item in provider.stream(request):
+            if isinstance(item, Message) and (usage := item.usage):
+                usage.provider, usage.model = usage.provider or model.provider, usage.model or model.id
+                usage.cost = price(usage, model) if usage.cost is None else usage.cost
+            yield item
+
+
+def router(name: str, fn: Callable[[Any], str | None] | None = None) -> Any:
+    """Add a model that lets a function choose the real one for each request.
+
+    Args:
+        name: What `model=` names it.
+        fn: Called with the `Request` before it is sent; `request.messages` is the conversation. It returns a model such
+            as "haiku" or "opus:high". None means the default model, which also answers when `fn` fails.
+
+    Returns:
+        The function, or a decorator when called without one.
+
+    Examples:
+        >>> @pyptr.router("thrifty")
+        ... def thrifty(request):
+        ...     return "opus" if len(request.messages) == 1 else "haiku"  # plan with one, work with the other
+        >>> peter("Refactor the cache", model="thrifty")
+    """
+    if fn is None:
+        return lambda f: router(name, f)
+    _add_provider(name, lambda: _Router(name, fn), fn, local=True)
+    return fn
+
+
+def prompt_block(name: str, fn: Callable[[Any], str | None] | None = None, *, when: str = "first") -> Any:
+    """Tell the model something in every session.
+
+    Args:
+        name: Names the block; it is the tag around the text.
+        fn: Called as `fn(session)`. It gives the text, or None for none, and is returned unchanged.
+        when: "system" (once, in the system prompt), "first" (with the first message) or "turn" (with each prompt, when
+            the text is another one than before).
+
+    Returns:
+        The function, or a decorator when called without one.
+
+    Raises:
+        ConfigError: There is no such place.
+
+    Examples:
+        >>> @pyptr.prompt_block("lab_rules", when="system")
+        ... def lab_rules(session):
+        ...     return "Report effect sizes with 95% intervals."
     """
     if when not in ("system", "first", "turn"):
         raise ConfigError(f'when= is "system", "first" or "turn", not "{when}".')
+    if fn is None:
+        return lambda f: prompt_block(name, f, when=when)
     _add_public("prompt", name, (when, fn), fn)
+    return fn
 
 
 def prompt_blocks(when: str) -> list[tuple[str, Callable[[Any], str | None]]]:
@@ -512,14 +652,15 @@ def policy(fn: Callable[[Any], Any]) -> Callable[[Any], Any]:
     """Add a permission policy, asked before the mode and the rules.
 
     Args:
-        fn: Called with each operation that is about to happen. It returns a verdict, or None for no opinion. It
-            is returned unchanged.
+        fn: Called with each operation that is about to happen: `op.kind` (such as "write", "spawn", or "tool" for
+            the code of the python tool), `op.target` and `op.detail`. It returns {"action": "allow", "ask" or
+            "deny", "reason": ...}, or None for no opinion.
 
     Examples:
         >>> @pyptr.policy
         ... def keep_raw(op):
         ...     if op.kind in ("write", "delete") and "/raw/" in op.target:
-        ...         return Verdict("deny", "Raw data stays as it is.")
+        ...         return {"action": "deny", "reason": "Raw data stays as it is."}
     """
     _add_public("policy", _key(fn), fn, fn)
     return fn
@@ -530,18 +671,30 @@ def policies() -> list[Callable[[Any], Any]]:
     return list(_values("policy").values())
 
 
-def listing() -> list[dict[str, str]]:
-    """Everything that was added to pyptr.
+def listing(*, remove: Any = None) -> list[dict[str, str]]:
+    """Everything that was added to pyptr, and the way to take something away again.
+
+    Args:
+        remove: What to remove first: the function that was added, or a name as it is listed.
 
     Returns:
         One dict per item: `kind`, `name` and `source` ("builtin", "user", or the package or plugin).
 
+    Raises:
+        ConfigError: Nothing like `remove` was added.
+
     Examples:
         >>> [item["name"] for item in pyptr.registry() if item["source"] == "user"]
         ['count_rows']
+        >>> pyptr.registry(remove=count_rows)
     """
+    if remove is not None:
+        if in_agent():
+            raise PermissionDenied("Code that the model runs cannot remove anything from pyptr.")
+        if not drop(lambda name, entry: entry.source != "builtin" and (name == remove or entry.fn == remove)):
+            raise ConfigError(f"Nothing was added as {remove!r}.", hint="pyptr.registry() lists what was.")
     return [
         {"kind": kind, "name": name, "source": entry.source}
-        for kind, table in _tables.items()
+        for kind, table in tables.items()
         for name, entry in table.items()
     ]

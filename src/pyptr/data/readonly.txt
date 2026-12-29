@@ -27,7 +27,8 @@ pandas.date_range pandas.isna pandas.merge pandas.notna pandas.pivot_table panda
 pandas.to_numeric pandas.unique polars.DataFrame polars.Series polars.col polars.concat polars.len polars.lit
 polars.read_* polars.scan_* polars.when
 
-peter.describe peter.find peter.grep peter.help peter.jobs peter.ls peter.out peter.read peter.search
+peter.compact peter.describe peter.find peter.grep peter.help peter.jobs peter.ls peter.out peter.plot peter.read
+peter.ret peter.search peter.sql
 
 .read .readline .readlines .agg .aggregate .alias .all .any .argmax .argmin .astype .between .capitalize .cast .collect .columns .copy .corr
 .count .cov .cumsum .date .decode .describe .diff .drop .drop_duplicates .drop_nulls .dropna .duplicated .encode
@@ -36,7 +37,7 @@ peter.describe peter.find peter.grep peter.help peter.jobs peter.ls peter.out pe
 .isna .isnull .items .iterdir .iterrows .itertuples .join .keys .last .len .lower .lstrip .match .max .mean .median
 .melt .memory_usage .merge .min .mode .n_unique .nlargest .notna .notnull .nsmallest .null_count .nunique
 .pct_change .pivot .pivot_table .quantile .query .rank .read_bytes .read_text .relative_to .rename .replace .reset_index
-.reshape .resolve .rglob .rolling .round .rsplit .rstrip .sample .search .select .select_dtypes .sem .set_index .shift
+.reshape .resolve .rglob .rolling .round .rsplit .rstrip .sample .search .select .select_dtypes .sem .set_index .shift .size
 .skew .sort_index .sort_values .split .splitlines .stack .startswith .stat .std .strftime .strip .sum .tail .title
 .to_dict .to_frame .to_list .to_numpy .to_pandas .to_series .to_string .tolist .total_seconds .transpose .unique
 .unstack .upper .value_counts .values .var .where .with_columns .with_name .with_suffix .zfill

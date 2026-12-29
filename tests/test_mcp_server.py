@@ -13,15 +13,17 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from pyptr import _config, _lane, _loop, _session, _store
+from pyptr import _config, _lane, _loop, _redact, _session, _store
 from pyptr._errors import ConfigError, McpError, PermissionDenied
 from pyptr._mcp import server
 from pyptr._mcp.client import LEGACY, META, MODERN, Connection
 from pyptr._mcp.config import ServerSpec
 from pyptr._providers.fake import fake
+from pyptr._types import Message, ToolCall
 
 REPOSITORY = Path(__file__).parents[1]
 TOOLS = ["status", "inspect", "python", "history", "sessions", "steer", "setup_guide"]
@@ -76,7 +78,7 @@ def tool(handle, name, **arguments):
     assert status == 200
     result = reply["result"]
     label, _, text = result["content"][0]["text"].partition("\n")
-    assert label == f"[Python session {os.getpid()} in {os.getcwd()}]"
+    assert label == f"[{handle.label or f'Python session {os.getpid()} in {os.getcwd()}'}]"
     return text, result["isError"]
 
 
@@ -274,9 +276,44 @@ def test_inspect(serve):
     text, failed = tool(handle, "inspect", names=["xs", "nope", "db_password", "api_key"])
     assert not failed and "xs: list of 2" in text and "Not in the namespace: nope." in text and "hunter2" not in text
     assert tool(handle, "inspect", names=["nope"])[1]
-    text, failed = tool(handle, "inspect", code="x")
-    assert failed and "Invalid arguments for inspect: there is no argument code" in text
     assert _store.last() is not handle.target.session  # looking is not recorded
+
+
+@pytest.mark.parametrize("mode", ["auto", "manual", "plan"])
+def test_inspect_runs_code_that_only_reads(serve, mode):
+    import pandas as pd
+
+    ns = {"df": pd.DataFrame({"g": ["a", "a", "b"], "x": [1.0, 3.0, 5.0]}), "xs": [1]}
+    handle = serve(ns=ns, mode=mode)
+    text, failed = tool(handle, "inspect", code="means = df.groupby('g').x.mean()\nmeans['a']")
+    assert not failed and "2.0" in text and "means" not in ns
+    for code in ("xs.append(2)", "open('made', 'w').write('x')", "import shutil\nshutil.rmtree('.')"):
+        text, failed = tool(handle, "inspect", code=code)
+        assert failed and "Nothing in this call ran" in text and server.READS_TEXT in text
+    assert ns["xs"] == [1] and not Path("made").exists()
+    text, failed = tool(handle, "inspect", code="1 / 0")
+    assert failed and "ZeroDivisionError" in text and server.READS_TEXT not in text
+    assert "not both" in tool(handle, "inspect", code="xs", names=["xs"])[0]
+    text, failed = tool(handle, "inspect", code="while True: pass", timeout=0.5)
+    assert failed and "Timed out after" in text
+    assert handle.target.session.mode == mode
+    assert tool(handle, "python", code="n = 1")[1] is False and ("n" in ns) is (mode != "plan")
+
+
+def test_status_has_the_last_error_at_the_prompt(serve, monkeypatch):
+    handle = serve(ns={})
+    monkeypatch.delattr(sys, "last_exc", raising=False)
+    assert "last error" not in tool(handle, "status")[0]
+    try:
+        exec(compile("def f():\n    return {}['gene']\nf()", "<stdin>", "exec"), {})
+    except KeyError as error:
+        monkeypatch.setattr(sys, "last_exc", error, raising=False)  # as the prompt does
+    text = tool(handle, "status")[0]
+    assert "The last error at the user's prompt:\nKeyError: 'gene'\n" in text and "<stdin>, line 2, in f" in text
+    _redact.register_secret("LAB_KEY", "hunter2-hunter3-hunter4")
+    monkeypatch.setattr(sys, "last_exc", ValueError("hunter2-hunter3-hunter4 " * 400))
+    text = tool(handle, "status")[0]
+    assert "[secret:LAB_KEY]" in text and "hunter" not in text and len(text) < 5000
 
 
 def test_manual_mode_refuses_and_says_what_to_do(serve):
@@ -349,6 +386,13 @@ def test_a_time_limit_stops_the_code(serve):
     handle = serve(ns=ns)
     text, failed = tool(handle, "python", code="import time\ntime.sleep(600)\nlate = 1", timeout=0.5)
     assert failed and "Timed out after" in text and "late" not in ns
+
+
+def test_a_key_in_the_running_code_is_not_cut_in_half():
+    _redact.register_secret("LAB_KEY", "hunter2-hunter3-hunter4")
+    call = ToolCall("c", "python", {"code": f"client = connect({' ' * 55}'hunter2-hunter3-hunter4')"})
+    session = SimpleNamespace(_run=SimpleNamespace(call_id="c"), messages=[Message("assistant", [call])])
+    assert "connect(" in server._doing(session) and "hunter" not in server._doing(session)
 
 
 def test_ctrl_c_ends_the_call_and_not_the_server(serve):
@@ -489,6 +533,14 @@ def test_the_record(serve):
     handle.stop()  # again
 
 
+def test_a_label_tells_sessions_apart(serve):
+    handle = serve(ns={}, label="cohort study")
+    assert f"- session {os.getpid()}: cohort study, folder {os.getcwd()}" in tool(handle, "sessions")[0]
+    assert serve(mode="manual").label == "cohort study" and serve(label="").label == ""
+    with pytest.raises(ConfigError, match="one line"):
+        serve(label="a\nb")
+
+
 def test_an_open_connection_is_refused_after_stop(serve):
     handle = serve(ns={})
     connection = http.client.HTTPConnection("127.0.0.1", handle.port, timeout=60)
@@ -550,6 +602,7 @@ def record(pid, **changes):
         "token": "0" * 48,
         "started": "t",
         "wd": "/",
+        "label": "",
         "tools": [],
         "mode": "auto",
         "python_version": "3",
@@ -616,6 +669,7 @@ def test_a_record_must_be_a_private_file(tmp_path):
 def test_block_serves_a_script_and_leaves_nothing_behind(tmp_path):
     code = (
         "import os, threading\n"
+        "threading.Thread(target=lambda: os.read(0, 1) or os._exit(1), daemon=True).start()\n"  # with this process
         "from pyptr._mcp import server\n"
         "x = 20\n"
         "print('ready', flush=True)\n"
@@ -624,7 +678,7 @@ def test_block_serves_a_script_and_leaves_nothing_behind(tmp_path):
     )
     script = tmp_path / "script.py"
     script.write_text(code)
-    child = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, text=True)
+    child = subprocess.Popen([sys.executable, str(script)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
         assert child.stdout.readline() == "ready\n"
         while not (found := server.records()):
@@ -645,6 +699,7 @@ def test_block_serves_a_script_and_leaves_nothing_behind(tmp_path):
         child.kill()
         child.wait()
         child.stdout.close()
+        child.stdin.close()
     assert not list((_config.home() / "serve").iterdir())
     with pytest.raises(McpError):
         Connection(spec)

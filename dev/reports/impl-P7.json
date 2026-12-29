@@ -1,0 +1,82 @@
+{
+ "files": [
+  "src/pyptr/_console/render.py",
+  "src/pyptr/_console/commands.py",
+  "src/pyptr/_console/chat.py",
+  "src/pyptr/_jupyter.py",
+  "tests/test_console_render.py",
+  "tests/test_console_commands.py",
+  "tests/test_console_chat.py",
+  "tests/test_jupyter.py"
+ ],
+ "code_lines": 2460,
+ "tests_passed": 259,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Terminal: calls, notices, retries and questions of a team member name the member; its last text is one labelled block when it ends. Notebook: one display per member, routed by `member`. This is not active until P5 changes one line in _team.py; my test uses a stand-in.\n\nNew commands: /context, /retry, /tools, /plugins, /env, /checkpoints. /model lists the models of a CLI route.\n\nChoices: /context sizes are estimates. /goal and /loop in magics build `_gateway._Call` and set `literal`, both private, until K1 has a public way.\n\ngptr commands with another form: /skill:<name> is $name; /cost is an alias of /usage. Not carried over: type_ahead, {name} interpolation, OSC 11 probe.\n\nCounts: 259 is my four test files. Also run: test_cheatsheet, test_public and test_ui; only test_cheatsheet::test_the_printed_sheet_fits failed, twice, by its 120 s timeout. It prints with headless Chrome, load was about 240, and it uses none of my files. I did not see it pass.\n\nImporting pyptr, _jupyter and _console loads no heavy module. All tests use the fake provider; the team and chat displays were not looked at in a real Jupyter front end.",
+ "needs_from_others": [
+  "P5, src/pyptr/_team.py, _Together._flush(): it holds back member events when isinstance(self.ui, _ui.PlainUI), and NotebookUI is a subclass, so a notebook cell never gets them. Use `type(self.ui) is _ui.PlainUI`. Until then a team's answers are still not shown in the cell that makes them.",
+  "K1, src/pyptr/__init__.py: make `load_ipython_extension` importable from pyptr (from ._jupyter), outside __all__ and without a heavy import. Until then %load_ext pyptr does not register the magics (blocker).",
+  "K1, src/pyptr/_gateway.py, _Call._chat(): in a cell of a kernel (when _jupyter._here() is not None) `return _jupyter.chat(self.build()[0])` instead of _console.run. This serves peter() and bare %peter.",
+  "K1, src/pyptr/_session.py: `Session.compact(self, focus: str | None = None) -> None`, passing the focus on. The console already calls compact(focus) when the person typed one.",
+  "K2, src/pyptr/_compact.py: `compact(run, *, reason='auto', focus: str | None = None)`, with the focus in the summary prompt as what to keep.",
+  "K2, src/pyptr/_config.py, _checked(): accept 'all' for the setting `verbose`, besides True, False and None. Both front ends read _config.get('verbose') == 'all'.",
+  "K1, src/pyptr/_session.py: `Session.rewind(turn=None, *, conversation=True, objects=True, files=True, preview=False)` and `Session.redo()`. _back() and _redo() in _console/commands.py can then be replaced. Keep the entries P4's recorder reads: a rewind entry with code_from=None when only the conversation goes back, code_from=<first message> when only the code does, and {'type': 'redo'} for a redo that brings back no messages.",
+  "K1, _session.py/_loop.py: keep an accepted plan (session.plan and .pyptr/plans/YYYY-MM-DD-slug.md) at the end of a plan run, with a notice.",
+  "K1, src/pyptr/_gateway.py: a public way to say that the person typed /goal or /loop. _jupyter._typed() sets _Call.literal = True until then.",
+  "P4, src/pyptr/_notebook.py, defang(): images are looked for before tags are escaped, so `<script>![x](http://e)` becomes `&lt;script>![x](http://e)` with a live remote image. When html is true, look for images again in the escaped text. Recorded notebooks have this gap now; live cells are covered because _jupyter calls defang twice, and one call can go after the fix.",
+  "K3, src/pyptr/_tools/__init__.py: if _detail() gets a public name, change the import in _jupyter.NotebookUI._emit as well."
+ ],
+ "contract_changes": [
+  "_jupyter.NotebookUI.__init__(self, session: Session, shell: Any, parent: dict[str, Any], title: str = \"\") -> None",
+  "_jupyter._typed(text: str | None, **options: Any) -> Any (new, private)",
+  "_console.render.Call has a new field: by: str = \"\"",
+  "New chat commands: /context, /retry, /tools, /plugins, /env [text], /checkpoints; /compact takes a focus",
+  "Setting verbose = \"all\" shows reasoning and full calls (needs K2 to accept the value)",
+  "Session log entries written by the console: rewind may carry code_from (None or a message index), and a new entry {\"type\": \"redo\"}",
+  "session.state[\"told\"]: the ! notes sent with the last prompt, for /retry"
+ ],
+ "concerns": [
+  "/compact <focus> fails with the raw error 'Session.compact() takes 1 positional argument but 2 were given' and does not compact until K1's change lands, while /help already offers it. K1 and K2 must land before a release; plain /compact works.",
+  "Not usable by a person yet, each waiting for another lane: %load_ext pyptr, the chat in a notebook, a team's answers in a cell, verbose='all'. My side is written; the call sites were tested only with stand-ins or direct calls.",
+  "The unit grew from 2,300 to 2,460 code lines (console 2,116, _jupyter 344) and is further over its budget. I found no unused functions to remove. About 55 lines can go when Session.rewind(turn) and redo() exist.",
+  "Other lanes were editing _team, _notebook, _session, _undo and _config while I worked. The 259 passes are against the working tree at that moment, so rerun after integration."
+ ],
+ "defects_fixed": [
+  "The start or end of a member's run cleared the open calls of the others, so finished calls could be lost from the terminal; calls are now kept per member and id.",
+  "A Ctrl-C caught by code of a member now stops the whole team, and the token count shown is that of the team.",
+  "A question of a team member showed a session id; it now shows the member's name, once.",
+  "Renderer.emit() is safe when events come from several threads (open INTEGRATION line from M1).",
+  "Model text could load a remote image in a live notebook cell when HTML hid it from defang(), or in a shared display; both are neutralised and the random-text test now checks for images.",
+  "/rewind of only the conversation marked code that stays done as undone in the notebook, and /rewind of only the code did not mark it; the entries now say which."
+ ],
+ "parity_lines": [
+  "Answers of team members are mixed on the terminal | done | one labelled block per member when it ends; calls, notices and retries name the member",
+  "Answers of team members are mixed word by word in the terminal | done | same change; tested with two models that stream in turn",
+  "No /tools or /plugins in the chat | done | both commands added",
+  "%load_ext pyptr does not register the magics | needs K1 | export load_ipython_extension from pyptr/__init__.py; the function in _jupyter works",
+  "peter() and bare %peter in a cell open the terminal chat, which ends at once | needs K1 | _Call._chat must call _jupyter.chat(session) in a kernel cell",
+  "No pause, continue or background for a running call | left | CONTRACT R15: no pause menu in the console",
+  "/retry is missing | done | undoes the last turn and sends the prompt again with its ! notes, skills and objects",
+  "No token ledger of the last request (/context) | done | estimated tokens by part, total and context left",
+  "/compact ignores the focus text | needs K1 and K2 | the console passes the text; Session.compact and _compact.compact must take focus; until then it ends in an error",
+  "/env, /tools and /checkpoints are missing | done | three commands; /env takes a text to filter names",
+  "No way to show thinking or full tool calls as they run | needs K2 | shown in terminal and notebook with verbose='all'; _config must accept that value",
+  "/model does not list the models of Claude Code or Codex | done | /model alone lists them when the provider runs its own tools",
+  "Leaving the chat does not mention running background sessions | done | one line names them after /quit or Ctrl-D",
+  "A team's answers are not shown in the notebook cell that makes them | needs P5 | one display per member is written and tested with a stand-in; _Together._flush must pass events to NotebookUI",
+  "%%peter agents= and parallel= fail as soon as the notebook has a session | done | the magic does not pass the current session with these options",
+  "/goal and /loop do not work in the notebook magics | done | in %peter, %%peter and the notebook chat, through a private flag of _gateway",
+  "A row claimed parity but does not hold: Session shown as the last value | needs P5 | one session holds; a team renders once in the test with the stand-in, and in a real cell after P5's _flush change",
+  "session.rewind() lacks turn, conversation-only, objects-only, force and preview; there is no session.redo() | needs K1 | Session.rewind(turn=...) and Session.redo(); the console then switches to them",
+  "The accepted plan is not kept | needs K1 | session.plan and .pyptr/plans/ at the end of a plan run",
+  "No /retry in the chat | done | see /retry",
+  "session.rewind() cannot undo a turn | needs K1 | same as session.rewind()",
+  "`/mcp serve` ignores the mode of the chat | done | passes the chat's mode, yolo as auto",
+  "/model does not list the models of a CLI route | done | see /model",
+  "A redone turn stays undone in the notebook | done | P4's recorder restores the cells; the console now writes the entries it needs; tested for /undo and /rewind both and code",
+  "Rewind in a script lacks turns, preview, force and redo | needs K1 | same as session.rewind()",
+  "/compact drops the focus words silently | needs K1 and K2 | no longer silent; see /compact",
+  "No /retry | done | see /retry"
+ ]
+}

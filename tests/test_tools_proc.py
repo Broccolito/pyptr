@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import _thread
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -21,7 +22,7 @@ posix = pytest.mark.skipif(sys.platform == "win32", reason="uses /bin/sh")
 def no_jobs_left(monkeypatch):
     monkeypatch.setattr(proc, "_jobs", {})
     yield
-    proc._stop_all()
+    proc.stop_all()
 
 
 def py(code):
@@ -144,6 +145,21 @@ def test_interrupt_kills_the_tree():
         assert not alive(int(f.read()))
 
 
+def test_interrupt_while_a_program_starts_leaves_none(monkeypatch):
+    pids = []
+
+    class Popen(subprocess.Popen):
+        def _execute_child(self, *args):
+            super()._execute_child(*args)
+            pids.append(self.pid)
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess, "Popen", Popen)
+    with pytest.raises(KeyboardInterrupt):
+        sh(py("import time; time.sleep(300)"))
+    assert len(pids) == 1 and not alive(pids[0])
+
+
 def test_endless_output_is_stopped(monkeypatch):
     monkeypatch.setattr(proc, "MAX_OUTPUT", 100_000)
     result = sh(py("while True: print('y' * 1000)"), timeout=60)
@@ -198,6 +214,61 @@ def test_the_clock_stops_when_the_job_ends():
 def test_wait_has_a_timeout():
     job = bg(py("import time; time.sleep(30)"))
     assert job.wait(0.05).status == "running"
+
+
+def test_wait_until_the_output_says_so():
+    job = bg(py("import time; print('one', flush=True); print('Ready on 80', flush=True); time.sleep(300)"))
+    assert job.wait(until=r"^Ready on \d+").status == "running"
+    assert "Ready on 80" in job.output()
+    assert job.wait(0.05, until="never").status == "running"
+    assert bg(py("print(1)")).wait(until="never").status == "done"
+
+
+def test_write_to_a_job():
+    job = bg(py("print(input()[::-1], flush=True); print(input() + '!')"), stdin=True)
+    job.write("caf\u00e9\n")
+    assert job.wait(60, until="\u00e9fac").status == "running"
+    job.write("end\n")
+    assert job.wait(60).output().endswith("end!\n")
+    with pytest.raises(BrokenPipeError):
+        job.write("more\n")
+    with pytest.raises(ValueError, match="stdin=True"):
+        bg(py("pass")).write("x")
+
+
+def test_lines_from_several_threads_stay_whole():
+    job = bg(py("import sys\nfor line in sys.stdin: print(len(line), len(set(line)), flush=True)"), stdin=True)
+    threads = [threading.Thread(target=job.write, args=(str(i) * 200_000 + "\n",)) for i in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert set(job.wait(60, until=r"(200001 2\n){6}").output().splitlines()) == {"200001 2"}
+
+
+def test_a_write_that_waits_ends_with_the_job():
+    job = bg(py("print('up', flush=True); import time; time.sleep(300)"), stdin=True).wait(60, until="up")
+    errors = []
+
+    def write():
+        try:
+            job.write("x" * 5_000_000)
+        except OSError as error:
+            errors.append(type(error))
+
+    thread = threading.Thread(target=write)
+    thread.start()
+    job.kill()
+    thread.join(60)
+    assert errors == [BrokenPipeError]
+    until(lambda: job._process.stdin.closed)  # it takes no descriptor any more
+    with pytest.raises(BrokenPipeError):
+        job.write("x")
+
+
+def test_a_wrong_pattern_is_an_error():
+    with pytest.raises(re.error):
+        bg(py("import time; time.sleep(300)")).wait(60, until="(")
 
 
 def test_a_job_that_cannot_start_leaves_nothing():

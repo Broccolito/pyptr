@@ -35,9 +35,9 @@ def asked(request):
 def play(monkeypatch):
     """Runs an example as a script. `script` maps the start of a prompt to the code the model runs for it."""
     providers = {}
-    monkeypatch.setattr(_providers, "_registered", {})
+    monkeypatch.setattr(_providers, "registered", {})
     monkeypatch.setattr(_config, "_session", {})
-    monkeypatch.setattr(_registry, "_tables", {kind: dict(table) for kind, table in _registry._tables.items()})
+    monkeypatch.setattr(_registry, "tables", {kind: dict(table) for kind, table in _registry.tables.items()})
 
     def play(example, script=None, /, answers=0.9, **names):
         if missing := unbuilt(example):
@@ -174,7 +174,7 @@ def test_6_sub_agents(play, isolated):
         """,
         cohorts=["one", "two", "three"],
     )
-    assert all("Review analysis.py" in str(part.text) for part in r.parts) and len(r.summaries) == 3
+    assert all("Review analysis.py" in str(part.text) for part in r.parts) and len(r.summaries.members) == 3
 
 
 def test_7_recording_and_replay(play, mice):

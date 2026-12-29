@@ -44,7 +44,7 @@ def rest_of_pyptr(monkeypatch):
         with trusted():
             return fn()
 
-    monkeypatch.setitem(sys.modules, "pyptr._gate", SimpleNamespace(trusted=trusted))
+    monkeypatch.setattr("pyptr._gate.trusted", trusted)
     monkeypatch.setattr("pyptr._tools.gated", gated, raising=False)
     monkeypatch.setattr(client, "PROBE_TIMEOUT", 30.0)
     monkeypatch.setattr(client, "GRACE", 0.5)
@@ -146,7 +146,7 @@ def test_json_that_is_no_message(add):
     code += f"sys.argv = ['', {os.devnull!r}]; runpy.run_path({SERVER!r}, run_name='__main__')"
     write("s", {"command": sys.executable, "args": ["-c", code]})
     link = client._Stdio(load()["s"], lambda link, message: None)
-    until(lambda: any(b"Starting the test server" in said for said in link._said))
+    until(lambda: any(b"Starting the test server" in said for said in link.said))
     ping = {"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {}}
     try:
         assert link.exchange(ping, client._Clock(60), {})["error"]["code"] == -32601
@@ -399,6 +399,17 @@ def test_a_server_that_dies(add):
     assert "out of memory" in str(error.value) and "abcd1234efgh5678" not in str(error.value)
     assert _mcp.mcp()[0]["status"] == "configured"
     assert tools.say(text="x") == "x"  # a new process
+
+
+def test_the_log_of_a_running_server(add):
+    noisy = "import sys; print('\\x1b[31mwarning: slow disk', file=sys.stderr); "
+    noisy += 'print(\'{"method": "notifications/message", "params": {"data": "index built: Größe \\\\ud800"}}\', flush=True); '
+    noisy += f"sys.argv = ['', {os.devnull!r}]; import runpy; runpy.run_path({SERVER!r}, run_name='__main__')"
+    write("s", {"command": sys.executable, "args": ["-c", noisy]})
+    assert _mcp.namespace().s.say(text="x") == "x"
+    until(lambda: "slow disk" in repr(_mcp.mcp("s")) and "index built: Größe" in repr(_mcp.mcp("s")))
+    assert "Its last output:" in repr(_mcp.mcp("s")) and "\x1b" not in repr(_mcp.mcp("s"))
+    assert "Its last output:" not in repr(_mcp.mcp())
 
 
 def test_a_server_that_floods_stderr(add):

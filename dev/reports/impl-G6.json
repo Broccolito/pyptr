@@ -1,0 +1,41 @@
+{
+ "files": [
+  "docs/guide/teams.md",
+  "docs/guide/tools-and-apps.md",
+  "docs/reference/ask-peter.md",
+  "docs/reference/sessions.md"
+ ],
+ "code_lines": 0,
+ "tests_passed": 97,
+ "tests_failed": 2,
+ "lint_clean": true,
+ "notes": "All four pages are written in full. The strict site build has no issues. Every test for my pages passes; the two remaining test_docs failures come from other units' pages (see needs_from_others). Counts are for the whole of tests/test_docs.py; 97 is the 99 progress marks less the 2 failures, not a printed total. The pages contain no source code, so code_lines is 0; ruff found no Python files under docs, and mypy has nothing to check.\n\nI viewed the pages in headless Chrome at 1280 and 390 px, light and dark; no page overflows sideways.\n\nChoices:\n- Agent files, what a member sees, pipes and forks, and steering got headings of their own. There is no R bridge, so R runs through peter.sh([\"Rscript\", ...]).\n- Session.redo is added to the reference list.\n- `#dark#only-dark` shows the light picture, because an SVG :target needs exactly `#dark`. My two guides use `#only-light` and `#dark` with one inline style rule.\n- Four entries in sessions.md set returns_multiple_items=false, because multi-line Returns sections were split into several table rows.\n- A custom tool is written as `peter.<name>()`, because the public-name test rejects unlisted peter members.",
+ "needs_from_others": [
+  "docs/guide/extending.md (failing test): `peter.cpm` breaks test_pages_use_only_public_names. Write `peter.<name>()`, or let the test accept tools registered on the page.",
+  "docs/guide/harnesses.md (failing test): its example raises ConfigError, 'coach() runs in other processes, and the provider cloud cannot be sent there: cannot pickle _thread.lock'. It may come from a provider that another page's example registers in the same test process; I did not confirm that.",
+  "tests/test_docs.py: examples of all pages share one registry, so tools or providers from one page reach later pages. This changed the output of an example on my page until I rewrote it. Reset pyptr.registry between pages.",
+  "docs/examples/lab-harness.md: `coach-loop.svg#dark#only-dark` shows the light figure in the dark scheme.",
+  "docs/assets/brand.css: add `[data-md-color-scheme=\"default\"] img[src$=\".svg#dark\"] { display: none; }`. The inline <style> in teams.md and tools-and-apps.md can then go. Alternatively, dev/figures.py could use the id `only-dark`.",
+  "zensical.toml, mkdocstrings options: add `docstring_options = { returns_multiple_items = false }`, so that multi-line Returns sections stay one row on all pages.",
+  "src/pyptr/_gateway.py, Peter.__call__ docstring, new text for `tools`: 'The only tools the model gets, by name or as `Tool`; \"+name\" adds one to the usual ones and \"-name\" leaves one out.'",
+  "src/pyptr/_gateway.py, Peter.__call__ docstring, new text for `thinking`: 'off, minimal, low, medium, high, xhigh or max. A model without the level gets the nearest one it has.'",
+  "src/pyptr/_gateway.py, Peter.__call__ docstring, new text for `agents`: 'Sub-agents: a name or `pyptr.agent()` for one session, a list or dict of them for a team.'",
+  "src/pyptr/_gateway.py, Peter.stream and Peter.aio docstring examples: 'Summarise the data' should be 'Summarize the data', the spelling of the other pages.",
+  "src/pyptr/_session.py, Session docstring, Attributes to add: 'name: Its name, or None.', 'model: The model it uses.', 'messages: The conversation.', 'parent: The session that started it, or None.', 'children: Its sub-agents.', 'checkpoints: What `rewind()` can go back to.', 'error: The exception of a run that failed, or None.'",
+  "src/pyptr/_session.py, Session.rewind docstring example: use `>>> print(session.rewind(-1, preview=True))`. The shown line `object fit: would be removed` is what print gives; the plain repr is `RewindReport(restored=...)`."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Not run, no live models: the examples tagged `python no-run` that name real models or ask for work in words. I ran their equivalents with pyptr.fake().",
+  "Not run: `pyptr.artifacts(..., open=True)`, which opens a browser on this computer. Serving, version=1, version=2, stop, and reopening kept data in a new Python process were run.",
+  "Taken from the harden reports or the source, not reproduced: a steer that arrives as the run ends waits for the next call; a member that first imports NumPy has random numbers that do not repeat; a waiting background job holds up other agent code; a hung app request cannot be killed; the key search misses table columns; member reports are cut at 2,000 and 20,000 tokens; up to eight decisions at a time; app data is kept up to 200 MB.",
+  "Taken from docstrings or source, not run: the magics on ask-peter.md, the status `interrupted`, agent files in .agents, .claude and .codex, `~/.pyptr/agents`, a member's mode never being looser than the call's, and peter() in a script returning the chat session when you leave it.",
+  "The advice to publish an app by deploying app.py with a hosting service is general and was not tried.",
+  "The app-versions figure shows an app called survey-view, while the example on the page is called counts.",
+  "Observed on macOS with Python 3.13 only.",
+  "The sandbox blocked one probe of mine that contained shutil.rmtree calls. I did not run it; the `blocked` status was checked with a file write in manual mode instead.",
+  "An early check ran in the repository root and wrote one stray session (two files) to the git-ignored .pyptr/sessions. I deleted those two files. My scratch folder still holds the test projects and screenshots."
+ ],
+ "defects_fixed": [],
+ "parity_lines": []
+}

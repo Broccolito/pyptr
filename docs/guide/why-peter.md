@@ -44,6 +44,14 @@ pyptr uses **System 1** for typed yes/no decisions, choices and scores with prob
 inspired by reasoning research; they do not establish that models reproduce human cognition or that
 Wason introduced those labels.
 
+<style>[data-md-color-scheme="default"] img[src$=".svg#dark"] { display: none }</style>
+<figure markdown="span">
+![A prompt goes to a System 2 agent, which calls tools and returns a Session; three inputs go to a System 1 decision model, which returns True, False and True with the probabilities 0.97, 0.08 and 0.93.](../assets/figures/point-agents.svg#only-light)
+![A prompt goes to a System 2 agent, which calls tools and returns a Session; three inputs go to a System 1 decision model, which returns True, False and True with the probabilities 0.97, 0.08 and 0.93.](../assets/figures/point-agents.svg#dark)
+<figcaption>An agent works with tools and returns a session. A decision model returns one Python value per
+input, each with its probability of yes.</figcaption>
+</figure>
+
 Use [typed decisions](system-one.md) to screen or route inputs, keeping uncertainty visible. Use
 [agent sessions](models.md) to inspect objects and carry out requested Python work.
 [Coach the agent](harnesses.md) on your own task: code, not a model, keeps a revision only when a new

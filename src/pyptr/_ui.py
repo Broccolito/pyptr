@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import contextvars
 import re
+import sys
 import threading
 import time
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from . import _config, _lane
@@ -37,8 +39,9 @@ def pick(session: Session | None) -> UI:
         for make in FRONTENDS:
             if (ui := make(session)) is not None:
                 return ui
-        if (ui := attempt("_jupyter", "ui", session) or attempt("_console", "ui", session)) is not None:
-            return ui
+    asking = SimpleNamespace(_run=None) if session is None else session  # a question without a session is of no run
+    if (ui := attempt("_jupyter", "ui", asking) or attempt("_console", "ui", asking)) is not None:
+        return ui
     person, verbose = _config.can_ask(), _config.get("verbose")
     return PlainUI(can_ask=person) if (person if verbose is None else verbose) else QuietUI()
 
@@ -67,6 +70,8 @@ class ChildUI(QuietUI):
 
     def __init__(self, parent: UI) -> None:
         self.parent, self.can_ask = parent, parent.can_ask
+        if secret := getattr(parent, "secret", None):  # a front end that hides what is typed itself
+            self.secret = secret
 
     def approve(self, request: Approval) -> Answer:
         return self.parent.approve(request)
@@ -107,7 +112,7 @@ class PlainUI:
         from ._evaluate import real_stdout
 
         if text:
-            out = real_stdout()
+            out = real_stdout() if self.can_ask else sys.stderr  # what a script prints stays its own
             encoding = getattr(out, "encoding", None) or "utf-8"
             out.write(text.encode(encoding, "replace").decode(encoding))
             out.flush()
@@ -120,7 +125,7 @@ class PlainUI:
     # ---- questions
 
     def approve(self, request: Approval) -> Answer:
-        return _as_person(lambda: self._approve(request))
+        return as_person(lambda: self._approve(request))
 
     def _approve(self, request: Approval) -> Answer:
         self._line(f"  {request.tool}: {safe(request.summary)}")
@@ -148,7 +153,7 @@ class PlainUI:
         return Answer(False, text=None)
 
     def ask(self, questions: list[Question]) -> list[str]:
-        return _as_person(lambda: [self._ask(question) for question in questions])
+        return as_person(lambda: [self._ask(question) for question in questions])
 
     def _ask(self, question: Question) -> str:
         self._line(f"  {safe(question.question)}")
@@ -173,9 +178,11 @@ class PlainUI:
         return answer
 
 
-def _as_person(ask: Callable[[], Any]) -> Any:
+def as_person(ask: Callable[[], Any]) -> Any:
     """Ask outside the context of the agent's code, where the keyboard and the terminal are the person's own."""
-    with _asking:
+    from ._gate import trusted
+
+    with _asking, trusted(), _lane.person():
         return contextvars.Context().run(ask)
 
 

@@ -1,0 +1,38 @@
+{
+ "files": [
+  "docs/guide/replay.md",
+  "docs/guide/harnesses.md",
+  "docs/reference/recording.md",
+  "docs/reference/harnesses.md"
+ ],
+ "code_lines": 1220,
+ "tests_passed": 12,
+ "tests_failed": 3,
+ "lint_clean": true,
+ "notes": "All four pages are written. code_lines counts Markdown lines.\n\nTests: 12 passed is the selection covering my pages, the name groups and the voice rules. The 3 failures are from the full tests/test_docs.py run:\n- guide/harnesses.md: fails only in the full run. The provider \"cloud\" that guide/extending.md registers leaks into my coach() example. With the registry restored for each test (a plugin in scratch), it passes.\n- test_pages_use_only_public_names: `peter.cpm` in guide/extending.md (not mine).\n- reference/extension.md: `pyptr.registry(*, remove=None)` is not valid Python (not mine).\n\nThe strict build passes and no relative link or anchor on my pages is broken. I took screenshots of all four pages at 1280 and 390 px, light and dark, and looked at a sample covering each page. The later small text edits were rebuilt but not photographed again.\n\nChoices:\n- The guides use one runnable story each. The coach() example starts four real child processes on the fake provider, about 4 s here.\n- `turns` and `improve` were in no reference group; I listed them in recording.md.\n- point-record.svg is a home figure; I reused it on the replay page.\n- Dark figures need `#dark`, so both guides carry a one-line `<style>`.\n- I added a Limits section to the harness guide.",
+ "needs_from_others": [
+  "tests/test_docs.py: restore the registrations for each page, or one page's example breaks another. An autouse fixture with `monkeypatch.setattr(_registry, \"_tables\", dict(_registry._tables))` makes guide/harnesses.md pass in the full run.",
+  "src/pyptr/_loops.py `_holds`: `until=\"<sentence>\"` with a fake object as `model=` raises \"Unknown model 'fake/scripted'\", because the session's model is looked up by name. It works with a registered provider. Pass the session's provider object on.",
+  "src/pyptr/_coach.py: coach() sends every added provider, tool, hook and policy to the runs, so one that cannot be pickled (it holds a lock) stops the call even when the task does not use it. Consider leaving out providers that no route uses. The page states the present behaviour as a limit.",
+  "src/pyptr/_coach.py signature: the reference shows `focus = _FOCUS`. Write the default as `(\"procedure\", \"domain\")` in the signature, or end the `focus` docstring with: `The default is both.` The page states it below the table for now.",
+  "src/pyptr/_coach.py `Trial` docstring, new text for its second paragraph: \"`check=` is called only for runs that finished and met every `require` rule. `value` and `objects` hold plain data, NumPy arrays and pandas tables as they were, and other objects as their description. `files` holds the files the run wrote, by path: their text, or their size.\"",
+  "src/pyptr/_gateway.py, `**named_data`, new text: \"Objects the model should look at, under these names. A name that your namespace already uses for another object is not overwritten: the object gets a free name such as `survey2`, and the model is told that name.\"",
+  "src/pyptr/_loops.py `improve` docstring: the line that starts \"the file is still as it left it, unless\" is too long; wrap it.",
+  "src/pyptr/_harness.py RULE_TEXT: the error reads \"Your rules has the rule ...\"; it should be \"Your rules have the rule ...\".",
+  "docs/assets/brand.css: a shared rule `[data-md-color-scheme=\"default\"] img[src$=\"#dark\"] { display: none }` would replace the inline `<style>` lines that several guides now carry.",
+  "docs/guide/extending.md and docs/reference/extension.md (unit G7): the two test failures described in notes. `router` and `prompt_block` were also missing from the reference groups when I first checked; that test passes now."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "No real model was used. The `python no-run` examples were not run as written. I ran fake-provider equivalents of /goal, /loop, the default coach() call and `live=True`, but not the exact \"Coach the result again\" or plan examples.",
+  "Claude Code and Codex plan section: written from the code only (two sessions at once, token estimate, stopping at a limit or at paid credits).",
+  "Read in the code or in unit reports, not run: Ctrl-C returning the best harness, the one-hour limit of a run, one more try for an unusable coach reply, the consent question, and that only the procedure coach may propose rules.",
+  "Not run: `!` code, steering, compaction, `/doc` and `/export` in the chat as they appear in a recording; how secrets, HTML and network images are changed in the notebook; a figure in a recording; and `check=` as a sentence.",
+  "Recorded notebooks were not opened in JupyterLab, VS Code or Spyder. I did run a notebook that calls peter() twice with nbconvert (second run: 0 model requests), and rendered a .qmd recording that holds a failed cell with Quarto.",
+  "From unit reports, not run: how pandas Int64, categorical and time-zone values change on the way back from a run; front ends without cell ids; an interrupted run that asks an old prompt again; and a provider key being in the environment of each run.",
+  "The printed harness ids and `pyptr: 0.1.0` in guide/harnesses.md depend on the content hash and the version, so a version bump or a change of the hash needs a page update.",
+  "The coach() example starts Python processes during the docs test. On a heavily loaded machine it takes longer; it has no time limit of its own."
+ ],
+ "defects_fixed": [],
+ "parity_lines": []
+}

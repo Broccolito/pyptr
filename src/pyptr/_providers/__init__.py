@@ -12,16 +12,18 @@ import json
 import os
 import re
 import socket
+import sys
 import threading
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field, replace
+from contextlib import suppress
+from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from .. import _config
-from .._errors import ConfigError, ProviderError, SetupError
+from .._errors import ConfigError, ProviderError, PyptrError, SetupError
 from .._redact import register_secret
 from .._types import ModelInfo, Provider
 from . import _catalog
@@ -38,6 +40,8 @@ ADAPTERS = {
     "codex": "pyptr._providers.codex:Codex",
     "system-one": "pyptr._system1:SystemOne",  # decision models
 }
+# own addresses of these wire formats serve the models of this provider
+MAKERS = {"anthropic": "anthropic", "google": "google", "bedrock": "bedrock", "openai-responses": "openai"}
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 COMPATIBLE = {  # an endpoint of one's own: only what every OpenAI-compatible server takes
     "api": "openai-chat",
@@ -68,7 +72,7 @@ class _Registered:
     provider: Provider | None = None
 
 
-_registered: dict[str, _Registered] = {}
+registered: dict[str, _Registered] = {}
 _lock = threading.RLock()  # a factory may use other providers
 _origins: dict[int, str] = {}  # hash of a key to the first origin it was handed out for
 
@@ -77,7 +81,7 @@ def register(
     name: str,
     factory: Callable[[], Provider],
     *,
-    env: Sequence[str] = (),
+    env: str | Sequence[str] = (),
     base_url: str | None = None,
     local: bool = False,
 ) -> None:
@@ -95,7 +99,7 @@ def register(
     """
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
         raise ConfigError(f"{name!r} is not a provider name.", hint="Use lower-case letters, digits and '-'.")
-    _registered[name] = _Registered(ProviderRecord(name, "custom", name, base_url, tuple(env), local), factory)
+    registered[name] = _Registered(ProviderRecord(name, "custom", name, base_url, _texts(env), local), factory)
 
 
 def record(name: str) -> ProviderRecord:
@@ -104,13 +108,13 @@ def record(name: str) -> ProviderRecord:
     Raises:
         SetupError: There is no such provider.
     """
-    if name in _registered:
-        return _registered[name].record
+    if name in registered:
+        return registered[name].record
     settings = _settings().get(name, {})
     row = _table().get(name)
     if row is None:
         if not settings.get("base_url"):
-            near = difflib.get_close_matches(name, _names(), 3)
+            near = difflib.get_close_matches(name, names(), 3)
             raise SetupError(f"Unknown provider {name!r}." + (f" Did you mean {', '.join(near)}?" if near else ""))
         row = {**COMPATIBLE, "local": True}
     base = _base_url(row, settings.get("base_url"))
@@ -122,11 +126,15 @@ def record(name: str) -> ProviderRecord:
         api=row.pop("api"),
         label=row.pop("label", name),
         base_url=base,
-        env=tuple(row.pop("env", ())),
-        local=row.pop("local", False) and _address(base)[1] in LOOPBACK,
+        env=_texts(row.pop("env", ())),
+        local=row.pop("local", False) and origin_of(base)[1] in LOOPBACK,
         default_model=row.pop("default_model", None),
         extra=row,
     )
+
+
+def _texts(given: str | Sequence[str]) -> tuple[str, ...]:
+    return (given,) if isinstance(given, str) else tuple(given)
 
 
 def _base_url(row: dict[str, Any], chosen: str | None) -> str | None:
@@ -154,7 +162,7 @@ def key_for(provider: str) -> str | None:
     if key is None:
         return None
     register_secret(source, key)
-    scheme, host, port = _address(rec.base_url)
+    scheme, host, port = origin_of(rec.base_url)
     if not host:  # no address yet, so nothing to bind it to
         return key
     domain = rec.extra.get("key_domain")  # one key serves every region of a cloud
@@ -183,7 +191,7 @@ def _credential(rec: ProviderRecord) -> tuple[str | None, str]:
     return (key, f"{rec.name} key") if key else (None, why)
 
 
-def _status(rec: ProviderRecord) -> tuple[bool, str]:
+def status(rec: ProviderRecord) -> tuple[bool, str]:
     """Whether a provider can be used, and what makes it so or what to do."""
     setup = f'pyptr.setup("{rec.extra.get("setup", rec.name)}")'
     if rec.extra.get("enabled") is False:
@@ -198,14 +206,18 @@ def _status(rec: ProviderRecord) -> tuple[bool, str]:
         return False, f"providers.{rec.name}.api is {rec.api!r}. Use one of {', '.join(ADAPTERS)}."
     if rec.api != "custom" and rec.base_url is None:
         return False, f"No address for {rec.label}. Set {rec.extra['url_env'][0]} or run {setup}."
-    if rec.base_url and not _address(rec.base_url)[1]:
+    if rec.base_url and not origin_of(rec.base_url)[1]:
         return False, f"The address of {rec.label} is not usable. Write it in full, as in https://host/v1."
-    key, why = _credential(rec)
+    from .._auth import key_pair
+    from .._gate import trusted
+
+    with trusted():  # code of the model may name a model: it is told whether there is a key, never the key
+        key, why = _credential(rec)
+        pair = {} if key else key_pair(rec)
     if key:
         return True, why
-    pair = rec.extra.get("env_pair", ())
-    if pair and all(map(os.environ.get, pair)):
-        return True, " and ".join(pair)
+    if pair:
+        return True, " and ".join(list(pair)[:2])
     if rec.env and not rec.extra.get("key_optional"):
         return False, why or f"No key for {rec.label}. Run {setup}."
     return True, rec.base_url or "no key needed"
@@ -221,7 +233,9 @@ def cli_command(rec: ProviderRecord) -> list[str]:
     return route.cli.find()
 
 
-def resolve(ref: str | Provider | None = None, *, kind: str = "chat") -> tuple[Provider, ModelInfo, str | None]:
+def resolve(
+    ref: str | Provider | None = None, *, kind: str = "chat", ready: bool = True
+) -> tuple[Provider, ModelInfo, str | None]:
     """The provider, the model and the thinking level a model reference names.
 
     Args:
@@ -230,12 +244,14 @@ def resolve(ref: str | Provider | None = None, *, kind: str = "chat") -> tuple[P
             catalogue does not list is sent as written. None is the configured default.
         kind: Which default None means: `chat` or `decision`. A named model is returned whatever its kind, so
             check `model.kind`; a leading `emulate:` is dropped.
+        ready: False also takes a provider that lacks a key or does not answer. That is enough to look for answers
+            it gave before; a model nobody can describe now is then taken to be of `kind`.
 
     Raises:
         SetupError: Nothing usable is named or set up. The message says what to run.
     """
     if ref is None:
-        ref = _default(kind)
+        ref = _default(kind, ready)
     if not isinstance(ref, str):
         if not hasattr(ref, "stream"):
             raise ConfigError(f"A model is a name or a provider, not {type(ref).__name__}.", hint='Example: "sonnet".')
@@ -250,12 +266,18 @@ def resolve(ref: str | Provider | None = None, *, kind: str = "chat") -> tuple[P
             found = _find(ref)
     if found is None:
         name, slash, id = ref.partition("/")
-        if not slash or not id or _name(name) not in _names():
+        if not slash or not id or _name(name) not in names():
+            from .. import _plugins
+
+            before = set(registered)
+            _plugins.load()  # one of them may bring the provider, also before the first session
+            if set(registered) - before:
+                return resolve(ref + (f":{level}" if level else ""), kind=kind, ready=ready)
             raise SetupError(f"Unknown model {ref!r}.{_suggest(ref)}", hint="pyptr.models() lists them.")
         found = record(_name(name)), id
     rec, model = found
-    ready, why = _status(rec)
-    if not ready:
+    usable, why = status(rec)
+    if ready and not usable:
         raise SetupError(why)
     provider = _provider(rec, model)
     if model == "":
@@ -263,7 +285,12 @@ def resolve(ref: str | Provider | None = None, *, kind: str = "chat") -> tuple[P
             raise SetupError(f"Name a model of {rec.label}: {rec.name}/<model>.", hint="pyptr.models() lists them.")
         model = _first(provider, kind)
     elif isinstance(model, str):
-        model = _unlisted(rec, provider, model)
+        try:
+            model = _unlisted(rec, provider, model)
+        except SetupError:
+            if ready:
+                raise
+            model = _new(rec, id=model, kind=kind)
     if model.kind == "decision":
         provider = _provider(rec, model)
     if rec.extra.get("local_only") and (not rec.local or not model.local or re.search(r"[:-]cloud$", model.id)):
@@ -279,7 +306,7 @@ def _find(ref: str) -> tuple[ProviderRecord, ModelInfo | str] | None:
     ref = _catalog.aliases().get(ref.lower(), ref)
     name, slash, id = ref.partition("/")
     name = _name(name)
-    if name in _names():
+    if name in names():
         rec = record(name)
         if not slash:
             return rec, _known(rec, rec.default_model or "") or rec.default_model or ""
@@ -287,10 +314,12 @@ def _find(ref: str) -> tuple[ProviderRecord, ModelInfo | str] | None:
         if target.startswith(f"{name}/"):
             id = target.partition("/")[2]
         model = _known(rec, id)
+        if model is None and rec.name not in _table():
+            model = _catalog.lent(rec.name, MAKERS.get(rec.api, ""), id)
         return (rec, model) if model else None
-    hits = [(rec, model) for rec in map(record, _names()) if (model := _known(rec, ref))]
+    hits = [(rec, model) for rec in map(record, names()) if (model := _known(rec, ref))]
     # the table lists makers before resellers: the first with a key, else the first
-    return next((hit for hit in hits if _status(hit[0])[0]), hits[0] if hits else None)
+    return next((hit for hit in hits if status(hit[0])[0]), hits[0] if hits else None)
 
 
 def _known(rec: ProviderRecord, id: str) -> ModelInfo | None:
@@ -306,15 +335,19 @@ def _declared(rec: ProviderRecord) -> list[ModelInfo]:
             return _provider(rec, "").models()
         except Exception:  # must not stop a search among all providers; providers() and its own use show it
             return []
+    found = []
+    lender = rec.name if rec.name in _table() else MAKERS.get(rec.api, "")
     try:
-        return [
-            replace(_catalog.find(rec.name, m["id"]) or _new(rec, id=m["id"]), **m) for m in rec.extra.get("models", ())
-        ]
-    except (TypeError, KeyError, AttributeError):
+        for m in rec.extra.get("models", ()):
+            known = _catalog.lent(rec.name, lender, m["id"]) or _new(rec, id=m["id"])
+            found.append(_catalog.declared(known, m))
+    except (TypeError, KeyError, AttributeError, ValueError) as error:
         raise ConfigError(
-            f"providers.{rec.name}.models is not a list of models.",
-            hint='Example: [{"id": "my-model", "context_window": 32000}]. The other fields are those of ModelInfo.',
+            f"providers.{rec.name}.models is not a list of models{f': {error}' if type(error) is ValueError else ''}.",
+            hint='Example: [{"id": "my-model", "context_window": 32000}]. The other fields are those of ModelInfo, '
+            f"and {', '.join(sorted(_catalog.FACTS))}.",
         ) from None
+    return found
 
 
 def _new(rec: ProviderRecord, **known: Any) -> ModelInfo:
@@ -344,22 +377,28 @@ def _first(provider: Provider, kind: str) -> ModelInfo:
     return offered[0]
 
 
-def _default(kind: str) -> str:
+def _default(kind: str, ready: bool = True) -> str:
     """The configured default model, else the first provider that is set up."""
     if chosen := _config.get("system1" if kind == "decision" else "model"):
         return chosen
     order = ("typesafe",) if kind == "decision" else ("anthropic", "openai", "google", "claude-code", "codex")
     for name in order:
-        if _status(record(name))[0]:
+        if status(record(name))[0]:
             return name
     if kind == "decision":
+        with suppress(PyptrError):  # Ollama does not run
+            offered = _provider(local, "").models() if _listening((local := record("ollama")).base_url or "") else []
+            if found := [m for m in offered if m.kind == kind and m.local]:
+                return found[0].ref
+        if not ready:
+            return "typesafe"
         raise SetupError('No System 1 model is set up. Run pyptr.setup("jev") or pyptr.setup("ollama/clef-flash").')
     raise SetupError("No model is set up. Run pyptr.setup().")
 
 
 def _provider(rec: ProviderRecord, model: ModelInfo | str) -> Provider:
     """The adapter that serves a model."""
-    if entry := _registered.get(rec.name):
+    if entry := registered.get(rec.name):
         with _lock:
             if entry.provider is None:
                 entry.provider = entry.factory()
@@ -369,8 +408,12 @@ def _provider(rec: ProviderRecord, model: ModelInfo | str) -> Provider:
     return getattr(importlib.import_module(module), name)(rec)
 
 
-def providers() -> list[dict[str, Any]]:
+def providers(*, check: bool = False) -> list[dict[str, Any]]:
     """Every provider and whether it can be used. No request leaves this computer.
+
+    Args:
+        check: Also ask each provider that has a key whether it takes the key, and Claude Code and Codex whether you
+            are signed in. Such a check is free.
 
     Returns:
         One dict per provider: `name`, `label`, `ready`, `why` (the key's source, or what to do) and `models` (how
@@ -378,47 +421,107 @@ def providers() -> list[dict[str, Any]]:
 
     Examples:
         >>> [p["name"] for p in pyptr.providers() if p["ready"]]
+        >>> pyptr.providers(check=True)
     """
     rows = []
-    for name in _names():
+    for name in names():
         row = {"name": name, "label": name, "ready": False, "why": "", "models": 0}
         try:
             rec = record(name)
             row["label"], row["models"] = rec.label, len(offline(rec))
             if rec.api == "custom":
                 _provider(rec, "")
-            row["ready"], row["why"] = _status(rec)
+            row["ready"], row["why"] = status(rec)
             if row["ready"] and rec.local and rec.base_url and not _listening(rec.base_url):
                 row["ready"], row["why"] = False, f"Nothing answers at {rec.base_url}. Start {rec.label}."
+            elif row["ready"] and check:
+                from .._setup import checked
+
+                row["ready"], row["why"] = checked(rec)
         except Exception as error:  # one broken provider must not hide the others
-            row["why"] = str(error)
+            row["ready"], row["why"] = False, str(error)
         rows.append(row)
     return rows
 
 
-def models(provider: str | None = None, *, kind: str | None = None) -> list[ModelInfo]:
+def models(provider: str | None = None, *, kind: str | None = None, refresh: bool = False) -> list[ModelInfo]:
     """The models pyptr knows.
 
     Args:
         provider: A provider's name, or text to look for in model names. A program on this computer (`ollama`,
-            `claude-code`, `codex`) is asked what it has; the others are listed from the shipped catalogue, which may
-            be behind.
+            `claude-code`, `codex`) is asked what it has; the others are listed from the catalogue.
         kind: `chat` or `decision`; both when omitted.
+        refresh: Ask the provider which models your key can use. Without a provider's name: first fetch the
+            catalogue anew from https://models.dev, with its limits, prices and short names. It is kept for later.
 
     Raises:
-        ProviderError: The local program does not answer.
+        ProviderError: The provider, the local program or models.dev does not answer.
+        SetupError: `refresh` with a provider that is not set up.
 
     Examples:
         >>> pyptr.models("anthropic")
         >>> pyptr.models("gemini", kind="chat")
+        >>> pyptr.models(refresh=True)
     """
-    if provider and _name(provider) in _names():
+    if provider and _name(provider) in names():
         rec = record(_name(provider))
-        found = _provider(rec, "").models() if rec.local or "command" in rec.extra else offline(rec)
+        if rec.local or "command" in rec.extra:
+            for module in ("openai", "_cli") if refresh else ():
+                if loaded := sys.modules.get(f"{__name__}.{module}"):
+                    loaded._listings.clear()
+            found = _provider(rec, "").models()
+        else:
+            found = _offered(rec) if refresh and rec.api != "custom" else offline(rec)
     else:
+        if refresh:
+            _catalog.refresh()
         text = (provider or "").lower()
-        found = [m for name in _names() for m in offline(record(name)) if text in f"{m.ref} {m.name}".lower()]
+        found = [m for name in names() for m in offline(record(name)) if text in f"{m.ref} {m.name}".lower()]
     return [m for m in found if kind in (None, m.kind)]
+
+
+def _offered(rec: ProviderRecord) -> list[ModelInfo]:
+    """The models a provider offers with the person's key, as it lists them, with what the catalogue knows of each."""
+    from . import _http, openai
+
+    usable, why = status(rec)
+    if not usable:
+        raise SetupError(why)
+    if rec.api == "bedrock" or rec.extra.get("deployment_model"):
+        raise ConfigError(
+            f"{rec.label} has no list of what you can use.", hint=f'pyptr.models("{rec.name}") has names.'
+        )
+    url, headers = listing_request(rec, key_for(rec.name))
+    reply: Any = None
+    with suppress(ValueError):
+        reply = _http.send("GET", url, headers=headers, timeout=30).json()
+    rows = (reply.get("data") or reply.get("models")) if isinstance(reply, dict) else reply
+    found = []
+    for row in rows if isinstance(rows, list) else ():
+        id = str(row.get("id") or row.get("name") or "").removeprefix("models/") if isinstance(row, dict) else ""
+        if not id or "generateContent" not in row.get("supportedGenerationMethods", ["generateContent"]):
+            continue
+        name = row.get("display_name") or row.get("displayName") or row.get("name") or id
+        sizes = [row.get(key) for key in (*openai.CONTEXT_FIELDS, "max_input_tokens", "inputTokenLimit")]
+        found.append(_known(rec, id) or _new(rec, id=id, name=str(name), context_window=openai.size_of(*sizes)))
+    if not found:
+        raise ProviderError(f"{rec.label} did not answer with a list of models.")
+    return found
+
+
+def listing_request(rec: ProviderRecord, key: str | None) -> tuple[str, dict[str, str]]:
+    """The address and headers that ask a provider for its models, which is free."""
+    base, path = rec.base_url or "", "/models"
+    field = rec.extra.get("auth_header", "authorization")
+    own = {field: f"Bearer {key}" if field == "authorization" else key} if key else {}
+    if rec.api == "anthropic":
+        path, own = "/v1/models?limit=1000", {"x-api-key": key or "", "anthropic-version": "2023-06-01"}
+        base = base.removesuffix("/v1")
+    elif rec.api == "google":
+        path, own = "/models?pageSize=1000", {"x-goog-api-key": key or ""}
+    elif rec.api == "bedrock":
+        base, path = base.replace("//bedrock-runtime.", "//bedrock."), "/foundation-models"
+    return base + path, {**rec.extra.get("headers", {}), **own}
 
 
 def offline(rec: ProviderRecord) -> list[ModelInfo]:
@@ -437,9 +540,9 @@ def _settings() -> dict[str, dict[str, Any]]:
     return _config.get("providers")
 
 
-def _names() -> list[str]:
+def names() -> list[str]:
     added = [name for name, entry in _settings().items() if entry.get("base_url")]
-    return list(dict.fromkeys([*_table(), *added, *_registered]))
+    return list(dict.fromkeys([*_table(), *added, *registered]))
 
 
 def _name(text: str) -> str:
@@ -457,7 +560,7 @@ def _suggest(ref: str) -> str:
     return f" Did you mean {', '.join(near)}?" if near else ""
 
 
-def _address(url: str | None) -> tuple[str, str, int]:
+def origin_of(url: str | None) -> tuple[str, str, int]:
     """Scheme, host and port. The host is '' when the address is missing or malformed."""
     try:
         parts = urlsplit(url or "")
@@ -468,7 +571,7 @@ def _address(url: str | None) -> tuple[str, str, int]:
 
 def _listening(url: str) -> bool:
     try:
-        socket.create_connection(_address(url)[1:], timeout=0.3).close()
+        socket.create_connection(origin_of(url)[1:], timeout=0.3).close()
     except OSError:
         return False
     return True

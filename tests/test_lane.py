@@ -68,6 +68,9 @@ def test_exceptions_travel_back_and_the_pump_goes_on():
     assert seen == [True, True, True, "still here"]
 
 
+class Stopped(KeyboardInterrupt): ...
+
+
 def test_interrupt_leaves_the_pump_and_cancels_every_caller():
     lane, seen = Lane(), []
     ready = threading.Barrier(4)
@@ -77,7 +80,7 @@ def test_interrupt_leaves_the_pump_and_cancels_every_caller():
 
         def fail():
             time.sleep(0.05)  # the others queue up meanwhile
-            raise KeyboardInterrupt
+            raise Stopped
 
         try:
             lane.call(fail)
@@ -94,7 +97,7 @@ def test_interrupt_leaves_the_pump_and_cancels_every_caller():
 
     threads = [start(interrupted), start(waiting), start(waiting)]
     ready.wait()
-    with pytest.raises(KeyboardInterrupt):
+    with pytest.raises(Stopped):  # a front end may have an interrupt of its own
         lane.pump(lambda: False)
     for thread in threads:
         thread.join(5)

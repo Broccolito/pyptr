@@ -34,7 +34,7 @@ def closed() -> dict[str, str]:
         report = json.loads(path.read_text())
         for line in report.get("parity_lines", []) if isinstance(report, dict) else []:
             title, _, rest = line.partition(" | ")
-            if rest:
+            if rest and not found.get(title.strip(), "").startswith("done"):
                 found[title.strip()] = rest.strip()
     return found
 

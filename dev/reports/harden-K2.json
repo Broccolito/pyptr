@@ -1,0 +1,67 @@
+{
+ "files": [
+  "src/pyptr/_config.py",
+  "src/pyptr/_prompt.py",
+  "src/pyptr/_compact.py",
+  "src/pyptr/_redact.py",
+  "tests/test_config.py",
+  "tests/test_prompt.py",
+  "tests/test_compact.py",
+  "tests/test_redact.py"
+ ],
+ "code_lines": 1624,
+ "tests_passed": 253,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "defects_fixed": [
+  "_config._cwd(): in a removed working directory under $TMPDIR (209,000 entries here) every setting read took 20 to 28 s, measured four times. K1 had asked for this fix and it was not done. The removed folder is now remembered, so only the first read pays. The test counts the getcwd calls.",
+  "Trust question: it was kept per session, and every peter() call makes a new session, so a script got the notice, and an undecided person the question, at each call. It is now once per process for the same files, like gptr's trust_resolve(). A scripted flow of three calls gives one notice.",
+  "Trust question: a second change of the same file in the same session was neither asked about nor told, because only file names were compared. File fingerprints are now compared.",
+  "Trust question: a first run with nobody to ask used up the question for a later run with a person. Ctrl-C at the question did the same. Both now ask again. preview() does not use the question up.",
+  "pyptr.trust() on a project whose default model is on its own provider address: the next call failed with only \"Unknown model 'lab/m'\" (seen in a probe), and the question about the address never came. trust() now warns with the address and the line that allows it.",
+  "The line suggested for allowing an address held only for the session, so the next process would be stuck again. It now has scope=\"project\", which stores the yes. The test runs that call.",
+  "cache_commit: project_dir() removed the Git rules when the setting was not given, so a colleague's clone would lose them, because settings.json does not travel. The rules now go only when the setting is False. Checked with a real clone: git status clean, same salt.",
+  "config(scope=\"user\", consent={\"openai\": \"no\"}) was accepted and consent={1: True} raised TypeError. Both now give ConfigError.",
+  "A provider address could contain spaces and so add words to the question about it. Such an address is refused.",
+  "scrub() without a path also searched .pyptr/mcp.json and settings.json, against its docstring, so scrub(write=True), which the late-key warning recommends, would have replaced a working key there. It now covers sessions, cache, artifacts and plans.",
+  "Compaction asked a refusal again, with half of the conversation, when its text held a word such as \"context\" or \"token\". A refusal is now final.",
+  "Data could open a pyptr block in capitals (<MODE>) or through a name with quotes, < and line breaks in an attribute. Both are escaped now.",
+  "A project that has only .pyptr/prompts was never asked about trust. That folder is in the list now."
+ ],
+ "contract_changes": [
+  "All changes listed by the implementer stand, with these differences:",
+  "_config.trust(path: str | Path | None = None, *, revoke: bool = False, check: bool = False) -> bool | None now also emits a UserWarning for each provider address of the project that is not allowed yet",
+  "_config.store_trust(root: Path, ok: bool) -> None (new; stores the answer without that warning)",
+  "_config.ADDRESS_TEXT (moved from _prompt)",
+  "_prompt.settle_trust(session: Session, ui: UI) -> list[str]: same signature; an unanswered question is remembered per process, not per session",
+  "_redact.scrub(path: str | Path | None = None, *, write: bool = False) -> list[str]: the default covers sessions, cache, artifacts and plans of the project, and the temporary session folder"
+ ],
+ "needs_from_others": [
+  "K1, src/pyptr/_loop.py, Run.__init__: before `self.provider, self.model, self.thinking = route or self._route()` add `self._notices += _prompt.settle_trust(session, self.ui)`. Still missing. Without it, a project whose default model is on its own address fails in _route() before the person can be asked, and SYSTEM.md, settings, skills and tools of a project just trusted are not in that session's first run.",
+  "P1, src/pyptr/_workspace.py _folder(): it calls os.getcwd() again each time in a removed folder, by reading the code. On macOS under $TMPDIR one such call took 20 to 28 s. Remember the failure as _config._cwd() does.",
+  "K1: `input` and decision events in _types.py EVENTS and their emit calls; a decision entry in the session file if wanted.",
+  "P3, src/pyptr/_setup.py: logout(provider) should call `_config.set_consent(name, False)`; _project() should also accept a .gitignore that holds `*` followed by _config._CACHE_RULES.",
+  "P5, tests/test_plugins.py: remove the stand-in that calls _plugins.prepare(); two cases of test_a_plugin_that_fails_half_way_leaves_nothing fail.",
+  "Owner of tests/test_team.py or _ui.py: test_lines_of_text_show_only_the_team fails because stdout is empty.",
+  "Docs: docs/reference/extension.md has an example that is not valid Python (`pyptr.registry(*, remove=None)`), and test_pages_use_only_public_names fails. The settings page could say that cache_commit=False takes the Git rules away again.",
+  "The other requests of the implementer's report to P1, P2, P5 and P8 were not rechecked and stand."
+ ],
+ "concerns": [
+  "Failures outside my files in the last runs: test_plugins.py (2), test_team.py (1), test_docs.py (public names, reference/extension.md). guide/harnesses.md failed once and passed when run alone.",
+  "I ran 30 of the 61 test files. The rest, among them gate, undo, evaluate, coach, the provider adapters, Jupyter and the chat, were not run after my changes.",
+  "The first setting read in a removed folder still takes as long as macOS needs for getcwd().",
+  "In a trusted project, reading a setting that the project sets fingerprints all its gated files: about 2 ms with 30 plugin files under this load, and more with large plugin folders. This was so before this unit.",
+  "A yes stores the files as they are at the moment of the answer, not as they were when the question was shown.",
+  "redact() on a container that contains itself ends in RecursionError.",
+  "Compaction threshold, kept tail and history text: I compared them with stateful-plan.md by reading and ran the existing tests, but made no live check."
+ ],
+ "notes": "I read the contract, the work list and all five modules, then tried to break them with probes and new tests. Fourteen test cases were added. Every fix listed has a test except the .pyptr/prompts entry.\n\nChoices where the contract was silent:\n- An unanswered trust question comes once per process for the same files, as in gptr. It comes again after a file changes, or when a person is there for the first time.\n- pyptr.trust() warns about addresses rather than asking, because it can be called from scripts.\n- scrub() without a path leaves the person's own files in .pyptr alone (settings.json, mcp.json, PETER.md, plugins). Name the path to include them.\n\nChecked and left as is: a wrong mode, timeout, returns, context, budget or max_turns is refused at the call with a ConfigError. The first five say what is valid.\n\ncode_lines counts the five modules without comments and docstrings. My count may differ from the implementer's method, so 1598 and 1624 are not strictly comparable. _typed.py, system.md and compact.md are unchanged.",
+ "parity_lines": [
+  "The person is not asked about trust, nor told when it lapsed | done | asked or told once per process and again after each change; needs K1's line in Run.__init__ to act before the model is chosen",
+  "A trusted project's provider address is used without its own confirmation | done | ignored until confirmed; trust() and the first prompt name it and the line that allows it",
+  "The answer cache cannot travel with the project | done | cache_commit=True; the Git rules survive in a clone, and the salt is the same there (checked with git clone); replay in a clone was not run",
+  "scrub() needs a path and cannot fail a commit hook | done | default: sessions, cache, artifacts and plans; one-line check in the docstring",
+  "Consent for a provider cannot be withdrawn | done | config(scope=\"user\", consent={\"openai\": False}), with values checked; logout() needs P3",
+  "All other items | as in the implementer's report | their tests pass; items marked left or needs another lane are unchanged"
+ ]
+}

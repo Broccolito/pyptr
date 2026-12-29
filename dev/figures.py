@@ -355,7 +355,7 @@ FIGURES = {
         "One turn",
         "Sequence diagram: one turn between the Python session and the model",
         "One turn, read from the top. The model receives the prompt and a description of your objects and asks for a "
-        "tool; the call passes the permission gate, its Python code runs on the objects in your session, and the "
+        "tool; the call passes the permission check, its Python code runs on the objects in your session, and the "
         "result goes back with the next request, until the model answers.",
         """
 <text class="t" x="36" y="16" text-anchor="middle">Python session</text>
@@ -369,7 +369,7 @@ FIGURES = {
 <path class="ln a2" pathLength="1" d="M204 80H133" marker-end="url(#h)"/>
 <text class="n a2" x="168" y="75" text-anchor="middle">tool call</text>
 <rect class="dot" x="128" y="72" width="2" height="16"/>
-<text class="n" x="129" y="98" text-anchor="middle">permission gate</text>
+<text class="n" x="129" y="98" text-anchor="middle">permission check</text>
 <path class="ln a3" pathLength="1" d="M125 80H42" marker-end="url(#h)"/>
 <text class="n a3" x="84" y="75" text-anchor="middle">Python code</text>
 <g class="a3"><rect class="ln" x="32.5" y="84.5" width="7" height="14"/><text x="27" y="95" text-anchor="end">fit</text></g>

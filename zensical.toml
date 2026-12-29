@@ -20,6 +20,16 @@ nav = [
   { "Build workflows" = ["guide/replay.md", "guide/teams.md", "guide/harnesses.md", "guide/tools-and-apps.md"] },
   { "Extend" = ["guide/skills-plugins.md", "guide/mcp.md", "guide/extending.md"] },
   { "Understand" = ["guide/execution.md", "guide/tokens.md", "guide/security.md"] },
+  { "Examples" = [
+    "examples/live-data.md",
+    "examples/screening.md",
+    "examples/replay-notebook.md",
+    "examples/review-team.md",
+    "examples/mcp-live-session.md",
+    "examples/lab-harness.md",
+    "examples/unattended.md",
+    "examples/results-app.md",
+  ] },
   { "Reference" = [
     "reference/ask-peter.md",
     "reference/harnesses.md",
@@ -73,4 +83,5 @@ options = { docstring_style = "google", show_root_heading = true, show_root_full
 
 [project.plugins.llmstxt.sections]
 Guides = ["index.md", "guide/*.md"]
+Examples = ["examples/*.md"]
 Reference = ["reference/*.md"]

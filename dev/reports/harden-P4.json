@@ -1,0 +1,83 @@
+{
+ "files": [
+  "src/pyptr/_notebook.py",
+  "src/pyptr/_replaying.py",
+  "src/pyptr/_loops.py",
+  "tests/test_notebook.py",
+  "tests/test_replaying.py",
+  "tests/test_loops.py"
+ ],
+ "code_lines": 1623,
+ "tests_passed": 225,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "I tested P4 against its 16 parity items and fixed 12 defects. The worst lost data: going on with a record() file in the chat turned the earlier session's code into text that no longer runs. I added 19 tests, and the unit's three test files pass.\n\nMy choices:\n- improve() remembers how a loop ended (path, prompt, condition, rounds, hash of the file) in ~/.pyptr/cache/improve.json, as gptr does. An edit, another number of rounds or replay=\"live\" starts it again. Loops with a function in until= are not remembered.\n- == and != in until= are read by code and have no score.\n\nK1, K2 and K3 changes landed while I worked, so budget={\"runs\"}, the harness in the replay key, replay(model=) and record_outputs are now tested through the real call sites, without stand-ins.\n\nOne mistake of mine: a first scratch run was not isolated. It wrote a.ipynb, job.py, o.py and session files into the repository, and created ~/.pyptr. I checked creation times and contents, deleted exactly those, and isolated all later runs.\n\nI did not run the full suite. Failures seen in other units' tests are under needs_from_others.",
+ "defects_fixed": [
+  "Chat, data loss: a prompt typed in the chat replaced turns that an earlier process had recorded in the same record() file. Evidence: a second chat turned 'a = 1' and 'b = 1' into 'Replaced by a later run' text. The chat now replaces nothing; also checked with the real Chat class and /retry.",
+  "Team members made with peter(..., run=False), the form in the parallel() docstring, were recorded under a random id and never replayed: 2 requests on the second run. They are now recorded by their role in the team.",
+  "improve(session=, budget=) counted what the session had spent before: BudgetExceeded '3 of 3 used' before the first round. Only the loop counts now.",
+  "improve() dropped max_turns, timeout, context, quiet and images, because a session forgets options of one call: settings were {} after the first round. They now go with every round, and images with the first.",
+  "improve() could not run a document that uses pyptr.record() and similar: it is refused in model code, so the document 'does not run'. Statements that use pyptr are now left out too.",
+  "In improve(), 'a = 1; peter(...)' on one line lost 'a = 1' too. Only the statement that uses peter is taken out now.",
+  "until=\"x == 2\" and != went to a judge model, which costs a request and guesses. They are now evaluated by code.",
+  "improve() started and paid again each time a script was rerun; gptr remembers a finished loop. This was an open part of the document-loop item.",
+  "export(format='peter') left out the objects given to a call and its thinking level: peter('Look', rows) became peter('Look').",
+  "turns() of a file that is no recording returned [] although its docstring promises ConfigError.",
+  "A mode that does not exist in a recording file would have ended replay(live=True) with a bare ValueError (found by reading). The usual mode is used now.",
+  "Removed the fallback for the setting record_outputs, which is in DEFAULTS now."
+ ],
+ "contract_changes": [
+  "new public: _loops.improve(path: str | os.PathLike[str], prompt: str, *, until: Any = None, budget: Mapping[str, float] | None = None, **options: Any) -> Session; options now also takes replay=",
+  "new public: _replaying.turns(path: str | os.PathLike[str] | None = None) -> list[dict[str, Any]]; ConfigError when the file is not a recording",
+  "changed: _replaying.lookup(prompt: str, frame_key: str, options: Mapping[str, Any] | None = None) -> Recording | None",
+  "changed: _replaying.place(prompt: str, options: Mapping[str, Any]) -> dict[str, Any]",
+  "new: _replaying.answered(session: Any) -> bool",
+  "new: _replaying.model_of_replay() -> Any",
+  "new: _replaying.replaced(cell: Cell) -> list[Recording]; empty for prompts typed in the chat",
+  "new: _replaying.replace(old: list[Recording]) -> set[str]",
+  "new: _replaying.as_document(file: Path, ns: dict[str, Any]) -> Iterator[None] (context manager)",
+  "new: _notebook.redo(ids: set[str]) -> None; _notebook.by_model(cell: Cell) -> bool; _notebook.is_open(file: Path) -> bool",
+  "changed: _notebook.export(..., format=) also takes 'peter'",
+  "removed: _notebook.OUTPUT_LINES (the setting record_outputs replaces it)",
+  "changed: until= also takes a comparison with >, >=, <, <=, == or !=, evaluated by code and checked before the first round",
+  "session entries: 'rewind' may carry code_from (None: only the conversation went back); new entry {'type': 'redo'}",
+  "cell metadata: prompt cells gain model, mode, thinking, attached, ts, harness, system, at; agent cells gain name (the role in a team), status, team; answers gain cost; new kind 'team'; replaced cells carry undone and replaced"
+ ],
+ "needs_from_others": [
+  "Contract owner: add improve and turns to CONTRACT section 4. K1 exports them already, and tests/test_public.py::test_the_contract_names_every_public_name fails without them (router and prompt_block are missing there too, from other units).",
+  "P5 and P8: tests/test_team.py::test_lines_of_text_show_only_the_team and three tests of tests/test_coach.py (test_without_a_check_new_guidance_that_delivers_is_kept, test_what_was_kept_before_a_stop_is_shown, test_a_plan_is_announced_with_a_projection) look for text on stdout. K1's PlainUI now writes to stderr when nobody can answer.",
+  "P7: tests/test_console_commands.py::test_the_lists_of_the_chat_are_short uses commands._part, which is now commands.part.",
+  "P7, _jupyter.py _show_text: the second defang() is no longer needed. For shared displays, run defang() before replacing tags, so that images from the network are covered there too.",
+  "D1/D2: document improve(), including that a loop that ended is remembered and replay=\"live\" starts it again; turns(); export(format='peter'); until= as a comparison; and that a changed call replaces its old turn in the file of record(), but never in the chat."
+ ],
+ "parity_lines": [
+  "A script or notebook with agents= or parallel= cannot be replayed | done | _replaying.answered(), called by _team.py; also for members made with run=False and for members that failed",
+  "budget={\"runs\": n} is refused, so the rounds of a loop cannot be set | done | K2's change is in; tested through a session call",
+  "No improvement loop on the document that holds the call | left | pyptr does not write into the running script or open notebook (R23); improve() does it for another file",
+  "No document loop: the agent cannot improve a script or notebook in scored rounds | done | improve(): scored rounds, best version kept, worse rounds undone, stop after two rounds without gain, and a loop that ended is remembered",
+  "budget={'runs': n} is refused, so the number of rounds cannot be set | done | as above, and for improve()",
+  "A regenerated call leaves its old code runnable in the recording | done | in the record() file the new turn takes the old one's place once its run is done; calls removed from a script stay (see concerns)",
+  "A redone turn stays undone in the notebook | done | also checked with K1's new session.rewind() and redo() in .ipynb, .py and .qmd",
+  "Team and fan-out calls are not answered from a recording | done | matched by prompt and by each member's role and prompt",
+  "A changed harness gets the old recorded answer | done | harness id and system prompt are compared; K1 passes the options, tested without a stand-in",
+  "Asking a recording again ignores the recorded model and mode, and model= does not win in scripts | done | recorded model, thinking, system, objects and the stricter mode; model= of replay() wins in scripts",
+  "No listing of recorded calls with fresh, stale, edited or undone | done | turns(): recorded, undone or unfinished; stale and edited are not told apart",
+  "No export of a chat as a script with live prompts | done | export(..., format='peter'), with the objects of each call",
+  "Output kept in recordings cannot be set | done | config(record_outputs=n)",
+  "The notebook of a fork cannot be replayed on its own | done | the first session's notebook beside it is replayed up to the fork",
+  "Recorded answers are replayed for a different harness | done | same change as for the changed harness",
+  "A coaching call cannot be recorded or replayed | done | by P8, through recorder() and lookup()"
+ ],
+ "concerns": [
+  "Size: 1,623 code lines against 1,135 before P4, by one count for both versions. My fixes added about 45. improve() and team replay are the largest parts.",
+  "Calls removed from a script, and later rounds of a loop that now needs fewer rounds, stay runnable in the record() file, so replay() of that file still runs them. Dropping them would also drop answers of calls that a run only skipped.",
+  "If a run asks a new prompt and stops before it reaches the old one behind it, the old turn stays replaced, and the next run asks the model again. I confirmed this: 2 requests.",
+  "In a notebook whose front end sends no cell id, a changed prompt replaces nothing, so the old code stays runnable.",
+  "A comparison in until= is evaluated outside the permission gate. If the model's code left an object with its own comparison method under that name, that method runs unchecked, as it would in the person's own code.",
+  "improve() writes back only the document. Other files that an undone round changed stay as they are; the docstring says so.",
+  "A document that needs the result of a peter() call cannot run in improve(), because those statements are left out. The loop then reports a NameError.",
+  "export(format='peter') writes calls of loops, teams and harnesses as plain prompts, with the text the loop added.",
+  "If the pyptr home cannot be written, the lock of the record() file fails, and that file is no longer written; a notice says so.",
+  "record() and improve() were not tried in a real Jupyter or VS Code front end."
+ ]
+}

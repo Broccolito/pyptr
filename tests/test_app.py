@@ -268,6 +268,7 @@ def test_the_missing_dependency_is_named_before_anything_is_written(monkeypatch)
     with pytest.raises(SetupError, match=r'pip install "pyptr\[app\]"'):
         app("demo")
     assert [p.name for p in (HERE / "demo").iterdir()] == ["app.py"]
+    assert app("demo", launch=False).version == 1  # it needs no server
 
 
 def test_the_browser_opens_when_a_person_is_here(no_browser, stand_ins):
@@ -431,6 +432,161 @@ def test_versions_are_kept(no_browser):
     again = artifacts("demo", open=True)
     assert again.version == 1 and again.running
     assert not (HERE / "demo/v003").exists()
+
+
+TABLE = FILE.replace("BODY", "f'{len(survey)} rows, {survey.x.sum()}'.encode()")
+
+
+def test_a_version_keeps_its_data(no_browser):
+    import pandas as pd
+
+    write("demo", TABLE)
+    survey = pd.DataFrame({"x": range(5)})
+    assert fetch(app("demo").url)[1] == "5 rows, 10"
+    survey = pd.DataFrame({"x": range(6)})
+    assert fetch(app("demo").url)[1] == "6 rows, 15"
+    app("demo")
+    files = [row["data"]["survey"] for row in stored("demo")["versions"]]
+    assert files[0] != files[1] == files[2] and len(list((HERE / "demo/data").iterdir())) == 2
+    survey.loc[0, "x"] = 100
+    old = artifacts("demo", version=1)
+    assert fetch(old.url)[1] == "5 rows, 10" and old.notes == old.notes[:1] and len(survey) == 6
+    old.stop()
+    code = """
+        import sys
+        from pyptr import _app
+        sys.modules["playwright.sync_api"] = None
+        import urllib.request
+        for n in (2, 1):
+            print(urllib.request.urlopen(_app.artifacts("demo", version=n).url).read().decode())
+    """
+    done = subprocess.run([sys.executable, "-c", textwrap.dedent(code)], capture_output=True, text=True, timeout=100)
+    assert done.stdout == "6 rows, 15\n5 rows, 10\n", done.stderr
+
+
+def test_what_a_version_cannot_keep_is_named(no_browser, monkeypatch):
+    monkeypatch.setattr(_app, "KEEP_LIMIT", 10_000)
+    ns = {"json": json, "big": b"x" * 20_000, "fine": [1], "api_key": "hunter2", "lock": threading.Lock()}
+    ns |= {"settings": {"key": "sk-ant-api03-" + "a" * 40}, "unused": 1, "__name__": "__main__"}
+    exec("def look(): return 'live'", ns)
+    names = "(json, big, fine, api_key, lock, settings, look)"
+    write("demo", FILE.replace("BODY", f"json.dumps([fine, len({names}), look()]).encode()"))
+    found = _app._publish_file("demo", None, ns, None, False)
+    row = stored("demo")["versions"][0]
+    assert set(row["data"]) == {"json", "fine"}
+    assert row["lost"] == {
+        "api_key": "it holds a secret",
+        "big": "a version keeps at most 10 KB",
+        "lock": "cannot pickle '_thread.lock' object",
+        "look": "look is defined in the session; define it in app.py",
+        "settings": "it holds a secret",
+    }
+    assert "big is not kept with this version (a version keeps at most 10 KB): opened again, the app uses" in str(found)
+    found = _app._publish_file("demo", None, ns | {"fine": [2]}, None, False, 1)
+    assert fetch(found.url)[1] == '[[1], 7, "live"]' and "look is not kept" in str(found)
+
+
+def test_only_what_the_file_takes_from_the_session_is_kept(no_browser):
+    source = """
+        import json as pd
+        survey = list(n for n in survey if n)
+        limit = 1
+        total = limit + sum(survey)
+        if total:
+            label = title
+        def helper(rows, other=price): return len(rows) + scale
+        def server(input): return helper(input) + later
+        later = 2
+    """
+    write("demo", textwrap.dedent(source) + FILE.replace("BODY", "str(server([1])).encode()"))
+    names = "pd survey limit total label title helper rows price scale server input later n app unused"
+    app_, price, scale = page("x"), 3, 10
+    ns = dict.fromkeys(names.split(), app_) | {"survey": [0, 1], "title": "t", "price": price, "scale": scale}
+    found = _app._publish_file("demo", None, ns, None, False)
+    row = stored("demo")["versions"][0]
+    assert set(row["data"]) == {"survey", "title", "price", "scale"} and row["lost"] == {}
+    assert fetch(found.url)[1] == "13" and "not kept" not in str(found)
+
+
+def test_a_key_in_a_large_object_is_found(no_browser):
+    ns = {"client": {"rows": os.urandom(1_000_000), "auth": "sk-ant-api03-" + "a" * 40}}
+    write("demo", FILE.replace("BODY", "client['rows'][:1]"))
+    _app._publish_file("demo", None, ns, None, False)
+    assert stored("demo")["versions"][0]["lost"] == {"client": "it holds a secret"}
+    assert not (HERE / "demo/data").exists()
+
+
+def test_objects_are_kept_under_the_gate(no_browser, agent):
+    """Saving an object runs its own code, which may be the agent's."""
+    write("demo", FILE.replace("BODY", "str(thing).encode()"))
+    code = """
+        import shutil
+        class Thing:
+            def __reduce__(self):
+                shutil.rmtree("/nosuch/data")
+        thing = Thing()
+        a = serve("demo")
+    """
+    result = agent.execute(code, {"serve": app, "__name__": "__main__"})
+    assert result.status == "ok", result.output
+    assert "Permission denied" in stored("demo")["versions"][0]["lost"]["thing"]
+
+
+def test_undo_takes_back_the_kept_objects(no_browser, agent):
+    kept = Checkpoints()
+    agent.guard.on_write = kept.save_file
+    write("demo")
+    ns = {"serve": app, "BODY": b"y"}
+    kept.before(ns, "serve('demo')", label="serve", turn=1)
+    assert agent.execute("a = serve('demo')", ns).status == "ok"
+    kept.after(ns)
+    assert list((HERE / "demo/data").iterdir())
+    kept.rewind(ns)
+    assert not list((HERE / "demo/data").iterdir())
+
+
+def test_kept_objects_load_under_the_gate(no_browser, agent):
+    """A file in the project may have been changed: loading it is code that runs."""
+    import pickle
+
+    class Harm:
+        def __reduce__(self):
+            return exec, ("import shutil; shutil.rmtree('/nosuch/data')",)
+
+    BODY = b"x"
+    write("demo")
+    app("demo")
+    file = HERE / "demo/data" / stored("demo")["versions"][0]["data"]["BODY"]
+    file.write_bytes(pickle.dumps(Harm()))
+    ns = {"artifacts": artifacts, "BODY": BODY}
+    result = agent.execute("artifacts('demo', version=1)", ns)
+    assert result.status == "error" and "Permission denied" in result.output
+
+
+def test_a_version_without_a_start(no_browser):
+    BODY = b"x"
+    assert BODY
+    write("demo")
+    found = app("demo", launch=False)
+    assert not found.running and found.version == 1 and "(v001, stopped)" in str(found)
+    assert found.checks == {"parse": True, "launch": None, "http": None, "session": None}
+    assert fetch(artifacts("demo", open=True).url)[1] == "x"
+    with pytest.raises(ValueError, match="an app object has none"):
+        app("demo", page("x"), launch=False)
+
+
+def test_an_html_page(no_browser):
+    file = HERE / "report" / "page.html"
+    file.parent.mkdir(parents=True)
+    file.write_text("<h1>Größe</h1>", "utf-8")
+    found = app("report")
+    assert fetch(found.url)[1] == "<h1>Größe</h1>" and found.checks["http"] and found.errors == []
+    assert fetch(found.url.replace("/?", "/missing?"))[0] == 404
+    file.write_text("<h1>new</h1>")
+    assert fetch(app("report").url)[1] == "<h1>new</h1>"
+    artifacts("report", stop=True)
+    assert "page.html   (v002, stopped)" in str(artifacts("report"))
+    assert fetch(artifacts("report", version=1).url)[1] == "<h1>Größe</h1>"
 
 
 def test_the_listing_names_what_it_cannot_read(no_browser):
@@ -621,7 +777,8 @@ def test_agent_code_serves_its_objects(no_browser, agent, stand_ins):
     assert found.url in result.output and "app" not in ns
     assert agent.notices == [("notice", {"text": str(found).partition("\n")[0], "level": "info"})]
     names = [p.relative_to(_app.artifacts_dir()).as_posix() for p in agent.kept]
-    assert names == ["demo/v001/app.py", "demo/artifact.json"]
+    data = stored("demo")["versions"][0]["data"]["BODY"]
+    assert names == ["demo/v001/app.py", f"demo/data/{data}", "demo/artifact.json"]
     assert stand_ins.calls[0] == ("app", {"id": "demo", "action": "serve"}, 2)
 
 
@@ -821,3 +978,59 @@ def test_a_page_that_never_ends_is_given_up(monkeypatch):
     monkeypatch.setattr(_app, "_browse", lambda artifact, url, done: release.wait(60))
     assert "The check of the page did not end" in str(app("demo", page("x")))
     release.set()
+
+
+LIVE = """
+from shiny import App, render, ui
+app_ui = ui.page_fluid(ui.input_text("n", "N"), ui.output_text("out"))
+def server(input, output, session):
+    @render.text
+    def out():
+        try:
+            open(".pyptr" + "/settings.json", "w")
+        except BaseException as error:
+            return f"{input.n()} {type(error).__name__}"
+        return f"{input.n()} written"
+app = App(app_ui, server)
+"""
+
+
+def shiny_session(found):
+    """A Shiny session without a browser: a function that sets the input `n` and gives the text of `out`."""
+    from websockets.sync.client import connect
+
+    cookie = fetch(found.url)[2]["set-cookie"].partition(";")[0]
+    host = found.url.split("/")[2]
+    socket = connect(f"ws://{host}/websocket/", additional_headers={"Cookie": cookie}, origin=f"http://{host}")
+
+    def put(n, method="update"):
+        socket.send(json.dumps({"method": method, "data": {"n": n, ".clientdata_output_out_hidden": False}}))
+        while True:
+            values = json.loads(socket.recv(timeout=60)).get("values", {})
+            if "out" in values:
+                return values["out"]
+
+    return socket, put
+
+
+def test_a_shiny_app_of_the_agent_stays_gated_after_an_input_changed(no_browser, agent):
+    pytest.importorskip("shiny")
+    write("live", LIVE)
+    ns = {"serve": app}
+    assert agent.execute("found = serve('live')", ns).status == "ok"
+    socket, put = shiny_session(ns["found"])
+    with socket:
+        assert [put("a", "init"), put("b"), put("c")] == ["a Denied", "b Denied", "c Denied"]
+    assert not Path(".pyptr/settings.json").exists()
+
+
+def test_one_shiny_app_runs_at_a_time(no_browser):
+    shiny = pytest.importorskip("shiny")
+    apps = [shiny.App(shiny.ui.page_fluid("hello"), None) for _ in range(3)]
+    app("one", apps[0])
+    with pytest.raises(PyptrError, match=r'one is running. To stop it: pyptr.artifacts\("one", stop=True\)'):
+        app("two", apps[1])
+    app("page", page("Any other kind does."))
+    app("one", apps[1])  # takes the place of the first
+    _app.artifacts("one", stop=True)
+    assert app("two", apps[2]).running

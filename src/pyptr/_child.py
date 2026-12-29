@@ -1,13 +1,19 @@
 """One trial of a harness in a process of its own: `python -m pyptr._child JOB RESULT`.
 
-`coach()` wrote the job as JSON, and what the trials share, such as the person's objects, as a pickle. The result is
-JSON: the code of a trial could change it, so its reader trusts nothing in it and never unpickles.
+`coach()` wrote the job as JSON, and what the trials share, such as the person's objects and tools, as pickles. The
+result is JSON: the code of a trial could change it, so its reader trusts nothing in it and never unpickles.
 """
 
 from __future__ import annotations
 
 import base64
+import dis
+import enum
+import importlib
+import io
 import json
+import marshal
+import operator
 import os
 import pickle
 import re
@@ -15,10 +21,13 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from abc import ABCMeta
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from types import CellType, CodeType, FunctionType, MappingProxyType, MemberDescriptorType, ModuleType
+from typing import IO, TYPE_CHECKING, Any, ForwardRef
 
 if TYPE_CHECKING:
     from ._gate import Op, Verdict
@@ -37,6 +46,137 @@ FENCE_TEXT = "the coaching run's fence: {}"
 
 class Summary(str):
     """The description of an object that does not travel between processes."""
+
+
+# ---------------------------------------------------------------- what the trials get
+
+_PARTS: dict[type, Any] = {  # what pickle does not take, and what it is made of
+    property: lambda x: (x.fget, x.fset, x.fdel, x.__doc__),
+    classmethod: lambda x: (x.__func__,),
+    staticmethod: lambda x: (x.__func__,),
+    MappingProxyType: lambda x: (dict(x),),
+    ForwardRef: lambda x: (x.__forward_arg__,),
+}
+_FUNCTION = ("__defaults__", "__kwdefaults__", "__name__", "__qualname__", "__module__", "__doc__", "__annotations__")
+_NOT_COPIED = ("__dict__", "__weakref__", "__module__", "__slots__", "_abc_impl", "__annotate_func__")  # of a class
+_ENUM_OWN = re.compile(r"__new__|(?!_missing_)_[^_].*_")  # what Python itself puts into an Enum class
+
+
+class _Pickler(pickle.Pickler):
+    """Sends functions and classes by value when another process cannot import them, as those of a notebook."""
+
+    def reducer_override(self, x: Any) -> Any:
+        kind = type(x)
+        if kind in _PARTS:
+            return kind, _PARTS[kind](x)
+        if x is MappingProxyType:  # whose own name leads nowhere
+            return getattr, (sys.modules["types"], "MappingProxyType")
+        if isinstance(x, ModuleType):
+            return importlib.import_module, (x.__name__,)
+        if kind.__module__ == "dataclasses" and kind.__name__ in ("_FIELD_BASE", "_MISSING_TYPE"):  # known by identity
+            return getattr, (sys.modules["dataclasses"], getattr(x, "name", "MISSING"))
+        if not isinstance(x, type | FunctionType) or _importable(x):
+            return NotImplemented
+        if isinstance(x, FunctionType):
+            home = x.__globals__.get("__name__")
+            home = home if home in sys.modules else "__main__"  # that of a named tuple is no module
+            used = _names(x.__code__) if home == "__main__" else ()
+            names = {name: x.__globals__[name] for name in used if name in x.__globals__}
+            modules = [name for y in names.values() if isinstance(y, ModuleType) for name in _submodules(y, x.__code__)]
+            cells = [cell.cell_contents for cell in x.__closure__ or ()]
+            state = names, cells, {name: getattr(x, name) for name in _FUNCTION} | vars(x)
+            return _function, (marshal.dumps(x.__code__), home, modules), state, None, None, _fill
+        ready, members = kind is enum.EnumType, vars(x).get("_member_map_", {})
+        if kind not in (type, ABCMeta, enum.EnumType) or (ready and vars(x).keys() & {"__init__", "__new_member__"}):
+            raise TypeError(f"{x.__qualname__} is defined in your session and is a {kind.__name__}")
+        rest = {
+            name: value
+            for name, value in vars(x).items()
+            if name not in {*_NOT_COPIED, *members}
+            and not isinstance(value, MemberDescriptorType)
+            and not (ready and _ENUM_OWN.fullmatch(name))
+        }
+        if ready:
+            *mixin, base = x.__bases__
+            values = {name: member.value for name, member in members.items()}
+            how = partial(base, module=x.__module__, qualname=x.__qualname__, type=mixin[0] if mixin else None)
+            return how, (x.__name__, values), ({}, (), rest), None, None, _fill
+        body = {name: vars(x)[name] for name in ("__module__", "__slots__") if name in vars(x)}
+        made = x.__name__, x.__bases__, body | {"__qualname__": x.__qualname__}
+        return kind, made, ({}, (), rest), None, None, _fill
+
+
+def _importable(x: Any) -> bool:
+    if x.__module__ == "__main__" or "<locals>" in x.__qualname__:
+        return False
+    try:  # a function can be hidden by a decorator
+        return isinstance(x, type) or operator.attrgetter(x.__qualname__)(sys.modules[x.__module__]) is x
+    except (AttributeError, KeyError):
+        return False
+
+
+def _codes(code: CodeType) -> Iterator[CodeType]:
+    """The code of a function and of the functions inside it."""
+    yield code
+    for x in code.co_consts:
+        if isinstance(x, CodeType):
+            yield from _codes(x)
+
+
+def _names(code: CodeType) -> set[str]:
+    """The global names that code uses."""
+    steps = (step for one in _codes(code) for step in dis.get_instructions(one))
+    return {step.argval for step in steps if "GLOBAL" in step.opname or step.opname == "LOAD_NAME"}
+
+
+def _submodules(module: ModuleType, code: CodeType) -> list[str]:
+    """What code uses as `module.sub.name`, which is there only once something imports `module.sub`."""
+    used, top = {name for one in _codes(code) for name in one.co_names}, f"{module.__name__}."
+    return [name for name in list(sys.modules) if name.startswith(top) and used.issuperset(name[len(top) :].split("."))]
+
+
+def _function(code: bytes, home: str, modules: list[str]) -> FunctionType:
+    for name in modules:
+        importlib.import_module(name)
+    body = marshal.loads(code)
+    return FunctionType(
+        body, vars(importlib.import_module(home)), None, None, tuple(CellType() for _ in body.co_freevars)
+    )
+
+
+def _fill(x: Any, state: tuple[dict[str, Any], Iterable[Any], dict[str, Any]]) -> None:
+    """Give a function or class the rest, which may lead back to it."""
+    names, cells, attributes = state
+    vars(sys.modules["__main__"]).update(names)
+    for cell, value in zip(getattr(x, "__closure__", None) or (), cells, strict=True):
+        cell.cell_contents = value
+    for name, value in attributes.items():
+        setattr(x, name, value)
+
+
+def pack(things: Iterable[tuple[str, Any]]) -> bytes:
+    """Things for the trials, each with what to call it in an error. What two of them share is sent once."""
+    from ._errors import ConfigError
+    from ._redact import redact
+
+    pickler = _Pickler(file := io.BytesIO())
+    for what, x in things:
+        try:
+            pickler.dump(x)
+        except Exception as error:
+            raise ConfigError(
+                f"coach() runs in other processes, and {what} cannot be sent there: {redact(str(error))}",
+                hint="Move it to a module that they can import, or leave it out.",
+            ) from None
+    return file.getvalue()
+
+
+def unpack(file: IO[bytes]) -> Iterator[Any]:
+    """What `pack()` wrote."""
+    unpickler = pickle.Unpickler(file)
+    with suppress(EOFError):
+        while True:
+            yield unpickler.load()
 
 
 # ---------------------------------------------------------------- values as JSON
@@ -154,14 +294,14 @@ def fence(folders: tuple[str, ...]) -> Any:
 
     def policy(op: Op) -> Verdict | None:
         why = ""
-        if op.kind in ("write", "delete", "chdir") and not _gate._inside(op.target, folders):
+        if op.kind in ("write", "delete", "chdir") and not _gate.is_inside(op.target, folders):
             why = "it stays in its scratch folder" if op.kind == "chdir" else "it writes only inside its scratch folder"
         elif op.kind in ("read", "spawn") and _LOGINS.search(op.target):
             why = "it does not read the login of Claude Code or Codex"
         elif op.kind == "spawn":
-            for words, cwd, _ in _gate._simple(op.target, op.detail or "."):
-                name = _gate._program(words)
-                own = "/" in "".join(words[:1]) and _gate._inside(
+            for words, cwd, _ in _gate.simple_commands(op.target, op.detail or "."):
+                name = _gate.program_of(words)
+                own = "/" in "".join(words[:1]) and _gate.is_inside(
                     os.path.realpath(os.path.join(cwd, words[0])), folders
                 )
                 if own or name in programs or _INTERPRETERS.fullmatch(name):
@@ -174,20 +314,23 @@ def fence(folders: tuple[str, ...]) -> Any:
 # ---------------------------------------------------------------- the trial
 
 
-def trial(job: Mapping[str, Any], args: dict[str, Any], objects: dict[str, Any]) -> dict[str, Any]:
-    """Run the task once, and tell what came of it."""
-    from . import _config, _gate, _harness, _loop, _registry
-    from ._errors import PyptrError
-    from ._gateway import _bind
+def trial(
+    job: Mapping[str, Any], args: dict[str, Any], objects: dict[str, Any], added: Iterable[tuple[Any, ...]]
+) -> dict[str, Any]:
+    """Run the task once, with what the person added to pyptr, and tell what came of it."""
+    from . import _config, _gate, _harness, _loop, _plugins, _providers, _registry
+    from ._errors import ConfigError, PyptrError
+    from ._gateway import bind
     from ._providers.fake import Fake
     from ._session import Input, new_session
     from ._types import to_json
 
     ns: dict[str, Any] = {"__name__": "__main__"}
-    bound = _bind(ns, objects)
+    bound = bind(ns, objects)
     calls: dict[str, tuple[str, Mapping[str, Any]]] = {}
     refused: list[str] = []
     risks = [0]
+    notices: list[str] = []
 
     def started(event: Event) -> None:
         calls[event.id] = event.name, event.args
@@ -203,9 +346,14 @@ def trial(job: Mapping[str, Any], args: dict[str, Any], objects: dict[str, Any])
         elif name in ("write", "edit"):
             risks.append(2)
 
+    for kind, name, value, source, facts in added:
+        if kind == "provider":
+            _providers.register(name, value, **facts)
+        _registry.add(kind, name, value, source)
     _harness.install()
     _registry.hook("tool_start", started)
     _registry.hook("tool_end", ended)
+    _registry.hook("notice", lambda event: notices.append(event.text))
     _registry.policy(fence(tuple(map(os.path.realpath, (os.getcwd(), os.environ["TMPDIR"])))))
     if isinstance(args.get("model"), tuple):
         args["model"] = Fake(*args["model"])
@@ -218,6 +366,10 @@ def trial(job: Mapping[str, Any], args: dict[str, Any], objects: dict[str, Any])
         session.state["attached"] = {name: ns[name] for name in bound}
         session.put(Input("prompt", job["prompt"]))
         try:
+            _plugins.chosen += [Path(path) for path in job["plugins"].values() if path]
+            _plugins.load()
+            if lost := [f"{x.name}: {x.error}" for x in _plugins.known() if x.error and x.name in job["plugins"]]:
+                raise ConfigError(f"A plugin of your session does not load in this run. {lost[0]}")
             for _ in _loop.run(session):
                 pass
         except PyptrError as problem:
@@ -230,6 +382,7 @@ def trial(job: Mapping[str, Any], args: dict[str, Any], objects: dict[str, Any])
         "usage": to_json(session.usage.rows),
         "risk": max(risks),
         "refused": refused[:100],
+        "notices": notices[:100],
         "unmet": session.state.get("harness", {}).get("unmet", []),
         "transcript": _transcript(session.messages),
         "value": encode(session.value),
@@ -271,11 +424,11 @@ def read_result(path: Path) -> dict[str, Any]:
         raise ValueError("it is too large")
     given = json.loads(path.read_text("utf-8"))
     kinds = {"status": str, "error": str, "text": str, "turns": int, "risk": int, "transcript": str}
-    kinds |= {"usage": list, "refused": list, "unmet": list, "objects": dict}
+    kinds |= {"usage": list, "refused": list, "notices": list, "unmet": list, "objects": dict}
     for name, kind in kinds.items():
         if type(given[name]) is not kind:
             raise ValueError(f"{name} is not {kind.__name__}")
-    texts = {name: list(map(str, given[name])) for name in ("refused", "unmet")}
+    texts = {name: list(map(str, given[name])) for name in ("refused", "notices", "unmet")}
     objects = {name: decode(x) for name, x in given["objects"].items()}
     return {**{name: given[name] for name in kinds}, **texts, "value": decode(given["value"]), "objects": objects}
 
@@ -306,12 +459,13 @@ def main(job: str, result: str) -> None:
 
     threading.Thread(target=watch, daemon=True).start()
     given = json.loads(Path(job).read_text("utf-8"))
+    sys.modules["__main__"] = ModuleType("__main__")  # that of the person's session: their functions have it as home
     with open(given["shared"], "rb") as file:
-        args, objects = pickle.load(file)
-    write_result(trial(given, args, objects), result)
+        args, objects, *added = unpack(file)
+    write_result(trial(given, args, objects, added), result)
     from ._tools import proc
 
-    proc._stop_all()
+    proc.stop_all()
     kill_below(os.getpid())
     sys.stdout.flush()
     sys.stderr.flush()

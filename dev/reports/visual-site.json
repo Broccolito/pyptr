@@ -1,0 +1,192 @@
+{
+ "lane": "site-check",
+ "pages": [
+  "home (docs/index.md)",
+  "404 page",
+  "docs/cheatsheet.html: on screen, printed on Letter and A4, and docs/assets/pyptr-cheatsheet.pdf",
+  "head of home, guide/mcp and reference/cli",
+  "llms.txt and sitemap.xml (beginning, and end of llms.txt)",
+  "README.md (rendered locally in a GitHub-like style)",
+  "looked at the top part or one section, for the shared frame and figures: guide/execution, guide/mcp, reference/results, reference/extension, changelog",
+  "all 37 site pages, the 404 page and the cheat sheet by script"
+ ],
+ "shots": [
+  {
+   "path": "scratch/docs-visual/site-check/shots/home-1440-light.png",
+   "shows": "Home page after the edits: the first line of text has its full width beside the logo, figures complete"
+  },
+  {
+   "path": "scratch/docs-visual/site-check/shots/home-1440-dark.png",
+   "shows": "Home page, dark, 1440"
+  },
+  {
+   "path": "scratch/docs-visual/site-check/shots/home-390-light.png",
+   "shows": "Home page on a phone, light"
+  },
+  {
+   "path": "scratch/docs-visual/site-check/shots/home-390-dark.png",
+   "shows": "Home page on a phone, dark: code starts where the text does"
+  },
+  {
+   "path": "scratch/docs-visual/site-check/shots/guide-mcp-1440-light.png",
+   "shows": "Guide page with its figure; the last column of the server table is no longer under the copy button"
+  },
+  {
+   "path": "scratch/docs-visual/site-check/shots/guide-execution-1440-dark.png",
+   "shows": "Figure one-turn in the dark scheme, now with the label 'permission check'"
+  },
+  {
+   "path": "scratch/docs-visual/site-check/shots/reference-results-390-light.png",
+   "shows": "Reference tables on a phone after the narrower cell padding"
+  },
+  {
+   "path": "scratch/docs-visual/site-check/shots/cheatsheet.html-1440-light.png",
+   "shows": "Cheat sheet at 1440: four columns, no table split between columns"
+  },
+  {
+   "path": "scratch/docs-visual/site-check/shots/cheatsheet.html-1440-dark.png",
+   "shows": "Cheat sheet at 1440, dark"
+  },
+  {
+   "path": "scratch/docs-visual/site-check/cut/final-1.png",
+   "shows": "Page 1 of the new cheat sheet PDF"
+  },
+  {
+   "path": "scratch/docs-visual/site-check/cut/logo.png",
+   "shows": "pyptr's logo files and gptr's logo at 16, 32, 64 and 256 px on white and dark, and the social card"
+  },
+  {
+   "path": "scratch/docs-visual/site-check/cut/home-1.png",
+   "shows": "Problem left open: the home page printed half a second after loading has half-drawn figures"
+  }
+ ],
+ "fixed": [
+  {
+   "file": "docs/assets/brand.css",
+   "what": "The copy button, which the first engineer had made opaque, always hid the end of the first line of long code. In guide/mcp the header 'trusted' read 'truste'. The button now shows only while the mouse or the keyboard focus is in the block."
+  },
+  {
+   "file": "docs/assets/brand.css",
+   "what": "The labels 'property' and 'dataclass' on four reference pages failed WCAG AA: 4.29 in light, 4.42 in dark. The first report said there was no contrast failure. The theme's 75% opacity is removed and they pass."
+  },
+  {
+   "file": "docs/assets/brand.css",
+   "what": "The home page logo still cut the first line of text short at both widths, although it was reported as fixed. The line now has its full width."
+  },
+  {
+   "file": "docs/assets/brand.css",
+   "what": "On a phone, tables had wide cell padding and a minimum column width, so descriptions in the reference ran about ten characters wide and tables scrolled. Padding is smaller and the minimum width is gone; the tables of reference/results now fit."
+  },
+  {
+   "file": "docs/assets/brand.css",
+   "what": "On a phone, code in full-width blocks began 4 px left of the text. It now lines up."
+  },
+  {
+   "file": "docs/cheatsheet.html",
+   "what": "At 1440 px the slash command table was split between two columns, with five commands under no heading. The four-column layout now starts at 1400 px instead of 1460 px."
+  },
+  {
+   "file": "docs/cheatsheet.html, docs/assets/pyptr-cheatsheet.pdf",
+   "what": "The thinking levels left out minimal and xhigh, which the library accepts (its own error message lists seven levels). All seven are named. PDF printed again: two pages, nothing cut."
+  },
+  {
+   "file": "dev/figures.py, docs/assets/figures/one-turn.svg, docs/assets/figures/README.md",
+   "what": "The figure said 'permission gate', while the pages and its own caption say 'permission check'. It now says 'permission check'. Figures written again with dev/figures.py."
+  }
+ ],
+ "open": [
+  {
+   "title": "tests/test_docs.py does not pass: the example in unattended.md shows an old error message",
+   "where": "docs/examples/unattended.md line 123; the message comes from src/pyptr",
+   "severity": "blocker",
+   "evidence": "The uncommitted source now ends the message with the refused actions: '...nobody can answer: [3 delete] os.remove(...), [2 object] runs.drop(...)'. The page shows the old text. It failed in each of my four runs over about ten minutes. My last site build, before these runs, had passed. guide/harnesses.md also failed in one run and passed in the next.",
+   "suggestion": "When the source is settled, the examples lane updates the output block, or the source engineer takes the change back. I did not edit the page."
+  },
+  {
+   "title": "The figures draw themselves for about six seconds",
+   "where": "dev/figures.py, home page and guide pages",
+   "severity": "nice",
+   "evidence": "The last delay is 5 s plus 0.7 s. The home page printed 0.5 s after loading has half-empty figures (cut/home-1.png). With the reduced motion setting of the system they are complete at once; I checked this with a Chrome flag.",
+   "suggestion": "Shorten the delays in HEAD so that a figure is complete in about 3 seconds, if the maintainer agrees."
+  },
+  {
+   "title": "The cheat sheet has no canonical link or social card tags and is not in sitemap.xml",
+   "where": "docs/cheatsheet.html, dev/docs.py",
+   "severity": "nice",
+   "evidence": "The first engineer's finding. dev/docs.py finishes only files named index.html, and the source of the sheet has no such tags.",
+   "suggestion": "Let build() in dev/docs.py add them to the built copy."
+  },
+  {
+   "title": "The README says that the page describes an interface being built",
+   "where": "README.md, status note; docs/index.md through the shared body",
+   "severity": "should",
+   "evidence": "The note says 'under construction' and that pip install pyptr does not work. The home page leaves the note out and shows 'pip install pyptr' first, then the development version.",
+   "suggestion": "Remove the note and the development-version sentence on the day of the first release."
+  },
+  {
+   "title": "12 code blocks are still wider than the column at 1440",
+   "where": "guide/harnesses (19 px), guide/mcp (33), guide/tools-and-apps (11); reference/cli (244), extension (77 and 128), harnesses (128 and 164), recording (12 and 70), sessions (55)",
+   "severity": "nice",
+   "evidence": "This list, from my script, has 11 blocks; the first report counted 12 and also named guide/extending, which no longer scrolls. They scroll inside their block.",
+   "suggestion": "Break the docstring examples over more lines."
+  },
+  {
+   "title": "The site ignores the colour scheme of the system",
+   "where": "zensical.toml, palette",
+   "severity": "nice",
+   "evidence": "The palette has no media query, so a reader with a dark system gets the light site until the toggle is used. The cheat sheet follows the same stored choice.",
+   "suggestion": "Decide whether this is wanted. If not, change the palette and the script of the cheat sheet together."
+  },
+  {
+   "title": "British and American spelling are mixed",
+   "where": "docs/examples/screening.md, docs/changelog.md, docs/examples/live-data.md, docs/examples/mcp-live-session.md, docstrings",
+   "severity": "nice",
+   "evidence": "README has 'randomized', 'analyzes', 'honors'; the pages have 'randomised', 'summarised', 'coloured', 'analyses the data'.",
+   "suggestion": "Use the American forms of the README everywhere."
+  }
+ ],
+ "needs_from_others": [
+  "examples (docs/examples/unattended.md): once the source is settled, line 123 becomes: The run stopped because an action needs approval and nobody can answer: [3 delete] os.remove('results/low.csv'), [2 object] runs.drop(runs[runs.q30 < 80].index, inplace=True). Also check the next sentence, 'Your rule covers the file in results, but nothing covers a change of runs', because the message now lists the file too.",
+  "source (src/pyptr/_gateway.py, docstring of peter, line 109): replace 'thinking: off, low, medium, high or max.' with 'thinking: off, minimal, low, medium, high, xhigh or max.'",
+  "source (docstring examples shown on reference/extension, harnesses, recording and sessions): break the lines longer than 88 characters. The first report refers to exact proposals under its needs_from_others, but that list was not in the text I received.",
+  "guides (docs/guide/why-peter, system-one, getting-started, harnesses, execution, replay): optional: remove the style line that hides img[src$='#dark'] in the light scheme; docs/assets/brand.css now has the rule. The style blocks in configuration, mcp, teams and tools-and-apps hold more than one line; I did not read them.",
+  "changelog, examples (docs/changelog.md, docs/examples/*.md) and source docstrings: American spelling as in the README: summarized, randomized, colored, analyzes. In docs/examples/screening.md change the text and the matching key 'we randomised' together, because the example runs."
+ ],
+ "numbers": "Last scripted run, on a fresh build with my edits: 39 pages (37 index pages, 404, cheat sheet) x 2 widths x 2 schemes = 156 cases; 3,533 links counted. No page wider than the window, no failed image that was visible and not lazily loaded, no missing alt text, no skipped or repeated heading, no broken internal link or anchor, no request to another host. Console: only the 404 status of the missing address itself. Contrast (HTML text only): 4 reference pages failed before, 0 after. Code blocks that scroll sideways at 1440: 11 before and after. Cheat sheet: 2 pages on Letter and on A4; body text 8 pt. README: 4 repository files it names exist; only picture, source and img tags. Tests: tests/test_cheatsheet.py passed (18). tests/test_docs.py does NOT pass now: 98 passed and 1 failed (unattended.md); a later run had 97 and 2; the last run, of the examples only, had 44 and 1.",
+ "notes": "What I confirmed of the first report: the 404 page, llms.txt heading, 16 px favicon, cheat sheet title, the scheme toggle, the shared stored choice, search and the phone drawer work. Two of its fixes were incomplete (logo, copy button) and its contrast statement was wrong.\nI did not look at every page by eye. I looked at the home page in most parts, the 404 page, the cheat sheet, all 11 figures in both schemes, and parts of five other pages. The rest I checked by script only. mcp-two-ways was seen complete only in light.\nContrast was not computed for text inside SVG figures or the search dialog. In the search results code is shown in a different monospace font; that comes from the theme.\nCheat sheet facts: the existing test runs the unmarked rows on scripted models. I also ran my own script on the fake provider for about 25 statements: context, until (5 rounds), decisions, levels, fork, risk, rules, rewind, keys kept from the shell, plan mode, refusal with nobody to ask, the three record formats and replay, usage, notes, background and parallel calls. They held. I compared default limits, slash commands and approval keys with the source. Rows for a shell, a person, a service or Jupyter were not run.\nLogo: no text and no hexagon in the mark; the same chevron and two bars as gptr's, with gold for red and a clearer blue. logo-wordmark.svg does have the name, by design.\nThe README was rendered with my own approximation of GitHub's style, first screen only. Its images use addresses on the main branch and work only after a push.\nFiles left changed by me: docs/assets/brand.css, docs/cheatsheet.html, docs/assets/pyptr-cheatsheet.pdf, dev/figures.py, docs/assets/figures/one-turn.svg, docs/assets/figures/README.md. Nothing committed; the repository's site/ was not touched; my web server is stopped.",
+ "unit": "visual-site",
+ "first_look_fixed": [
+  {
+   "file": "dev/docs.py",
+   "what": "The 404 page was a bare heading, and its script asked api.github.com on each load (403 console errors). It now has the title 'Page not found - pyptr', a link to the home page and a hint to search, and it asks nothing of another host."
+  },
+  {
+   "file": "dev/docs.py",
+   "what": "llms.txt began with a heading full of logo image markup. It now begins with '# pyptr'."
+  },
+  {
+   "file": "docs/assets/brand.css",
+   "what": "Code blocks held 85 characters in the column, while the examples go up to 88, so many had a scroll bar for a few pixels. The code font is slightly smaller (0.82em) with 1em side padding, so 90 characters fit."
+  },
+  {
+   "file": "docs/assets/brand.css",
+   "what": "The copy button was half transparent over the first line of code, and a darker square in the dark scheme. It is now opaque in the colour of the block, and hidden on touch screens."
+  },
+  {
+   "file": "docs/assets/brand.css",
+   "what": "The home page logo reached into the first line of text on a phone. It is 5rem wide instead of 6rem and ends above the text."
+  },
+  {
+   "file": "docs/assets/brand.css",
+   "what": "One shared rule hides figure.svg#dark in the light scheme. Eight guide pages each carry a style block for this."
+  },
+  {
+   "file": "dev/logo/make.py, docs/assets/favicon.svg",
+   "what": "At 16 px the gold bar of the favicon was a pale smear against the chevron. The favicon is now the same mark drawn on a 16 pixel grid, with sharp bars. The other logo files are unchanged."
+  },
+  {
+   "file": "docs/cheatsheet.html, docs/assets/pyptr-cheatsheet.pdf",
+   "what": "Title 'Cheat sheet - pyptr', as the navigation names it; 'catalogue' is now 'catalog', as in the README. PDF printed again: two pages, nothing cut."
+  }
+ ]
+}

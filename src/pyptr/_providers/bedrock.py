@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-import os
 import re
 import struct
 import zlib
@@ -15,8 +14,10 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote, urlsplit
 
+from .. import _config
+from .._auth import key_pair
 from .._errors import ProviderError, SetupError
-from .._redact import redact, register_secret
+from .._redact import redact
 from .._types import Delta, Image, Message, ModelInfo, Request, Thinking, ToolCall
 from . import ProviderRecord, _catalog, _http, key_for, offline
 from .anthropic import (
@@ -29,11 +30,10 @@ from .anthropic import (
     schema_text,
     tool_id,
     with_own,
+    without_thinking,
 )
 
-SILENCE = 600  # seconds; unlike the Messages API, Bedrock sends nothing while a model thinks
 CACHES = ("anthropic", "amazon")  # makers whose models take cache points; others cache by themselves or not at all
-KEY_PAIR = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
 CACHE_POINT = {"cachePoint": {"type": "default"}}
 TRANSIENT = (
     "throttlingException",
@@ -56,13 +56,14 @@ class Bedrock:
     def stream(self, request: Request) -> Iterator[Delta | Message]:
         yield from respond(request, self._events)
 
-    def _events(self, reply: Reply) -> Iterator[Delta]:
-        request = reply.request
+    def _events(self, reply: Reply, changed: bool) -> Iterator[Delta]:
+        request = without_thinking(reply.request) if changed else reply.request
         url = f"{self.record.base_url}/model/{quote(request.model.id, safe='')}/converse-stream"
         body = json.dumps(_body(request), separators=(",", ":"), ensure_ascii=False).encode("utf-8", "replace")
         sent = self._headers(url, body)
+        silence = _config.get("first_byte_timeout")  # for the whole reply: Bedrock sends nothing while a model thinks
         for headers, payload in frames(
-            _http.stream_bytes("POST", url, headers=sent, json=body, cancel=request.cancel, timeout=SILENCE)
+            _http.stream_bytes("POST", url, headers=sent, json=body, cancel=request.cancel, timeout=silence)
         ):
             if headers.get(":message-type", "event") != "event":
                 raise _error(headers, payload)
@@ -93,13 +94,9 @@ class Bedrock:
         own = {"content-type": "application/json", "accept": "application/vnd.amazon.eventstream"}
         if key := key_for(self.name):
             return with_own(self.record, own | {"authorization": f"Bearer {key}"})
-        names = (*self.record.extra.get("env_pair", KEY_PAIR), "AWS_SESSION_TOKEN")
-        id, secret, token = (os.environ.get(name, "").strip() for name in names)
-        if not id or not secret:
+        if not (pair := key_pair(self.record)):
             raise SetupError(f'No key for {self.record.label}. Run pyptr.setup("{self.name}").')
-        for name, value in zip(names, (id, secret, token), strict=True):
-            if value:
-                register_secret(name, value)
+        id, secret, token = [*pair.values(), ""][:3]
         found = re.search(r"bedrock-runtime(?:-fips)?\.([a-z0-9-]+)\.", self.record.base_url or "")
         region = self.record.extra.get("region") or (found and found[1])
         if not region:
@@ -228,7 +225,8 @@ def _delta(reply: Reply, index: int, delta: dict[str, Any]) -> Iterator[Delta]:
 
 def _body(request: Request) -> dict[str, Any]:
     model = request.model
-    owner = _catalog.facts(model).get("owner")
+    facts = _catalog.facts(model)
+    owner = facts.get("owner")
     body: dict[str, Any] = {}
     thinking, effort, most = plan_thinking(request)
     if owner != "anthropic":  # every maker's models have thinking fields of their own, and a wrong one is refused
@@ -238,7 +236,7 @@ def _body(request: Request) -> dict[str, Any]:
     fields = {"thinking": thinking, "output_config": effort and {"effort": effort}}
     if fields := {name: value for name, value in fields.items() if value}:
         body["additionalModelRequestFields"] = fields
-    cached = owner in CACHES and _catalog.rates(model)[2] is not None
+    cached = owner in CACHES and any(price[4] is not None for price in facts.get("prices", ()))
     if request.system:
         body["system"] = [{"text": request.system}, *([CACHE_POINT] if cached else [])]
     tools = request.tools if model.tools else []

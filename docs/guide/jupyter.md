@@ -5,12 +5,257 @@ description: "Peter in notebooks: magics, streaming, approvals, rich results."
 
 # Jupyter
 
+In a notebook the agent works in the kernel, on the variables of your cells. A table that you loaded in cell 2 is
+there for the agent in cell 5, and what it makes there is there for you in cell 6. Nothing is exported in between, and
+the notebook stays an ordinary one: cells of yours, cells that ask Peter, and the results of both.
+
+pyptr uses only what every IPython kernel has: the output of the cell, its input box and the stop button. So there is no
+extension to install in JupyterLab, VS Code or Positron, and the same cells are meant to work in all of them.
+[Limits](#limits) says where they have been tried.
+
+```bash
+pip install "pyptr[jupyter]"
+```
+
+The extra adds `ipykernel`. A kernel that already runs notebooks needs only `pip install pyptr`. `pyptr.setup()` in a
+cell [connects a model](models.md); its questions appear under the cell, and a key stays hidden while you type it.
+
 ## Load the magics
+
+`peter("...")` works in any cell. Two magics save the quotes, and keep one conversation through the notebook:
+
+```ipython
+%load_ext pyptr
+```
+
+- `%peter` takes the rest of the line as the prompt.
+- `%%peter` takes the whole cell, and its first line holds options.
+
+To load them in every notebook, add `pyptr` to `c.InteractiveShellApp.extensions` in your IPython configuration.
 
 ## Ask with `%peter` and `%%peter`
 
+A cell magic suits a prompt that is text and not code: several lines, quotes, braces. This example works without a key,
+with a scripted model in the place of a real one. The data are six doses of a compound and the percentage of cells that
+survived:
+
+```python
+import numpy as np
+import pandas as pd
+import pyptr
+
+cells = pd.DataFrame({
+    "dose": [0.1, 0.3, 1, 3, 10, 30],
+    "viability": [98, 95, 84, 62, 33, 14],
+})
+
+fit = """
+x = np.log10(cells.dose)
+slope, intercept = np.polyfit(x, cells.viability, 1)
+ic50 = 10 ** ((50 - intercept) / slope)
+print(f"IC50 {ic50:.2f}")
+"""
+logit = "cells['logit'] = np.log(cells.viability / (100 - cells.viability))"
+model = pyptr.fake([
+    {"name": "python", "args": {"code": fit}},
+    "Viability falls by **36 points** per tenfold dose. The IC50 is in `ic50`.",
+    "4.3 is inside the tested range, 0.1 to 30.",
+    {"name": "python", "args": {"code": logit}},
+    "I added the column `logit`.",
+])
+```
+
+```ipython
+%%peter model=model
+Fit viability on log10 dose in cells.
+Store the IC50 as ic50.
+```
+
+The next cells use the result, and go on with the conversation:
+
+```ipython
+round(ic50, 2)
+```
+
+```text
+np.float64(4.33)
+```
+
+```ipython
+%peter Is the IC50 inside the tested range?
+```
+
+Both magics go on with the session that ran last in a cell, also when `peter(...)` started it. The first line of
+`%%peter` takes the options of [`peter()`](../reference/ask-peter.md), written as in Python and evaluated in the notebook:
+
+| First line | Effect |
+|---|---|
+| `%%peter mode="manual"` | Asks before changes, from this turn on. |
+| `%%peter model="opus"` | Goes on with another model. |
+| `%%peter budget={"cost": 0.50}` | Stops this call once it has cost 0.50 dollars. |
+| `%%peter session=None` | Starts a new conversation. |
+| `%%peter agents=["explorer", "reviewer"]` | Asks a [team](teams.md), which is a new session. |
+
+A model and a mode stay with the conversation; the budget holds for the one call. The prompt is taken as you typed it, so
+`{n}` and `$x` are not replaced by variables. Name an object in the prompt, or attach it with `peter("...", cells)`, which
+also sends a description of it.
+
+### What the cell shows
+
+The output grows while the agent works: the answer as formatted text, and each call as one line that you can unfold.
+
+```text
+▸ python · x = np.log10(cells.dose) · 0.0s
+
+Viability falls by 36 points per tenfold dose. The IC50 is in ic50.
+
+done · fake/scripted · 2 requests · 4.9k tokens
+```
+
+Unfolded, a call shows its code, its output and what the model was told about new names:
+
+```text
+x = np.log10(cells.dose)
+slope, intercept = np.polyfit(x, cells.viability, 1)
+ic50 = 10 ** ((50 - intercept) / slope)
+print(f"IC50 {ic50:.2f}")
+
+IC50 4.33
+[Names added: x (Series 6), slope, intercept, ic50]
+```
+
+The code is folded because a notebook is read more often than it is run. It is there when you want to check it, and a
+printout or a reviewer sees the answer first. Figures are not folded: each appears once, below the call that drew it. While a
+call runs, its line says `running`, and afterwards it can say `refused`, `failed` or `stopped`.
+
 ## Approve changes
+
+An approval appears in the cell that asked for it. The call unfolds, says why it needs you, and the input box waits:
+
+```ipython
+%%peter mode="manual"
+Add the logit of viability to cells.
+```
+
+```text
+▾ python · [2 object] changes cells['logit'] · waiting for you
+  cells['logit'] = np.log(cells.viability / (100 - cells.viability))
+
+It needs your approval: manual mode asks before code that is not known to be read-only.
+
+Allow it? y yes · n no, or n and what to do instead:
+```
+
+The answers are those of the [console](console.md#approve-changes): `y`, `a` for the session, `p` for the project, `n`, or
+`n` and a text that tells the agent what to do instead. An empty answer means no. A question that the agent asks you comes
+in the same box, with numbered options; answer with a number or in your own words.
+
+A run without a person has nobody to ask. With `jupyter nbconvert --execute` or papermill, what needs approval is refused,
+and the agent goes on without it. [Unattended runs](security.md#run-unattended) shows how to allow beforehand what such a run
+needs.
+
+## Pause, steer or stop
+
+The stop button pauses the agent instead of throwing its work away. The code that runs waits where it is, and the cell asks:
+
+```text
+Paused. Enter continues, text steers, stop ends the run:
+```
+
+| Answer | Effect |
+|---|---|
+| Enter | The code and the agent go on. |
+| A text, such as `only the top doses` | It goes on with your text, which it reads before its next step. |
+| `stop`, or the stop button again | The run ends. The session is kept, and the next `%peter` goes on from there. |
+
+After a stop the queued cells do not run, as after any interrupted cell.
+
+A kernel runs one cell at a time, so another cell cannot reach the agent while it works. With ipykernel 7, JupyterLab has a
+second way in. Before you start the run, choose *New Subshell Console for Notebook* in the right-click menu of a cell. A
+`%peter` line in that console steers the running agent, and nothing is interrupted:
+
+```ipython
+%peter Use the median.
+```
+
+The running cell shows it as `↳ Use the median.`
 
 ## Sessions in cells
 
+`peter("...")` returns the [session](../reference/sessions.md), and so does a magic in an assignment: `session = %peter Go on.`
+`pyptr.last()` is the session that ran last. Its attributes hold what the cells need:
+
+```ipython
+session = pyptr.last()
+print(session.turns, list(session.objects))
+```
+
+```text
+3 ['cells', 'ic50', 'intercept', 'slope', 'x']
+```
+
+- A session as the last line of a cell shows its answer as formatted text. In the cell that has just streamed the answer, it
+  is not shown a second time.
+- `print(session)` prints the answer as text.
+- `peter("...", quiet=True)` shows nothing while it works, for a call inside a loop or a function.
+- `peter("...", background=True)` returns at once, and the kernel is free for your next cells. `session.wait()` waits for the
+  answer. See [Background work](teams.md#background-work).
+- `await peter.aio("...")` runs in the loop of the notebook, so several calls can share one cell. It shows nothing while it
+  works.
+
+### A chat in one cell
+
+`peter()` alone, or `%peter` without text, asks in the input box again and again, for quick questions that need no cell of
+their own. An empty answer ends it and returns the session.
+
+`%peter` goes on with the current conversation, `peter()` starts a new one. The box takes prompts, `/goal` and `/loop`. The
+other commands of the [console](console.md#commands) do not exist here, and would go to Peter as a prompt. What they do is in
+Python:
+
+| In the console | In a notebook |
+|---|---|
+| `/undo`, `/rewind 1` | `session.rewind(-1)`, `session.rewind(1)` |
+| `/redo` | `session.redo()` |
+| `/compact` | `session.compact()` |
+| `/usage` | `pyptr.usage(session)` |
+| `/model`, `/mode` | options of `%%peter` |
+| `!code` | a cell |
+
 ## Record a notebook
+
+pyptr records every session as a notebook of its own in `.pyptr/sessions/`, with the prompts, the code that ran, its output and
+its figures. Your notebook keeps your question and the answer; the recording keeps how the answer was made.
+
+To make your notebook reproducible, choose the file at the top:
+
+```python no-run
+import pyptr
+
+pyptr.record("analysis-record.ipynb")
+```
+
+From then on, running a cell again replays it: the recorded code runs again on your data, the recorded answer is shown, and no model
+is asked. *Restart Kernel and Run All Cells* then repeats the analysis without a key and without cost, also for a colleague who has
+both files. A cell whose prompt you changed asks the model. `%%peter replay="live"` asks again on purpose.
+
+The objects are computed anew and the words are not. If the data has changed since, `ic50` is the new value while the answer above it
+still states the old one; ask again with `replay="live"`.
+
+Record to another file than the notebook you have open. The editor would overwrite the record, so pyptr refuses that file. Without
+`pyptr.record()`, a cell that you run again asks the model again.
+
+[Record, replay and export](replay.md) covers replaying a file with `pyptr.replay()`, exporting it as a script, and rerunning a
+notebook with `nbconvert`.
+
+## Limits
+
+- **A team shows its progress, not its answers.** The cell names each member and says when it is done. Show the session in the
+  next cell, `pyptr.last()`, to read what they wrote.
+- **There is no plan menu.** With `mode="plan"` the plan appears in the cell between `<proposed_plan>` tags. To carry it out, go on with
+  `%%peter mode="auto"` and a prompt such as `Go ahead.`
+- **Long runs share their last output.** After about 40 blocks, the rest of a cell's output is drawn in one block.
+- **A reloaded browser page** shows what had arrived until then. The run goes on in the kernel; `pyptr.last()` has the answer.
+- **A run started in the subshell console** cannot be paused with the stop button.
+- **Two notebooks are two processes.** They share the project's settings and recordings, but no objects.
+- pyptr was tried with ipykernel 7 in JupyterLab 4 on macOS. Jupyter Notebook, VS Code, Positron, Colab, JupyterHub and Windows have
+  not been tried yet. In VS Code, the first press of the stop button is expected to end the run instead of pausing it.

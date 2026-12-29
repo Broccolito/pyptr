@@ -1,0 +1,53 @@
+{
+ "files": [
+  "docs/guide/skills-plugins.md",
+  "docs/guide/mcp.md",
+  "docs/guide/extending.md"
+ ],
+ "code_lines": 0,
+ "tests_passed": 98,
+ "tests_failed": 1,
+ "lint_clean": true,
+ "notes": "I checked the four pages by running their statements in temporary homes and projects: plugin and trust rules, skills budget, the real `pyptr mcp` program in all four modes, MCP client modes, exposure and login slots, hooks, policies, routers and undo. Client install commands ran against temporary configurations. The sources changed during the test, so I reran seven of my nine check scripts (not the two for `.pyptr/.gitignore`); the earlier statements still held, and extending.md was updated for the new hook events.\n\nI corrected three pages; docs/reference/extension.md needed no edit. New in skills-plugins.md is a section \"Share through Git\", because `.pyptr/.gitignore` hides project skills, prompts, plugins and mcp.json by default.\n\nThe strict build reports no issues. I viewed headless Chrome screenshots of the pages in light and dark at 1280 and 390 px, a sample rather than every combination. The MCP figure is animated, so stills show it half drawn.\n\nThe one failing test, `test_pages_use_only_public_names`, stops at docs/reference/ask-peter.md, which is outside this unit. It rejects the `::: pyptr._module.name` lines that the instructions require; extension.md has such lines too. lint_clean means only that the unit is Markdown: ruff and mypy were not run.",
+ "defects_fixed": [
+  "extending.md: the hook table lacked the events `input`, `permission_request` and `decision`, and said that two events take an answer. Four do. A script showed `input` changing and blocking a prompt (`pyptr.PermissionDenied`), `permission_request` allowing and denying a write but not a critical deletion, and a failing `input` hook stopping the prompt.",
+  "extending.md: the policy example built `Path(op.target).with_name()` before looking at `op.kind`. From reading the code, a target such as '/' raises ValueError there, which counts as a denial. It now checks the kind first. The failure itself was not reproduced.",
+  "extending.md: `op.target` can be an environment variable, and an 'allow' never lifts a deny or ask rule. Both were seen in a run and are now stated.",
+  "extending.md: the reason for `when=\"turn\"` was wrong. A script showed the system block frozen for the session and the turn block sent again when its text changed.",
+  "extending.md: without an undo copier the page did not say that `rewind()` stays silent. A run gave an empty report with the 9 still in the buffer.",
+  "skills-plugins.md: the page said nothing about Git. `.pyptr/.gitignore` contains `*`, so project skills, prompts, plugins and mcp.json are left out. A Git run confirmed what `setup(\"project\")` opens and that the added lines work.",
+  "skills-plugins.md: the statement on when trust ends was too broad. Only `.pyptr/agents`, `.pyptr/plugins`, and settings, MCP and env files end it. Changed skills, templates, AGENTS.md and `.claude/agents` did not.",
+  "skills-plugins.md: `plugins=` paths count from the working folder, not the project. `./lab` from a subfolder failed and `../lab` worked.",
+  "skills-plugins.md: turning off a loaded plugin with `-name` has no effect until Python ends; its tool was still offered. The page now says so.",
+  "skills-plugins.md: a changed folder plugin is reloaded at the next call, but a changed package needs a new Python process.",
+  "skills-plugins.md: a Limits bullet said that only `pyptr.plugins()` reports a failed plugin. The next call also gives a notice, so the bullet was removed.",
+  "skills-plugins.md: corrected what happens beyond the skills budget (descriptions go first, then lines) and what `disable-model-invocation` does, both as seen in runs. Added the `pyptr.api` field.",
+  "mcp.md: exposure `hidden` was described as only not shown to the model. A run showed that nobody can call such a tool.",
+  "mcp.md: added `toolExposure` in mcp.json, and that the model sees only a server's name until the server has been used or listed once. Both were seen in the prompt.",
+  "mcp.md: stated that a local server gets none of your keys unless they are named in `env=`. A child process saw only the named key.",
+  "mcp.md: Limits now says that modes plan, manual and edits rest on the same read-only check as `inspect`. `list(map(xs.append,[1]))` passed `inspect` and changed `xs`.",
+  "mcp.md: added `refresh=True`, `mcp_remove(scope=\"project\")`, how to export the served session's notebook, and the link to Git sharing."
+ ],
+ "needs_from_others": [
+  "tests/test_docs.py: `test_pages_use_only_public_names` should ignore lines that start with `::: `. It fails first at docs/reference/ask-peter.md on `_gateway` and `_session`.",
+  "_registry.py: the docstring of `command()` should say that a returned text is shown and `{\"prompt\": ...}` is sent. extension.md says it for now.",
+  "Docstrings are missing for the public records Text, Image, ToolCall, Message, EvalResult, Answer and Question, which the reference pages show.",
+  "_gate.py: the operation kind `import` is listed but never emitted. Remove it or emit it.",
+  "_gate.py: `list(map(xs.append,[1]))` counts as read-only, so it passes `inspect` and also modes plan, manual and edits.",
+  "_plugins.py: `-name` for a plugin that is already loaded does nothing until Python restarts. It could take the plugin's additions back.",
+  "_undo.py: an in-place change inside a memoryview held by a plain object is neither restored nor named in the `rewind()` report.",
+  "_mcp: decide whether exposure `hidden` should also make tools uncallable. It does now, and the page says so.",
+  "`.pyptr/.gitignore` with `*` silently hides project skills, agents, prompts, plugins and mcp.json from Git after the first session. `setup(\"project\")` does not open prompts/, plugins/ or mcp.json; it could."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Not verified: Claude Code, Codex or Biorouter actually connecting to `pyptr mcp`. Only registration was run, in temporary configurations; `claude mcp list` said 'Not checked (folder not trusted)'.",
+  "Not verified: the GitHub marketplace commands and the plugins' start through `uvx`, which need the published repository and PyPI. A local folder was used as the marketplace instead.",
+  "Not verified: installing `pyptr.brxt` in Biorouter (syntax confirmed from its help only), and the entries for Claude Desktop, Cursor and VS Code.",
+  "Not verified: browser sign-in to a remote MCP server, `scope=\"keyring\"`, and token renewal.",
+  "Not verified: serving from Jupyter or IPython ('runs while your kernel is idle'). Only served scripts were tested.",
+  "Read in the code only: the coaching limit for additions that hold a connection or a lock, and a router failing when the default model is a Claude Code or Codex login.",
+  "Other engineers were changing the sources during this test. The pages match the tree as of 2026-12-29 about 03:10; later changes to hooks, the gate, plugins or MCP need another look."
+ ],
+ "parity_lines": []
+}

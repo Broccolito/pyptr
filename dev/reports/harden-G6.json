@@ -1,0 +1,59 @@
+{
+ "files": [
+  "docs/guide/teams.md",
+  "docs/guide/tools-and-apps.md",
+  "docs/reference/ask-peter.md",
+  "docs/reference/sessions.md"
+ ],
+ "code_lines": 0,
+ "tests_passed": 98,
+ "tests_failed": 1,
+ "lint_clean": true,
+ "notes": "I checked the four pages against the source and with about a dozen offline probe scripts using the fake provider. They covered teams, background jobs, steering, cancelling, approvals, budgets, forks, tools, SQL, programs, apps and System 1 options. I corrected three pages; sessions.md needed no change.\n\nAll runnable examples on my pages pass, and the strict site build has no issues. The one failing test, test_pages_use_only_public_names, stops at ask-peter.md. Its pattern matches the private paths in `::: pyptr._gateway...` lines, which harden-D1 told page writers to use and which eight reference pages use. With names starting with an underscore excluded, all 39 pages pass. I kept the documented path form, so the fix belongs in the test.\n\nI built the pages and rendered all four in headless Chrome at 1280 and 390 px, light and dark. None overflows sideways. I looked closely at a sample of those screenshots, taken before the last edits. After those edits I re-ran only the overflow check. Both figures are animated and finish drawing.\n\nI added no tests, as the unit asks of its tester. The unit has no Python files; ruff ran only on tests/test_docs.py and dev/docs.py (clean), and mypy was not run.",
+ "needs_from_others": [
+  "tests/test_docs.py, test_pages_use_only_public_names (the one failing test): the pattern `pyptr\\.(\\w+)` also matches `::: pyptr._gateway...` lines. Change it to `pyptr\\.([^\\W_]\\w*)`. I ran that check over all 39 pages and nothing else is reported.",
+  "src/pyptr/_app.py (C13), a real defect: two Shiny apps served at the same time break each other. With two apps that show a `render.data_frame`, the second fails its session check with \"'data_frame' object has no attribute '_value'\", and later launches also gave 'Invalid frame header' on the websocket. It happened in every run with both apps up, and not after stopping the first. Two text-only apps did not fail in 8 launches. Probable cause, not proven: Shiny has one global `_reactive_environment`, while pyptr gives each app its own thread and event loop. Serving all apps on one loop may fix it.",
+  "src/pyptr/_app.py: Shiny's error text for a failed data frame starts with about 200 lines of CSS, which fills `errors` and the model's result. Reading only the message from the element would fix it.",
+  "src/pyptr/_gate.py or _tools: in plan mode the model may call a `readonly=True` tool directly, but `peter.<name>()` for the same tool in python code is refused as 'Not known to be read-only'. The page says so; the gate could honour the flag.",
+  "src/pyptr/_gateway.py, Peter.__call__ docstring, new text for `tools`: 'The only tools the model gets, by name or as `Tool`; \"+name\" adds one to the usual ones and \"-name\" leaves one out.'",
+  "src/pyptr/_gateway.py, Peter.__call__ docstring, new text for `thinking`: 'off, minimal, low, medium, high, xhigh or max. A model without the level gets the nearest one it has.' The names match _catalog.LEVELS; I did not check the second sentence.",
+  "src/pyptr/_gateway.py, Peter.__call__ docstring, new text for `agents`: 'Sub-agents: a name or `pyptr.agent()` for one session, a list or dict of them for a team.'",
+  "src/pyptr/_gateway.py, docstring examples of Peter.stream and Peter.aio: 'Summarise the data' should be 'Summarize the data'.",
+  "src/pyptr/_session.py, Session docstring, Attributes to add: 'name: Its name, or None.', 'model: The model it uses.', 'messages: The conversation.', 'parent: The session that started it, or None.', 'children: Its sub-agents.', 'checkpoints: What `rewind()` can go back to.', 'error: The exception of a run that failed, or None.'",
+  "src/pyptr/_session.py, Session.rewind docstring example: use `>>> print(session.rewind(-1, preview=True))`, as the implementer asked. I did not check the plain repr.",
+  "docs/assets/brand.css: the rule `[data-md-color-scheme=\"default\"] img[src$=\".svg#dark\"] { display: none; }` is repeated inline on several guides. Move it to the stylesheet and drop the inline copies.",
+  "zensical.toml, mkdocstrings options: `docstring_options = { returns_multiple_items = false }` would replace the per-entry options in sessions.md. I did not try it."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Not run: calls to real models. All models were pyptr.fake().",
+  "One IPython probe of `%peter` had no model set and chose the Claude Code route. pyptr refused it because consent was never given, so nothing was sent. I then removed that command from the probes' PATH.",
+  "Magics were run in a plain IPython shell, not in a Jupyter kernel. There `%peter` goes on only with sessions started by a magic. That it goes on with the last session of a notebook was read from _jupyter.py only.",
+  "Read from the code, not run: opening an app in the browser when a person is present, `peter()` returning None after an empty chat, the skipped session check without Playwright, and a hung app request that cannot be killed.",
+  "Not separately checked: the 20,000 token limit for all reports together (the 2,000 limit per member was consistent with a probe), and `peter.aio()` showing nothing in a terminal, which my probe could not tell apart from a normal call.",
+  "The advice to publish an app through a hosting service is general and was not tried.",
+  "The app-versions figure names its app survey-view, while the page's example is called counts.",
+  "The key search in kept app data misses keys in table columns. I confirmed that a key-shaped test string was written to disk this way. The page names this limit.",
+  "In Chrome's reduced-motion emulation the figures still animate from an empty state. I did not check a browser with the system setting on.",
+  "Everything was run on macOS with Python 3.13 only."
+ ],
+ "defects_fixed": [
+  "teams.md said a team with a failing member has status `error`. A member stopped by max_turns gives the team `max_turns`, and one over budget gives `budget`. The page now says the team takes the status of the first member that did not finish.",
+  "teams.md said members are named by the index of a table or the keys of a dictionary. With an integer index or integer keys the names were '1', '2' by position. The page now says only texts are used as names.",
+  "teams.md did not say that `parallel=` takes exactly one collection (two lists raise ConfigError) or that at most eight work at a time. Both are added.",
+  "teams.md called `max_nested_calls` 20 calls to a model. The limit counts sub-agent calls in one piece of code: 21 in one piece were refused, 15 and 15 in two pieces ran, and 25 System 1 questions in one piece ran.",
+  "teams.md said `job.text` tells how far a job is. It was empty while the job ran, and `job.objects` already held the first result. The page now names `job.objects`.",
+  "teams.md said any background job waiting for an approval holds up other agent code. That happened only when the question came while its code was running; a question asked before the code starts did not block another run. Reworded.",
+  "teams.md said members' random numbers repeat 'from run to run'. Two seeded calls in one process gave different numbers. The page now says they repeat when the script is run again.",
+  "teams.md now says that Ctrl-C stops a whole team but not a background job (both run), and that a member's report should be checked against its value, a point of the gptr article that was missing.",
+  "tools-and-apps.md said to 'name' a variable in `env=`. A list raises ValueError; the page now shows `env={\"NAME\": value}`.",
+  "tools-and-apps.md said a `readonly=True` tool also runs in plan mode. As `peter.<name>()` in python code it was refused there. The page now says so.",
+  "tools-and-apps.md said `pyptr.jobs()` lists running programs. It also lists ended ones.",
+  "tools-and-apps.md now warns to serve one Shiny app at a time (see needs_from_others), says that objects that are too large or hold a found key are not kept with a version (run with 201 MB and with a key in a dict), and says that `peter.search()` also finds functions of pyptr.",
+  "ask-peter.md said stream and async calls refuse only `background` and `run`. They also refuse `agents`, `parallel` and `until`; I ran all but stream with `until` or `parallel` and aio with `parallel`, which take the same path.",
+  "ask-peter.md said any other option of a System 1 question raises ConfigError. `name` and `context` are taken as inputs instead. The page says so.",
+  "ask-peter.md now says that `peter()` returns None when nothing was asked.",
+  "On both guides, code lines that were cut off at desktop width were shortened or wrapped; the examples still pass."
+ ],
+ "parity_lines": []
+}

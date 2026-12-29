@@ -1,0 +1,39 @@
+{
+ "files": [
+  "docs/guide/replay.md",
+  "docs/guide/harnesses.md",
+  "docs/reference/recording.md",
+  "docs/reference/harnesses.md"
+ ],
+ "code_lines": 1226,
+ "tests_passed": 98,
+ "tests_failed": 1,
+ "lint_clean": true,
+ "notes": "I checked the four pages against the code, the two gptr articles and the built site, and corrected the two guides. The reference pages needed no change. code_lines counts Markdown lines; no Python file changed, so ruff and mypy had nothing to check.\n\nTests: the full tests/test_docs.py run gives 98 passed, 1 failed. The failure, test_pages_use_only_public_names, is a conflict between the test and every reference page, mine included (see needs_from_others). guide/harnesses.md now passes in the full run. test_coach, test_harness, test_loops, test_replaying and test_notebook gave 397 passed at the end.\n\nRan with the fake provider: /goal, /loop, until, improve, record and replay in new processes, replay(live=True), a .qmd recording, undo, export errors, defanged HTML and secret redaction, coach() in chains and with a passing check.\n\nSome of these ran on a source snapshot from this session, because src/ was being edited and failed for a while.\n\nThe strict build has no issues and no broken links. No page overflows at 1280 or 390 px, light or dark. I measured all 16 combinations and looked at about ten screenshots, all taken before my text edits; I did not look at the new ones.",
+ "needs_from_others": [
+  "tests/test_docs.py, test_pages_use_only_public_names: `::: pyptr._notebook.record` lines are read as uses of a private name, so all eight reference pages that render docstrings fail (ask-peter.md is only the first). Drop those lines before matching, e.g. `text = re.sub(r\"^::: .*$\", \"\", path.read_text(), flags=re.M)`. The public form does not work: `::: pyptr.record` stops the strict build with \"Could not collect\".",
+  "tests/test_docs.py: still worth restoring the registrations for each page. In my first full run the provider that guide/extending.md registers broke the coach() example in guide/harnesses.md. It passes now, but I did not look for what changed.",
+  "src/pyptr/_coach.py signature: the reference still shows `focus = _FOCUS`. Write the default as `(\"procedure\", \"domain\")`.",
+  "src/pyptr/_loops.py `improve` docstring: the line that starts \"the file is still as it left it, unless\" is too long; wrap it.",
+  "Not rechecked, carried over from the implementer: `_loops._holds` looks up a fake provider object by name; the RULE_TEXT grammar \"Your rules has the rule\"; new docstring text for `Trial` and `**named_data`; coach() sending every added provider; a shared CSS rule in brand.css for `#dark` images."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Auto mode blocked one of my scripts, which mixed ordinary checks with probes of the permission rules, the coaching fence and project trust. I did not rerun those probes. For never rules in yolo and in sub-agents, the fence and the trust check I rely on test_harness.py and test_coach.py, which pass. The statement that a function rule misses a name built from pieces comes from reading the code.",
+  "No real model, Claude Code or Codex plan was used; the plan section is written from the code.",
+  "Checked by reading code or existing tests only: the one-hour limit of a run, Ctrl-C returning the best harness, one more try for an unusable coach reply, the consent question, and which instruction files, skills and plugins of a trusted project reach a run.",
+  "Not run by me: nbconvert and Quarto (the implementer reports running both), JupyterLab, VS Code and Spyder, and `/doc`, `/export` and `!` in the chat.",
+  "The harness ids and `pyptr: 0.1.0` printed in guide/harnesses.md change with the content hash or the version, so a release needs a page update.",
+  "The coach() example starts four Python processes in the docs test and is slow on a loaded machine."
+ ],
+ "defects_fixed": [
+  "replay.md: the text on improve() said a round that does not raise the score is undone. For `<` a lower score is better: with until=\"loss < 1\" a drop from 4 to 2 was kept and a rise to 6 undone. The page now covers both directions.",
+  "replay.md: /goal was described as stopping only on a verdict or after five rounds. It also ends after a round that calls no tool: a run with the verdict not_met stopped after round 1. Added.",
+  "replay.md: the sharing checklist named only tracebacks as holding file paths. Notes about files hold the full absolute path too, as a recorded write and edit showed. Corrected.",
+  "replay.md: added that sessions started in the home folder go to a temporary folder that is removed when Python ends (from _config.sessions_dir).",
+  "harnesses.md: it said no coach is asked when every starting run passes a yes or no check. That holds only without coaching: a harness with a note made 3 coach requests and kept a shorter note. Corrected.",
+  "harnesses.md: added that no reminder or review is sent in a call with returns= (a run made 2 requests and no review), or after you, the mode or a rule of yours refused an action (from _harness._finish and _after).",
+  "harnesses.md: added that without coach= the model of the harness also coaches, and that runs get the instruction files, skills and plugins of a trusted project (both from the code)."
+ ],
+ "parity_lines": []
+}

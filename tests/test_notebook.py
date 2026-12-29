@@ -217,7 +217,7 @@ def test_secrets_stay_out_even_when_printed_in_pieces():
 def test_long_output_is_cut(monkeypatch):
     session = ask(py("for i in range(5000): print(i)"), "Done.")
     text = cells(session.notebook, "code")[0]["outputs"][0]["text"]
-    assert len(text) == _notebook.OUTPUT_LINES + 1 and "[... 4,800 lines omitted ...]\n" in text
+    assert len(text) == 201 and "[... 4,800 lines omitted ...]\n" in text
     monkeypatch.setitem(_config.DEFAULTS, "record_outputs", 0)
     session = ask(py("print(1)"), "Done.")
     assert cells(session.notebook, "code")[0]["outputs"] == []
@@ -254,7 +254,7 @@ def test_control_c_while_recording_loses_and_repeats_nothing():
             entries = [json.loads(line) for line in session.file.read_text().splitlines()]
             count = [sum(entry["type"] == kind for entry in entries) for kind in ("code", "message")]
             assert [len(cells(session.notebook, "code")), session._recorder.count] == count, at
-            assert len(cells(session.notebook, "prompt")) == 1, at
+            assert len(cells(session.notebook, "prompt")) == (count[1] > 0), at  # it may end before the prompt is taken
 
 
 def test_a_file_name_cannot_open_a_block():
@@ -657,3 +657,183 @@ def test_a_recording_runs_in_jupyter(monkeypatch):
     session = ask(py("x = [1]\nprint(x)\n1 / 0"), py("x.append(2)\nx"), "Done.", ns=ns)
     done = nbclient.NotebookClient(nbformat.read(session.notebook, 4), timeout=110, kernel_name="python3").execute()
     assert done.cells[-2].outputs[0].data["text/plain"] == repr(ns["x"]) == "[1, 2]"
+
+
+# ---------------------------------------------------------------- images from the network
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("![a](https://x.org/?q=1)", "[a](https://x.org/?q=1)"),
+        ("![](//x.org/b.png)", "[image](//x.org/b.png)"),
+        ("![a][1]\n\n[1]: http://x.org/a.png", "[a][1]\n\n[1]: http://x.org/a.png"),
+        ("[![a](http://x.org/a.png)](http://x.org)", "[[a](http://x.org/a.png)](http://x.org)"),
+        ("$x$ `$` ![a](http://x.org/a.png)", "$x$ `$` [a](http://x.org/a.png)"),
+        ("!![a](http://x.org/a.png)", "[a](http://x.org/a.png)"),
+        ('<a title="![a](http://x.org/a.png)">', '&lt;a title="[a](http://x.org/a.png)">'),
+    ],
+)
+def test_an_image_from_the_network_is_a_link(text, shown):
+    """Its address can carry data away, and a browser fetches it without a click."""
+    assert defang(text) == shown
+
+
+@pytest.mark.parametrize("text", ["![a](plot.png)", "![a](data:image/png;base64,AA==)", "`![a](http://x.org/a.png)`"])
+def test_other_images_and_code_stay(text):
+    assert defang(text) == text
+
+
+def test_no_image_is_left_after_defang():
+    """Whatever the pieces are, the parser finds no image from the network in the result."""
+    from markdown_it import MarkdownIt
+
+    pieces = [
+        "<a b='",
+        "'>",
+        "![a](http://x.org/a.png)",
+        "!",
+        "[",
+        "]",
+        "(",
+        ")",
+        "\\",
+        "http://x.org/a.png",
+        "<",
+        ">",
+        "`",
+        "a",
+        " ",
+        "\n",
+        "[1]: //x.org/a\n",
+        "$",
+    ]
+    chance = random.Random(4)
+    for _ in range(5000):
+        text = "".join(chance.choices(pieces, k=chance.randint(3, 14)))
+        for token in MarkdownIt().enable("table").parse(defang(text)):
+            for inner in _notebook._inside(token):
+                assert inner.type != "image" or _notebook._here(str(inner.attrs["src"])), text
+
+
+# ---------------------------------------------------------------- undo and redo
+
+
+def runnable(path):
+    return [cell["source"] for cell in cells(path, "code") if cell["cell_type"] == "code"]
+
+
+@pytest.mark.parametrize("name", ["a.ipynb", "a.py", "a.qmd"])
+def test_a_redone_turn_runs_again(name):
+    """The chat takes a turn back, and /redo puts its messages in again."""
+    record(name)
+    path = record()
+    session = ask(py("x = 1"), "One.")
+    session("More", model=fake([py("x = 2"), "Two."]))
+    before, kept = path.read_text(), session.messages[4:]
+    del session.messages[4:], session._starts[1:]
+    session.append({"type": "rewind", "to": None, "messages": 4})
+    assert runnable(path) == ["x = 1"] and runnable(session.notebook) == ["x = 1"]
+    session._starts.append(4)
+    for message in kept:
+        session.messages.append(message)
+        session.append({"type": "message", "turn": 2, "message": message, "copied": True})
+    assert path.read_text() == before and runnable(session.notebook) == ["x = 1", "x = 2"]
+
+
+def test_undo_of_the_code_or_the_conversation_alone():
+    session = ask(py("x = 1"), "One.")
+    count = len(session.messages)
+    session.append({"type": "rewind", "to": None, "messages": 0, "code_from": None})
+    assert runnable(session.notebook) == ["x = 1"]  # it stays done
+    session = ask(py("x = 1"), "One.")
+    session.append({"type": "rewind", "to": None, "messages": count, "code_from": 0})
+    assert runnable(session.notebook) == []
+    session.append({"type": "redo"})
+    assert runnable(session.notebook) == ["x = 1"]
+
+
+# ---------------------------------------------------------------- what is noted, and other processes
+
+
+def test_a_prompt_says_how_it_was_asked(monkeypatch):
+    monkeypatch.setenv("SOME_API_KEY", "sk-abcdefghijklmnop1234")
+    x = [1]
+    session = peter("Go", x, ns={}, model=fake(["Done."]), mode="manual", system="Say sk-abcdefghijklmnop1234")
+    (cell,) = cells(session.notebook, "prompt")
+    noted = _notebook.about(cell)
+    assert (noted["model"], noted["mode"], noted["attached"]) == ("fake/scripted", "manual", ["x"])
+    assert noted["system"].startswith("Say ") and "abcdefghij" not in session.notebook.read_text()
+
+
+def test_another_process_that_writes_the_file_is_waited_for():
+    """Two scripts can record in one file: neither writes over what the other one added."""
+    record("a.ipynb")
+    path, free, held = record(), threading.Event(), threading.Event()
+
+    def other():
+        with _notebook._alone(path):
+            held.set()
+            free.wait(30)
+
+    thread = threading.Thread(target=other)
+    thread.start()
+    held.wait(30)
+    threading.Timer(0.3, free.set).start()
+    ask("Done.")
+    assert free.is_set() and kinds(path) == ["prompt", "answer"]
+    thread.join()
+    assert [p.name for p in path.parent.iterdir() if "lock" in p.name] == []
+
+
+def test_export_of_the_calls_asks_again():
+    """`format="peter"` gives a script of `peter()` calls; the code of the model is there to read."""
+    session = ask(py("x = 1\nx"), "One.", prompt="Make x\nas 'one'", mode="edits")
+    session("Double it", model=fake([py("x = 2"), "Two."]))
+    text = export(session, "calls.py", format="peter").read_text()
+    calls, ns = [], {}
+
+    def stand_in(prompt, **options):
+        calls.append((prompt, options))
+        return lambda prompt: calls.append((prompt, {}))
+
+    exec(text.replace("from pyptr import peter", ""), {"peter": stand_in}, ns)
+    told = {"model": "fake/scripted", "mode": "edits"}
+    assert calls == [("Make x\nas 'one'", told), ("Double it", {})]
+    assert "# x = 1\n# x" in text and "x" not in ns
+
+
+def test_export_of_the_calls_gives_the_same_objects():
+    """The data of a call is named again, so a script without it fails and does not ask about nothing."""
+    session = peter("Sum them", ns={}, model=fake([py("total = sum(rows)"), "Done."]), rows=[1, 2], thinking="low")
+    session("Double it", model=fake([py("total *= 2"), "Done."]))
+    text = export(session, "calls.py", format="peter").read_text()
+    assert (
+        "session1 = peter(\n    'Sum them',\n    rows,\n    model='fake/scripted'" in text and "thinking='low'" in text
+    )
+    assert "session1 = session1(\n    'Double it',\n)" in text
+    compile(text, "calls.py", "exec")
+
+
+@pytest.mark.parametrize("name", ["a.ipynb", "a.py", "a.qmd"])
+def test_a_chat_that_goes_on_in_a_file_replaces_nothing(name):
+    """Prompts typed in the chat are new ones, also when the chat was started by a script and says the same again."""
+    from pyptr._session import Input, Session
+
+    def typed(prompts, code):
+        session = Session({}, model=fake([item for x in code for item in (py(x), "Done.")]))
+        for prompt in prompts:
+            session.put(Input("prompt", prompt))
+            session.go()
+
+    chat = {"__name__": "pyptr._console.chat", "typed": typed}
+    exec("def prompt(*given): typed(*given)", chat)
+    script = {"prompt": chat["prompt"]}
+    exec(compile("def main(*given): prompt(*given)", "/usr/local/bin/pyptr", "exec"), script)
+    record(name)
+    script["main"](["Load", "Go on"], ["a = 1", "b = 1"])
+    record(False)
+    record(name)
+    script["main"](["Load it all", "Go on"], ["a = 2", "b = 2"])
+    path = _config.project_root() / name
+    assert [cell["source"] for cell in cells(path, "code")] == ["a = 1", "b = 1", "a = 2", "b = 2"]

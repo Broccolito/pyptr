@@ -15,7 +15,7 @@ These settle the conflicts the briefs raised against DESIGN.md.
 | R3 | Context objects | Positional arguments after the prompt are context objects; the model is told their names, found by identity in the namespace, else from the call-site source, else `data`, `data2`. Unknown keyword arguments are context objects under that name; a keyword within edit distance 2 of an option raises `TypeError` naming the option. No `{name}` interpolation: f-strings do it. |
 | R4 | Result | `peter("...")` returns a `Session`. `repr(session)` is one status line; `str(session)` is the answer. `bool(session)` raises `TypeError`. `session.value` is the object passed to `peter.ret()`, by reference. `session.objects` maps the names the agent added or rebound to the live objects. A run that ends in `error`, `blocked`, `budget` or `max_turns` raises the matching exception with `.session` attached; Ctrl-C settles the run as `aborted`, then `KeyboardInterrupt` propagates in scripts and the console returns to its prompt. |
 | R5 | Limits | No default token or cost limit. `max_turns` (model requests per run) is 50, 200 for a console prompt; nested `peter()` calls per evaluation 20; sub-agent depth 1 (setting, at most 2); 8 active sub-agents. |
-| R6 | Gate | Two layers, both in `_gate`. Before a call: a static `ast` pass applies the refusals (exit, stdin, debugger), user rules, the secret and environment-dump checks, the compiled writers the hook cannot see (pandas `to_parquet`, pyarrow, polars, h5py, duckdb: a short list), and the mode: in `manual` and `edits` code that is not on the read-only list is shown and asked once, and that yes covers what the code then does, except what `auto` would ask about too; `plan` runs read-only code and assignments to new names in a throwaway `dict(ns)` and refuses the rest. During a call: one `sys.addaudithook` hook, installed on first need and idle outside agent code, bound through a `ContextVar` and carried into the threads the code starts, applies the path, process and network policy to the real operation and asks or refuses there (a question names the operation and its line). A refusal raises `Denied` (a `BaseException`), is appended to `guard.notes` and is reported in the tool result even when the code caught it; lines before the refused one have run. With nobody to ask, a call that would ask is refused with its reason and the run continues (`noninteractive_ask="deny"`, default; `"stop"` ends the run as `blocked`). The gate is advisory: compiled extensions, child and worker processes and sub-interpreters can write without an audit event; the docs say so. Agent code is compiled under the file name `<peter-N>`; the gate finds the agent's line by that prefix. |
+| R6 | Gate | Two layers, both in `_gate`. Before a call: a static `ast` pass applies the refusals (exit, stdin, debugger), user rules, the secret and environment-dump checks, the compiled writers the hook cannot see (pandas `to_parquet`, pyarrow, polars, h5py, duckdb: a short list), and the mode: in `manual` and `edits` code that is not on the read-only list is shown and asked once, and that yes covers what the code then does, except what `auto` would ask about too; `plan` runs read-only code and assignments to new names in a throwaway `dict(ns)` and refuses the rest. During a call: one `sys.addaudithook` hook, installed on first need and idle outside agent code, bound through a `_lane.Mark` and carried into the threads the code starts, applies the path, process and network policy to the real operation and asks or refuses there (a question names the operation and its line). A refusal raises `Denied` (a `BaseException`), is appended to `guard.notes` and is reported in the tool result even when the code caught it; lines before the refused one have run. With nobody to ask, a call that would ask is refused with its reason and the run continues (`noninteractive_ask="deny"`, default; `"stop"` ends the run as `blocked`). The gate is advisory: compiled extensions, child and worker processes and sub-interpreters can write without an audit event; the docs say so. Agent code is compiled under the file name `<peter-N>`; the gate finds the agent's line by that prefix. |
 | R7 | Rules | Rule grammar: `python(fn:NAME)`, `python(category:NAME)`, `sh(GLOB)`, `sql(KEYWORD)`, `read(PATH_GLOB)`, `write(PATH_GLOB)`, `net(HOST_GLOB)`, `mcp(SERVER.TOOL)`, `level<=N`. Lists `deny`, `ask`, `allow`; deny wins. Risk levels 0 (read) to 4 (critical). |
 | R8 | Undo | Per python call: a shallow copy of the namespace dict (restores rebinding and deletion), a pre-image of each mutable object the code names (registered copiers by type, within `undo.capture_max` per object and `undo.memory` in total), and a journal of files: the old content of each file the hook or the file tools see changed (first touch per path; a hard link for a deleted or replaced file, a clone or a bounded copy for one edited in place; renames as moves; secrets never kept), plus the files named in the code for compiled writers and commands. A bounded stat scan of the project is taken when the first process starts or a compiled writer is named, and again after the call, and names files that changed outside the hook. Undo is conservative: a file changed since the call is left alone and named. Everything that cannot be restored is named with its reason. `session.rewind()`, `/undo`, `/redo`. |
 | R9 | System 1 values | One input gives a `Decision` scalar: `Yes`/`No` (an `int` subclass), `Choice` (`str` subclass) or `Score` (`float` subclass), each with `.prob`, `.probs`, `.confidence`. No usable answer gives `NoAnswer`, whose `bool()` raises `NoAnswerError`. A list, tuple or array gives `Decisions` (a list subclass with `.prob`, `.to_numpy()`, `.to_pandas()`). A pandas or polars Series or DataFrame gives a Series of the same library aligned to its index (nullable boolean, categorical or float), so `df[answers]` works; `pyptr.prob(x)` returns the probabilities for all three. Emulation through a chat model is opt-in (`emulate:` prefix) and marked uncalibrated. Answers are cached per element under `.pyptr/cache/s1/`. With `model` omitted, `choices=`, `levels=`, `threshold=`, `min_confidence=`, `uncertain=` or `returns=` of `bool`, `Enum` or `Literal` select the configured System 1 model. |
@@ -69,487 +69,726 @@ brief 15 run offline on the fake provider); then C1-C13 together.
 
 ## 3. Interfaces between units
 
-Signatures are exact. Private helpers are the owner's business.
+What a unit offers to the others, and the public functions (marked in section 4), as the code has them: exact
+signatures, one line of behaviour each. A property is written as a field. `_types.py` and `_errors.py` are part of the
+contract too; import them. Everything else in a module is its own business.
 
 ### A1 `_config`, `_registry`, `_redact`, `_text`, `_lane`
 
 ```python
 # _config
-DEFAULTS: dict[str, Any]                     # every setting and its default (brief 09 section 2.13 and R5, R12)
-def home() -> Path                            # ~/.pyptr or $PYPTR_HOME; created on first write only
-def project_root(start: Path | None = None) -> Path | None   # nearest parent with .pyptr, .git or pyproject.toml; None in the home directory
-def project_dir(*, create: bool = False) -> Path | None      # <root>/.pyptr, with .gitignore "*" when created
-def sessions_dir() -> Path                    # R10
-def get(key: str) -> Any                      # call > session > project (if trusted) > user > DEFAULTS
-def override(**settings: Any) -> ContextManager[None]         # per-call layer (contextvar)
-def config(*, scope: str = "session", **changes: Any) -> Mapping[str, Any]   # public pyptr.config; scope session|project|user
-def trusted(root: Path | None = None) -> bool
-def trust(path: str | Path | None = None, *, revoke: bool = False) -> None   # public
-def consent(provider: str) -> bool
-def set_consent(provider: str, ok: bool = True) -> None
-def can_ask() -> bool                         # a person can answer a question now (tty, or a kernel that allows stdin)
-def in_agent() -> bool                        # True while agent code is running on this thread (set by _lane)
-
-# _registry: one registry for everything that can be added
-def tool(fn=None, *, name=None, description=None, schema=None, model_facing=True, readonly=False)  # public decorator; schema from signature and docstring
-def add_tool(tool: Tool) -> None
-def tools() -> dict[str, Tool]
-def member(name: str, factory: Callable[[], Any]) -> None     # adds peter.<name>; factory is called on first use
-def members() -> dict[str, Callable[[], Any]]
-def hook(event: str, fn=None, *, matcher=None)                 # public decorator; fn(event: Event) -> dict | None
-def emit(event: Event, listeners: Iterable[Callable] = ()) -> list[dict]   # never raises; a failing hook becomes a notice
-def command(name: str, fn=None, *, help: str = "")             # public; fn(console, args: str) -> None
-def commands() -> dict[str, Command]
-def provider(name: str, factory=None, **meta)                   # public; forwards to _providers.register
-def prompt_block(name: str, fn, *, when: str = "first")        # fn(session) -> str | None; when: system | first | turn
-def prompt_blocks(when: str) -> list[tuple[str, Callable]]
-def policy(fn)                                                  # public; fn(op: Op) -> Verdict | None, consulted by the gate first
-def policies() -> list[Callable]
-def listing() -> list[dict[str, str]]                           # public pyptr.registry(): kind, name, source
-
-# _redact
-def register_secret(name: str, value: str) -> None
-def redact(text: str) -> str                  # public; known secret values and key patterns become [secret:NAME]
-def scrub(path: str | Path, *, write: bool = False) -> list[str]   # public
-def is_secret_name(name: str) -> bool
-def child_env(extra: Mapping[str, str] | None = None, *, keep: Iterable[str] = ()) -> dict[str, str]
-
-# _text
-def tokens(text: str) -> int                  # estimate
-def middle(text: str, budget: int, *, head: float = 0.4) -> tuple[str, bool]   # keep head 40% and tail 60% of a token budget
-def count(n: int | None) -> str               # 950, 1.2k, 3.4M, "unknown"
-def money(x: float | None) -> str
-def closest(word: str, options: Iterable[str], *, distance: int = 2) -> str | None
-
-# _lane
-EXEC_LOCK: threading.RLock
-class Lane:
-    def call(self, fn: Callable[[], T]) -> T              # run fn on the owner thread; from the owner thread, directly
-    def pump(self, done: Callable[[], bool]) -> None      # owner thread: serve queued calls until done()
-def current() -> Lane                                      # the lane of the running session, else a direct lane
-def agent_code() -> ContextManager[None]                   # holds EXEC_LOCK and marks the thread as running agent code
-```
-
-Built. Additions (signatures as implemented; `dev/reports/harden-A1.json` has the rest):
-
-```python
-# _lane
-def person() -> ContextManager[None]            # a person's own answer is being stored: config, trust and consent are allowed inside it
-def use(lane: Lane) -> ContextManager[None]     # B1 sets the running lane
-def in_agent() -> bool
-# _config   (DEFAULTS uses flat dotted keys: "undo.turns"; compact_at is always a list)
-def layers(key: str) -> list[tuple[str, Any]]   # (layer, value) for list settings such as permissions.allow; do not change the lists
-def trust_state(root: Path | None = None) -> tuple[bool | None, list[str]]   # None: never asked; False: the person said no
-def write_file(path: Path, text: str, *, private: bool = False) -> None      # atomic
-def locked(path: Path, *, timeout: float = 10) -> ContextManager[None]       # not reentrant
-def read_object(path: Path) -> dict[str, Any]
-def update_object(path: Path, change: Callable[[dict[str, Any]], None], *, private: bool = True) -> str
-# _redact
-class Redactor: feed(chunk: str) -> str; flush() -> str      # for streamed text
+DEFAULTS: dict[str, Any]
+def write_file(path: Path, text: str, *, private: bool = False) -> None  # Replace a file in one step
+@contextmanager def locked(path: Path, *, timeout: float = 10) -> Iterator[None]  # Hold `<path>.lock` against other processes and threads
+def read_object(path: Path) -> dict[str, Any]  # The JSON object in a file, {} when there is no file or it is blank
+def update_object(path: Path, change: Callable[[dict[str, Any]], None], *, private: bool = True) -> str  # Change the JSON object in a file under its lock and return the text written
+def home() -> Path  # The user's pyptr folder: $PYPTR_HOME, else ~/.pyptr
+def project_root(start: Path | None = None) -> Path | None  # The project a folder belongs to
+def project_dir(*, create: bool = False) -> Path | None  # `<project>/.pyptr`, which may not exist yet, or None without a project
+def sessions_dir(*, create: bool = True) -> Path  # The folder for session files, created if needed
+def layers(key: str) -> list[tuple[str, Any]]  # The values of one setting that count, as (layer, value), strongest first
+def get(key: str) -> Any  # The value of a setting now
+@contextmanager def override(**settings: Any) -> Iterator[None]  # Settings for one call: the strongest layer, in this context only
+def config(*, scope: str = 'session', **changes: Any) -> Mapping[str, Any]  # Show or change the settings
+def trust_state(root: Path | None = None) -> tuple[bool | None, list[str]]  # What the person decided about a project, and the files that changed since
+def trusted(root: Path | None = None) -> bool  # Whether the project's own settings, instructions, plugins and servers may be used
+def trust(path: str | Path | None = None, *, revoke: bool = False, check: bool = False) -> bool | None  # Trust a project: use its settings, instructions, skills, agents, plugins, MCP servers and `.env`
+def consent(provider: str) -> bool  # Whether the person allowed sending prompts and session context to this provider
+def set_consent(provider: str, ok: bool = True) -> None  # Store the person's consent for a provider in the user settings, or take it back
+def can_ask() -> bool  # Whether a person can answer a question now: a terminal, or a notebook whose client allows input
 # _registry
-def loading(source: str) -> ContextManager[None]               # records the source; rolls back registry entries on failure
-@dataclass
-class Command: name: str; fn: Callable; help: str = ""
+class Command:  # A `/name` of the console
+    name: str; fn: Callable[[Any, str], Any]; help: str
+def add(kind: str, name: str, value: Any, source: str, fn: Any = None) -> bool  # Add or replace
+@contextmanager def loading(source: str) -> Iterator[list[str]]  # Everything added inside belongs to `source`
+def agents() -> dict[str, tuple[Any, str]]  # The agents that code defined, with their sources, by name
+# Give the model a function as a tool:
+def tool(fn: Callable[..., Any] | None = None, *, name: str | None = None, description: str | None = None, schema: dict[str, Any] | None = None,
+        model_facing: bool = True, readonly: bool = False) -> Any
+def tools() -> dict[str, Tool]  # All registered tools by name
+def helpers() -> list[str]  # A line for each tool that only code can call: `peter.count_rows(table, limit=10) Count the rows of a table.`
+def hook(event: str, fn: Callable[[Event], Any] | None = None, *, matcher: Matcher = None) -> Any  # Run a function when something happens in any session
+def emit(event: Event, listeners: Iterable[Callable[[Event], Any]] = ()) -> list[dict[str, Any]]  # Call listeners, then hooks in the order they were added, and return the dicts they gave back
+def members() -> dict[str, Callable[[], Any]]  # The factories of the added members of `peter`, by name
+def command(name: str, fn: Callable[[Any, str], Any] | None = None, *, help: str = '') -> Any  # Add a console command
+def commands() -> dict[str, Command]  # The added console commands by name
+def provider(name: str, factory: Callable[[], Any] | None = None, **meta: Any) -> Any  # Add a model provider
+def router(name: str, fn: Callable[[Any], str | None] | None = None) -> Any  # Add a model that lets a function choose the real one for each request
+def prompt_block(name: str, fn: Callable[[Any], str | None] | None = None, *, when: str = 'first') -> Any  # Tell the model something in every session
+def prompt_blocks(when: str) -> list[tuple[str, Callable[[Any], str | None]]]  # The added prompt blocks for one place, in the order they were added
+def policy(fn: Callable[[Any], Any]) -> Callable[[Any], Any]  # Add a permission policy, asked before the mode and the rules
+def policies() -> list[Callable[[Any], Any]]  # The added policies in the order they were added
+def listing(*, remove: Any = None) -> list[dict[str, str]]  # Everything that was added to pyptr, and the way to take something away again
+# _redact
+def is_secret_name(name: str) -> bool  # Whether a variable with this name usually holds a secret: `OPENAI_API_KEY` does, `TOKEN_FILE` does not
+def register_secret(name: str, value: str) -> None  # Have `redact()` replace this value, and its encoded spellings, from now on
+def redact[T](x: T) -> T  # Take secrets out of a text, or out of all texts in lists, tuples and dicts
+class Redactor:  # Redacts a text that arrives in pieces
+    def feed(self, chunk: str) -> str  # Add a piece and return the text that is safe to show
+    def flush(self) -> str  # Return the rest at the end of the text
+def scrub(path: str | Path | None = None, *, write: bool = False) -> list[str]  # Find secrets that reached a file, such as a session recorded before a key was known
+def child_env(extra: Mapping[str, str] | None = None, *, keep: Iterable[str] = ()) -> dict[str, str]  # The environment for a child process: this one without variables that are or contain a secret
+# _text
+def tokens(text: str) -> int  # Estimate how many tokens a text costs, from its mix of characters
+def middle(text: str, budget: int, *, head: float = 0.4) -> tuple[str, bool]  # Shorten a text to a token budget by leaving out its middle
+def count(n: int | None) -> str  # A count for people: 950, 1.2k, 3.4M, or "unknown"
+def money(x: float | None) -> str  # An amount in US dollars, or "unknown"
+def closest(word: str, options: Iterable[str], *, distance: int = 2) -> str | None  # The option a misspelt word most likely means, or None
+# _lane
+EXEC_LOCK = threading.RLock()
+turns: contextvars.ContextVar[Turns]
+class Mark[T]:  # A context variable that holds for the thread too, when code there runs in a context made empty
+    def get(self) -> T
+    @contextmanager def use(self, value: T) -> Iterator[None]
+def in_agent() -> bool  # True while agent code is running in this context: on this thread, or on a thread that agent code started
+@contextmanager def agent_code() -> Iterator[None]  # Hold the lane and mark this thread as running agent code
+@contextmanager def person() -> Iterator[None]  # Mark this thread as acting for the person, e.g. to store the answer to a question asked during agent code
+class Lane:  # Runs calls from any thread on the thread that created the lane
+    def call(self, fn: Callable[[], T]) -> T  # Run `fn` on the owner thread and return its value or raise its exception
+    def pump(self, done: Callable[[], bool]) -> None  # Serve queued calls until `done()` is true
+@contextmanager def use(lane: Lane) -> Iterator[None]  # Make `lane` the current lane inside the block
 ```
 
-Rules that follow: config(), trust(), set_consent() and public registry additions raise `PermissionDenied` while
-agent code runs on the thread. Session threads start with `contextvars.copy_context().run`. A `tool_start` hook
-answers `{"decision": "block", "reason": ...}` or `{"args": {...}}`; any decision other than `allow` blocks.
-Redact before truncating. `sessions_dir()` creates the folder; listing code uses `project_dir() / "sessions"`.
+- `DEFAULTS` holds every setting under a flat dotted key. A setting comes from the call, else the session, the trusted
+  project, the user, the default. An untrusted project can only make settings stricter.
+- `config()`, `trust()`, `set_consent()`, setup, login and every public addition to the registry raise `PermissionDenied`
+  while agent code runs, and so does `Session.on("permission_request")`. `in_agent()` follows a `Mark`, also into
+  threads that agent code starts and into empty contexts, in which Shiny runs the code of an app; session
+  threads start with `contextvars.copy_context().run`.
+- Agent code runs one call at a time. Sub-agents of a call take turns inside it, on whatever thread they start; a
+  background session takes the outer lane, except while agent code waits for it.
+- A hook is `fn(event) -> dict | None`. On `tool_start` it answers `{"decision": "block", "reason": ...}` or
+  `{"args": {...}}`; on `input`, `{"decision": "block", ...}` or `{"text": ...}`; on `permission_request`, `allow` or
+  `block`; on `tool_end` it may give another result. Any decision other than `allow` blocks. A hook that fails on
+  `tool_start` or `input` blocks too; any other failure becomes a `notice`. `emit()` itself never raises.
+- A policy gets each `Op` and returns `{"action": "allow" | "ask" | "deny", "reason": ...}` or None. One that fails denies.
+- Redact before truncating.
 
-### A2 `_evaluate`, `_workspace`, `_describe` (and `_typed`, contract code)
+### A2 `_evaluate`, `_workspace`, `_describe`, `_typed`
 
 ```python
-# _typed (written; shared by A2 and A3)
-def typed(default) -> Callable                  # dispatch on the first argument's class; .register(*classes_or_"package.Class"), .find(cls)
 # _evaluate
-CODE_PREFIX = "<peter-"                         # agent code is compiled as "<peter-N>"; the gate finds the agent's line by it
-def evaluate(code: str, ns: dict, *, timeout: float | None = None, cancel: threading.Event | None = None,
-             on_output: Callable[[str], None] | None = None, loop: Any = None) -> EvalResult
-# Never raises except KeyboardInterrupt (after filling the result into exc.result). Statement by statement,
-# stops at the first error, shows the last expression as Jupyter does, top-level await works (a loop kept per
-# thread; inside a running loop a helper thread turns it; `loop=` is the caller's loop for peter.aio), figures made
-# by this call come back as PNG images and as nbformat outputs, the traceback starts at the agent's frames.
-# Does not gate and does not hold EXEC_LOCK: the caller does. Captures only output written in this call's context:
-# sys.stdout, sys.stderr and sys.stdin are proxies routed by a ContextVar while an evaluation runs, and
-# threading.Thread.start is patched for that time so a thread started by agent code runs in a copy of the
-# starter's context (capture and the gate's ContextVar follow it). input() raises EOFError; `!cmd` runs as a
-# captured subprocess. Denied passes through as status "blocked", a stop as "interrupt" or "timeout".
-def stop(ns_or_thread: Any = None) -> None      # interrupt the evaluation that is running (signal on the main thread, async exception elsewhere), repeated until the code has stopped: one signal can land between Python's last check and a system call and be lost (prototype 19)
-def result_text(result: EvalResult, *, budget: int) -> str      # the one way a python result is printed for the model
-def real_stdout() -> TextIO                    # the stream before capture, for front ends
+# Run code in a namespace and return what it showed, as a notebook cell would:
+def evaluate(code: str, ns: dict[str, Any], *, timeout: float | None = None, cancel: threading.Event | None = None,
+        on_output: Callable[[str], None] | None = None, loop: Any = None) -> EvalResult
+def real_stdout() -> TextIO  # The person's own standard output, also while agent code runs
+def result_text(result: EvalResult, *, budget: int) -> str  # What the model reads about a call: the output, then how the code ended and which names and settings changed
 # _workspace
-def caller_frame() -> FrameType                # first frame outside pyptr, the standard library and installed packages
-def of_frame(frame: FrameType) -> dict[str, Any]               # the frame's globals, or for a function a flat dict of globals then locals
-def write_back(frame: FrameType, before: Mapping[str, Any], ns: Mapping[str, Any]) -> dict[str, Any]   # rebinds the function's own variables; returns what it wrote
-class Layer:                                    # a sub-agent's namespace: .ns (flat dict), own(), refresh(), trim()
-def snapshot(ns: Mapping[str, Any]) -> Snapshot                # cheap, never raises, keeps no reference to data
-def diff(before: Snapshot, after: Snapshot) -> Changes
-def workspace_block(ns: Mapping[str, Any], *, budget: int = 600, focus: Iterable[str] = ()) -> str
-def environment_block(*lines: str) -> str      # Python, platform, working directory, installed packages that matter, then the caller's extra lines; like workspace_block it returns its tags too
-def mark() -> int                              # the place in the person's history now, for user_ran
-def user_ran(since: Any) -> list[str]          # code the person ran since the mark (IPython history), else []
-def add_assigned(changes: Changes, before: Snapshot, body: Any) -> None   # names the code assigns count as modified
+def caller_frame() -> FrameType  # The first calling frame outside pyptr, the standard library and installed packages
+def place(filename: str) -> str  # Whose code a file is: pyptr, library or user
+def of_frame(frame: FrameType) -> dict[str, Any]  # The namespace of a caller: its globals, or in a function a flat dict of the globals, then the variables
+def write_back(frame: FrameType, before: Mapping[str, Any], ns: Mapping[str, Any]) -> dict[str, Any]  # Give the variables of a running function the values that agent code assigned
+class Layer:  # The namespace of a sub-agent: it reads the parent's names, and its assignments stay here
+    def own(self) -> dict[str, Any]  # The names assigned here
+    def refresh(self) -> None  # Before each call: take over what changed in the parent
+    def trim(self) -> None  # At the end: let go of the parent's objects, except those that functions defined here use
+def snapshot(ns: Mapping[str, Any]) -> Snapshot  # Take a snapshot of the public names that are not modules
+def diff(before: Snapshot, after: Snapshot) -> Difference  # The names added, changed (rebound, or the same object with another signature) and removed, and the settings
+def listed(names: Iterable[str], most: int = 12) -> str  # "a, b, c and 5 more"
+def workspace_block(ns: Mapping[str, Any], *, budget: int = 600, focus: Iterable[str] = ()) -> str  # The `<workspace>` block: the names in `focus`, then the largest objects, then the rest as counts by type
+def environment_block(*lines: str) -> str  # The `<environment>` block: date, working directory, front end, Python, and the installed data packages
+def mark() -> int  # The place in the person's history to give to `user_ran` later: after the cell that runs now
+def user_ran(since: Any) -> list[str]  # The statements the person ran since a mark, one line each and without secrets, except those that call `peter`
 # _describe
-@typed
-def describe(obj: Any, *, budget: int = 150) -> str            # public; pyptr.describer = describe.register (a class or "package.Class")
-def nbytes(obj: Any) -> int | None             # honest size without walking data
-def shape_of(x: Any) -> str | None; def size_text(n: int | None) -> str
-# describe.register wraps each describer: it may take only x, or x and budget, and the default is used when it fails.
-# result_text already redacts and caps (through _tools.output.cap): callers do not cap again.
+@typed def shape_of(x: Any) -> str  # The shape or length of an object in a few characters, or "" when it has none that is cheap to know
+def nbytes(obj: Any, *, most: int = 10000) -> int | None  # The memory an object takes with what it holds, in bytes, or None when it is not cheap to know
+def size_text(n: int | None) -> str  # A size for people: 812 B, about 3.4 MB when it is an estimate, or "" when it is not known
+@typed def describe(obj: Any, *, budget: int = 150) -> str  # Describe an object in a few lines: class, shape, size, columns, keys or fields, and typical values
+# _typed
+def typed(default: Callable[..., Any]) -> Any  # Make `default` a function that dispatches on the class of its first argument
 ```
 
-`EvalResult.outputs` holds nbformat output dicts in order (stream, execute_result with rich reprs, display_data,
-error); `output` is their plain text; B3 stores both in the `code` entry and C6 writes `outputs` into the notebook
-unchanged. `preimage` (A3) is a `typed` function too: `pyptr.preimage.register("package.Class")`. `_evaluate` and
-`_undo` are imported at the first call, never at `import pyptr`.
-
-The order of one python call (B3): `check_code`, `decide(verdict, guard, tool="python", detail=code)`,
-`Checkpoints.before`, `with armed(guard)` (it clears `guard.notes` and `guard.spawned`), `evaluate(..., cancel=)`,
-`Checkpoints.after(ns, spawned=guard.spawned)`; in plan mode the code runs in `dict(ns)`. Report `guard.notes` even
-when the status is ok (agent code can catch `Denied`). On KeyboardInterrupt read `getattr(exc, "result", None)`.
-`on_output`, UI work and every file pyptr itself touches from inside a call run under `_gate.trusted()`;
-`guard.ask` is called while output is captured, so front ends write to `real_stdout()`. `RewindReport(restored,
-not_restored, checkpoints)`: the two dicts map `object <name>` and `file <path>` to a reason or state.
+- `evaluate()` raises nothing except KeyboardInterrupt, whose `.result` has what ran. It goes statement by statement,
+  stops at the first error and shows the last expression as Jupyter does. Top-level `await` works. Figures come back as
+  PNG images. It neither gates nor takes the lane: the caller does. A stop is repeated until the code has stopped, and
+  a Ctrl-C ends the run also when the code caught it.
+- Only output written in the context of the call is captured, also from threads it starts; `input()` raises EOFError;
+  `!cmd` runs as a captured program. Agent code is compiled as `<peter-N>`, by which the gate finds its lines.
+- `EvalResult.outputs` are nbformat outputs in order, `output` is their text. `result_text()` redacts and caps.
+- `describe` and `preimage` are `typed` functions: `.register(cls or "package.Class")`. A describer that fails is
+  replaced by the default. `pyptr.describer` is `describe.register`.
+- `snapshot()` keeps no reference to data. `Layer` is a sub-agent's namespace: a flat copy that is refreshed.
 
 ### A3 `_gate`, `_undo`
 
 ```python
-MODES = ("plan", "manual", "edits", "auto", "yolo")
-@dataclass
-class Verdict: action: Literal["allow", "ask", "deny"]; reason: str = ""; level: int = 0; summary: str = ""; rule: str | None = None
-@dataclass
-class Op: kind: Literal["read", "write", "delete", "spawn", "net", "chdir", "env", "stdin", "exit", "import", "sql"]; target: str; detail: str = ""
-@dataclass
-class Guard:                                    # one per run
-    mode: str; root: Path | None; rules: Rules
-    ask: Callable[[Approval], Answer] | None    # None: nobody to ask
-    on_write: Callable[..., None] | None = None      # on_write(path, *, going=False, to=None) before the first change to a file (undo): Checkpoints.save_file
-    on_spawn: Callable[[str, str], None] | None = None   # (command, folder) before a process starts: Checkpoints.save_command
-    blocked: bool = False                       # nobody could answer and noninteractive_ask is "stop": B1 ends the run as blocked
-    notes: list[str]                            # refusals and limits to report to the model
-    spawned: bool = False                       # a process was started during the call
-def check_code(code: str, guard: Guard, ns: Mapping[str, Any]) -> Verdict     # static pass
-def check_tool(name: str, args: Mapping[str, Any], guard: Guard, *, level: int | None = None) -> Verdict   # read, edit, write, ask, registered tools, mcp
-def check_command(cmd: str | Sequence[str], guard: Guard, *, cwd: str | os.PathLike[str] | None = None) -> Verdict   # peter.sh, peter.bg: called before trusted(), the command then runs under trusted()
-MODES_TEXT: str; POLICY_TEXT: str              # the general mode paragraph for the prompt; the printable policy for the docs
-def decide(verdict: Verdict, guard: Guard, *, tool: str, detail: str = "") -> str | None   # asks when needed; returns None to go on, or the refusal text
-def armed(guard: Guard) -> ContextManager[None]                # audit hook active for this thread and its children
-def trusted() -> ContextManager[None]                          # pyptr's own file and network work is not gated
-def rules(*, scope: str | None = None) -> Rules
-def permissions(*, allow=None, ask=None, deny=None, remove=None, scope="project") -> Rules   # public
-def risk(code: str, *, kind: str = "python") -> Risk           # public: level, label, reasons
-def mode_text(mode: str, *, can_ask: bool) -> str              # the <mode> block
-
-class Checkpoints:                              # one per session; Checkpoints(store: Path | None = None)
-    def before(self, ns: dict, code: str | None, *, label: str, turn: int) -> int      # checkpoint id
-    def save_file(self, path: Path, *, going: bool = False, to: Path | None = None) -> None   # keep the old content once per checkpoint
-    def save_command(self, command: str, folder: str) -> None
-    def after(self, ns: dict, *, spawned: bool = False) -> list[str]                   # notes: what cannot be undone
-    def rewind(self, ns: dict, to: int | None = None) -> RewindReport                  # None: one step
-    def redo(self, ns: dict) -> RewindReport
-    def list(self) -> list[dict[str, Any]]
-@typed
-def preimage(obj: Any) -> Callable[[], None] | None            # returns a function restoring obj in place, or None; register by class or "package.Class"
+# _gate
+MODES = ('plan', 'manual', 'edits', 'auto', 'yolo')
+POLICY_TEXT
+MODES_TEXT: str
+class Verdict:  # What happens with a call: it runs, a person is asked, or it is refused
+    action: Literal['allow', 'ask', 'deny']; reason: str; level: int; summary: str; rule: str | None
+class Op:  # One operation
+    kind: Kind; target: str; detail: str
+def table() -> dict[str, Any]  # Commands and functions with their risk, from data/risk.json
+class Rules(list[Rule]):  # Permission rules
+def rules(*, scope: str | None = None) -> Rules  # The permission rules in force, or those of one settings layer
+# Show or change the permission rules:
+def permissions(*, allow: str | Iterable[str] | None = None, ask: str | Iterable[str] | None = None, deny: str | Iterable[str] | None = None,
+        remove: str | Iterable[str] | None = None, scope: str = 'project') -> Rules
+def secret_file(path: str) -> bool  # Whether a file with this path usually holds keys
+def is_inside(path: str, folders: Iterable[str]) -> bool
+class Guard:  # The gate of one run
+    mode: str; root: Path | None; rules: Rules; ask: Callable[[Approval], Answer] | None; on_write: Callable[..., None] | None
+    on_spawn: Callable[[str, str], None] | None; emit: Callable[..., list[dict[str, Any]]] | None; notes: list[str]; spawned: bool; waited: float
+    blocked: str  # what nobody could say yes to, when `noninteractive_ask` is "stop"
+    places: Folders
+def parse(code: str) -> ast.Module | None  # The syntax tree, which nobody may change
+def read_code(code: str, guard: Guard, ns: Mapping[str, Any]) -> Reading | None  # What the code does as far as its text says
+def check_code(code: str, guard: Guard, ns: Mapping[str, Any]) -> Verdict  # Judge code before it runs: what is refused, your rules, secrets, and whether the mode asks about it
+def check_tool(name: str, args: Mapping[str, Any], guard: Guard, *, level: int | None = None) -> Verdict  # Judge a tool call or a `peter.<name>()` call from agent code
+def decide(verdict: Verdict, guard: Guard, *, tool: str, detail: str = '') -> str | None  # Ask the person when the verdict says so
+@contextmanager def armed(guard: Guard) -> Iterator[None]  # Watch what this thread, and the threads it starts, do inside the block, and ask or refuse at that moment
+@contextmanager def trusted() -> Iterator[None]  # pyptr's own file, process and network work inside agent code, and the threads it starts, are not gated
+def risk(code: str, *, kind: str = 'python', ns: Mapping[str, Any] | None = None) -> Risk  # How far code reaches, read from its text
+def mode_text(mode: str, *, can_ask: bool) -> str  # The <mode> block that tells the model what runs, what asks and what is refused
+# _undo
+@typed def preimage(obj: Any) -> Callable[[], None] | None  # The content of an object now, for undo
+class RewindReport:  # What a rewind or a redo did, by item ("object df", "file out.csv")
+    restored: dict[str, str]; not_restored: dict[str, str]; checkpoints: list[int]
+    def add(self, item: str, how: str = '', *, why: str = '') -> None  # Each item is reported once, by its last outcome
+class Checkpoints:  # The undo history of one session
+    def before(self, ns: dict[str, Any], code: str | None, *, label: str, turn: int) -> int  # Start a checkpoint before a call
+    def save_file(self, path: Path, *, going: bool = False, to: Path | None = None) -> None  # Keep the old content of a file before its first change in this checkpoint
+    def save_command(self, command: str, folder: str) -> None  # A process is about to start: keep the files its command names, and list the project to see what changes
+    def after(self, ns: dict[str, Any], *, spawned: bool = False) -> list[str]  # End the checkpoint
+    def keep(self, folder: Path) -> None  # Keep the files in this folder, also after the session ends, and take up what is there already
+    def put(self, places: Mapping[int, int]) -> None  # Say where calls stand in the conversation from now on, also in what a later process reads
+    def rewind(self, ns: dict[str, Any], to: int | None = None, *, force: bool = False, preview: bool = False, confirm: Callable[[str], bool] | None = None) -> RewindReport  # Put back the names, objects and files
+    def redo(self, ns: dict[str, Any], *, confirm: Callable[[str], bool] | None = None) -> RewindReport  # Take back the last rewind, as long as nothing else ran since
+    def list(self) -> list[dict[str, Any]]  # The calls that can be undone, oldest first
 ```
 
-### A4 `_providers`, `_usage` (built; signatures as implemented)
+- One python call goes `check_code`, `decide(verdict, guard, tool="python", detail=code)`, `Checkpoints.before`,
+  `armed(guard)`, `evaluate`, `Checkpoints.after(ns, spawned=guard.spawned)`. In plan mode it runs in `dict(ns)`.
+- A `write` rule that denies or asks also speaks about deleting or moving a folder above what it names. Patterns in
+  a command (`rm -r dat*`) are looked up.
+- `guard.notes` go to the model also when the status is ok, because agent code can catch `Denied`.
+- What pyptr does itself inside a call runs under `trusted()`. `guard.ask` is called while output is captured, so front
+  ends write to `real_stdout()`. `guard.waited` is the time questions took; it is left out of the time of a call.
+- A question goes to the hooks of `permission_request` first, then to the person. With nobody there the call is refused,
+  or with `noninteractive_ask="stop"` the run ends as `blocked`.
+- The gate prevents accidents and is no sandbox. A secret file is known by its name. Not seen: what a started program
+  opens by itself (`grep -r`, `tar .`), and file names that go through a pipe or a shell variable (`xargs cat`,
+  `F=.env; cat $F`). Text that a shell reads (`sh -c`, `echo '...' | sh`, `sh <<< '...'`, here-documents) is judged.
+- `Checkpoints.keep(folder)` keeps file copies for later processes; objects are kept in memory only.
+
+### A4 `_providers`, `_usage`
 
 ```python
-def register(name: str, factory: Callable[[], Provider], *, env: Sequence[str] = (), base_url: str | None = None, local: bool = False) -> None
-def resolve(ref: str | Provider | None = None, *, kind: str = "chat") -> tuple[Provider, ModelInfo, str | None]
-# "sonnet", "anthropic/claude-sonnet-5-5", "openai/gpt-x:high" (":level" is thinking); None is the configured default.
-# A named model is returned whatever its kind (`kind` only picks the default): callers check `model.kind`.
-# Raises SetupError that names the fix: 'No key for OpenAI. Run pyptr.setup("openai").' Does not check consent (B1 does).
-def providers() -> list[dict[str, Any]]         # public: name, ready, why, models
-def models(provider: str | None = None, *, kind: str | None = None) -> list[ModelInfo]   # public
-def key_for(provider: str) -> str | None        # environment first, then _auth.stored_key(provider) (C5); origin-bound
-def record(name: str) -> ProviderRecord
-@dataclass
-class ProviderRecord: name: str; api: str; label: str; base_url: str | None; env: tuple[str, ...]; local: bool; default_model: str | None; extra: dict
-# An adapter (C1-C4) is a class built as Adapter(record), with `.name = record.name`, found through
-# ADAPTERS = {api: "module:Class"}: anthropic:Anthropic, bedrock:Bedrock, openai:OpenAIResponses, openai:OpenAIChat,
-# google:Google, claude_code:ClaudeCode, codex:Codex, and api "system-one" -> _system1:SystemOne. Construction makes
-# no request. Wire switches are in record.extra under gptr's names; an absent one means the default of brief 05.
-# A decision provider also has decide(state: dict, question: dict) -> dict (reply body of brief 07 section 2.4).
-# _providers/fake.py
-def fake(script=None, *, name: str = "fake", kind: str = "chat") -> Provider   # public pyptr.fake; import from pyptr._providers.fake
-# _providers/_catalog.py
-def find(provider: str, id: str) -> ModelInfo | None
-def facts(model: ModelInfo) -> dict[str, Any]   # levels, effort, budget, structured, temperature, cache_min, caps; {} when unlisted
-def level(model: ModelInfo, wanted: str | None) -> str | None
-def rates(model: ModelInfo, prompt: int = 0) -> tuple[float | None, ...]
-# _http: the only module that imports httpx2 (MCP, OAuth and setup use it through here)
-def client() -> httpx2.Client
-def send(method: str, url: str, *, headers: Mapping[str, str] | None = None, json: Any = None, timeout: float = 30) -> httpx2.Response
-def stream_sse(method: str, url: str, *, headers: Mapping[str, str], json: Any, cancel: threading.Event,
-               timeout: float = 120) -> Iterator[tuple[str, str]]   # (event, data); splits on bytes; raises ProviderError
-def stream_bytes(method: str, url: str, *, headers: Mapping[str, str], json: Any, cancel: threading.Event,
-                 timeout: float = 120) -> Iterator[bytes]           # json may be bytes (signed bodies go unchanged)
-def with_retries(fn: Callable[[], T], *, cancel: threading.Event, on_retry=None) -> T      # only before the first delta
-def failed(request: Request, error: Exception, content: Sequence[Block] = (), *, usage: Usage | None = None) -> Message
-def retryable(text: str) -> bool
-class HttpError(ProviderError): retry_after: float | None
-# Adapters call with_retries(lambda: self._events(request), cancel=request.cancel, on_retry=request.options.get("on_retry")),
-# catch RecursionError as well as ValueError when parsing streamed JSON, and turn NaN or Infinity in tool arguments
-# into an error.
+# _providers
+class ProviderRecord:  # One provider as an adapter sees it
+    name: str; api: str; label: str; base_url: str | None; env: tuple[str, ...]; local: bool; default_model: str | None; extra: dict[str, Any]
+registered: dict[str, _Registered]
+def register(name: str, factory: Callable[[], Provider], *, env: str | Sequence[str] = (), base_url: str | None = None, local: bool = False) -> None  # Add a provider, or replace the one of that name
+def record(name: str) -> ProviderRecord  # The record of a provider, with settings and endpoint variables applied
+def key_for(provider: str) -> str | None  # The API key of a provider: its environment variables in order, then the one `pyptr.setup()` stored
+def status(rec: ProviderRecord) -> tuple[bool, str]  # Whether a provider can be used, and what makes it so or what to do
+def resolve(ref: str | Provider | None = None, *, kind: str = 'chat', ready: bool = True) -> tuple[Provider, ModelInfo, str | None]  # The provider, the model and the thinking level a model reference names
+def providers(*, check: bool = False) -> list[dict[str, Any]]  # Every provider and whether it can be used
+def models(provider: str | None = None, *, kind: str | None = None, refresh: bool = False) -> list[ModelInfo]  # The models pyptr knows
+def offline(rec: ProviderRecord) -> list[ModelInfo]  # The declared and catalogue models of a provider, each id once
+def names() -> list[str]
+# _providers._catalog
+def aliases() -> dict[str, str]  # Short names to refs: `sonnet` is `anthropic/claude-sonnet-5-5`
+def facts(model: ModelInfo) -> dict[str, Any]  # What is known of a model beyond ModelInfo, as the text at the top of this file says. {} when unlisted
+def level(model: ModelInfo, wanted: str | None) -> str | None  # The thinking level to send: the wanted one if the model takes it, else the next higher, else the next lower
+# _providers._http
+def client() -> httpx2.Client  # The shared client
+def send(method: str, url: str, *, headers: Mapping[str, str] | None = None, json: Any = None, timeout: float = 30) -> httpx2.Response  # One request with the whole reply in memory
+# Send a request and yield the (event, data) pairs of its server-sent event stream:
+def stream_sse(method: str, url: str, *, headers: Mapping[str, str], json: Any, cancel: threading.Event, timeout: float | None = None) -> Iterator[tuple[str, str]]
+# The raw chunks of a streamed reply; as `stream_sse()` otherwise:
+def stream_bytes(method: str, url: str, *, headers: Mapping[str, str], json: Any, cancel: threading.Event, timeout: float | None = None,
+        on_headers: Callable[[Mapping[str, str]], None] | None = None) -> Iterator[bytes]
+# Call `fn`, again after a wait when it fails with a retryable ProviderError, up to `max_attempts` times in all:
+def with_retries[T](fn: Callable[[], T], *, cancel: threading.Event, on_retry: Callable[[int, float, ProviderError], None] | None = None) -> T
+def retryable(text: str) -> bool  # Whether an error a provider reports inside a stream (its type, code and message) may pass by itself
+def failed(request: Request, error: Exception, content: Sequence[Block] = (), *, usage: Usage | None = None) -> Message  # The closing message of a stream that broke off: `aborted` when the run was cancelled, else `error`
+def explain(raw: str) -> tuple[str, str]  # The error type and text of the body shapes providers use
+# _providers.fake
+def fake(script: Any = None, *, name: str = 'fake', kind: str = 'chat') -> Fake  # A provider that answers from a script instead of a model
+class Fake:  # What `fake()` returns
+    def models(self) -> list[ModelInfo]
+    def stream(self, request: Request) -> Iterator[Delta | Message]  # Answer one request, in pieces as a real provider does
+    def decide(self, state: dict[str, Any], question: dict[str, Any]) -> dict[str, Any]  # Answer one System 1 question as the reply body of a System 1 server
 # _usage
-class Ledger:                                   # one per session; Ledger(parent) adds to the parent too
-    rows: list[Usage]
-    def __init__(self, parent: Ledger | None = None) -> None
-    def add(self, usage: Usage) -> None
-    def totals(self) -> Usage
-    def check(self, budget: Mapping[str, float] | None) -> None    # raises BudgetExceeded; an unknown cost never trips a cost budget
-def price(usage: Usage, model: ModelInfo, *, hour_write: int = 0) -> float | None
+class Ledger:  # The model requests of a session, one row each
+    def add(self, usage: Usage) -> None  # Record one request here and in every parent
+    def totals(self) -> Usage  # The sum of all rows
+    def check(self, budget: Mapping[str, float] | None) -> None  # Raise BudgetExceeded when a limit is reached
+def price(usage: Usage, model: ModelInfo, *, hour_write: int = 0) -> float | None  # USD cost of one request, or None when a count or a price it needs is unknown
 ```
 
-B1 owes A4: child ledgers through `Ledger(parent)`; `usage.cost = price(usage, model)` when it is None;
-`request.options["on_retry"]` emitting `retry` events; the consent check; a notice when a model is not in the
-catalogue (`_catalog.facts(model) == {}`) and, once, when a cost budget is set for a model with no known price.
-Full reports of built units: `dev/reports/`.
+- `resolve()` takes `"sonnet"`, `"anthropic/claude-sonnet-5-5"`, `"openai/gpt-x:high"` (`:level` is the thinking), a
+  provider, or None for the default. Callers check `model.kind`. A `SetupError` names the fix; `ready=False` skips the
+  check for a key, which a recorded or cached answer does not need. Consent is asked by B1 (`_loop.consent`).
+- An adapter is `Adapter(record)`, found by `record.api` in `ADAPTERS`; making one sends nothing. `stream(request)`
+  yields `Delta`s and ends with one `Message`; a failure is a message with `stop_reason` "error" (`_http.failed`).
+  Tool calls run only when `stop_reason` is "tool_use".
+- `_http` is the only module that imports httpx2. Without `timeout=` a stream waits `first_byte_timeout`, then
+  `idle_timeout`. `with_retries()` tries again only before the first delta.
+- `status(record)` says whether a provider is ready and why. `key_for()` looks in the environment, then in
+  `_auth.stored_key()`; a key goes only to the address it belongs to.
+- `Ledger(parent)` adds to the parent too. An unknown cost stays None and never trips a cost budget.
 
 ### A5 `_tools.files`, `search`, `proc`, `output`
 
-Pure functions; the gate and undo are applied by their callers (B3).
-
 ```python
-def read(path, *, offset: int | None = None, limit: int | None = None) -> ToolResult      # text with no line numbers; images as Image
-def edit(path, edits: Sequence[Mapping[str, str]]) -> ToolResult                             # all or nothing; details: diff, first_line
-def write(path, content: str) -> ToolResult
-def grep(pattern: str, path=".", *, glob: str | None = None, ignore_case=False, context: int = 0, limit: int = 100) -> Matches
-def find(pattern: str, path=".", *, limit: int = 1000) -> Files
-def ls(path=".", *, limit: int = 500) -> Listing
-def walk(root: Path, *, hidden: bool = False) -> Iterator[Path]       # honours .gitignore; searches .pyptr/sessions when named
-def sh(cmd: str | Sequence[str], *, timeout: float | None = None, cwd=None, input: str | None = None, env=None) -> ShResult   # stdout, stderr, code; str(result) is the model text
-def bg(cmd: str | Sequence[str], *, name: str | None = None, cwd=None) -> Job                # .id, .pid, .status, .output(), .kill()
-def jobs() -> list[Job]                                                                      # public pyptr.jobs lists these and sessions
-def cap(text: str, budget: int) -> str          # middle-truncates, keeps the full text under an id, appends the notice naming peter.out(id)
-def out(id: str) -> str
+# _tools.files
+READ_TEXT: str
+READ_SCHEMA: dict[str, Any]
+EDIT_TEXT: str
+EDIT_SCHEMA: dict[str, Any]
+WRITE_TEXT: str
+WRITE_SCHEMA: dict[str, Any]
+def resolve(path: str | os.PathLike[str]) -> Path  # The absolute path a model or a person means
+def read(path: str | os.PathLike[str], *, offset: int | None = None, limit: int | None = None) -> ToolResult  # Read a text file, an image or a notebook
+def edit(path: str | os.PathLike[str], edits: Sequence[Mapping[str, str]]) -> ToolResult  # Replace pieces of a text file, all of them or none
+def write(path: str | os.PathLike[str], content: str) -> ToolResult  # Write a text file, creating its folders
+# _tools.search
+def grep(pattern: str, path: str | os.PathLike[str] = '.', *, glob: str | None = None, ignore_case: bool = False, context: int = 0, limit: int = 100) -> Matches  # Search the lines of files with a regular expression
+def find(pattern: str, path: str | os.PathLike[str] = '.', *, limit: int = 1000) -> Files  # Find files by glob
+def ls(path: str | os.PathLike[str] = '.', *, limit: int = 500) -> Listing  # List a folder, hidden and ignored names included
+# _tools.proc
+def sh(cmd: Command, *, timeout: float | None = None, cwd: str | os.PathLike[str] | None = None, input: str | None = None, env: Mapping[str, str] | None = None) -> ShResult  # Run a program and wait for it
+def spawn(cmd: Command, cwd: Any, env: Mapping[str, str] | None, **streams: Any) -> subprocess.Popen[bytes]  # Start a program in a process group of its own, away from the terminal
+def kill(process: subprocess.Popen[bytes]) -> None  # Kill a program and what it started, and wait briefly until it is gone
+def bg(cmd: Command, *, name: str | None = None, cwd: str | os.PathLike[str] | None = None, stdin: bool = False) -> Job  # Start a program in the background
+def jobs() -> list[Job]  # The background jobs of this process, oldest first
+# _tools.output
+def clean(text: str) -> str  # Terminal output as it would look: no colour codes, and only the last state of a progress bar
+def cap(text: str, budget: int) -> str  # Shorten text to a token budget, keeping its start and end
+def out(id: str) -> str  # The full text behind a shortened output
 ```
 
-Built. Additions (`dev/reports/harden-A5.json` has the rest):
+- `read`, `edit` and `write` return failures as `ToolResult(is_error=True)`; the others raise built-in exceptions.
+- They do not gate themselves: B3 calls them under `trusted()` after its own check. A `Job` that agent code holds passes
+  the gate when it is written to or killed.
+- `cap()` keeps the full text under an id and names `peter.out(id)`.
+
+### B1 `_gateway`, `_session`, `_loop`, `_store`, `_ui`
 
 ```python
-# files
-def resolve(path: str | os.PathLike[str]) -> Path             # the file a tool call will touch; the gate and undo use it
-def visible(text: str) -> str                                  # replaces lone surrogates
-READ_TEXT, READ_SCHEMA, EDIT_TEXT, EDIT_SCHEMA, WRITE_TEXT, WRITE_SCHEMA   # the model-facing texts and schemas
-# output
-def clean(text: str) -> str                                    # removes terminal codes and progress-bar frames; cap() does not call it
-# search
-class Match(NamedTuple): file: str; line: int; column: int; text: str; before: tuple[str, ...]; after: tuple[str, ...]
-# proc: ShResult also has .ok, .elapsed, .note (.code is None when killed); Job also has .name, .cmd, .code, .seconds, .wait(timeout)
-```
-
-read, edit and write return failures as `ToolResult(is_error=True)`; grep, find, ls, sh and bg raise built-in
-exceptions. These functions do their own file work, so B3 calls them under `_gate.trusted()` after its own check
-(`out()` included). `cap()` calls `_gate.trusted()` itself. `job.kill()` and `job.output()` run in agent code
-and must pass the gate.
-
-### B1 `_loop`, `_session`, `_store`, `_gateway`, `_ui`
-
-```python
-class Session:                                  # public
-    id: str; kind: str; name: str | None; model: str; mode: str; status: str; reason: str | None
-    ns: dict; messages: list[Message]; turns: int; text: str; value: Any; objects: dict[str, Any]
-    usage: Ledger; cost: float | None; file: Path | None; notebook: Path | None
-    parent: Session | None; children: list[Session]; checkpoints: Checkpoints
-    settings: dict[str, Any]                    # per-session overrides (tools, skills, system, thinking, budget ...)
-    state: dict[str, Any]                       # for other units (recorder, harness, mcp); keyed by unit name
-    def __call__(self, prompt: str | None = None, *data: Any, **options: Any) -> Session
+# _gateway
+OPTIONS
+class Peter:  # Runs an agent in this Python session
+    # Give the model a task on the objects of this Python session, or ask it one question about data:
+    def __call__(self, /, prompt: Any = None, *data: Any, model: Any = None, mode: str | None = None, session: Session | None = None,
+            ns: dict[str, Any] | None = None, tools: Any = None, skills: Any = None, plugins: Any = None, agents: Any = None,
+            parallel: int | None = None, returns: Any = None, choices: Any = None, levels: Any = None, threshold: float | None = None,
+            min_confidence: float | None = None, uncertain: Any = None, budget: Mapping[str, float] | None = None, until: Any = None,
+            replay: str | None = None, background: bool = False, run: bool = True, thinking: str | None = None, max_turns: int | None = None,
+            context: str | None = None, system: str | None = None, images: Any = None, timeout: float | None = None, quiet: bool | None = None,
+            name: str | None = None, record: bool | None = None, **named_data: Any) -> Any
+    def stream(self, /, prompt: Any, *data: Any, **options: Any) -> Iterator[Event]  # Like `peter()`, but gives the events while the run goes on
+    def aio(self, /, prompt: Any, *data: Any, **options: Any) -> Coroutine[Any, Any, Any]  # Like `peter()`, for `await`
+peter = Peter()
+def split(options: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]  # The objects given by name, and the options
+@contextmanager def undone(session: Session, back: Callable[[], None]) -> Iterator[None]  # Take the call back when it is refused before the session ran
+def part(module: str, name: str, what: str) -> Any  # A function of a module that may not be there
+class Call:  # The arguments of one call, sorted
+    def run(self) -> Any  # What `peter()` returns for the call
+    def is_question(self) -> bool  # Whether a System 1 model answers: one is named, or an option only it understands is given
+    @contextmanager def asking(self) -> Iterator[dict[str, Any]]  # The arguments of `decide()`, with the setting `replay`
+    def start(self) -> Any  # Do what the call asks for: the chat, a team, a loop, a replay, or a run of a session
+    def namespace(self) -> dict[str, Any]
+    def home(self) -> CodeType | None  # The function that the session works for, if a function made the call without `ns=`
+    def labelled(self) -> dict[str, Any]  # The objects given to the call, by the names the model is told
+    def build(self) -> tuple[Session, Callable[[], None]]  # The session with the prompt queued and the options set, and a function that takes all of it back
+def typed(text: str | None, **options: Any) -> Any  # `peter(text)` for what a person typed at a prompt of pyptr: there /goal and /loop are commands
+def bind(ns: dict[str, Any], objects: Mapping[str, Any]) -> dict[str, bool]  # Make the objects reachable by name
+# _session
+def optional(module: str, name: str) -> Any  # A function of a module that may not be there, or None
+def attempt(module: str, name: str, *args: Any) -> Any  # What such a function gives, or None
+class Input:  # Something that waits to be sent to the model
+    kind: str; text: str; images: list[Image]; name: str; secret: bool
+class Session:  # A conversation with a model that works on live Python objects
+    id: str; kind: str; name: str | None; parent: Session | None; children: list[Session]; ns: dict[str, Any]; model: str
+    status: str  # idle, running, waiting, done, error, aborted, blocked, budget, max_turns, interrupted
+    reason: str | None; error: BaseException | None; messages: list[Message]; value: Any; usage: Ledger; checkpoints: Checkpoints
+    settings: dict[str, Any]  # what the calls fixed for it
+    state: dict[str, Any]  # for other units, keyed by unit name
+    @classmethod def restored(cls, stored: _store.Stored, ns: dict[str, Any]) -> Session  # A session as its file tells it
+    mode: str  # plan, manual, edits, auto or yolo
+    turns: int  # How many prompts the model was given
+    text: str  # The last answer, or an empty text
+    plan: str | None  # The last plan that the model proposed in the mode plan, or None
+    objects: dict[str, Any]  # The objects that the model's code made or changed, by name, as they are now
+    cost: float | None  # USD so far, with sub-agents
+    root: Session  # The session that a person started
+    file: Path | None  # The file it is recorded in, or None
+    notebook: Path | None  # The notebook it is recorded in, or None
+    def __call__(self, prompt: str | None = None, *data: Any, **options: Any) -> Session  # Go on with the conversation
     def __or__(self, prompt: str) -> Session
-    def stream(self, prompt: str, *data: Any, **options: Any) -> Iterator[Event]
-    def step(self, turns: int = 1) -> Session
-    def wait(self, timeout: float | None = None) -> Session
-    def steer(self, text: str, *, follow_up: bool = False) -> None
-    def cancel(self) -> None
-    def fork(self, at: int | None = None, *, share: bool = False) -> Session
-    def rewind(self, to: int | None = None) -> RewindReport
-    def compact(self) -> None
-    def on(self, event: str, fn: Callable[[Event], Any], *, matcher=None) -> Callable[[], None]
-    def emit(self, type: str, **data: Any) -> list[dict]      # stamps session and turn, calls listeners, hooks and the UI
-    def append(self, entry: dict[str, Any]) -> None            # to the jsonl; other units may add their own entry types
-class Run:                                      # one per run of a session
-    session: Session; ui: UI; guard: Guard; cancel: threading.Event; lane: Lane
-    provider: Provider; model: ModelInfo; thinking: str | None; budget: Mapping[str, float] | None
-    turn: int; tools: dict[str, Tool]; call_id: str | None    # the tool call being executed
-def current_run() -> Run | None                 # contextvar; set while a run's code executes
-def run(session: Session, ui: UI | None = None) -> Iterator[Event]      # the loop; settles exactly once
-def new_session(*, ns: dict, model=None, mode=None, parent: Session | None = None, kind: str = "chat", **settings) -> Session
-peter: Peter                                    # public singleton
-class Peter:
-    def __call__(self, prompt=None, *data, model=None, mode=None, session=None, ns=None, tools=None, skills=None,
-                 plugins=None, agents=None, parallel=None, returns=None, choices=None, levels=None, threshold=None,
-                 min_confidence=None, uncertain=None, budget=None, until=None, replay=None, background=False,
-                 run=True, thinking=None, max_turns=None, context=None, system=None, images=None, timeout=None,
-                 quiet=None, name=None, **named_data) -> Session | Decision | Decisions
-    def stream(self, prompt, *data, **options) -> Iterator[Event]
-    async def aio(self, prompt, *data, **options) -> Session
-    def __getattr__(self, name) -> Any          # members: _tools.members and _registry.members()
-def last() -> Session | None                    # public
-def sessions(*, project: bool = True) -> list[dict[str, Any]]   # public
-def resume(which: str | Path | None = None, *, ns: dict | None = None) -> Session        # public
-def wait(sessions: Iterable[Session], timeout: float | None = None) -> list[Session]     # public
-def usage(session: Session | None = None) -> dict[str, Any]     # public
-# _store: append-only jsonl. Entry: {"type", "id", "parent", "ts", ...}. Types written by B1:
-#   header (id, created, cwd, model, mode, system, kind, parent_session, pyptr)
-#   message (turn, message)        code (turn, call, code, status, output, images, changes, elapsed, record)
-#   file (turn, call, op, path, diff)   model, mode (value)   compact (summary, first_kept, tokens_before)
-#   rewind (to, restored, not_restored) value (name, type)    settle (status, reason, turn)
+    def stream(self, prompt: str, *data: Any, **options: Any) -> Iterator[Event]  # Like calling the session, but gives the events while it runs
+    def step(self, turns: int = 1) -> Session  # Run at most this many model requests, then pause
+    def wait(self, timeout: float | None = None) -> Session  # Wait until the session has ended, and answer what a background session asks meanwhile
+    def check(self) -> None  # Raise the error the last run ended with, if any
+    def steer(self, text: str, *, follow_up: bool = False) -> None  # Send the model a message while it works, from any thread
+    def put(self, item: Input) -> None  # Queue a message for the model, without the secrets in it
+    def take(self, *, idle: bool) -> list[Input]  # The messages to send now: all but follow-ups, or one follow-up when the model has nothing else to do
+    def cancel(self) -> None  # Stop the run, from any thread
+    def fork(self, at: int | None = None, *, share: bool = False) -> Session  # A new session with a copy of this conversation
+    # Undo calls or whole turns of the model: names, objects, files, and what it remembers of them:
+    def rewind(self, turn: int | None = None, *, to: int | None = None, conversation: bool = True, workspace: bool = True, force: bool = False,
+            preview: bool = False) -> RewindReport
+    def redo(self) -> RewindReport  # Take back the last `rewind()`, as long as the session has not run since
+    def compact(self, focus: str | None = None) -> None  # Replace the older part of the conversation by a summary now, or after the current step of a running session
+    def on(self, event: str, fn: Callable[[Event], Any], *, matcher: Any = None) -> Callable[[], None]  # Call `fn(event)` whenever something happens in this session
+    def emit(self, type: str, **data: Any) -> list[dict[str, Any]]  # Tell the listeners, the hooks and the front end
+    def append(self, entry: dict[str, Any]) -> None  # Record something in the session's file
+    def open(self) -> None  # Start the session's file, once
+    def facts(self) -> tuple[str, str | None, str]  # The model, its thinking level and the mode
+    def use(self, model: Any) -> None  # Take a model: a name, a provider, None for the default, or what `_providers.resolve()` returned
+    def configure(self, options: Mapping[str, Any]) -> Callable[[], None]  # Apply the options of a call
+    def check_free(self) -> None  # ConfigError while the session runs, or when another process went on with it
+    def has_work(self) -> bool  # Whether something is queued, or the last answer is missing
+    def front_end(self) -> UI
+    def go(self, *, steps: int | None = None, background: bool = False, loop: Any = None) -> Session  # Run what is queued
+    def follow(self, turn: Session) -> Session  # Take over a turn that was replayed from a recording as the next one of this conversation
+    def events(self) -> Iterator[Event]  # Run what is queued and give the events
+@contextmanager def working_for(frame: FrameType, ns: dict[str, Any]) -> Iterator[None]  # The variables of a function go into the namespace, and what is assigned there meanwhile comes back
+def stricter(mode: str, other: str) -> str
+def is_answer(message: Message) -> bool  # Whether the model had finished with this message
+# A session that has not started:
+def new_session(*, ns: dict[str, Any], model: str | Provider | tuple[Provider, ModelInfo, str | None] | None = None, mode: str | None = None,
+        parent: Session | None = None, kind: str = 'chat', **settings: Any) -> Session
+def wait(sessions: Iterable[Session], timeout: float | None = None) -> list[Session]  # Wait for several sessions
+# _loop
+def current_run() -> Run | None  # The run whose code is being executed here, or None
+def run(session: Session, ui: UI | None = None) -> Iterator[Event]  # Run what is queued in a session and give the events
+# Run one tool call in a session as if its model had made it: gate, undo, recording and hooks are the same:
+def run_call(session: Session, call: ToolCall, note: str, *, timeout: float | None = None, cancel: threading.Event | None = None,
+        mode: str | None = None) -> ToolResult
+class Run:  # One run of a session: from a prompt to the model's last answer
+    session: Session; ui: UI; lane: Lane; cancel: threading.Event; guard: Guard; tools: dict[str, Tool]; budget: Mapping[str, float] | None
+    provider: Provider; model: ModelInfo; thinking: str | None; turn: int; most: int; call_id: str | None  # the call that runs now
+    rows: list[Usage]  # The model requests of this run, with those of sub-agents and System 1
+    def show(self, event: Event) -> None  # Pass an event on: at once to the front end, and to whoever reads `events()`
+    @contextmanager def active(self) -> Iterator[None]  # This is the current run inside the block
+    def begin(self) -> None  # Take the session
+    def events(self) -> Generator[Event, None, None]  # The run
+    def compact(self, focus: str | None = None) -> None  # Compact the conversation outside a run
+def consent(provider: Provider, model: ModelInfo, ui: UI) -> None  # Make sure the person allowed sending data to a provider, and ask them once if they can answer
+# _store
+spent = Ledger()
+live: weakref.WeakValueDictionary[str, Session]
+def now() -> str
+class Store:  # The file of one session
+    def append(self, entry: Mapping[str, Any]) -> dict[str, Any]  # Write an entry and return it as written: with an id, the id before it and the time, and without secrets
+def clean(value: Any) -> Any  # The value without secrets
+def read(path: Path) -> Stored  # Rebuild a session
+def sessions(*, project: bool = True) -> list[dict[str, Any]]  # The sessions of this project, the last used first
+def jobs(*, kill: bool = False) -> list[dict[str, Any]]  # What was started in the background of this Python process: sessions, programs and apps
+def remember(session: Session) -> None  # Note the session that `last()` returns
+def last() -> Session | None  # The session that ran last in this Python process, or None
+def resume(which: str | Path | None = None, *, ns: dict[str, Any] | None = None) -> Session  # Go on with an earlier session
+def find(which: str | Path | None) -> Path  # The file of a session, by its id, the start of it or a path
+def usage(session: Session | None = None) -> dict[str, Any]  # The model requests of a session, with those of its sub-agents, or of this whole Python process
 # _ui
-def pick(session: Session) -> UI                # first matching front end: jupyter, console, plain tty, quiet
-FRONTENDS: list[Callable[[Session], UI | None]] # C9 and C10 insert theirs at import of their module
-class PlainUI: ...                              # streams to real_stdout(); input() approvals on a tty
-class QuietUI: ...                              # can_ask False
+def pick(session: Session | None) -> UI  # The front end for a run that starts here
+def safe(text: str) -> str  # Text that cannot move the cursor, change the terminal or hide a part of itself
+class QuietUI:  # Shows nothing and asks nothing
+    def emit(self, event: Event) -> None
+    def approve(self, request: Approval) -> Answer
+    def ask(self, questions: list[Question]) -> list[str]
+class ChildUI(QuietUI):  # The front end of a sub-agent: it shows nothing, and its questions go to the person of its parent
+    def approve(self, request: Approval) -> Answer
+    def ask(self, questions: list[Question]) -> list[str]
+class PlainUI:  # Lines of text: the answer while it arrives, one line for each tool call, and questions on the terminal
+    def emit(self, event: Event) -> None
+    def approve(self, request: Approval) -> Answer
+    def ask(self, questions: list[Question]) -> list[str]
 ```
 
-Dispatch of a call (R17 of gptr's design, kept): model named with a decision kind, or a System 1 argument,
-goes to `_system1.decide` (C4; until then `SetupError`); `prompt is None` opens the console (C9); `agents=` or
-`parallel=` go to `_team` (C11); `until=` and a literal `/goal` or `/loop` prompt go to `_loops` (C6); a
-replaying call goes to `_replaying` (C6); everything else builds or continues a session and runs it. B1 calls
-these through lazy imports of the named functions below and raises `ConfigError("... is not available")`
-when the module is missing.
-
-```python
-_system1.decide(question: str, data: tuple, named: dict, *, model, choices, levels, threshold, min_confidence, uncertain, returns, session) -> Decision | Decisions | Any
-_console.run(session: Session | None = None, *, stdin: bool = False) -> Session | None
-_team.run_team(prompt, data, *, agents, parallel, options) -> Session
-_loops.run_loop(kind: str, prompt: str, *, until, options) -> Session
-_replaying.lookup(prompt: str, frame_key: str) -> Recording | None ; _replaying.play(recording, ns) -> Session
-```
-
-### Hand-offs fixed for units built before B (C1, C2, C4, C5, C7)
-
-```python
-# _auth (C5): the credential store and OAuth. The only module besides _redact that holds secret values.
-def stored_key(provider: str) -> str | None                    # A4's key_for() calls it; re-reads the store on use
-def lookup(key: str) -> dict[str, Any] | None                   # key: provider id, "mcp:<server>", "mcp:<server>:env:<SLOT>"
-def store(key: str, record: Mapping[str, Any], *, scope: str = "user") -> None     # scope user | session | keyring
-def remove(key: str) -> bool
-def oauth_token(key: str, resource: str, *, challenge: str | None = None, scopes: Sequence[str] = (),
-                client_id: str | None = None, callback_port: int | None = None, interactive: bool = False) -> str | None
-# The bearer token for an MCP HTTP server: from memory, else refreshed from the stored record, else None (sign-in
-# needed). interactive=True runs the browser flow; only login() passes it.
-# _setup (C5)
-def setup(what: str | None = None, *, key=None, url: str | None = None, ack: bool = False, scope: str = "user") -> SetupResult   # public
-def login(provider: str, method: str = "auto", scope: str = "user", slot: str | None = None) -> LoginResult   # public; "mcp:<server>" too
-def logout(provider: str) -> bool                               # public
-def load_env(path=".env", *, aliases=None, set_env: bool = True, override: bool = False, quiet: bool = False) -> EnvReport   # public
-class Ask(Protocol): can_prompt: bool; confirm(q, default=False) -> bool; secret(q) -> str | None; text(q) -> str | None; choose(title, options) -> int | None
-# setup(), login() take ask: Ask | None = None as a keyword for front ends and tests; the default talks to the terminal.
-
-# _mcp (C7): __init__.py exports lazily
-def mcp(server: str | None = None, *, tools: bool = False, refresh: bool = False) -> Listing     # public
-def mcp_add(name, command=None, args=(), url=None, env=None, headers=None, exposure="python", timeout=60, scope="user") -> ServerSpec   # public
-def mcp_remove(name: str, scope: str = "user") -> bool         # public
-def namespace() -> McpNamespace                                 # what peter.mcp returns (B3's Members import it lazily)
-def catalog(budget: int = 1500) -> str | None                   # the prompt block (B2 calls it lazily)
-def direct_tools() -> list[Tool]                                # tools with exposure "direct" (B3 adds them in for_run)
-def close_all() -> None
-
-# _tools (B3): how a member that is not a built-in passes the gate
-def gated(name: str, args: Mapping[str, Any], fn: Callable[[], T], *, level: int | None = None, summary: str = "") -> T
-# A person's own call runs fn directly. From agent code: tool_start hooks, _gate.check_tool(name, args, guard,
-# level=level) and decide (a refusal raises PermissionDenied with the text the model reads), fn under
-# _gate.trusted(), tool_end hooks. MCP members call it with name "mcp__<server>__<tool>".
-# _gate.check_tool therefore is: check_tool(name, args, guard, *, level: int | None = None) -> Verdict
-
-# _system1 (C4)
-class SystemOne:  # Adapter(record) for api "system-one": name, models(), stream() (unsupported: failed message), decide(state, question) -> dict
-def decide(question: str, data: tuple, named: dict, *, model, choices, levels, threshold, min_confidence, uncertain, returns, session) -> Decision | Decisions | Any
-def prob(x) -> Any                                              # public
-cache: Cache                                                    # public pyptr.cache: info(), prune(), clear()
-# Decision is the base all scalar answers share (isinstance works); Yes/No values are YesNo(Decision, int),
-# Choice(Decision, str), Score(Decision, float); NoAnswer; Decisions(list).
-```
-
-Built (C1, C2, C4, C5, C7), as implemented; the reports in `dev/reports/` have the details:
-
-- `_lane.in_agent()` is a context variable: it is true on threads that agent code starts (through the evaluator's
-  `Thread.start` patch), so configuration, consent, trust, setup and login are refused there too.
-- `setup(what=None, *, key=None, url=None, ack=False, scope="user", ask=None) -> SetupResult` (ready, message,
-  provider, model; true when ready); `login(provider, method="auto", scope="user", slot=None, *, ask=None) ->
-  LoginResult` (status stored | skipped | cancelled). `_setup.Terminal` is the default `Ask`; `choose()` counts
-  from 0 and None means cancelled. Front ends pass their own `Ask` when the model calls `peter.setup(what)`.
-- `_auth`: also `key_of(record)`, `storage(key, scope)`, `discover(resource, challenge=, scopes=) -> SignIn | None`,
-  `sign_in(key, server, ask, client_id=, callback_port=, scope=) -> str`.
-- `_system1`: `SystemOne.decide(state, question, *, model=None, cancel=None)`; `YesNo`, `Choice` (`.member`),
-  `Score`, `NoAnswer` (`.reason`) all subclass `Decision`; `Decisions` has `.kind`, `.options`, `.meta`;
-  `cache.info()`, `cache.prune(days=90)`, `cache.clear()`. `decide()` checks consent but does not ask: B1 asks
-  first. B1 applies `replay=` through `_config.override(replay=...)` and calls `decide()` directly.
-- `_mcp/__init__.py` imports its exports eagerly (the function `namespace` and the module of that name would
-  otherwise replace each other); nothing heavy is loaded. `_mcp.config.current(name)`, `expand(text)`,
-  `_mcp.client.forget(name)`, `known_tools(spec)` are used by `_auth`, `_setup` and B3's search and help.
-
-```python
-# hand-offs among B and later units
-_evaluate.result_text(result: EvalResult, *, budget: int) -> str      # A2: the one way a python result is printed for the model
-_notebook.recorder(session: Session) -> Callable[[dict[str, Any]], None] | None   # C6: B1 calls it once per top-level session when `record` is on and passes every appended entry
-_notebook.defang(text: str) -> str                                     # C6: model text made safe for a notebook; C10 uses it for live cells
-_skills.catalog(session: Session) -> str | None                        # C11: prompt block, called lazily by B2
-_setup.setup(what=None, *, ask=None)                                   # C5: B1 calls it when no model is ready and a person can answer
-_team.catalog(session: Session) -> str | None                          # C11: prompt block naming the agents the model may start, called lazily by B2
-_skills.resolve(ref: str) -> Path | None                               # C11: the file behind "skill:<name>/<path>", used by B3's read
-_jupyter.shown(session: Session) -> bool                               # C10: True when the current cell already streamed this session's answer (Session._ipython_display_ asks it)
-_jupyter.load_ipython_extension(ipython) -> None                       # C10: registers %peter and %%peter; exported from pyptr so `%load_ext pyptr` works
-```
-
-```python
-# routes that run their own loop (C3: claude-code, codex) and front ends (C9, C10)
-class ClaudeCode / Codex:  runs_tools = True
-# Such an adapter runs the model's tool calls during stream(): it shows request.tools to the CLI (python, read, edit,
-# write, ask and the rest, never the CLI's own shell or file tools), calls request.options["call_tool"](ToolCall) ->
-# ToolResult for each call on the calling thread, and may yield whole Messages before the final one (an assistant
-# message with its tool calls, then each tool result message). B1 sets options["call_tool"] to its dispatcher, appends
-# every Message it receives, and treats the last one as the reply. Compaction never runs on these routes (R12).
-_console.ui(session: Session) -> UI | None      # C9: the rich terminal renderer for one call when stdout is a terminal, else None
-_jupyter.ui(session: Session) -> UI | None      # C10: the notebook renderer when the call runs in an ipykernel cell, else None
-# B1's _ui.pick tries _jupyter.ui, then _console.ui (lazy imports, skipped while missing), then PlainUI on a terminal, then QuietUI.
-```
-
-Built (C3, C13), as implemented:
-
-- C3: the CLI's own session or thread id is kept in process memory (`_cli._kept`, keyed by provider and
-  `request.session_id`), so B1 must always set `request.session_id`. B1 also sets `request.options["notice"]`
-  (a function taking a text, which emits a `notice` event) beside `options["call_tool"]`, counts each assistant
-  message with tool calls against `max_turns` and closes the generator at the limit (that stops the CLI). A
-  `SetupError` may be raised from `stream()` after messages were yielded: settle the run with it. Usage arrives only
-  with the final message, so a budget is checked after the CLI turn. `claude_code.CLAUDE.find()` and
-  `codex.CODEX.find()` locate the CLIs (PATH and the usual install folders).
-- C13: `app(id, app=None, *, title=None, port=None, open=None, stop=False) -> Artifact` calls
-  `gated("app", {"id", "action"}, fn, level=2, summary=...)` itself; B3 exposes `peter.app` as `_app.app` directly.
-  `artifacts(id=None, *, open=False, stop=False, version=None) -> list[dict[str, Any]] | Artifact` (public).
-  `_loop.current_run()` must return the run while a member runs under `gated()`; an agent's app takes root, rules,
-  ask and on_write from `run.guard`. `gated()` runs `fn` on the calling thread.
+- `rewind(turn)` counts turns: 2 keeps two, -1 undoes the last, None undoes the last call that changed something. `to=`
+  is a checkpoint id. A rewind of the conversation alone leaves the calls done; they count to the turn before.
+- `Run.__init__` settles trust, resolves the route, loads plugins and collects tools; `events()` settles exactly once.
+  `emit()` may come from any thread. A listener or hook that prints during agent code writes to the person.
+- A call goes to: `_system1.decide` for a System 1 model or argument; the chat (`_console.run`, in a kernel cell
+  `_jupyter.chat`) without a prompt; `_team.run_team` for `agents=` or `parallel=`; `_loops.run_loop` for `until=` or a
+  literal `/goal` or `/loop`; `_replaying` when a recording answers; else a run of a session.
+- Late modules are loaded through `_session.optional()` and `attempt()`, which give None and one warning when a module
+  fails, and through `part()` for what a person names, whose errors reach the person.
+- The session file is append-only jsonl: `header`, `message`, `code`, `file`, `model`, `mode`, `compact`, `rewind`, `redo`,
+  `value`, `settle`, each with `id`, `parent` and `ts`. Other units may add types. The usage of a turn is in `settle`.
+- `_ui.pick()` takes the first front end that fits: notebook, chat or rendered call, plain lines, quiet.
 
 ### B2 `_prompt`, `_compact`
 
 ```python
-def system_prompt(session: Session) -> str      # built once, stored in the header, reused byte for byte
-def first_blocks(run: Run) -> list[Text]        # instructions, environment, workspace, mode, registered "first" blocks
-def turn_blocks(run: Run) -> list[Text]         # workspace changes, mode when it changed, attached objects, registered "turn" blocks
-def request(run: Run) -> Request                # system, messages (orphan calls answered, images dropped for text models), tools
-def preview(prompt: str | None = None, *data: Any, **options: Any) -> str   # public pyptr.prompt()
-def due(run: Run) -> bool                       # R12
-def compact(run: Run, *, reason: str = "auto") -> None        # appends the summary; emits "compact"
+# _prompt
+def system_prompt(session: Session) -> str  # The system prompt of a session: built once, then the same bytes for every request
+def first_blocks(run: Run) -> list[Text]  # What the first message starts with, and the message that replaces the conversation after a compaction
+def turn_blocks(run: Run) -> list[Text]  # What every prompt starts with, the first one after `first_blocks`: only what the model does not know yet
+def tag(kind: str, text: str | None, /, **attributes: object) -> str | None
+def within(lines: Iterable[str], budget: float) -> Iterator[str]  # The first lines that fit in a token budget
+def instructions(*, own: bool = True) -> str | None  # The instruction files as blocks: the person's and, in a trusted project, the project's down to the working directory
+def request(run: Run) -> Request  # The request for the provider: the system prompt, the tools, and the conversation as the model sees it
+def visible(messages: Sequence[Message]) -> list[Message]
+def preview(prompt: str | None = None, *data: Any, **options: Any) -> str  # The full text that a new `peter()` call would send
+# _compact
+def due(run: Run) -> bool  # Whether to compact before the next request: at `compact_at`, and then only after the context grew by a fifth
+def limit(model: ModelInfo) -> float  # The context size, in tokens, at which compaction starts
+def estimate(message: Message) -> int  # About how many tokens a message costs
+def compact(run: Run, *, reason: str = 'auto', focus: str | None = None) -> None  # Replace the older part of the conversation by a summary
 ```
+
+- The system prompt is built once, stored in the header and sent byte for byte. The history is append-only: thinking
+  blocks go back unchanged, turns that ended in an error are left out, calls without an answer get one.
+- `prompt_block(when=)`: `system`, `first` or `turn`.
+- Compaction starts at `compact_at` and never runs on a route that keeps its own history.
 
 ### B3 `_tools`
 
 ```python
-def for_run(run: Run) -> dict[str, Tool]        # python, read, edit, write, ask (when ui.can_ask), registered model-facing tools
-def dispatch(run: Run, call: ToolCall) -> ToolResult
-# Never raises. Order: find tool, validate args, "tool_start" hooks (may block or change args), gate, checkpoint,
-# execute through run.lane inside _lane.agent_code() and _gate.armed(run.guard), checkpoint notes, "tool_end"
-# hooks (may patch the result), redact, cap. Writes the `code` or `file` entry.
-class Members: ...                              # peter.sh, bg, jobs, grep, find, ls, read, edit, write, describe, out,
-                                                # search, help, sql, plot, ret, compact; gated like tool calls when
-                                                # called from agent code, plain functions when the person calls them
+# _tools
+def for_run(run: Run) -> dict[str, Tool]  # The tools the model gets in a run, by name: the built-in ones, the registered ones, then those of MCP servers
+def fit(x: Any, schema: Any, where: str) -> Any  # The value as its JSON Schema wants it
+def checked_args(tool: Tool, args: Any) -> dict[str, Any]
+def dispatch(run: Run, call: ToolCall) -> ToolResult  # Run one call of the model and return what it reads
+def detail(name: str, args: Mapping[str, Any]) -> str  # What the person sees when asked about a call
+def gated[T](name: str, args: Mapping[str, Any], fn: Callable[[], T], *, level: int | None = None, summary: str = '') -> T  # Run a member of `peter`: at once for a person, and like a tool call when agent code calls it
+# _tools.python
+def run(ctx: Run, *, code: str, record: bool = True, timeout: float | None = None) -> ToolResult  # Run code that the gate has passed
+# _tools.members
+class AskThrough:  # The questions of `setup()` through the front end of a run
+    can_prompt: bool
+    def confirm(self, q: str, default: bool = False) -> bool
+    def secret(self, q: str) -> str | None  # A front end that owns the screen has a `secret(question)` of its own
+    def text(self, q: str, options: Sequence[str] = ()) -> str | None
+    def choose(self, title: str, options: Sequence[str]) -> int | None
+class Members:  # The helpers behind `peter.<name>`
+    mcp: Any  # The MCP servers and their tools: `peter.mcp.<server>.<tool>(...)`
+    app: Any  # Serve an app on the live objects
 ```
 
-Texts the model sees (system prompt, tool descriptions, mode blocks, refusals, notices) live in
-`data/prompts/` or as module constants named `*_TEXT`, and change only on purpose. Start from brief 03
-(shrink-plan appendix B adapted to Python) and brief 04.
+- `dispatch()` never raises: find the tool, check the arguments, `tool_start` hooks, gate, checkpoint, execute on the lane
+  inside `agent_code()` and `armed()`, checkpoint notes, `tool_end` hooks, redact, cap, record.
+- `peter.<name>`: app, bg, compact, describe, edit, find, grep, help, jobs, ls, mcp, out, plot, read, ret, search, setup,
+  sh, sql, write, and registered tools. Agent code passes the gate through `gated()`; a person's own call runs at once.
+- `for_run()` gives python, read, edit, write, `ask` when a person can answer, and registered and direct MCP tools.
+- Texts the model reads live in `data/` or in constants named `*_TEXT`.
+
+### C1 to C3: adapters and CLI routes
+
+
+- `claude-code` and `codex` have `runs_tools = True`: during `stream()` they call `request.options["call_tool"](ToolCall)`
+  on the calling thread and yield whole `Message`s before the final one. `options["notice"]` takes a text for the person.
+  The CLI's own tools are off. `request.session_id` names the conversation the CLI keeps.
+- They tell usage per step where the CLI does; a count that only the last message has is that of the whole turn, and the
+  unknown ones before it count 0. Compaction does not run there.
+
+### C4 `_system1`
+
+```python
+# _system1
+class Decision:  # One answer of a System 1 model
+    prob: float | None; probs: Mapping[Any, float]; confidence: float | None; meta: Mapping[str, Any]
+class NoAnswer(Decision):  # No usable answer: the request failed, or the confidence is below `min_confidence`
+    reason: str
+class Decisions(list[Any]):  # The answers to one question about several inputs, in their order
+    kind: str; options: list[str]; meta: Mapping[str, Any]
+    prob: list[float | None]  # The `prob` of every answer
+    def to_numpy(self) -> Any  # The plain values as an array: bool, object (labels) or float
+def prob(x: Any, what: Literal['prob', 'confidence', 'probs'] = 'prob') -> Any  # The probabilities of System 1 answers
+cache = Cache()
+# Ask a System 1 model one question about each input:
+def decide(question: str, data: tuple[Any, ...], named: Mapping[str, Any], *, model: Any, choices: Any, levels: Any, threshold: float | None,
+        min_confidence: float | None, uncertain: Any, returns: Any, session: Session | None, images: Iterable[Image] | None = None,
+        allow: Callable[[Provider, ModelInfo], None] | None = None) -> Any
+```
+
+- `YesNo(int)`, `Choice(str)` and `Score(float)` are the values; all are `Decision`s. `NoAnswer` has a `reason`.
+- `decide()` looks in the cache first, then checks consent (`allow` asks the person). It emits one `decision` event.
+- A cached answer needs no key, no consent and no network. The files hold neither question nor input.
+
+### C5 `_auth`, `_setup`
+
+```python
+# _auth
+def known() -> None  # Let redaction know every stored credential, also those that this process has not used
+def lookup(key: str) -> dict[str, Any] | None  # The record of a credential with its secret, read anew each time; None when there is none or it is unreadable
+def stored_key(provider: str) -> str | None  # The key of a provider that is not in the environment
+CHILD_KEY = 'PYPTR_CHILD_KEY'
+def key_pair(rec: ProviderRecord) -> dict[str, str]  # The variables that sign requests to Bedrock: the id, the secret and a session token if there is one
+def child_keys(provider: str) -> dict[str, str]  # The environment variables with the key of a provider, for a run in another process and another folder
+# The bearer token for an MCP HTTP server:
+def oauth_token(key: str, resource: str, *, challenge: str | None = None, scopes: Sequence[str] = (), client_id: str | None = None,
+        callback_port: int | None = None, interactive: bool = False) -> str | None
+# _setup
+class Ask(Protocol):  # Asks the person
+    can_prompt: bool  # Whether a person can answer
+    def confirm(self, q: str, default: bool = False) -> bool  # A yes or no question
+    def secret(self, q: str) -> str | None  # An answer that is not shown while it is typed
+    def text(self, q: str) -> str | None  # A line of text
+    def choose(self, title: str, options: Sequence[str]) -> int | None  # The index of the chosen option, from 0
+class Terminal:  # Asks on the terminal, or in a notebook's input box
+    can_prompt: bool
+    def confirm(self, q: str, default: bool = False) -> bool
+    def secret(self, q: str) -> str | None
+    def text(self, q: str) -> str | None
+    def choose(self, title: str, options: Sequence[str]) -> int | None
+# Set up a provider, the default chat model or the System 1 model:
+def setup(what: str | None = None, *, key: str | os.PathLike[str] | None = None, url: str | None = None, ack: bool = False, scope: str = 'user',
+        ask: Ask | None = None) -> SetupResult
+def checked(rec: ProviderRecord) -> tuple[bool, str]  # Whether a provider that is set up takes its key, or its CLI is signed in, and what says so
+def login(provider: str, method: str = 'auto', scope: str = 'user', slot: str | None = None, *, ask: Ask | None = None) -> LoginResult  # Store a credential for a provider or an MCP server
+def logout(provider: str) -> bool  # Remove the stored credential of a provider, and the consent to send data to it
+def load_env(path: str | os.PathLike[str] = '.env', *, aliases: Mapping[str, str | Sequence[str]] | None = None, set_env: bool = True, override: bool = False, quiet: bool = False) -> EnvReport  # Load the variables of a `.env` file
+```
+
+- `_auth` and `_redact` are the only modules that hold secret values. `scope` is user, session or keyring.
+- `child_keys(provider)` is for a run in another process: keys of the environment, of the project's `.env` and of this
+  process; a provider without a variable gets its key under `CHILD_KEY`.
+- `login("mcp:<server>")` signs in to an MCP server. `logout()` also takes back the consent.
+
+### C6 `_notebook`, `_replaying`, `_loops`
+
+```python
+# _notebook
+def defang(text: str) -> str  # Model text that is safe in a notebook: its HTML is shown, not run, and images from the network become links
+def fence(text: str, language: str = '') -> str  # A code block that stays closed whatever the text holds
+def recorder(session: Session) -> Callable[[dict[str, Any]], None] | None  # What writes the notebook of a session: a function that gets each entry of its file, without secrets
+def record(path: str | os.PathLike[str] | Literal[False] | None = None) -> Path | None  # Also record the sessions of this Python process in a file you choose
+def recordings() -> list[Path]  # The notebooks of the sessions of this project, newest first
+def export(src: str | os.PathLike[str] | Session, dst: str | os.PathLike[str] | None = None, format: str = 'python') -> Path  # Write a recording as a Python script: what ran and was not undone, in order
+# _replaying
+def lookup(prompt: str, frame_key: str, options: Mapping[str, Any] | None = None) -> Recording | None  # The recorded turn for a call: by its prompt, and by how many calls with that prompt came before
+def play(recording: Recording, ns: dict[str, Any]) -> Session  # Run the code of a recorded turn
+def answered(session: Any) -> bool  # Answer a prepared session from a recording: one agent, or a team with its members, whose prompts wait in them
+def unfinished(bad: Mapping[str, str], size: int) -> str  # Why a team did not finish: `bad` has the status of each member that did not
+def replay(path: str | os.PathLike[str], ns: dict[str, Any] | None = None, live: bool = False, model: Any = None) -> ReplayResult  # Run a recording again: its code, in order, in your namespace, without asking a model
+def turns(path: str | os.PathLike[str] | None = None) -> list[dict[str, Any]]  # List the prompts in a recording, without running anything
+# _loops
+def run_loop(kind: str, prompt: str, *, until: Any = None, options: Mapping[str, Any]) -> Session  # Send a prompt in rounds, each a turn of one session
+def improve(path: str | os.PathLike[str], prompt: str, *, until: Any = None, budget: Mapping[str, float] | None = None, **options: Any) -> Session  # Have the agent improve a script or notebook in rounds, and keep the best version
+```
+
+- A recorded turn is found by its prompt, its place among equal prompts, and the harness id and system prompt. A plan
+  does not answer a call in another mode, nor the other way round.
+- `replay` is auto, replay, live or off. `answered()` does the same for a team that waits to start.
+
+### C7, C8 `_mcp`
+
+```python
+# _mcp.client
+def known_tools(spec: ServerSpec, *, fresh: bool = False) -> list[dict[str, Any]] | None  # The tools of a server without asking it; None when it was never asked
+def forget(name: str, spec: ServerSpec | None = None) -> None  # Close a server's connection
+# _mcp.config
+def load() -> dict[str, ServerSpec]  # Every configured server by name
+def expand(text: str) -> str  # Fill in `${NAME}`, `${env:NAME}` and `${NAME:-default}`, `${userHome}` and `${workspaceFolder}`
+# Add an MCP server to pyptr's configuration:
+def mcp_add(name: str, command: str | None = None, args: Iterable[str] = (), url: str | None = None, env: Mapping[str, str] | None = None,
+        headers: Mapping[str, str] | None = None, exposure: str = 'python', timeout: float = TIMEOUT, scope: str = 'user') -> ServerSpec
+def mcp_remove(name: str, scope: str = 'user') -> bool  # Remove an MCP server from pyptr's configuration and close its connection
+def current(name: str) -> ServerSpec  # A usable server by name
+# _mcp.namespace
+def namespace() -> McpNamespace  # What `peter.mcp` is
+class Listing(list[dict[str, Any]]):  # Rows as dicts
+def mcp(server: str | None = None, *, tools: bool = False, refresh: bool = False) -> Listing  # List the MCP servers of pyptr and of the other agents on this computer, or their tools
+def catalog(budget: int = 1500) -> str | None  # The part of the prompt that lists the MCP tools, or None without servers
+def direct_tools() -> list[Tool]  # The tools with exposure "direct", which the model gets as tools of their own
+# _mcp.server
+# Let other agents on this computer work in this Python session, on the objects in memory:
+def serve(tools: Iterable[str] | None = None, ns: dict[str, Any] | None = None, port: int | None = None, stop: bool = False, mode: str | None = None,
+        block: bool = False, label: str | None = None) -> ServerHandle | None
+# _mcp.bridge
+def main(argv: list[str] | None = None) -> int  # Run the server on the standard streams until the client closes them
+```
+
+- MCP tools are `peter.mcp.<server>.<tool>()` and pass the gate as `mcp__<server>__<tool>`; with `exposure="direct"` the
+  model gets them as tools.
+- The server's calls run through `_loop.run_call()` on the main thread when it is free. Its gate never asks.
+
+### C9, C10 `_console`, `_jupyter`
+
+```python
+# _console
+def run(session: Session | None = None, *, stdin: bool = False) -> Session | None  # Open the chat, and return when the person leaves it
+def ui(session: Session) -> UI | None  # The front end for a call: that of the open chat, or a rendering of this one call when a terminal shows it
+# _jupyter
+def ui(session: Session) -> NotebookUI | None  # The front end for a call that runs in a cell of an ipykernel notebook, else None
+def shown(session: Session) -> bool  # Whether the cell that runs now already showed the session's answer while it arrived
+def chat(session: Session) -> Session | None  # `peter()` in a cell: one question after the other in the input box, until an empty one
+def load_ipython_extension(ipython: Any) -> None  # Register `%peter` and `%%peter`
+```
+
+- A front end has `can_ask`, `emit(event)`, `approve(request)` and `ask(questions)`, and may have `secret(question)`. Events
+  of a team's members have `data["member"]`.
+
+### C11 `_team`, `_skills`, `_plugins`
+
+```python
+# _team
+def agent(name: str | None = None, **definition: Any) -> Agent  # Define an agent for `peter(..., agents=...)`, or fetch a defined one by its name
+def agents() -> Listing  # List the agents that `peter(..., agents="name")` can start
+class Team(Session):  # Sub-agents that worked at the same time
+    members: dict[str, Session]; chances: dict[str, _Chance]
+    def apart(self, name: str, fn: Callable[[], Any]) -> Any  # Call `fn` with the random numbers of a member
+    def steer(self, text: str, *, follow_up: bool = False) -> None  # Send a message to every member that works
+    text: str
+    value: Any
+    objects: dict[str, Any]
+def run_team(prompt: str, data: Mapping[str, Any], *, agents: Any, parallel: int | None, options: Mapping[str, Any]) -> Session  # Do `peter(prompt, ..., agents=..., parallel=...)`
+def parallel(items: Mapping[str, str | Session] | Iterable[str | Session], *, max_active: int | None = None, on_error: str = 'return', **options: Any) -> Team  # Run different tasks at the same time, each by a sub-agent of its own
+# _skills
+def places(kind: str) -> Iterator[Place]  # Where "skills", "agents" or "prompts" are found
+def skills() -> Listing  # List the skills: folders with a SKILL.md, which tell the model how to do one kind of work
+def resolve(ref: str) -> Path | None  # The file that `skill:<name>/<path>` stands for, or None
+def names(given: Any) -> list[str]  # What `skills=` holds, as a list
+def templates() -> dict[str, Template]  # The prompt templates by name: Markdown files in `.pyptr/prompts`, `~/.pyptr/prompts` and plugins
+# _plugins
+def known() -> list[_Plugin]  # The plugins that can be found, without running any of their code
+def prepare(session: Session) -> list[str]  # Load the plugins and check the skills of a session, before its tools are collected
+def load(wanted: Iterable[str] = ()) -> None  # Load what is not loaded yet, for the whole process: plugins that are found, those of the setting, and `wanted`
+def plugins() -> Listing  # List the plugins: installed packages, and folders in `.pyptr/plugins` and `~/.pyptr/plugins`
+```
+
+- A member runs on its own thread; its tool calls run on the team's. `peter(prompt, xs, parallel=n)` gives each element to
+  a member as `item`. `steer()` on a team reaches the members that work.
+- `prepare(session)` loads plugins and checks `skills=` and `plugins=` before a run and before `preview()`.
+
+### C12 `_harness`, `_coach`
+
+```python
+# _harness
+class Harness:  # `peter` with fixed arguments, your rules and coaching
+    id: str
+    args: dict[str, Any]
+    rules: dict[str, Any] | None
+    history: list[dict[str, Any]]
+    def __call__(self, /, prompt: Any = None, *data: Any, **options: Any) -> Any  # Do what `peter()` does, with the fixed arguments added
+    def stream(self, /, prompt: Any, *data: Any, **options: Any) -> Iterator[Event]  # Like `peter.stream()`: the events while the run goes on
+    def aio(self, /, prompt: Any, *data: Any, **options: Any) -> Coroutine[Any, Any, Any]  # Like `peter.aio()`: for `await`
+    def save(self, path: str | os.PathLike[str]) -> Path  # Write the harness to one YAML file that people can read
+# Build a harness: `peter` with fixed arguments, your own hard rules and coaching:
+def tailor(x: Any = peter, *, rules: Mapping[str, Any] | None = None, note: str | None = None, skills: Any = None,
+        review: str | Mapping[str, Any] | None = None, coaching: Mapping[str, Any] | None = None, dir: str | os.PathLike[str] | None = None,
+        **fixed: Any) -> Harness
+# _coach
+# Run a task, have a model improve the coaching of the harness, and keep the change only when it scores better:
+def coach(*objects_and_prompt: Any, harness: Any = peter, check: Callable[[Trial], Any] | str | None = None, coach: Any = None, k: int = 1,
+        strategy: str = 'parallel', focus: str | Sequence[str] = _FOCUS, rounds: int = 1, budget: Mapping[str, float] | None = None,
+        keep: str | Sequence[str] | None = None, **named_data: Any) -> Harness
+```
+
+- A harness is `peter` with fixed arguments, rules and coaching. Its `id` changes with its content and is part of the key
+  of a recording. Coaching runs are child processes with `child_env()` and `child_keys()` of their provider.
+
+### C13 `_app`
+
+```python
+# _app
+# Serve an app on the live objects of this session, check it, and return its address:
+def app(id: str, app: Any = None, *, title: str | None = None, port: int | None = None, open: bool | None = None, stop: bool = False,
+        launch: bool = True) -> Artifact
+def artifacts(id: str | None = None, *, open: bool = False, stop: bool = False, version: int | None = None) -> Any  # List the apps made with `peter.app()`, or open, stop or go back to a version of one
+```
+
+- `peter.app` serves an ASGI app on the live objects from a thread of this process and passes the gate by itself. Shiny
+  has one reactive state for a process, so one Shiny app runs at a time.
 
 ## 4. Public API
 
@@ -559,10 +798,10 @@ Texts the model sees (system prompt, tool descriptions, mode blocks, refusals, n
 |---|---|---|---|
 | `peter`, `Session`, `last`, `sessions`, `resume`, `wait`, `usage` | B1 | `setup`, `login`, `logout`, `load_env` | C5 |
 | `config`, `trust`, `registry` | A1 | `providers`, `models`, `fake` | A4 |
-| `tool`, `hook`, `command`, `provider`, `policy`, `describer` | A1, A2 | `permissions`, `risk`, `preimage` | A3 |
+| `tool`, `hook`, `command`, `provider`, `router`, `prompt_block`, `policy`, `describer` | A1, A2 | `permissions`, `risk`, `preimage` | A3 |
 | `describe` | A2 | `redact`, `scrub` | A1 |
 | `prompt` | B2 | `jobs` | A5, B1 |
-| `prob`, `Decision`, `Decisions`, `NoAnswer`, `cache` | C4 | `record`, `replay`, `export`, `recordings` | C6 |
+| `prob`, `Decision`, `Decisions`, `NoAnswer`, `cache` | C4 | `record`, `replay`, `export`, `recordings`, `turns`, `improve` | C6 |
 | `mcp`, `mcp_add`, `mcp_remove` | C7 | `serve` | C8 |
 | `parallel`, `agent`, `agents`, `skills`, `plugins`, `Team` | C11 | `tailor`, `coach`, `Harness` | C12 |
 | `artifacts` | C13 | errors of `_errors.py`, records of `_types.py` | contract |

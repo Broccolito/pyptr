@@ -112,6 +112,40 @@ def told(bench: Bench) -> list[list[dict]]:
 # ---------------------------------------------------------------- a turn
 
 
+def test_the_tokens_of_a_turn_are_counted_once(claude):
+    """Numbers of a real turn of CLI 2.1.337: two steps with calls, then the answer; the result has their sum."""
+
+    def event(**event):
+        return {"say": {"type": "stream_event", "event": event}}
+
+    def said(content, input, output, read, write):
+        usage = {"input_tokens": input, "cache_read_input_tokens": read, "cache_creation_input_tokens": write}
+        block = {"type": "tool_use", "id": f"t{write}", "name": "mcp__pyptr__python", "input": {}}
+        delta = {"type": "input_json_delta", "partial_json": '{"code": "z"}'}
+        if content == "text":
+            block, delta = {"type": "text", "text": ""}, {"type": "text_delta", "text": "42"}
+        return [
+            event(type="message_start", message={"id": "m", "usage": usage | {"output_tokens": 1}}),
+            event(type="content_block_start", index=0, content_block=block),
+            event(type="content_block_delta", index=0, delta=delta),
+            event(type="content_block_stop", index=0),
+            event(type="message_delta", delta={"stop_reason": "x"}, usage=usage | {"output_tokens": output}),
+            event(type="message_stop"),
+        ]
+
+    usage = {"input_tokens": 6, "output_tokens": 154, "cache_read_input_tokens": 9131}
+    usage["cache_creation_input_tokens"] = 2467
+    steps = [*said("tool", 2, 61, 1488, 2284), *said("tool", 2, 54, 3772, 99), *said("text", 2, 39, 3871, 84)]
+    claude.plays([*steps, {"result": {"usage": usage, "total_cost_usd": 0.0007}}])
+    rows = [m.usage for m in whole(claude.turn()) if m.role == "assistant"]
+    assert [(u.input, u.output, u.cache_read, u.cache_write) for u in rows] == [
+        (2, 61, 1488, 2284),
+        (2, 54, 3772, 99),
+        (2, 39, 3871, 84),
+    ]
+    assert [u.cost for u in rows] == [None, None, 0.0007]
+
+
 def test_text_turn(claude):
     claude.plays([{"thinking": "hm", "write": "Hello there"}, {"result": {"result": "Hello there"}}])
     items = claude.turn("hi")
@@ -168,7 +202,7 @@ def test_tool_calls_run_on_the_calling_thread(claude, early, meta):
         ("toolu_a", "python", {"code": "x = 1"}),
         ("toolu_b", "python", {"code": "x = 2"}),
     ]
-    assert (first.stop_reason, first.usage) == ("tool_use", None)
+    assert (first.stop_reason, first.usage.output, first.usage.cost) == ("tool_use", 9, None)
     assert (one.role, one.tool_call_id, one.tool_name, one.text) == ("tool", "toolu_a", "python", "ran x = 1")
     assert (two.tool_call_id, two.text, two.is_error) == ("toolu_b", "ran x = 2", False)
     assert last.text == "Done." and last.usage.cost == 0.1
@@ -313,6 +347,29 @@ def test_images_and_a_schema_are_sent(claude):
     }
     assert content[1]["text"] == "What is it?"
     assert content[2]["text"].endswith('JSON Schema, with no other text and no code fence: {"type":"object"}')
+
+
+def test_a_model_that_does_not_exist(claude):
+    said = "There's an issue with the selected model (x). Run --model to pick a different model."
+    claude.plays([{"result": {"is_error": True, "result": said, "api_error_status": 404}}])
+    error = claude.turn()[-1].error
+    assert "does not offer the model" in error and 'pyptr.models("claude-code")' in error and "--model" not in error
+
+
+def test_the_cli_holds_the_answer_to_the_schema(claude):
+    """CLI 2.1.337 gives the answer in a tool of its own and in the result. One that missed the schema is asked again."""
+    schema = {"type": "object", "properties": {"answer": {"type": "number"}}}
+    answers = [
+        {"tools": [{"name": "StructuredOutput", "id": id, "args": args, "own": True, "refused": refused}]}
+        for id, args, refused in (("t1", {"answer": {"answer": 1}}, True), ("t2", {"answer": 0.99}, False))
+    ]
+    end = {"stop_reason": "tool_use", "structured_output": {"answer": 0.99}}
+    claude.plays([*answers, {"result": end}])
+    [message] = whole(claude.turn(schema=schema, tools=[], session_id=""))
+    assert (message.text, message.stop_reason, message.tool_calls) == ('{"answer": 0.99}', "stop", [])
+    assert message.usage.output == 9  # of both attempts
+    [argv] = claude.log("argv")
+    assert json.loads(option(argv, "--json-schema")) == schema and "--no-session-persistence" in argv
 
 
 def test_a_result_without_a_stream(claude):
@@ -553,6 +610,20 @@ def test_a_plan_limit(claude):
     assert "It resets at 2026-" in first and "It resets at" not in second
     claude.plays(*[[]] * 2, [{"say": {**rejected, "rate_limit_info": {"status": "rejected"}}}, {"result": limit}])
     assert "It resets at an unknown time." in claude.turn()[-1].error
+
+
+def test_paid_credits_are_announced_once_in_a_turn(claude):
+    from pyptr._providers._cli import LIMIT
+
+    credits = {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "isUsingOverage": True}}
+    claude.plays(*[[{"say": credits}, {"say": credits}, {"result": {"result": "Done."}}]] * 2)
+    assert claude.turn()[-1].text == claude.turn()[-1].text == "Done."
+    said = [text for text in claude.notices if "paid usage credits" in text]
+    assert len(said) == 2
+    assert LIMIT.search(said[0])  # coaching stops there
+    none = {"type": "rate_limit_event", "rate_limit_info": {"errorCode": "credits_required"}}
+    claude.plays(*[[]] * 2, [{"say": none}, {"result": {"is_error": True, "result": "No credits."}}])
+    assert "reached a usage limit of your plan: No credits." in claude.turn()[-1].error
 
 
 def test_another_failure_keeps_its_usage(claude):

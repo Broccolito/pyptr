@@ -44,7 +44,7 @@ class ServerSpec:
     enabled: bool = True
     trusted: bool = False  # the person vouches for what the server says about its tools
     oauth: Mapping[str, Any] = field(default_factory=dict)
-    source: str = ""  # "<agent>:<scope>"
+    source: str = ""  # "<agent>:<scope>" or "plugin:<name>"
     path: str = ""
     also_in: tuple[str, ...] = ()
     needs_input: bool = False
@@ -52,8 +52,8 @@ class ServerSpec:
 
     @property
     def own(self) -> bool:
-        """Whether it is in pyptr's own files. Others can be called but are not advertised to the model."""
-        return self.source.startswith("pyptr:")
+        """Whether pyptr's own files or a plugin have it. Others can be called but are not advertised to the model."""
+        return self.source.startswith(("pyptr:", "plugin:"))
 
     @property
     def key(self) -> str:
@@ -146,30 +146,40 @@ def _sources(root: Path | None) -> list[_Source]:
 def load() -> dict[str, ServerSpec]:
     """Every configured server by name. Nothing is started or contacted.
 
-    pyptr's project file comes before its user file, then the files of the agents in the setting `mcp.import`. In a
-    project that is not trusted every project file comes last. A server that several files configure alike is listed
-    once; another name collision is settled as `<agent>_<name>`.
+    pyptr's project file comes before its user file, then its plugins, then the files of the agents in the setting
+    `mcp.import`. In a project that is not trusted every project file comes last. A server that several files configure
+    alike is listed once; another name collision is settled as `<agent>_<name>` or `<plugin>_<name>`.
     """
+    from .. import _plugins
+
     with ours():
         root = _config.project_root()
         trust = root is not None and _config.trusted(root)
         agents = ("pyptr", *_config.get("mcp.import"))
         sources = [source for source in _sources(root) if source.agent in agents]
-        sources.sort(key=lambda source: source.scope == "project" and not trust)
-        entries = [(source, spec) for source in sources for spec in _read(source, root)]
+        entries = [
+            (source.agent, replace(spec, startable=source.scope != "project" or trust))
+            for source in sources
+            for spec in _read(source, root)
+        ]
+        for plugin, scope, path, servers in _plugins.mcp_servers():
+            for name, entry in servers.items():
+                if isinstance(entry, dict):
+                    spec = _spec(name, entry, _Source("plugin", scope, path))
+                    entries.append((plugin, replace(spec, source=f"plugin:{plugin}")))
+    entries.sort(key=lambda entry: (not entry[1].startable, not entry[1].source.startswith("pyptr:"), not entry[1].own))
     found: dict[str, ServerSpec] = {}
     seen: dict[str, str] = {}
-    for source, spec in entries:
-        if source.scope == "project":
-            spec = replace(spec, startable=trust)
-        if spec.own and spec.name in found:
+    for agent, spec in entries:
+        first_come = spec.source.startswith("pyptr:")
+        if first_come and spec.name in found:
             continue
-        if not spec.own and (first := seen.get(spec.key)):
+        if not first_come and (first := seen.get(spec.key)):
             found[first] = replace(found[first], also_in=(*found[first].also_in, spec.source))
             continue
         name, n = spec.name, 1
         while name in found:
-            name = f"{source.agent}_{spec.name}" + (f"_{n}" if n > 1 else "")
+            name = f"{agent}_{spec.name}" + (f"_{n}" if n > 1 else "")
             n += 1
         found[name] = replace(spec, name=name)
         seen.setdefault(spec.key, name)

@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CARD = "assets/social-card.png"
+SOURCE = ' data-md-component="source"'  # with it the theme's script asks api.github.com for the star count
 LINES = ("LLM agents in your", "live Python session")
 
 
@@ -32,7 +33,16 @@ def build(root: Path = ROOT) -> None:
     info = project(root)
     for page in site.rglob("index.html"):
         page.write_text(finish(page.read_text(), info), encoding="utf-8")
+    missing = site / "404.html"
+    missing.write_text(not_found(missing.read_text(), info["urls"]["Homepage"]), encoding="utf-8")
     (site / "llms.txt").write_text(llms(root), encoding="utf-8")
+
+
+def not_found(page: str, home: str) -> str:
+    """The page for an address that has none, with a way on."""
+    page = page.replace(SOURCE, "").replace("<title>pyptr</title>", "<title>Page not found - pyptr</title>")
+    way = f'<h1>Page not found</h1>\n<p>Start from the <a href="{home}">home page</a>, or search.</p>'
+    return page.replace("<h1>404 - Not found</h1>", way)
 
 
 def about(page: str) -> tuple[str, str, str]:
@@ -85,14 +95,14 @@ def finish(page: str, info: dict) -> str:
         }
         head += f'<script type="application/ld+json">{json.dumps(data)}</script>\n'
     page = page.replace("</head>", head + "</head>", 1).replace("<table>", '<table tabindex="0">')
-    page = page.replace(' data-md-component="source"', "")  # the theme's script asks api.github.com for its star count
+    page = page.replace(SOURCE, "")
     return re.sub(r"<code>(?=(?:&#?\w+;|[^<&\n]){1,32}</code>)", '<code class="short">', page)
 
 
 def llms(root: Path = ROOT) -> str:
     """The home page, then one line per reference entry and per guide, from the built pages."""
     site = root / "site"
-    parts = [(site / "index.md").read_text().strip()]
+    parts = [re.sub(r" !\[.*", "", (site / "index.md").read_text().strip(), count=1)]  # no logo in the heading
     index, guides = ["# Package index"], ["# Guides"]
     for entry in tomllib.loads((root / "zensical.toml").read_text())["project"]["nav"]:
         ((group, pages),) = entry.items()

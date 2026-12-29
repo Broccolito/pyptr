@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -16,7 +17,7 @@ import pyptr
 from pyptr import _config, _gate, _lane, _registry, _tools
 from pyptr._errors import Cancelled, ConfigError, PermissionDenied
 from pyptr._tools import dispatch, for_run, gated
-from pyptr._types import Answer, Event, Image, ModelInfo, Tool, ToolCall, ToolResult
+from pyptr._types import Answer, Event, Image, Message, ModelInfo, Tool, ToolCall, ToolResult, Usage
 from pyptr._undo import Checkpoints
 
 os.environ["MPLCONFIGDIR"] = os.path.join(tempfile.gettempdir(), "pyptr-tests-matplotlib")  # its font cache is slow
@@ -44,7 +45,8 @@ class Session:
     def __init__(self, tmp_path, **settings):
         self.id, self.ns, self.value, self.turns = "s1", {"__name__": "__main__"}, None, 1
         self.checkpoints = Checkpoints(tmp_path / "undo")
-        self.settings, self.entries, self.events = settings, [], []
+        self.settings, self.entries, self.events, self.state = settings, [], [], {}
+        self.messages = [Message("assistant", usage=Usage(input=1000, output=0))]
 
     def emit(self, type, **data):
         event = Event(type, self.id, self.turns, data)
@@ -100,9 +102,9 @@ def python(run, code, **args):
 def clean(monkeypatch):
     """Forgets what a test registers and sets."""
     monkeypatch.setattr(_config, "_session", {})
-    before = {name: dict(table) for name, table in _registry._tables.items()}
+    before = {name: dict(table) for name, table in _registry.tables.items()}
     yield
-    for name, table in _registry._tables.items():
+    for name, table in _registry.tables.items():
         table.clear()
         table.update(before[name])
 
@@ -149,9 +151,14 @@ def test_direct_mcp_tools_are_added(make_run, monkeypatch):
         ("read", ["read"]),
         (["-ask", "-write"], ["python", "read", "edit"]),
         ([], []),
+        ("+inner", ["python", "read", "edit", "write", "ask", "inner"]),
+        (["+inner", "-ask", "-edit"], ["python", "read", "write", "inner"]),
+        (["read", "+inner"], ["read", "inner"]),
+        (["python", "read", "-read"], ["python"]),
     ],
 )
 def test_the_tools_setting_selects(make_run, setting, names):
+    _registry.add_tool(Tool("inner", "For code.", {"type": "object"}, lambda ctx: "x", model_facing=False, source="u"))
     assert list(make_run(tools=setting).tools) == names
 
 
@@ -159,11 +166,24 @@ def test_the_tools_setting_takes_a_tool(make_run):
     own = Tool("own", "Mine.", {"type": "object"}, lambda ctx: "x", source="user")
     assert list(make_run(tools=[own]).tools) == ["own"]
     assert list(make_run(tools=["python", own]).tools) == ["python", "own"]
+    assert list(make_run(tools=["+python", own]).tools) == ["python", "read", "edit", "write", "ask", "own"]
 
 
 def test_an_unknown_name_in_the_tools_setting_is_an_error(make_run):
     with pytest.raises(ConfigError, match=r'There is no tool "pyton"\.\nDid you mean "python"'):
         make_run(tools=["pyton"])
+    with pytest.raises(ConfigError, match=r'There is no tool "pyton"'):
+        make_run(tools="+pyton")
+
+
+def test_the_texts_name_only_members_that_exist(make_run):
+    from pyptr._tools import files
+    from pyptr._tools.members import Members
+
+    prompts = Path(pyptr.__file__).parent / "data/prompts"
+    texts = [file.read_text() for file in prompts.iterdir()] + [*files._LOADERS.values(), files.READ_TEXT]
+    named = set(re.findall(r"\bpeter\.([a-z_]+)", "\n".join(texts)))
+    assert named and named <= set(dir(Members()))
 
 
 # ---------------------------------------------------------------- arguments
@@ -230,7 +250,7 @@ def test_a_wrong_argument_is_named(make_run, name, args, words):
     ],
 )
 def test_values_are_fitted_to_the_schema(schema, given, fitted):
-    out = _tools._fit(given, schema, "x")
+    out = _tools.fit(given, schema, "x")
     assert out == fitted
     assert type(out) is type(fitted)
 
@@ -250,7 +270,7 @@ def test_values_are_fitted_to_the_schema(schema, given, fitted):
 )
 def test_values_that_do_not_fit_are_errors(schema, given, words):
     with pytest.raises(ValueError, match=r"^x must") as caught:
-        _tools._fit(given, schema, "x")
+        _tools.fit(given, schema, "x")
     assert words in str(caught.value)
 
 

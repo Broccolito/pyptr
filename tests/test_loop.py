@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import threading
+import time
+from dataclasses import dataclass
 
 import pytest
 
+import pyptr
 from pyptr import _config, _loop, _providers, _types
 from pyptr._errors import (
     BudgetExceeded,
@@ -85,7 +88,7 @@ def test_plain_turn():
     events = [event.type for event in play(session)]
     assert (session.status, session.turns, session.text) == ("done", 1, "Hello there.")
     assert events == [
-        *("session_start", "run_start", "turn_start", "request", "text", "text"),
+        *("session_start", "run_start", "input", "turn_start", "request", "text", "text"),
         *("message", "usage", "turn_end", "run_end"),
     ]
     assert model.requests[0].session_id == session.id
@@ -243,9 +246,10 @@ def test_ctrl_c_during_the_answer_keeps_what_was_said():
 
     session = session_with(["some words here"])
     off = session.on("text", stop)
-    with pytest.raises(KeyboardInterrupt):
+    with pytest.raises(KeyboardInterrupt) as stopped:
         play(session)
     off()
+    assert len(stopped.traceback) < 5  # not the way through the provider and the connection
     assert session.status == "aborted" and session.messages[-1].text.startswith("some")
     assert session.messages[-1].stop_reason == "aborted"
 
@@ -334,6 +338,29 @@ def test_final_errors_are_not_tried_again(text):
     assert len(model.requests) == 1 and session.status == "error"
 
 
+@pytest.mark.parametrize(
+    ("text", "hint"),
+    [
+        ("HTTP 401: Invalid client id or secret", 'pyptr.setup("fake")'),
+        ("HTTP 403: Invalid Client Id", 'pyptr.setup("fake")'),
+        ("HTTP 400: The provided model identifier is invalid. (request 1)", 'pyptr.models("fake")'),
+        ("HTTP 404 not_found_error: model: claude-nonesuch", 'pyptr.models("fake")'),
+        ("HTTP 400: messages: text content blocks must be non-empty", None),
+    ],
+)
+def test_a_final_error_says_what_to_do(text, hint):
+    session = session_with(fake([failure(text)]))
+    play(session)
+    assert session.reason == f"The model call failed: {text}"
+    assert hint in session.error.hint if hint else session.error.hint is None
+
+
+def test_a_failed_call_shows_no_inner_frames():
+    with pytest.raises(ProviderError) as caught:
+        peter("Go", ns={}, model=fake([failure("HTTP 401: bad key")]))
+    assert "_loop.py" not in {entry.path.name for entry in caught.traceback}
+
+
 def test_cancel_ends_the_wait_between_two_tries():
     session = session_with([failure("HTTP 529: overloaded")])
     session.on("retry", lambda event: session.cancel())
@@ -348,7 +375,7 @@ def test_too_long_is_compacted_once(monkeypatch, stop):
     text = "model_context_window_exceeded" if stop == "length" else "prompt is too long: 1 > 0"
     reasons = []
 
-    def compact(run, *, reason="auto"):
+    def compact(run, *, reason="auto", focus=None):
         reasons.append(reason)
         run.session.messages.append(Message("user", [Text("summary")], meta={"kind": "summary", "first_kept": 0}))
 
@@ -367,7 +394,9 @@ def test_compaction_when_due(monkeypatch):
 
     due, reasons = iter([False, True, False]), []
     monkeypatch.setattr(_compact, "due", lambda run: next(due))
-    monkeypatch.setattr(_compact, "compact", lambda run, reason: reasons.append((reason, _loop.current_run() is run)))
+    monkeypatch.setattr(
+        _compact, "compact", lambda run, reason, focus=None: reasons.append((reason, _loop.current_run() is run))
+    )
     play(session_with([code("1"), "ok"]))
     assert reasons == [("auto", True)]
 
@@ -376,7 +405,7 @@ def test_compact_of_a_session_that_rests(monkeypatch):
     from pyptr import _compact
 
     reasons = []
-    monkeypatch.setattr(_compact, "compact", lambda run, reason: reasons.append(reason))
+    monkeypatch.setattr(_compact, "compact", lambda run, reason, focus=None: reasons.append(reason))
     session = session_with(["ok"])
     play(session)
     session.compact()
@@ -404,6 +433,7 @@ def test_blocked_when_nobody_can_answer(isolated):
         play(session)
     assert session.status == "blocked" and isinstance(session.error, PermissionDenied)
     assert session.error.session is session and not (isolated / "a.txt").exists()
+    assert "a.txt" in str(session.error)  # what needed approval
 
 
 def test_tool_that_ends_the_run():
@@ -522,6 +552,52 @@ def test_route_that_runs_its_own_loop():
     assert [event.text for event in events if event.type == "notice"] == ["told once"]
 
 
+def test_usage_of_such_a_route():
+    """It tells the counts of all its steps with its last message. What nobody tells stays unknown."""
+    session = session_with(Route(["x = 1", "x += 1"]))
+    play(session)
+    total = session.usage.totals()
+    assert (total.input, total.output, total.cost, len(session.usage.rows)) == (1, 1, 0.25, 3)
+    broken = session_with(Route(["x = 1"], ProviderError("gone")))
+    play(broken)
+    assert broken.usage.totals().output is None
+
+
+def test_a_budget_stops_such_a_route_between_steps():
+    route = Route(["x = 1", "x += 1", "x += 1"])
+    session = session_with(route, budget={"turns": 2})
+    play(session)
+    assert session.status == "budget" and session.ns["x"] == 2 and route.closed
+
+
+@pytest.mark.parametrize("shown", [True, False])
+def test_a_call_that_ctrl_c_ends_on_such_a_route_is_kept(shown):
+    """The CLI asks for a call while the message that holds it is still arriving."""
+    call = ToolCall("c1", "python", {"code": "raise KeyboardInterrupt"})
+
+    def stream(request):
+        yield Delta("text", "Let me see.")
+        if shown:
+            yield Message("assistant", [Text("Let me see."), call], "faulty", "m", stop_reason="tool_use")
+        request.options["call_tool"](call)
+
+    route = Route([])
+    route.stream = stream
+    session = session_with(route)
+    with pytest.raises(KeyboardInterrupt):
+        play(session)
+    assert [m.role for m in session.messages] == ["user", "assistant", "tool"] and session.status == "aborted"
+    assert session.messages[1].tool_calls == [call] and session.messages[1].text == "Let me see."
+    assert "nterrupt" in session.messages[2].text and session.messages[2].is_error
+
+
+def test_such_a_route_needs_no_list_of_models():
+    route = Route([])
+    route.models = lambda: [ModelInfo("faulty", "m")]
+    _config.set_consent("faulty")
+    assert not [event for event in play(session_with(route)) if event.type == "notice" and "list of" in event.text]
+
+
 def test_max_turns_on_such_a_route():
     route = Route(["x = 1", "x += 1", "x += 1"])
     session = session_with(route, max_turns=2)
@@ -533,6 +609,21 @@ def test_such_a_route_that_loses_its_login():
     session = session_with(Route(["x = 1"], SetupError("Not signed in.")))
     play(session)
     assert session.status == "error" and isinstance(session.error, SetupError) and session.ns["x"] == 1
+
+
+def test_a_record_to_return_comes_with_its_fields():
+    @dataclass
+    class Summary:
+        count: int
+        mean: float = 0.0
+
+    model = fake([code("peter.ret(Summary(3))"), "Done."])
+    session = session_with(model, returns=Summary)
+    session.ns |= {"Summary": Summary, "peter": peter}
+    play(session)
+    assert session.value == Summary(3)
+    told = session.messages[0].text
+    assert "It has to be of this type: the user's class Summary(count: 'int', mean: 'float' = 0.0)." in told
 
 
 # ---------------------------------------------------------------- before the run
@@ -574,7 +665,7 @@ def test_setup_when_no_model_is_ready(monkeypatch, person):
     ready = []
     real = _providers.resolve
 
-    def resolve(ref=None, *, kind="chat"):
+    def resolve(ref=None, *, kind="chat", **how):
         if ref is None and not ready:
             raise SetupError("No model is set up.")
         return real(fake("hi") if ref is None else ref, kind=kind)
@@ -593,6 +684,49 @@ def test_approval_goes_to_the_person(person):
     play(session)
     assert len(person.asked) == 2 and session.ns["x"] == 1
     assert "keep it" in said(model.requests[2])[-1]
+
+
+def test_the_time_of_a_call_leaves_out_the_question(person, monkeypatch):
+    person.approve = lambda request: time.sleep(0.5) or Answer(True)
+    session = session_with([code("open('a.txt', 'w').close()"), "ok"], mode="manual")
+    [ended] = [event for event in play(session) if event.type == "tool_end"]
+    assert ended.elapsed < 0.4 and not ended.result.is_error
+
+
+def test_an_error_of_a_helper_in_plan_mode_is_its_own():
+    """Its traceback reads the source files of pyptr, which plan mode would refuse to the code."""
+    session = session_with([code("peter.read('none.txt')"), "ok"], mode="plan")
+    play(session)
+    assert "none.txt" in session.messages[-2].text and "Denied" not in session.messages[-2].text
+
+
+def test_a_listener_answers_an_approval(isolated):
+    session = session_with(
+        [code("open('a.txt', 'w').close()"), code("open('b.txt', 'w').close()"), "ok"], mode="manual"
+    )
+    answers = [{"decision": "allow"}, {"decision": "deny", "reason": "not b"}]
+    session.on("permission_request", lambda event: answers.pop(0))
+    play(session)
+    assert (isolated / "a.txt").exists() and not (isolated / "b.txt").exists()
+    assert "not b" in session.messages[-2].text
+
+
+def test_a_listener_changes_or_stops_what_is_sent():
+    model = fake("ok")
+    session = session_with(model)
+    session.on("input", lambda event: {"text": event.text.replace("Ann", "P1")})
+    play(session, "Compare Ann with Bob.")
+    assert said(model.requests[0])[-1].endswith("Compare P1 with Bob.") and "Ann" not in session.messages[0].text
+    off = session.on(
+        "input", lambda event: {"decision": "block", "reason": "it names a person"} if "Bob" in event.text else None
+    )
+    play(session, "And Bob?")
+    assert (session.status, session.reason) == ("blocked", "Nothing was sent: it names a person")
+    assert len(model.requests) == 1 and len(session.messages) == 2
+    off()
+    session.on("input", lambda event: 1 / 0)
+    play(session, "Go on.")
+    assert session.status == "blocked" and "ZeroDivisionError" in session.reason and len(model.requests) == 1
 
 
 def test_nothing_to_run():
@@ -640,3 +774,120 @@ def test_code_cannot_use_a_session_with_a_looser_mode():
     peter("go", ns={"loose": loose}, model=fake([code("_ = loose('do it')"), "ok"]), mode="auto")
     play(loose)
     assert seen == ["auto", "yolo"] and loose.mode == "yolo"
+
+
+# ---------------------------------------------------------------- what a person is told
+
+
+def notices(events):
+    return [event.data["text"] for event in events if event.type == "notice"]
+
+
+def test_a_thinking_level_that_is_replaced(monkeypatch):
+    from pyptr._providers import _catalog
+
+    model = fake("ok")
+    monkeypatch.setattr(_catalog, "level", lambda model, level: "low")
+    session = session_with(model, thinking="minimal")
+    (told,) = notices(play(session))
+    assert "minimal" in told and "low" in told
+    assert not notices(play(session)) and not notices(play(session_with(fake("ok"), thinking="low")))
+
+
+def test_a_value_that_never_came():
+    session = session_with(lambda request: "done", returns=int)
+    (told,) = notices(play(session))
+    assert "int" in told and session.value is None and session.status == "done"
+    ns = {"peter": peter}
+    session = session_with([code("peter.ret('x')"), "done", "done", "done"], ns, returns=int)
+    assert any("does not fit" in text for text in notices(play(session)))
+    assert not notices(play(session_with([code("peter.ret(1)"), "ok"], ns, returns=int)))
+
+
+def test_a_mode_that_changes_during_the_run():
+    model = fake([code("1"), code("2"), "ok"])
+    session = session_with(model)
+    session.on("tool_end", lambda event: setattr(session, "mode", "manual"))
+    play(session)
+    texts = [said(request) for request in model.requests]
+    assert not any("<mode" in text for text in texts[0][1:])
+    assert "manual" in texts[1][-1] and texts[2].count(texts[1][-1]) == 1
+
+
+# ---------------------------------------------------------------- skills and plugins of an ordinary call
+
+
+def test_a_skill_of_a_call(isolated, monkeypatch):
+    from pyptr import _registry
+
+    monkeypatch.setattr(_registry, "tables", dict(_registry.tables))  # the agent below is for this test
+    _config.trust()
+    folder = isolated / ".agents/skills/units"
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text("---\nname: units\ndescription: Units.\n---\nAlways use SI units.\n")
+    model = fake("ok")
+    session = peter("go", ns={}, model=model, skills="units")
+    assert "Always use SI units." in str(model.requests[0]) and session.status == "done"
+    model = fake("ok")
+    peter("go", ns={}, model=model, agents=pyptr.agent("k", skills="units"))
+    assert "Always use SI units." in str(model.requests[0])
+    for name in ("skills", "plugins"):
+        model = fake("ok")
+        with pytest.raises(ConfigError, match="nope"):
+            peter("go", ns={}, model=model, **{name: "nope"})
+        assert not model.requests
+
+
+# ---------------------------------------------------------------- one call without a model
+
+
+def run_call(session, text, **how):
+    return _loop.run_call(session, ToolCall("c1", "python", {"code": text}), "From outside.", **how)
+
+
+def test_a_call_without_a_model():
+    from pyptr import _store
+
+    model = fake("After.")
+    session = session_with(model)
+    result = run_call(session, "x = 1\nx + 1")
+    assert not result.is_error and "2" in str(result.content) and session.ns["x"] == 1 and session.status == "done"
+    assert run_call(session, "1 / 0").is_error and session.turns == 1
+    play(session, "What was it?")
+    assert "From outside." in str(model.requests[0].messages) and session.turns == 2
+    assert [m.text for m in _store.read(session.file).messages] == [m.text for m in session.messages]
+    session.rewind(0)
+    assert "x" not in session.ns and not session.messages
+
+
+def test_a_call_without_a_model_in_another_mode():
+    session = session_with("ok")
+    assert run_call(session, "open('a.txt', 'w').close()", mode="plan").is_error
+    assert session.mode != "plan" and not run_call(session, "y = 2").is_error
+
+
+def test_a_call_without_a_model_that_is_stopped():
+    session = session_with("ok")
+    assert run_call(session, "import time\nwhile True: time.sleep(0.01)", timeout=0.2).is_error
+    assert run_call(session, "raise KeyboardInterrupt").is_error and session.status == "done"
+    assert not run_call(session, "z = 3").is_error and session.ns["z"] == 3
+
+
+def test_a_call_without_a_model_ends_the_redo():
+    session = session_with([code("a = 1"), "one", "two"])
+    play(session)
+    play(session)
+    session.rewind(-1)
+    run_call(session, "b = 1")
+    size = len(session.messages)
+    session.redo()
+    assert len(session.messages) == size and session.ns["b"] == 1
+
+
+def test_a_call_without_a_model_waits_its_turn():
+    session = session_with("ok")
+    session._run = object()
+    with pytest.raises(ConfigError, match="is running"):
+        run_call(session, "a = 1")
+    session._run = None
+    assert run_call(session, "a = 1").is_error is False

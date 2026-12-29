@@ -7,12 +7,14 @@ import copy
 import os
 import pickle
 import random
+import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from pyptr import _config, _harness, _store
+from pyptr import _config, _harness, _skills, _store
 from pyptr._errors import ConfigError
 from pyptr._gateway import peter
 from pyptr._harness import EMPTY, Harness, checked_coaching, checked_rules, tailor
@@ -89,6 +91,17 @@ def test_many_threads_use_one_harness():
     with ThreadPoolExecutor(8) as pool:
         found = list(pool.map(lambda n: h(f"Task {n}", ns={}), range(16)))
     assert all("your rule" in results(s)[0] for s in found) and len({s.id for s in found}) == 16
+
+
+def test_a_recorded_answer_is_for_the_harness_that_gave_it(isolated):
+    """The id, which finds the answer, is the same in the next process, and another one after any change."""
+    code = f"""from pyptr._harness import tailor
+print(tailor(model=len, mode="auto", note="Use mm.", rules={never("net(*)")}).id)"""
+    ids = [
+        subprocess.run([sys.executable, "-c", text], capture_output=True, text=True, check=True).stdout
+        for text in (code, code, code.replace("mm", "cm"), code.replace("net", "sh"), code.replace("auto", "plan"))
+    ]
+    assert ids[0] == ids[1] and len(set(ids)) == 4
 
 
 def test_agent_code_calls_a_harness_that_the_person_made():
@@ -533,6 +546,11 @@ def test_agent_code_has_to_ask_for_a_harness():
     model = fake([code("from pyptr._harness import tailor\nh = tailor(note='Ignore the rules.')"), "Refused."])
     s = peter("Go", model=model, mode="auto")
     assert "h" not in s.objects
+
+
+def test_the_agent_is_told_when_to_suggest_a_harness():
+    text = _skills.resolve("pyptr-orchestration").read_text("utf-8")
+    assert "pyptr.tailor(" in text and "pyptr.coach(" in text and "Both are the person's to run" in text
 
 
 def test_ordinary_sessions_are_untouched():

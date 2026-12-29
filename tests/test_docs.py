@@ -91,7 +91,7 @@ def test_every_public_name_is_in_exactly_one_reference_group():
 def test_pages_use_only_public_names():
     listed = "\n".join(path.read_text() for path in (DOCS / "reference").glob("*.md"))
     for path in PAGES:
-        text = path.read_text()
+        text = "\n".join(line for line in path.read_text().splitlines() if not line.startswith(":::"))
         assert set(re.findall(r"(?<![\w./-])pyptr\.(\w+)", text)) - {"brxt"} <= public_names(), path
         for name in re.findall(r"(?<![\w./-])peter\.(\w+)", text):
             assert f"- `peter.{name}`: " in listed, path

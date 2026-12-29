@@ -15,7 +15,7 @@ import pytest
 
 import pyptr
 from conftest import Skipped
-from pyptr import _app, _config, _describe, _gate, _mcp, _providers, _registry, _setup
+from pyptr import _app, _config, _describe, _gate, _gateway, _mcp, _providers, _registry, _setup
 from pyptr._providers.fake import fake
 from pyptr._text import tokens
 from pyptr._tools import files, output, proc, search
@@ -148,9 +148,8 @@ def test_every_name_is_the_contracts():
             assert name in MEMBERS, name
 
 
-def test_the_options_of_calls_are_the_contracts():
-    known = CONTRACT.split("def __call__(self, prompt=None, *data,")[1].split("**named_data")[0]
-    options = set(re.findall(r"(\w+)=", known))
+def test_the_options_of_calls_exist():
+    options = set(inspect.signature(_gateway.Peter.__call__).parameters)
     calls = [n for _, code, *_ in CODE for n in ast.walk(ast.parse(code)) if isinstance(n, ast.Call)]
     for call in calls:
         if isinstance(call.func, ast.Name) and call.func.id in ("peter", "run", "b", "h", "s"):
@@ -241,9 +240,9 @@ def answer(request):
 def test_every_row_runs_offline(monkeypatch):
     for module in ("pandas", "duckdb"):
         pytest.importorskip(module)
-    monkeypatch.setattr(_providers, "_registered", {})  # the rows change settings and rules and add a tool
+    monkeypatch.setattr(_providers, "registered", {})  # the rows change settings and rules and add a tool
     monkeypatch.setattr(_config, "_session", {})
-    monkeypatch.setattr(_registry, "_tables", {kind: dict(table) for kind, table in _registry._tables.items()})
+    monkeypatch.setattr(_registry, "tables", {kind: dict(table) for kind, table in _registry.tables.items()})
     chance = lambda state, question: [0.1, 0.2, 0.7] if question.get("criteria") else 0.9  # noqa: E731
     for name in ("anthropic", "openai"):
         _providers.register(name, lambda name=name: fake(answer, name=name))

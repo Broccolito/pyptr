@@ -8,6 +8,7 @@ import re
 import secrets
 import weakref
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from itertools import islice
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
 
 ID = re.compile(r"[A-Za-z0-9-]{1,64}")
 WINDOW = 262_144  # bytes read from the end of a file for a listing
-_COUNTS = ("input", "output", "cache_read", "cache_write", "cost")
+COUNTS = ("input", "output", "cache_read", "cache_write", "cost")
 
 spent = Ledger()  # every request of this process
 live: weakref.WeakValueDictionary[str, Session] = weakref.WeakValueDictionary()  # by id
@@ -49,6 +50,7 @@ class Store:
 
     def __init__(self, path: Path, *, last: str | None = None, torn: bool = False) -> None:
         self.path, self._last = path, last
+        self._size = -1  # of the file after the last entry
         self._gap = b"\n" if torn else b""  # ends a line that a crash cut short
 
     def append(self, entry: Mapping[str, Any]) -> dict[str, Any]:
@@ -58,18 +60,35 @@ class Store:
         the file twice, and `read()` skips the second.
         """
         about = {"type": entry["type"], "id": secrets.token_hex(4), "parent": self._last, "ts": now()}
-        full = about | _clean(entry)
+        full = about | clean(entry)
         if full["id"] == self._last:
             return full
         text = json.dumps(full, ensure_ascii=False, separators=(",", ":"), default=str)
         flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0)
         with open(os.open(self.path, flags, 0o600), "ab") as file:
             file.write(self._gap + text.encode("utf-8", "backslashreplace") + b"\n")
+            self._size = file.tell()
         self._last, self._gap = full["id"], b""
         return full
 
+    def is_behind(self) -> bool:
+        """Whether another process has written to the file since."""
+        try:
+            with open(self.path, "rb") as file:
+                size = file.seek(0, os.SEEK_END)
+                if size == self._size:
+                    return False
+                file.seek(0)
+                entries = map(_parse, reversed(file.readlines()))  # `pyptr.scrub()` changes the size too
+                last = next((entry["id"] for entry in entries if entry and "id" in entry), self._last)
+        except OSError:
+            return False
+        if last == self._last:
+            self._size = size
+        return last != self._last
 
-def _clean(value: Any) -> Any:
+
+def clean(value: Any) -> Any:
     """The value without secrets. What only a machine reads stays as it is: signatures and images."""
     texts: list[str] = []
 
@@ -143,11 +162,9 @@ def read(path: Path) -> Stored:
         line = b"\n"
         for line in file:
             if (entry := _parse(line)) and entry.get("id") != found.last:
-                try:
-                    _apply(found, entry, pending)
-                except (AttributeError, KeyError, TypeError, ValueError):
-                    continue
                 found.last = entry.get("id")
+                with suppress(AttributeError, KeyError, TypeError, ValueError):
+                    _apply(found, entry, pending)
         found.torn = not line.endswith(b"\n")
     found.rows += pending
     return found
@@ -329,7 +346,8 @@ def resume(which: str | Path | None = None, *, ns: dict[str, Any] | None = None)
         ns: The namespace to work in. The default is the caller's.
 
     Returns:
-        The session. One that still exists in this process is returned as it is.
+        The session. One that still exists in this process is returned as it is, unless another process went on with
+        it: then you get a new one, as the file tells it now.
 
     Raises:
         ConfigError: There is no such session.
@@ -343,17 +361,25 @@ def resume(which: str | Path | None = None, *, ns: dict[str, Any] | None = None)
 
     if isinstance(which, Session):
         return which
-    if (session := live.get(str(which))) is not None:
+    if (session := _here(which)) is not None:
         return session
-    path = _find(which)
+    path = find(which)
     with open(path, "rb") as file:
         header = _parse(file.readline())
-    if header and (session := live.get(str(header.get("id")))) is not None:
+    if header and (session := _here(header.get("id"))) is not None:
         return session
     return Session.restored(read(path), of_frame(caller_frame()) if ns is None else ns)
 
 
-def _find(which: str | Path | None) -> Path:
+def _here(id: Any) -> Session | None:
+    """The session with this id in this process, unless another process went on with it."""
+    session = live.get(str(id))
+    behind = session is not None and session._run is None and session._store and session._store.is_behind()
+    return None if behind else session
+
+
+def find(which: str | Path | None) -> Path:
+    """The file of a session, by its id, the start of it or a path. None is the last used of this project."""
     if which is None:
         for path in _files():
             if _row(path):
@@ -398,4 +424,4 @@ def _total(rows: list[Usage]) -> dict[str, Any]:
     ledger = Ledger()
     ledger.rows = rows
     totals = ledger.totals()
-    return {"requests": len(rows), **{name: getattr(totals, name) for name in _COUNTS}}
+    return {"requests": len(rows), **{name: getattr(totals, name) for name in COUNTS}}
