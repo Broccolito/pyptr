@@ -2827,6 +2827,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx2" },
+    { name = "markdown-it-py" },
     { name = "prompt-toolkit" },
     { name = "pyyaml" },
     { name = "rich" },
@@ -2880,6 +2881,7 @@ requires-dist = [
     { name = "httpx2", specifier = ">=2.12" },
     { name = "ipykernel", marker = "extra == 'jupyter'", specifier = ">=6.29" },
     { name = "keyring", marker = "extra == 'keyring'", specifier = ">=24" },
+    { name = "markdown-it-py", specifier = ">=3.0" },
     { name = "nbformat", marker = "extra == 'jupyter'", specifier = ">=5.9" },
     { name = "pillow", marker = "extra == 'images'", specifier = ">=10" },
     { name = "prompt-toolkit", specifier = ">=3.0.43" },

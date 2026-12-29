@@ -28,6 +28,7 @@ classifiers = [
 ]
 dependencies = [
   "httpx2>=2.12",
+  "markdown-it-py>=3.0",
   "prompt_toolkit>=3.0.43",
   "pyyaml>=6.0",
   "rich>=13.7",
