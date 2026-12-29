@@ -28,7 +28,7 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 - gptr (`~/Desktop/gptr`) is read-only. Never read or print `.secrets`. Live model calls only in the live-test phase.
 - Scratch space: the session scratchpad. Dev environment: `uv sync` in the repo (`.venv`, Python 3.13);
   run things with `uv run`.
-- Weekly plan usage was 28% at 19:40 PST with the reset at 06:00 PST. Check `get_usage` at each milestone;
+- Weekly plan usage was 33% at 20:30 PST on 28 Dec with the reset at 06:00 PST on 29 Dec. Check `get_usage` at each milestone;
   start nothing new above 93%.
 - Health check every 10 to 20 minutes while agents run: idle time, pending calls, stray processes.
 
@@ -43,7 +43,7 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 - Python 3.12 or later (prototype 17: 3.11 has no audit event for a new thread).
 - Gate: static pass asks once per call in manual and edits, the hook enforces real operations (contract R6); file undo is a journal of links, clones and bounded copies (R8).
 - Units that need only A1, A4, A5 are built early, beside the prototypes (C1, C2, C4, C5, C7).
-- HTTP library `httpx2>=2.12` (verified on PyPI: pydantic/httpx2). Build backend `uv_build`. Python >= 3.11.
+- HTTP library `httpx2>=2.12` (verified on PyPI: pydantic/httpx2). Build backend `uv_build`.
 - Documentation site: Zensical + mkdocstrings-python + markdown-exec (brief 21); fallback Great Docs.
 - Logo colours: gold `#d9a53a` (System 1), blue `#4f81b6` (System 2); contract R21 is the palette.
 - Live-test routes on this machine: Bedrock (AWS key pair in gptr's `.secrets/llm-passwords.env`, names
@@ -55,13 +55,13 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | Step | State |
 |---|---|
 | Study gptr: 16 briefs, research brief 21 | done (`dev/briefs/`) |
-| Prototypes 17 gate, 18 evaluator, 19 console, 20 Jupyter | 17, 18 done (briefs written, decisions folded into the contract); 19, 20 finishing in workflow `wf_33c9f717-d20` |
+| Prototypes 17 gate, 18 evaluator, 19 console, 20 Jupyter | done: briefs 17 to 20 written, code in `dev/prototypes/`, decisions folded into the contract (R2, R6, R8, R10, R15, R20, R21) |
 | Design, contract, `_types.py`, `_errors.py`, `tests/conftest.py`, pyproject, repository | done, pushed |
-| Wave A (A1 base, A2 evaluate, A3 gate and undo, A4 providers core, A5 file and process tools) | A1, A4, A5 built, hardened, pushed (commit 19daf41, 552 tests). A3 running in workflow `wf_7efcd974-7d8`, A2 in `wf_1c231086-334` (launched about 21:00 PST); specs in `dev/units/wave-A2.json`. Wave B specs are ready in `dev/units/wave-B.json` |
+| Wave A (A1 base, A2 evaluate, A3 gate and undo, A4 providers core, A5 file and process tools) | A1, A4, A5 built, hardened, pushed (552 tests). A3 implemented, hardening in workflow `wf_7efcd974-7d8`; A2 implementing in `wf_1c231086-334`; specs in `dev/units/wave-A2.json` |
 | Early C units that need only A1, A4, A5: C1, C2, C4, C5, C7 | built, hardened, pushed (1,222 tests with wave A); loose ends in `dev/INTEGRATION.md` |
-| Wave B (B1 loop, session, gateway; B2 prompt, compaction; B3 tools surface) | after A |
+| Wave B (B1 loop, session, gateway; B2 prompt, compaction; B3 tools surface) | specs ready in `dev/units/wave-B.json`; launch when A2 and A3 are built |
 | Milestone M1: north-star examples of brief 15 pass offline on the fake provider | after B, one integration agent |
-| Wave C (C1 to C13, see contract section 2) | after M1 |
+| Rest of wave C | C3 and C13 building in workflow `wf_cf1d35cf-81d` (spec `dev/units/wave-C-early2.json`); C6, C8, C9, C10, C11, C12 specs ready in `dev/units/wave-C-late.json`, launch after M1 (they read the kernel as built) |
 | Integration: `__init__.py` exports, `cli.py`, `dev/PARITY.md`, full suite, ruff, mypy, import time | after C |
 | Optimization pass (import time, per-call overhead, evaluator and undo cost) | after integration |
 | Live matrix: Bedrock models, Claude Code, Codex, Jev, an Ollama model if one is pulled | then |
