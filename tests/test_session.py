@@ -5,6 +5,9 @@ from __future__ import annotations
 import asyncio
 import sys
 import threading
+import time
+import types
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -191,6 +194,33 @@ def test_a_background_session_asks_through_wait(person):
     assert waits.wait(LONG) and s.status == "waiting"
     s.wait(LONG)
     assert s.status == "done" and len(person.asked) == 1
+    assert ["wait()" in event.text for event in person.events] == [True]  # all it shows
+
+
+def test_what_listeners_print_is_not_output_of_the_code(capsys):
+    s = peter("go", ns={}, model=fake([code("print(1)\npeter.ls()\nprint(2)"), "ok"]), run=False)
+    s.on("tool_start", lambda event: print("HOOK", event.name))
+    s.go()
+    assert s.messages[2].text.split() == ["1", "2"]
+    assert "HOOK ls" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("module", ["_notebook", "_replaying", "_skills", "_team", "_jupyter", "_console"])
+@pytest.mark.parametrize("loads", [False, True])
+def test_a_part_that_is_broken_does_not_stop_a_call(module, loads, monkeypatch):
+    class Broken(types.ModuleType):
+        def __getattr__(self, name):
+            if not loads or name.startswith("__"):
+                raise RuntimeError("half written")
+            return lambda *args: 1 / 0
+
+    monkeypatch.setitem(sys.modules, f"pyptr.{module}", Broken(module))
+    with warnings.catch_warnings(record=True) as told:
+        warnings.simplefilter("always")
+        s = peter("go", ns={}, model=fake([code("x = 1"), "ok"]))
+    assert s.text == "ok" and s.objects == {"x": 1}
+    notices = [str(warning.message) for warning in told]
+    assert any(f"pyptr.{module} does not work and is left out" in text for text in notices) or loads
 
 
 def test_cancel_while_it_waits_for_an_answer(person):
@@ -232,6 +262,69 @@ def test_model_code_awaits_a_background_session():
 
     s = ask(script)
     assert s.ns["r"] == "sub done", s.messages[2].text
+
+
+def finishes(fn):
+    """What `fn()` returns. When it hangs, this fails: `fn` runs in a thread that nobody has to wait for."""
+    done = []
+    thread = threading.Thread(target=lambda: done.append(fn()), daemon=True)
+    thread.start()
+    thread.join(LONG)
+    assert done, "it hangs, or failed"
+    return done[0]
+
+
+BUSY = "import time\nactive.append(1)\nmost.append(len(active))\ntime.sleep(0.02)\nactive.pop()\ny = 5"
+
+
+@pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "aio"])
+@pytest.mark.parametrize(
+    "work",
+    [
+        "with Pool() as pool:\n    r = [s.text for s in pool.map(peter, ['sub'] * 3)]",
+        "with Pool() as pool:\n    r = [s.text for s in pool.map(lambda x: asyncio.run(peter.aio(x)), ['sub'] * 3)]",
+        "with Pool() as pool:\n    r = [s.text for s in pool.map(lambda x: peter(x, background=True).wait(), ['sub'] * 3)]",
+        "r = [peter('sub').text for _ in range(3)]",
+        "r = [s.text for s in [peter('sub', background=True) for _ in range(3)] if s.wait() is s]",
+        "await asyncio.sleep(0)\nr = [peter('sub').text for _ in range(3)]",
+        "r = [s.text for s in await asyncio.gather(*[peter.aio('sub') for _ in range(3)])]",
+        "r = [(await s).text for s in [peter('sub', background=True) for _ in range(3)]]",
+        "r = [s.text for s in await asyncio.gather(*[asyncio.to_thread(peter, 'sub') for _ in range(3)])]",
+        "r = [peter('nest').text] * 3",
+    ],
+)
+def test_sub_agents_started_from_anywhere_in_the_code(work, asynchronous, monkeypatch):
+    """Each of these waited for ever for the lane that the code around it held."""
+    works = {"go": work, "sub": BUSY, "nest": "r = (await peter('sub', background=True)).text"}
+
+    def script(request):
+        if request.messages[-1].role == "tool":
+            return "sub done"
+        return code(works[request.messages[0].content[-1].text])
+
+    ns = {"active": [], "most": [], "asyncio": asyncio, "Pool": lambda: ThreadPoolExecutor(3)}
+    call = {"ns": ns, "model": fake(script)}
+    monkeypatch.setitem(_config.DEFAULTS, "subagents.max_depth", 2)
+    s = finishes(lambda: asyncio.run(peter.aio("go", **call)) if asynchronous else peter("go", **call))
+    assert ns.get("r") == ["sub done"] * 3, s.messages[2].text
+    assert set(ns["most"]) == {1}  # they take turns
+
+
+def test_code_waits_only_so_long():
+    """A background session that the code no longer waits for goes on after the call, not beside it."""
+    order, waited = [], threading.Event()
+
+    def script(request):
+        if request.messages[-1].role == "tool":
+            return "ok"
+        if request.messages[0].content[-1].text == "sub":
+            waited.wait(LONG)
+            return code("order.append('sub')")
+        return code("s = peter('sub', background=True)\ns.wait(0.01)\nwaited.set()\nsleep(0.3)\norder.append('go')")
+
+    ns = {"order": order, "waited": waited, "sleep": time.sleep}
+    finishes(lambda: peter("go", ns=ns, model=fake(script)).children[0].wait())
+    assert order == ["go", "sub"]
 
 
 def test_await():
@@ -301,6 +394,13 @@ def test_rewind_restores_a_file_of_a_sub_agent(isolated):
     assert (isolated / "a.txt").read_text() == "after"
     s.rewind()
     assert (isolated / "a.txt").read_text() == "before"
+
+
+def test_rewind_of_an_app_says_that_the_later_one_still_runs(isolated):
+    (isolated / "demo").mkdir()
+    (isolated / "demo/artifact.json").write_text("1")
+    s = ask([code("_ = open('demo/artifact.json', 'w').write('2')"), "ok"])
+    assert 'pyptr.artifacts("demo", version=...)' in str(s.rewind())
 
 
 def test_rewind_without_anything_to_undo():
@@ -379,7 +479,10 @@ def test_nothing_is_left_behind():
     ref = weakref.ref(ask([code("x = 1"), "ok"], ns=ns))
     assert ref().status == "done"
     ask("another")  # `last()` keeps one
-    gc.collect()
+    end = time.monotonic() + LONG
+    while ref() is not None and time.monotonic() < end:  # sometimes it lives some ms longer
+        gc.collect()
+        time.sleep(0.01)
     assert ref() is None and not _lane.in_agent()
 
 

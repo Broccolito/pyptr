@@ -86,7 +86,7 @@ def sh(
     Raises:
         FileNotFoundError: The program or the folder does not exist.
 
-    Example:
+    Examples:
         >>> sh(["git", "status", "--short"])  # doctest: +SKIP
     """
     begun = time.monotonic()
@@ -97,7 +97,7 @@ def sh(
         if input is not None:
             source.write(input.encode("utf-8", "surrogateescape"))
             source.seek(0)
-        process = _spawn(cmd, cwd, env, stdin=subprocess.DEVNULL if input is None else source, stdout=out, stderr=err)
+        process = spawn(cmd, cwd, env, stdin=subprocess.DEVNULL if input is None else source, stdout=out, stderr=err)
         try:
             while (code := process.poll()) is None:
                 spent = time.monotonic() - begun
@@ -110,11 +110,11 @@ def sh(
                 time.sleep(min(0.05, 0.001 + spent / 10))
         finally:
             if code is None:
-                _kill(process)
+                kill(process)
         return ShResult(_content(out), _content(err), code, time.monotonic() - begun, note)
 
 
-def _spawn(cmd: Command, cwd: Any, env: Mapping[str, str] | None, **streams: Any) -> subprocess.Popen[bytes]:
+def spawn(cmd: Command, cwd: Any, env: Mapping[str, str] | None, **streams: Any) -> subprocess.Popen[bytes]:
     """Start a program in a process group of its own, away from the terminal."""
     if not cmd or not (isinstance(cmd, str) or all(isinstance(arg, str) for arg in cmd)):
         raise ValueError("`cmd` must be a command line or a list of strings that starts with a program.")
@@ -144,7 +144,7 @@ def _spawn(cmd: Command, cwd: Any, env: Mapping[str, str] | None, **streams: Any
         raise FileNotFoundError(f"Program not found: {cmd if isinstance(cmd, str) else cmd[0]}.") from None
 
 
-def _kill(process: subprocess.Popen[bytes]) -> None:
+def kill(process: subprocess.Popen[bytes]) -> None:
     """Kill a program and what it started, and wait briefly until it is gone."""
     try:
         if WINDOWS:
@@ -155,6 +155,9 @@ def _kill(process: subprocess.Popen[bytes]) -> None:
         process.kill()
     with suppress(subprocess.TimeoutExpired):
         process.wait(5)
+
+
+_spawn, _kill = spawn, kill  # for _coach.py, until it uses the public names
 
 
 def _content(file: IO[bytes]) -> str:
@@ -190,7 +193,7 @@ class Job:
         handle, file = tempfile.mkstemp(prefix=f"pyptr-{self.id}-", suffix=".log")
         self._file = Path(file)
         try:
-            self._process = _spawn(cmd, cwd, None, stdin=subprocess.DEVNULL, stdout=handle, stderr=subprocess.STDOUT)
+            self._process = spawn(cmd, cwd, None, stdin=subprocess.DEVNULL, stdout=handle, stderr=subprocess.STDOUT)
         except BaseException:
             os.close(handle)
             self._file.unlink(missing_ok=True)
@@ -248,7 +251,7 @@ class Job:
         """Stop the job and everything it started. An ended job stays as it is."""
         if self._process.poll() is None:
             self._stopped = True
-            _kill(self._process)
+            kill(self._process)
 
     def __repr__(self) -> str:
         return f"<job {self.id} {self.name} {self.status} {self.seconds:.1f}s pid {self.pid}>"
@@ -268,7 +271,7 @@ def bg(cmd: Command, *, name: str | None = None, cwd: str | os.PathLike[str] | N
     Raises:
         FileNotFoundError: The program or the folder does not exist.
 
-    Example:
+    Examples:
         >>> job = bg(["python", "train.py"])  # doctest: +SKIP
     """
     job = Job(cmd, name, cwd)
@@ -281,7 +284,7 @@ def bg(cmd: Command, *, name: str | None = None, cwd: str | os.PathLike[str] | N
 def jobs() -> list[Job]:
     """The background jobs of this process, oldest first.
 
-    Example:
+    Examples:
         >>> jobs()
         []
     """

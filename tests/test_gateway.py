@@ -460,6 +460,18 @@ def by_prompt(answers):
     return fake(reply)
 
 
+def test_a_thread_pool_as_the_only_caller(monkeypatch):
+    """No code of the person is on the stack of such a thread: the names are those of the script."""
+    from concurrent.futures import ThreadPoolExecutor, thread
+
+    main = types.SimpleNamespace(xs=[1])
+    monkeypatch.setitem(sys.modules, "__main__", main)
+    before = dict(vars(thread))
+    with ThreadPoolExecutor(1) as pool:
+        s = pool.submit(peter, "go", main.xs, model=fake([code("n = len(xs)"), "ok"])).result()
+    assert s.ns is vars(main) and main.n == 1 and s.objects == {"n": 1} and vars(thread) == before
+
+
 def test_a_sub_agent():
     ns = {"xs": [1]}
     model = by_prompt({
@@ -568,6 +580,18 @@ def test_stream_raises_as_the_call_does():
     assert seen[-1] == "run_end"
     with pytest.raises(ConfigError, match="works only with"):
         peter.stream("Go", ns={}, model=fake("ok"), parallel=2)
+
+
+def test_a_question_about_a_session():
+    s = peter("Go", ns={}, model=fake("It worked."))
+    judge = fake(lambda state, question: 0.9 if "It worked." in str(state) else 0.1, kind="decision")
+    assert s("Did it succeed?", model=judge) and s.turns == 1
+
+
+def test_stream_and_aio_say_when_to_run():
+    for call in (peter.stream, peter.aio):
+        with pytest.raises(ConfigError, match="takes no background="):
+            call("Go", ns={}, model=fake(["ok"]), background=True)
 
 
 def test_aio():

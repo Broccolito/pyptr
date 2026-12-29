@@ -207,7 +207,7 @@ def redact(text: str) -> str:
     Returns:
         The text without the secrets.
 
-    Example:
+    Examples:
         >>> redact("Authorization: Bearer abcdef0123456789abcdef")
         'Authorization: Bearer [secret:auth-header]'
     """
@@ -318,7 +318,7 @@ def scrub(path: str | Path, *, write: bool = False) -> list[str]:
     Raises:
         ConfigError: The path does not exist.
 
-    Example:
+    Examples:
         >>> scrub(".pyptr/sessions", write=True)
         ['.pyptr/sessions/20260102T090000_ab12.jsonl: OPENAI_API_KEY (2)']
     """

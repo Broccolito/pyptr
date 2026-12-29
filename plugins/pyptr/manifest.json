@@ -1,0 +1,16 @@
+{
+  "name": "pyptr",
+  "display_name": "pyptr",
+  "description": "Work in the Python session the user already has open, on the objects in memory. pyptr checks every call against the user's permission settings and records the code that ran. Needs uv; the user serves the session with pyptr.serve().",
+  "version": "0.1.0",
+  "entry_point": "pyptr",
+  "repository": "https://github.com/Broccolito/pyptr",
+  "tools_count": 7,
+  "env_vars": [],
+  "skills": [
+    {
+      "name": "pyptr-live-python",
+      "description": "Work in the user's live Python session through pyptr: look first, never reload, change in place, relay refusals, verify."
+    }
+  ]
+}

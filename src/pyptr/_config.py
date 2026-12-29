@@ -66,10 +66,10 @@ DEFAULTS: dict[str, Any] = {
     "skills.budget": 1500,
     "mcp.exposure": "python",
     "mcp.budget": 1500,
-    "mcp.import": ["claude-code", "claude-desktop", "codex", "cursor", "vscode", "pi"],
+    "mcp.import": ["claude-code", "claude-desktop", "codex", "cursor", "vscode", "pi", "gptr"],
     # requests
     "connect_timeout": 20.0,
-    "first_byte_timeout": 120.0,
+    "first_byte_timeout": 600.0,
     "idle_timeout": 90.0,
     "max_attempts": 4,
     "max_retry_delay": 60.0,
@@ -352,18 +352,21 @@ def project_dir(*, create: bool = False) -> Path | None:
 _temporary: tempfile.TemporaryDirectory[str] | None = None
 
 
-def sessions_dir() -> Path:
-    """The folder for session files, created if needed.
+def sessions_dir(*, create: bool = True) -> Path:
+    """The folder for session files, created if needed. `create=False` only tells where it is or would be.
 
     It is `.pyptr/sessions` of the project. In the home directory, or where that cannot be written, it is a
     temporary folder of this process, removed at exit.
     """
     global _temporary
     with contextlib.suppress(OSError):
-        if folder := project_dir(create=True):
-            (folder / "sessions").mkdir(exist_ok=True)
-            if os.access(folder / "sessions", os.W_OK):
-                return folder / "sessions"
+        if folder := project_dir(create=create):
+            sessions = folder / "sessions"
+            if create:
+                sessions.mkdir(exist_ok=True)
+            there = next(path for path in (sessions, *sessions.parents) if path.exists())
+            if os.access(there, os.W_OK):
+                return sessions
     if _temporary is None:
         _temporary = tempfile.TemporaryDirectory(prefix="pyptr-", ignore_cleanup_errors=True)
         atexit.register(_temporary.cleanup)
@@ -520,7 +523,7 @@ def config(*, scope: str = "session", **changes: Any) -> Mapping[str, Any]:
         ConfigError: A name or a value is wrong. Nothing is changed then.
         PermissionDenied: Code run by the model tried to change a setting.
 
-    Example:
+    Examples:
         >>> pyptr.config(model="sonnet", budget={"cost": 2})["model"]
         'sonnet'
     """
@@ -681,7 +684,7 @@ def trust(path: str | Path | None = None, *, revoke: bool = False) -> None:
         ConfigError: The folder is the home directory or does not exist.
         PermissionDenied: Code run by the model called it.
 
-    Example:
+    Examples:
         >>> pyptr.trust()
     """
     _refuse_agent("pyptr.trust()")

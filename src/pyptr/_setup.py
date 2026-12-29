@@ -7,7 +7,6 @@ import getpass
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import warnings
@@ -181,7 +180,7 @@ def setup(
         SetupError: The key was refused, the provider is unknown or does not answer, or nobody can answer a question.
         PermissionDenied: Code run by the model passed more than `what`.
 
-    Example:
+    Examples:
         >>> pyptr.setup("openai", key="~/keys/openai.txt", ack=True)
         OpenAI is ready. The key is in auth.json on this computer.
         Default chat model: openai/gpt-6.2-sol
@@ -465,20 +464,12 @@ def _check(rec: ProviderRecord, key: str, source: str) -> str:
 
 def _signed_in(rec: ProviderRecord) -> tuple[bool, str]:
     """Whether the CLI can be used, and what to say. Its own output, which names the account, is never shown."""
-    name = rec.extra["command"]
-    chosen = _config.get("cli_path").get(name, name)
-    command = [chosen] if isinstance(chosen, str) else list(chosen)
-    program = shutil.which(command[0])
-    if program is None:
-        raise SetupError(
-            f"{rec.label} is not installed: there is no {name} command.",
-            hint=f'Install it, or say where it is: pyptr.config(scope="user", cli_path={{"{name}": "<path>"}})',
-        )
+    name, command = rec.extra["command"], _providers.cli_command(rec)
     help_page, word, status, login = _CLI[name]
     known: bool | None = None
-    _, text = _run([program, *command[1:], *help_page])
+    _, text = _run([*command, *help_page])
     if re.search(rf"^\s+{word}\b", text, re.MULTILINE):  # an old CLI would take the words for a prompt
-        code, text = _run([program, *command[1:], *status])
+        code, text = _run([*command, *status])
         if name == "claude":
             found = re.search(r'"loggedIn"\s*:\s*(true|false)', text)
             if found and (code, found[1]) in ((0, "true"), (1, "false")):
@@ -610,7 +601,7 @@ def login(
         NobodyToAsk: No person can answer here.
         PermissionDenied: Code run by the model called it.
 
-    Example:
+    Examples:
         >>> pyptr.login("mcp:github")
         Stored the credential for mcp:github in auth.json on this computer.
     """
@@ -724,7 +715,7 @@ def logout(provider: str) -> bool:
         ConfigError: `auth.json` cannot be read.
         PermissionDenied: Code run by the model called it.
 
-    Example:
+    Examples:
         >>> pyptr.logout("openrouter")
         True
     """
@@ -781,7 +772,7 @@ def load_env(
         ConfigError: There is no such file, it is no text file, or its project is not trusted.
         PermissionDenied: Code run by the model called it.
 
-    Example:
+    Examples:
         >>> pyptr.load_env("~/keys/lab.env")
         Loaded 1 variable from /home/ada/keys/lab.env: OPENAI_API_KEY #3f9a1c.
     """

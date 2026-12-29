@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from pyptr import _compact, _config, _prompt, _providers, _usage
+from pyptr import _compact, _config, _prompt, _providers, _session, _usage
 from pyptr._providers.fake import fake
 from pyptr._types import (
     Event,
@@ -43,6 +43,12 @@ class Session:
 
     def told(self, type):
         return [event for event in self.events if event.type == type]
+
+
+@pytest.fixture(autouse=True)
+def no_catalogs(monkeypatch):
+    """Without the skills and agents that pyptr comes with."""
+    monkeypatch.setattr(_session, "optional", lambda module, name: None)
 
 
 def make_run(session, script="## Goal\n- count", *, window=200_000, provider=None):
@@ -333,7 +339,7 @@ def test_hostile_text_goes_through_unchanged(tmp_path):
     session.notebook = folder / "s.ipynb"
     _compact.compact(make_run(session, "{braces} %d 要約"))
     text = session.messages[-1].content[-1].text
-    assert "{braces} %d 要約" in text and "{x} %s </checkpoint>" in text and f"{folder}/s.ipynb" in text
+    assert "{braces} %d 要約" in text and "{x} %s <\\/checkpoint>" in text and f"{folder}/s.ipynb" in text
 
 
 # ---------------------------------------------------------------- when it does not work
@@ -377,6 +383,18 @@ def test_a_provider_that_ends_without_a_reply():
 
 def unchanged(session, before):
     return session.messages == before and session.entries == [] and not session.told("compact")
+
+
+def test_a_refusal_is_not_asked_again():
+    asked = []
+
+    def refuse(request):
+        asked.append(request)
+        return Message("assistant", [], stop_reason="refusal")
+
+    session = long_session()
+    _compact.compact(make_run(session, refuse))
+    assert len(asked) == 1 and "not compacted" in session.told("notice")[-1].text
 
 
 def test_a_failure_leaves_the_session_as_it_is():

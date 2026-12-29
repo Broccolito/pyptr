@@ -1,0 +1,36 @@
+{
+  "name": "pyptr",
+  "version": "0.1.0",
+  "description": "Work in the Python session the user already has open, on the objects in memory. pyptr checks every call against the user's permission settings and records the code that ran. Needs uv; the user serves the session with pyptr.serve().",
+  "author": {"name": "Wanjun Gu"},
+  "homepage": "https://broccolito.github.io/pyptr/",
+  "repository": "https://github.com/Broccolito/pyptr",
+  "license": "Apache-2.0",
+  "keywords": ["python", "jupyter", "mcp", "live-session"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "pyptr",
+    "shortDescription": "Work in your live Python session",
+    "longDescription": "Work in the Python session you already have open (Jupyter, IPython or a terminal): inspect, analyse, plot and fix the objects in memory without loading data again. pyptr checks every call against your permission settings and records the code that ran as a notebook. Needs uv; serve the session with pyptr.serve().",
+    "developerName": "Wanjun Gu",
+    "category": "Data & Analytics",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "websiteURL": "https://broccolito.github.io/pyptr/",
+    "defaultPrompt": [
+      "Summarise the data frames in my Python session and suggest a first analysis",
+      "Find out why my last cell failed and fix it",
+      "Plot the two main variables of my data"
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  },
+  "mcpServers": {
+    "pyptr": {
+      "command": "uvx",
+      "args": ["pyptr@0.1.0", "mcp"],
+      "env_vars": ["PYPTR_HOME", "PYPTR_PROJECT_ROOT"],
+      "startup_timeout_sec": 60,
+      "tool_timeout_sec": 310
+    }
+  }
+}

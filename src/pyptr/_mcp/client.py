@@ -83,7 +83,7 @@ class _Stdio:
 
     def __init__(self, spec: ServerSpec, handle: Callable[[Any, Message], None]) -> None:
         from .._auth import lookup
-        from .._tools.proc import _spawn
+        from .._tools.proc import spawn
 
         env = {}
         for name, value in spec.env.items():
@@ -100,7 +100,7 @@ class _Stdio:
         cwd = expand(spec.cwd) if spec.cwd else None
         pipe = subprocess.PIPE
         try:
-            self._process = _spawn(command, cwd, env, stdin=pipe, stdout=pipe, stderr=pipe)
+            self._process = spawn(command, cwd, env, stdin=pipe, stdout=pipe, stderr=pipe)
         except (OSError, ValueError) as error:
             raise McpError(f"MCP server {spec.name} cannot be started: {error}") from None
         self.alive = True
@@ -183,14 +183,14 @@ class _Stdio:
         self._outgoing.put(None)
 
     def close(self) -> None:
-        from .._tools.proc import _kill
+        from .._tools.proc import kill
 
         self.hang_up()
         try:
             with suppress(subprocess.TimeoutExpired):
                 self._process.wait(max(0, self._end - time.monotonic()))
         finally:
-            _kill(self._process)  # and what it started
+            kill(self._process)  # and what it started
 
 
 class _Http:
@@ -233,17 +233,15 @@ class _Http:
 
         try:
             sent = self._all_headers(headers)
-            if message["method"] == "initialize":
-                chunks = self._opening(message, clock, sent)
-            else:
-                chunks = _http.stream_bytes(
-                    "POST",
-                    self._url,
-                    headers=sent,
-                    json=_encoded(message),
-                    cancel=clock,
-                    timeout=HARD_LIMIT * clock.timeout,
-                )
+            chunks = _http.stream_bytes(
+                "POST",
+                self._url,
+                headers=sent,
+                json=_encoded(message),
+                cancel=clock,
+                timeout=HARD_LIMIT * clock.timeout,
+                on_headers=self._opened if message["method"] == "initialize" else None,
+            )
             with closing(chunks):  # type: ignore[type-var]
                 for each in _messages(chunks):
                     if "method" not in each and each.get("id") == message["id"]:
@@ -256,24 +254,8 @@ class _Http:
             raise self._failure(failure, clock)
         return self.exchange(message, clock, headers, last=True)
 
-    def _opening(self, message: Message, clock: _Clock, headers: Mapping[str, str]) -> Iterator[bytes]:
-        """The reply to `initialize`. It names the session in a header, which `stream_bytes()` does not show."""
-        from .._providers import _http
-
-        sent, body = _http._prepare(headers, _encoded(message))
-        try:
-            with _http.client().stream("POST", self._url, headers=sent, content=body, timeout=clock.timeout) as reply:
-                if reply.status_code >= 300:
-                    raise _http.status_error(reply.status_code, reply.headers, reply.read(), secrets=sent)
-                self.session = reply.headers.get("mcp-session-id")
-                for chunk in reply.iter_bytes():
-                    if clock.is_set():
-                        raise ProviderError("The time is over.")
-                    yield chunk
-        except ProviderError:
-            raise
-        except Exception as error:
-            raise _http._unreachable(error, self._url, sent) from None
+    def _opened(self, headers: Mapping[str, str]) -> None:
+        self.session = headers.get("mcp-session-id")
 
     def _failure(self, error: ProviderError, clock: _Clock) -> McpError:
         if error.status == 401:

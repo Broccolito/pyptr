@@ -43,7 +43,7 @@ def test_caller_frame_skips_pyptr_the_library_and_packages(tmp_path):
 
 
 def test_caller_frame_when_every_caller_is_a_package(monkeypatch):
-    monkeypatch.setattr(_workspace, "_place", lambda name: "library")
+    monkeypatch.setattr(_workspace, "place", lambda name: "library")
     assert caller_frame() is sys._getframe()
 
 

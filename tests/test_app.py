@@ -20,10 +20,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from pyptr import _app, _config, _gate, _lane, _redact
+from pyptr import _app, _config, _gate, _lane, _redact, _ui
 from pyptr._app import app, artifacts
 from pyptr._errors import ConfigError, PermissionDenied, PyptrError, SetupError
 from pyptr._evaluate import evaluate
+from pyptr._types import Answer
 from pyptr._undo import Checkpoints
 
 os.environ["MPLCONFIGDIR"] = os.path.join(tempfile.gettempdir(), "pyptr-tests-matplotlib")  # its font cache is slow
@@ -560,6 +561,15 @@ def test_the_static_check_lets_these_pass(source):
     assert [text for text in _app._static_check(source) if "other" not in text] == []
 
 
+def test_a_person_is_asked_about_an_app_that_deletes(person, monkeypatch):
+    monkeypatch.setattr(_ui, "pick", lambda session: person)
+    person.answers = [Answer(False)]
+    write("demo", "import shutil\nshutil.rmtree('/nosuch/data')\napp = 1")
+    with pytest.raises(PyptrError, match="the user said no"):
+        app("demo")
+    assert len(person.asked) == 1
+
+
 def test_a_file_that_fails_when_it_runs(no_browser):
     write("demo", "def make():\n    return nosuchname\n\napp = make()\n")
     with pytest.raises(PyptrError) as caught:
@@ -610,7 +620,7 @@ def test_agent_code_serves_its_objects(no_browser, agent, stand_ins):
     assert fetch(found.url)[1] == "live"
     assert found.url in result.output and "app" not in ns
     assert agent.notices == [("notice", {"text": str(found).partition("\n")[0], "level": "info"})]
-    names = [p.relative_to(_app._root()).as_posix() for p in agent.kept]
+    names = [p.relative_to(_app.artifacts_dir()).as_posix() for p in agent.kept]
     assert names == ["demo/v001/app.py", "demo/artifact.json"]
     assert stand_ins.calls[0] == ("app", {"id": "demo", "action": "serve"}, 2)
 
@@ -733,7 +743,7 @@ def test_a_shiny_app_is_looked_at_in_a_browser(browser, agent):
     assert result.status == "ok", result.output
     found = ns["a"]
     assert found.checks == {"parse": True, "launch": True, "http": True, "session": True}, str(found)
-    assert found.screenshot == _app._root() / "genes/run/screenshot-v001.png"
+    assert found.screenshot == _app.artifacts_dir() / "genes/run/screenshot-v001.png"
     assert result.images[0].data == found.screenshot.read_bytes()
     assert found.screenshot.read_bytes().startswith(b"\x89PNG")
     assert "screenshot: .pyptr/artifacts/genes/run/screenshot-v001.png" in str(found)

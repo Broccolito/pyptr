@@ -1,0 +1,594 @@
+"""What the chat shows: pure functions, and the events of real runs written to a scripted terminal."""
+
+from __future__ import annotations
+
+import io
+import random
+import re
+from pathlib import Path
+
+import pytest
+from rich.cells import cell_len
+from rich.text import Text as Rich
+
+from pyptr import _config, _console, _evaluate, _redact, _ui
+from pyptr._console.grammar import approval, choices, clock, elapsed, mentions, more, parse
+from pyptr._console.markdown import MarkdownStream, clean, inline, render
+from pyptr._console.plain import Inline
+from pyptr._console.render import Call, Renderer, call_rows, context_left, spent, status_row
+from pyptr._errors import PyptrError
+from pyptr._gateway import peter
+from pyptr._providers.fake import fake
+from pyptr._types import Answer, Approval, Changes, EvalResult, Event, Message, Question, Text, ToolResult, Usage
+
+
+@pytest.fixture(autouse=True)
+def no_rules(monkeypatch):
+    """Rules that a test allows for the session are gone after it."""
+    monkeypatch.setattr(_config, "_session", {})
+
+
+def plain(text: str) -> str:
+    return re.sub(r"\x1b\[[\d;]*m", "", text)
+
+
+class Terminal:
+    """Keeps what is written, and answers from a list."""
+
+    state = spent = receipt = live = ""
+    interrupted = False
+
+    def __init__(self, *answers: str) -> None:
+        self.answers, self.text, self.lives, self.sent = list(answers), "", [], []
+
+    def drain(self) -> None: ...
+
+    def write(self, rows: str = "", live: str = "") -> None:
+        self.text += plain(rows)
+        self.lives.append(plain(live))
+
+    def width(self) -> int:
+        return 100
+
+    def steers(self) -> list[str]:
+        sent, self.sent = self.sent, []
+        return sent
+
+    def ask(self, question: str, secret: bool = False) -> str:
+        answer = self.answers.pop(0)
+        self.write(f"{question}  > {'***' if secret else answer}\n")
+        return answer
+
+
+class Loud(Renderer):
+    """The kernel drops an error of a front end. Here it is kept."""
+
+    def __init__(self, term: Terminal) -> None:
+        super().__init__(term)
+        self.errors: list[BaseException] = []
+
+    def emit(self, event: Event) -> None:
+        try:
+            super().emit(event)
+        except Exception as error:
+            self.errors.append(error)
+
+
+@pytest.fixture
+def show(monkeypatch):
+    """Runs a script and returns the terminal."""
+
+    def run(script, *answers, term=None, **options):
+        term = term or Terminal(*answers)
+        ui = Loud(term)
+        monkeypatch.setattr(_ui, "FRONTENDS", [lambda session: ui])
+        try:
+            term.session = peter("go", model=script if hasattr(script, "stream") else fake(script), **options)
+        except PyptrError as error:
+            term.session = error.session
+        assert not ui.errors, ui.errors
+        term.ui = ui
+        return term
+
+    return run
+
+
+def python(code: str) -> dict:
+    return {"name": "python", "args": {"code": code}}
+
+
+# ---------------------------------------------------------------- what typed text means
+
+
+@pytest.mark.parametrize(
+    "text, kind, body, args",
+    [
+        ("fit a model", "prompt", "fit a model", ""),
+        ("!x = 1", "code", "x = 1", ""),
+        ("!!x = 1", "own", "x = 1", ""),
+        ("! x", "code", "x", ""),
+        ("```python\nx = 1\n```", "code", "x = 1", ""),
+        ("```\n  x = 1\n  y\n```", "code", "x = 1\ny", ""),
+        ("```py x\n```", "prompt", "```py x\n```", ""),
+        ("```sql\nselect 1\n```", "prompt", "```sql\nselect 1\n```", ""),
+        ('"""two\nlines"""', "prompt", "two\nlines", ""),
+        ("/model opus", "command", "model", "opus"),
+        ("/goal  a\nb ", "command", "goal", "a\nb"),
+        ("/coach:run x", "command", "coach:run", "x"),
+        ("/Users/me/data.csv is wrong", "prompt", "/Users/me/data.csv is wrong", ""),
+        ("/ what", "prompt", "/ what", ""),
+    ],
+)
+def test_parse(text, kind, body, args):
+    assert parse(text) == (kind, body, args)
+
+
+@pytest.mark.parametrize(
+    "text, waits",
+    [
+        ("hello", False),
+        ("hello \\", True),
+        ("!for i in x:", True),
+        ("!for i in x:\n    print(i)", True),
+        ("!for i in x:\n    print(i)\n", False),
+        ("!x = (1,", True),
+        ("!x = 1", False),
+        ("!1 +* 2", False),
+        ("!%timeit x", False),
+        ("!'\\d'", False),
+        ("!x\0", False),
+        ("```", True),
+        ("```\nx", True),
+        ("```\nx\n```", False),
+        ("````\n```\n", True),
+        ('"""a', True),
+        ('"""a"""', False),
+        ('"""', True),
+    ],
+)
+def test_more_lines_are_wanted_when_the_input_is_not_complete(text, waits):
+    assert (more(text) is not None) == waits
+    assert more("a\\") == "a\n"
+
+
+def test_mentions():
+    text = 'read @notes.md. and @"my file.csv", @df (@df) $plots, me@home.org, @pytest.fixture and $5 @~/x/ a$b'
+    assert mentions(text) == [
+        ("@", "notes.md"),
+        ("@", "my file.csv"),
+        ("@", "df"),
+        ("$", "plots"),
+        ("@", "pytest.fixture"),
+        ("@", "~/x/"),
+    ]
+
+
+def test_an_approval_is_only_a_clear_answer():
+    assert approval("Y", "r") == approval("yes ", None) == Answer(True)
+    assert approval("a", "r") == Answer(True, "session") and approval("p", "r") == Answer(True, "always")
+    assert approval("a", None) is approval("p", None) is None
+    assert approval("n", None) == approval("No.", None) == Answer(False)
+    assert approval("n, use a copy", None) == approval("no use a copy", "r") == Answer(False, text="use a copy")
+    for text in ("", "maybe", "1", "yesterday", "nothing", "sure", "y y"):
+        assert approval(text, "r") is None
+
+
+def test_choices():
+    options = ["mean", "median", "mode", "a, b"]
+    assert [choices(x, options) for x in ("2", "MEAN", "med", "m", "9", "none of them", "a, b", "")] == [
+        "median",
+        "mean",
+        "median",
+        "m",
+        "9",
+        "none of them",
+        "a, b",
+        "",
+    ]
+    assert choices("1, mod", options, multi=True) == "mean, mode"
+    assert choices("1, other", options, multi=True) == "1, other"
+
+
+def test_times():
+    assert [clock(4.9), clock(65), elapsed(0.04), elapsed(3.14), elapsed(59.96)] == [
+        "4s",
+        "1m 05s",
+        "0.0 s",
+        "3.1 s",
+        "1m 00s",
+    ]
+
+
+# ---------------------------------------------------------------- Markdown
+
+ANSWER = """# What I found
+
+This **sentence** has a `name`, a [link](https://x.org) and *more*, and it goes on until it has to be wrapped.
+
+- 中文 and emoji 🎉
+  - inner
+2. second
+
+> said
+
+| a | b |
+|---|:-:|
+| 1 | **2** |
+
+```python
+def mean(x):
+
+    return "a"  # 1
+```
+---
+[red]not markup[/red] %s {x}
+"""
+
+
+def stream(text: str, pieces: list[str] | None = None, width: int = 60) -> str:
+    markdown = MarkdownStream(lambda: width)
+    return "".join(map(markdown.feed, pieces or [text])) + markdown.finish()
+
+
+def test_markdown():
+    rows = plain(stream(ANSWER)).split("\n")
+    for row in (
+        "  What I found",
+        "  This sentence has a name, a link (https://x.org) and more,",
+        "  • 中文 and emoji 🎉",
+        "    ◦ inner",
+        "  2. second",
+        "    said",
+        "  a  b",
+        "  1  2",
+        "  def mean(x):",
+        '      return "a"  # 1',
+        "  ───",
+        "  [red]not markup[/red] %s {x}",
+    ):
+        assert row in rows, rows
+
+
+def test_the_rows_do_not_depend_on_the_pieces():
+    chance = random.Random(1)
+    whole = stream(ANSWER.replace("\n", "\r\n"))
+    for _ in range(30):
+        cuts = sorted(chance.sample(range(len(ANSWER)), 20))
+        text = [ANSWER[a:b] for a, b in zip([0, *cuts], [*cuts, len(ANSWER)], strict=True)]
+        assert stream("", text) == whole
+    assert stream("", list(ANSWER)) == whole
+
+
+def test_the_line_in_progress_is_shown():
+    markdown = MarkdownStream(lambda: 60)
+    assert markdown.feed("one\ntwo **thr") == "  one\n"
+    assert plain(markdown.live) == "  two **thr"
+    assert not markdown.feed("ee**") and plain(markdown.live) == "  two three"
+    markdown.feed("\n| a")
+    assert plain(markdown.live) == "  | a"
+
+
+def test_long_code_is_not_highlighted_again_and_again():
+    markdown = MarkdownStream(lambda: 60)
+    markdown.feed("```python\n")
+    for n in range(3000):
+        markdown.feed(f"x{n} = {n}\n")
+    assert "x2999" in markdown.feed("x2999\n```\n")
+
+
+def test_paths_stay_whole_and_words_wrap():
+    path = "/a" * 60 + "/x.ipynb"
+    text = plain(render(Rich(f"notebook  {path}\n" + "word " * 30 + "\n" + "数据" * 40), 50))
+    assert f"  notebook  {path}\n" in text and text.count("word") == 30
+    assert all(len(row) <= 50 for row in text.split("\n") if "word" in row)
+    assert all(cell_len(row) <= 50 for row in text.split("\n") if "数" in row)
+    assert plain(stream(f"See {path} now")) == f"  See {path} now\n"
+    markdown = MarkdownStream(lambda: 50)
+    markdown.feed(path)
+    assert all(len(row) <= 50 for row in plain(markdown.live).split("\n"))
+
+
+def test_text_cannot_drive_the_terminal():
+    assert clean("a\x1b[31m\x07\x9b\u202e\ud800\r\nb\tc") == "a<U+001B>[31m<U+0007><U+009B><U+202E><U+D800>\nb\tc"
+    assert clean("👩\u200d🔬 é") == "👩\u200d🔬 é"
+    assert "\x1b[31m" not in stream("a\x1b[31mb") and "\x1b]" not in stream("```\n\x1b]0;x\x07\n```\n")
+    assert inline("[bold]x[/bold]").plain == "[bold]x[/bold]"
+
+
+def test_long_lines_of_code_are_whole_and_drawn_short():
+    line = "x = [" + ", ".join(map(str, range(90))) + "]\t# 数据"
+    markdown = MarkdownStream(lambda: 60)
+    markdown.feed("```python\n" + line)
+    assert len(plain(markdown.live)) <= 60 and "\n" not in markdown.live
+    assert line[:-6] in (row := plain(markdown.feed("\n"))) and row.endswith("# 数据\n")
+    assert plain(call_rows(Call("python", {"code": line}), 60, whole=True)).count(", 89]") == 1
+    markdown = MarkdownStream(lambda: 60)
+    markdown.feed("| a | " + "b" * 90 + "|\n| c")
+    assert [len(row) <= 60 for row in plain(markdown.live).split("\n")] == [True, True]
+
+
+@pytest.mark.parametrize(
+    "text, bold",
+    [
+        ("```print(1)``` is code\n**b**", True),
+        ("```\n```python\n**b**", False),
+        ("```\n**b**\n```\n**b**", True),
+        ("~~~\n```\n~~~\n**b**", True),
+        ("````\n```\n**b**", False),
+        ("```\nx\n`````\n**b**", True),
+    ],
+)
+def test_fences(text, bold):
+    assert plain(stream(text)).endswith("  b\n" if bold else "  **b**\n")
+
+
+def test_hostile_text_is_quick():
+    for text in (
+        "[" * 20_000,
+        "*a " * 5_000,
+        "- " * 5_000 + "x",
+        "|" * 5_000,
+        "```\na" + " " * 50_000 + "b",
+        "`" * 5_001,
+    ):
+        assert stream(text) and stream("", [text[:7], text[7:]])
+
+
+def test_the_tags_of_a_plan_are_not_shown():
+    assert plain(stream("Look:\n<proposed_plan>\n1. Fit\n</proposed_plan>")) == "  Look:\n  1. Fit\n"
+
+
+# ---------------------------------------------------------------- calls
+
+
+def test_a_call_is_one_row_with_its_outcome_and_time():
+    changes = Changes(added=["fit"], modified=["df"], removed=["a", "b", "c", "d", "e"])
+    value = EvalResult("ok", "".join(f"line {n}\n" for n in range(9)), changes=changes)
+    call = Call("python", {"code": "\nfit = ols(df)\nfit"}, result=ToolResult(value=value), seconds=3.14)
+    rows = plain(call_rows(call, 100)).split("\n")
+    assert rows[0] == "  ▎ python  fit = ols(df)  (+1 more line) · + fit  ~ df  - a, b, c, d and 1 more · 3.1 s"
+    assert rows[1:] == [*(f"    line {n}" for n in range(5)), "    (+4 more lines · ctrl-o shows all)", ""]
+    whole = plain(call_rows(call, 100, whole=True))
+    assert "    fit\n" in whole and "    line 8\n" in whole and "ctrl-o" not in whole
+
+
+def test_a_narrow_terminal_keeps_the_outcome():
+    call = Call(
+        "python", {"code": "x = " + "1 + " * 50 + "1"}, result=ToolResult(value=EvalResult("ok", "")), seconds=1
+    )
+    wide = plain(call_rows(call, 300))
+    assert wide.count("\n") == 1 and len(wide) <= 103 and wide.endswith("… · 1.0 s\n")
+    row = plain(call_rows(call, 40))
+    assert row.count("\n") == 1 and len(row) <= 41 and row.endswith("… · 1.0 s\n")
+
+
+def test_diffs_sizes_and_server_names():
+    diff = "--- a/x\n+++ b/x\n@@ -1,2 +1,3 @@\n a\n-b\n+c\n+d\n"
+    rows = plain(call_rows(Call("edit", preview="x.py", result=ToolResult(details={"diff": diff})), 80))
+    assert rows == "  ▎ edit  x.py · +2 -1 · 0.0 s\n    @@ -1,2 +1,3 @@\n     a\n    -b\n    +c\n    +d\n"
+    rows = plain(call_rows(Call("write", preview="x.csv", result=ToolResult(details={"bytes": 12345})), 80))
+    assert rows == "  ▎ write  x.csv · 12,345 bytes · 0.0 s\n"
+    assert plain(call_rows(Call("mcp__github__list", preview="q"), 80)).startswith("  ▎ github/list  q")
+
+
+def test_a_line_that_looks_like_the_head_of_a_diff_is_shown():
+    details = {"diff": "--- a/x.sql\n+++ b/x.sql\n@@ -1 +1 @@\n--- drop it\n+++ y\n"}
+    text = plain(call_rows(Call("edit", preview="x.sql", result=ToolResult(details=details)), 80))
+    assert "+1 -1" in text and "    --- drop it\n    +++ y\n" in text and "a/x.sql" not in text
+    term = Terminal("n")
+    Renderer(term).approve(Approval("edit", "write x.sql", "because", "--- drop it\n+x", 2, None))
+    assert "--- drop it\n" in term.text
+
+
+def test_status_says_what_is_unknown():
+    known, unknown = Usage(input=1000, output=200, cost=0.0042), Usage(input=1000, output=200)
+    assert status_row("done", "m", [known], 0.824) == "done · m · 1 request · 1.2k tokens · $0.0042 · 82% context left"
+    assert spent([known, unknown]).endswith("unknown cost") and "$" not in spent([known, unknown])
+    assert spent([Usage(input=1, output=1, cost=0.0)]) == "2 tokens"
+    assert spent([Usage()]) == "unknown tokens · unknown cost"
+    assert status_row("aborted", "m", []) == "stopped · the session is kept · m"
+    assert status_row("max_turns", "m", []) == "max turns · m"
+
+
+# ---------------------------------------------------------------- the events of a run
+
+
+def test_a_run(show):
+    term = show([["I will see.", python("x = 1\nprint('hi')")], "**All** good"])
+    assert re.sub(r"\d+\.\d s|[\d.]+k", "#", term.text) == (
+        "  I will see.\n\n"
+        "  ▎ python  x = 1  (+1 more line) · + x · #\n    hi\n\n"
+        "  All good\n\n"
+        "  done · fake/scripted · 2 requests · # tokens · 99% context left\n"
+    )
+    assert any("▎ python" in live and "    hi" in live for live in term.lives)
+    assert not term.lives[-1]
+
+
+def test_nothing_of_a_run_is_markup_or_an_escape_code(show):
+    term = show([python("print('[red]x[/red] \\x1b[31mred\\x1b[0m \\x1b]0;t\\x07 %s {y}')"), "[bold]y[/bold]"])
+    assert "[red]x[/red]" in term.text and "%s {y}" in term.text and "[bold]y[/bold]" in term.text
+    assert "\x1b" not in term.text and "\x07" not in term.text
+
+
+def test_secrets_are_not_shown(show):
+    _redact.register_secret("DEMO", "hunter2-hunter2")
+    code = "k = 'hunter2-hunter2'\nprint(k)\nopen('k.txt', 'w').write(k)\nraise ValueError(k)"
+    term = show([python(code), "done"], "?", "y", mode="manual")
+    assert "hunter2" not in term.text + "".join(term.lives) + plain(term.ui.whole(9))
+    assert "print(k)" in term.text
+
+
+def test_errors(show):
+    term = show([python("1 / 0"), python("def f(:"), {"name": "read", "args": {"path": "none.csv"}}, "ok"])
+    assert "1 / 0 · failed" in term.text and "\n    ZeroDivisionError: division by zero\n" in term.text
+    assert "SyntaxError" in term.text and "none.csv · failed" in term.text
+    assert "Traceback" not in term.text and "ZeroDivisionError" in term.ui.whole(3)
+
+
+def test_a_model_that_fails(show):
+    term = show(Message("assistant", [Text("Half an answ")], stop_reason="length"))
+    assert "Half an answ\n  …\n" in term.text
+    assert context_left(term.session) is None or "context left" in term.text
+
+
+def test_a_long_line_is_not_drawn_for_every_word(show):
+    term = show("word " * 3000)
+    assert term.text.count("word") == 3000 and len(term.lives) < 2500
+
+
+def test_figures_are_saved_and_named(show):
+    pytest.importorskip("matplotlib")
+    code = "import matplotlib\nmatplotlib.use('agg')\nimport matplotlib.pyplot as plt\nplt.plot([1, 2])\nplt.show()"
+    term = show([python(code), "ok"], mode="yolo")
+    path = re.search(r"    figure  (\S+)\n", term.text)[1]
+    file = Path(path).absolute()
+    assert file.read_bytes()[:4] == b"\x89PNG" and file.is_relative_to(_config.sessions_dir())
+
+
+def test_calls_made_by_code_are_not_rows_of_their_own(show):
+    term = show([python("peter.read('pyproject.toml')"), "ok"])
+    assert term.text.count("▎") == 1
+
+
+def test_steering_is_handed_over_and_its_receipt_not_repeated(show):
+    term = Terminal()
+
+    def first(request):
+        term.sent.append("use the median")
+        return python("1")
+
+    model = fake([first, "ok"])
+    show(model, term=term)
+    assert any("use the median" in m.text for m in model.requests[1].messages)
+    assert "use the median" not in term.text  # the input line has shown it
+
+
+def test_a_stop_that_the_code_caught(show):
+    term = Terminal()
+
+    def first(request):
+        term.interrupted = True
+        return python("1")
+
+    assert show([first, "Never shown"], term=term).session.status == "aborted"
+    assert "stopped · the session is kept" in term.text and "Never" not in term.text
+
+
+# ---------------------------------------------------------------- questions
+
+
+def test_approval_view(show):
+    code = "import os\n" + "\n".join(f"x{n} = {n}" for n in range(15)) + "\nos.remove('pyproject.toml')"
+    term = show([python(code), "ok"], "?", "maybe", "a", mode="manual")
+    text = term.text
+    assert "  ▎ python  import os  (+16 more lines)\n    import os\n    x0 = 0\n" in text
+    assert "    (+5 more lines · ? shows all)\n" in text
+    assert re.search(r"\n    \[3 delete\] os.remove\(.*\)\n    manual mode asks before .* · dangerous\n", text)
+    assert "  ? Allow python?\n    y yes · a always (session) · p always (project) · n no, or n and what to" in text
+    assert "    a and p allow python(fn:os.remove)\n" in text
+    before, after = text.split("  > ?\n")
+    assert "x14 = 14" not in before and "x14 = 14" in after
+    assert "not an answer" in after and "allowed python(fn:os.remove) for this session" in after
+    show([python("import os\nos.remove('gone')"), "ok"], mode="manual")  # not asked again
+
+
+def test_a_refusal_with_words_reaches_the_model(show):
+    model = fake([{"name": "write", "args": {"path": "a.csv", "content": "a\nb\n"}}, "ok"])
+    term = show(model, "n write b.csv instead", mode="manual")
+    assert "▎ write  a.csv\n    a\n    b\n" in term.text
+    assert "▎ write  a.csv · not run · you denied it" in term.text
+    assert "write b.csv instead" in str(model.requests[1].messages[-1])
+
+
+def test_code_with_tabs_is_shown_to_its_end():
+    term, source = Terminal("n"), "if x:\n\tos.remove(a)\n\tshutil.rmtree(b)"
+    Renderer(term).approve(Approval("python", "x", "because", source, 3, None))
+    assert "    if x:\n        os.remove(a)\n        shutil.rmtree(b)\n" in term.text
+
+
+def test_a_sub_agent_is_named_and_shows_its_own_code(show):
+    asked = []
+
+    def script(request):
+        asked.append(request)
+        remove = "import os\nos.remove('pyproject.toml')"
+        return ["", python("out = 1\npeter('sub')"), python(remove), "sub", "ok"][len(asked)]
+
+    text = show(script, "y", "n", mode="manual").text
+    question = text[text.index("> y") :]
+    assert "▎ python  import os\n" in question.replace("  (+1 more line)", "") and "sub-agent s" in question
+    assert Path("pyproject.toml").exists() and "denied" not in question
+
+
+def test_five_wrong_answers_refuse(show):
+    term = show([python("import os\nos.remove('x')"), "ok"], *["what"] * 5, mode="manual")
+    assert "no valid answer after 5 tries · refused" in term.text and not term.answers
+
+
+def test_no_rule_no_lasting_answer():
+    term = Terminal("a", "y")
+    assert Renderer(term).approve(Approval("python", "x", "because", "x", 9, None)) == Answer(True)
+    assert "a always" not in term.text and "a and p are not offered" in term.text and "because\n" in term.text
+
+
+def test_a_question_of_the_model(show):
+    questions = [{"question": "Which one?", "options": ["mean", "median"]}, {"question": "Why?"}]
+    model = fake([{"name": "ask", "args": {"questions": questions}}, "ok"])
+    term = show(model, "2", "just so")
+    assert "  ? Which one?\n     1  mean\n     2  median\n    A number or your own words\n  > 2\n" in term.text
+    assert "  ? Why?\n  > just so\n" in term.text and "▎ ask  Which one? · Why?" in term.text
+    assert "median" in str(model.requests[1].messages[-1]) and "just so" in str(model.requests[1].messages[-1])
+
+
+def test_a_secret_is_not_echoed():
+    term = Terminal("sk-123")
+    assert Renderer(term).secret("Key?") == "sk-123"
+    assert "sk-123" not in term.text
+
+
+def test_a_question_that_looks_like_markup():
+    term = Terminal("1")
+    assert Renderer(term).ask([Question("[red]\x1b[31m?", ["[/]"])]) == ["[/]"]
+    assert "[red]<U+001B>[31m?" in term.text
+
+
+# ---------------------------------------------------------------- one call without the chat
+
+
+class Tty(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def test_ui_is_for_terminals_only(monkeypatch):
+    out: io.StringIO = Tty()
+    monkeypatch.setattr(_evaluate, "real_stdout", lambda: out)
+    monkeypatch.setattr(_config, "can_ask", lambda: True)
+    monkeypatch.setenv("TERM", "xterm")
+    session = peter("x", run=False, model=fake())
+    assert isinstance(_console.ui(session), Renderer)
+    _config.config(verbose=False)
+    assert _console.ui(session) is None
+    _config.config(verbose=None)
+    monkeypatch.setenv("TERM", "dumb")
+    assert _console.ui(session) is None
+    monkeypatch.setenv("TERM", "xterm")
+    out = io.StringIO()
+    assert _console.ui(session) is None
+
+
+def test_a_single_call_redraws_only_its_last_rows(monkeypatch):
+    out = Tty()
+    monkeypatch.setattr(_evaluate, "real_stdout", lambda: out)
+    term = Inline()
+    term.state = "thinking"
+    term.write()
+    assert plain(out.getvalue()) == "▌ thinking"
+    term.write("done\n", "a\nb")
+    assert out.getvalue().endswith("\r\x1b[Jdone\na\nb")
+    term.state = ""
+    term.write("end")
+    assert out.getvalue().endswith("\r\x1b[1A\x1b[Jend\n")
+    term.write("next\n")
+    assert out.getvalue().endswith("end\nnext\n")

@@ -20,7 +20,7 @@ from typing import Any, Literal
 from .._errors import ProviderError
 from .._redact import redact
 from .._types import Block, Delta, Image, Message, ModelInfo, Request, Text, Thinking, ToolCall, Usage
-from . import ProviderRecord, _catalog, _offline, key_for
+from . import ProviderRecord, _catalog, key_for, offline
 from ._http import failed, retryable, send, stream_sse, with_retries
 
 IMAGE_NOTE_TEXT = "(image omitted: this model does not accept images)"
@@ -256,7 +256,7 @@ class Adapter:
 
     def models(self) -> list[ModelInfo]:
         """The models of the catalogue and of the settings."""
-        return _offline(self.record)
+        return offline(self.record)
 
     def stream(self, request: Request) -> Iterator[Delta | Message]:
         """Send a request; yield the reply in pieces, then as one Message."""

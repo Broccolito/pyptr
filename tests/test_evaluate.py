@@ -1020,7 +1020,8 @@ def test_kernel_script_cells_stay_in_the_context(kernel):
     )
     for _ in range(2):  # the second time the thread is there already
         cell(client, "seen.clear(); token = mine.set(True); r = caught('%%bash\\necho from bash'); mine.reset(token)")
-        assert cell(client, "print(repr(r.output), seen)") == [("stdout", "'from bash\\n' [True]\n")]
+        shown = cell(client, "print(repr(r.output), seen)")
+        assert "".join(text for _, text in shown) == "'from bash\\n' [True]\n"
 
 
 def test_kernel_survives_quit_and_input(kernel):

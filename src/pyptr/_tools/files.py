@@ -240,7 +240,7 @@ def read(path: str | os.PathLike[str], *, offset: int | None = None, limit: int 
         The text as it is in the file, without line numbers, followed by a notice when there is more. Images
         come as an `Image` block, notebooks as readable text. `value` holds the text without notices.
 
-    Example:
+    Examples:
         >>> read("analysis.py", offset=10, limit=5)  # doctest: +SKIP
     """
     shown = os.fspath(path)
@@ -475,12 +475,12 @@ def edit(path: str | os.PathLike[str], edits: Sequence[Mapping[str, str]]) -> To
     Returns:
         A one-line report. `details` has the unified `diff` and the `first_line` that changed.
 
-    Example:
+    Examples:
         >>> edit("model.py", [{"oldText": "lr = 0.1", "newText": "lr = 0.01"}])  # doctest: +SKIP
     """
     shown = os.fspath(path)
     try:
-        pairs = _pairs(edits)
+        pairs = edit_pairs(edits)
         try:
             p = resolve(path)
             _check_file(p)
@@ -521,7 +521,7 @@ def edit(path: str | os.PathLike[str], edits: Sequence[Mapping[str, str]]) -> To
     return ToolResult.of(message, path=str(p), diff=diff, first_line=first_line)
 
 
-def _pairs(edits: Any) -> list[tuple[str, str]]:
+def edit_pairs(edits: Any) -> list[tuple[str, str]]:
     """The (old, new) texts of the edits, with LF line endings. Models also send one edit, or JSON in a string."""
     bad = "Edit tool input is invalid. "
     if isinstance(edits, str):
@@ -718,7 +718,7 @@ def write(path: str | os.PathLike[str], content: str) -> ToolResult:
     Returns:
         A one-line report. `details` has the `bytes` written and whether the file was `created`.
 
-    Example:
+    Examples:
         >>> write("results/notes.md", "# Notes")  # doctest: +SKIP
     """
     shown = os.fspath(path)

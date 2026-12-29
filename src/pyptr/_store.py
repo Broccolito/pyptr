@@ -229,9 +229,6 @@ def _row(path: Path) -> dict[str, Any] | None:
 
 def _files() -> Iterator[Path]:
     """The session files of the project, the last changed first."""
-    project = _config.project_dir()
-    if project and not project.exists() and os.access(project.parent, os.W_OK):
-        return  # nothing was recorded here, and a look leaves no folder behind
 
     def changed(path: Path) -> float:
         try:
@@ -239,7 +236,7 @@ def _files() -> Iterator[Path]:
         except OSError:
             return 0
 
-    yield from sorted(_config.sessions_dir().glob("*.jsonl"), key=changed, reverse=True)
+    yield from sorted(_config.sessions_dir(create=False).glob("*.jsonl"), key=changed, reverse=True)
 
 
 def sessions(*, project: bool = True) -> list[dict[str, Any]]:
@@ -270,6 +267,40 @@ def sessions(*, project: bool = True) -> list[dict[str, Any]]:
                 **now_,
             }
     return sorted(rows.values(), key=lambda row: row["updated"], reverse=True)
+
+
+def jobs(*, kill: bool = False) -> list[dict[str, Any]]:
+    """What was started in the background of this Python process: sessions, programs and apps.
+
+    Args:
+        kill: Stop all of them. A session stops at its next step.
+
+    Returns:
+        One dict for each: `kind` (session, program or app), `id`, `name` and `status`. A session is listed until its
+        `wait()` has returned, and a program also after it ended.
+
+    Examples:
+        >>> [row["name"] for row in pyptr.jobs() if row["status"] == "running"]
+    """
+    from ._app import artifacts
+    from ._tools import proc
+
+    sessions = [session for session in list(live.values()) if session._thread is not None]
+    programs = proc.jobs()
+    apps = [row for row in artifacts() if row["running"]]
+    if kill:
+        for session in sessions:
+            session.cancel()
+        for program in programs:
+            program.kill()
+        for app in apps:
+            artifacts(app["id"], stop=True)
+    status = "stopped" if kill else "running"
+    return [
+        *({"kind": "session", "id": x.id, "name": x.name, "status": x.status} for x in sessions),
+        *({"kind": "program", "id": x.id, "name": x.name, "status": x.status} for x in programs),
+        *({"kind": "app", "id": app["id"], "name": app["title"], "status": status} for app in apps),
+    ]
 
 
 # ---------------------------------------------------------------- finding a session

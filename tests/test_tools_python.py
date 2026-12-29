@@ -136,6 +136,14 @@ def test_output_is_streamed_without_secrets(make_run, monkeypatch):
     assert all(event.id == "c1" for event in run.session.named("tool_output"))
 
 
+def test_the_last_line_before_a_long_computation_is_shown(make_run):
+    shown = threading.Event()
+    run = make_run()
+    run.session.emit = lambda type, **data: [shown.set()] * 0 if "two" in data.get("text", "") else []
+    run.session.ns["shown"] = shown
+    assert python(run, "print('one')\nprint('two')\nshown.wait(60)").text.split()[2] == "True"
+
+
 def test_many_small_writes_are_few_events(make_run):
     run = make_run()
     python(run, "for i in range(3000):\n    print(i)")

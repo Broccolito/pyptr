@@ -1,0 +1,585 @@
+"""The slash commands, the person's own code and the names in a prompt, without a terminal."""
+
+from __future__ import annotations
+
+import os
+import re
+import sys
+import threading
+
+import pytest
+
+from pyptr import _config, _console, _registry, _session, _store
+from pyptr._console.chat import Chat, captured
+from pyptr._console.commands import _COMMANDS, names
+from pyptr._console.complete import TriggerCompleter, triggered
+from pyptr._console.grammar import mentions
+from pyptr._errors import SetupError
+from pyptr._gateway import peter
+from pyptr._providers.fake import fake
+from pyptr._redact import register_secret
+from pyptr._session import new_session
+
+
+def python(code: str) -> dict:
+    return {"name": "python", "args": {"code": code}}
+
+
+class Lines:
+    """An input line whose person answers from a list."""
+
+    person, state, spent, receipt, label, interrupted = True, "", "", "", "", False
+
+    def __init__(self) -> None:
+        self.text, self.answers, self.kept = "", [], False
+
+    def __enter__(self) -> Lines:
+        return self
+
+    def __exit__(self, *exc: object) -> None: ...
+
+    working = __call__ = lambda self: self  # `with term.working():`
+
+    def drain(self) -> None: ...
+
+    def keep(self) -> None:
+        self.kept = True
+
+    def queued(self) -> bool:
+        return False
+
+    def steers(self) -> list[str]:
+        return []
+
+    def width(self) -> int:
+        return 100
+
+    def write(self, rows: str = "", live: str = "") -> None:
+        self.text += re.sub(r"\x1b\[[\d;]*m", "", rows)
+
+    def ask(self, question: str, secret: bool = False) -> str:
+        self.write(question)
+        return self.answers.pop(0)
+
+
+@pytest.fixture
+def chat(monkeypatch):
+    """`chat(script)` opens one; `chat.type(text)` returns what one input shows."""
+    monkeypatch.setattr(_config, "_session", {})
+
+    def open_chat(script="ok", *, ns=None, **options):
+        model = script if hasattr(script, "stream") else fake(script)
+        space = {"__name__": "__main__"} if ns is None else ns
+        made = Chat(new_session(ns=space, model=model, **options), plain=True)
+        made.term.__exit__()
+        made.term = made.renderer.term = Lines()
+        monkeypatch.setattr(_console, "_open", made)
+        made.model_ = model
+
+        def type_(text, *answers):
+            made.term.text, made.term.answers, made.renderer.kind = "", list(answers), ""
+            made._work(made.take, text)
+            return made.term.text
+
+        made.type = type_
+        return made
+
+    return open_chat
+
+
+# ---------------------------------------------------------------- commands
+
+
+def test_unknown_commands_name_the_closest(chat):
+    c = chat()
+    assert c.type("/hlep") == "  error: Unknown command /hlep. Did you mean /help? /help lists them.\n"
+    assert "Did you mean" not in c.type("/zzzzzzzz")
+    assert c.session.turns == 0 and c.term.kept is False
+
+
+def test_help(chat):
+    text = chat().type("/help")
+    assert all(f"    /{name} " in text for name in _COMMANDS) and "ctrl-c" in text and "!code" in text
+    assert chat().type("/help /mode").startswith("  /mode  Show or change the mode")
+    assert "No command /x." in chat().type("/help x")
+
+
+@pytest.mark.parametrize("name", ["quit", "exit", "q"])
+def test_quit(chat, name):
+    c = chat()
+    c.type(f"/{name}")
+    assert c.left
+
+
+def test_model(chat, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-key")
+    c = chat()
+    assert c.type("/model") == "  Model: fake/scripted\n"
+    assert "error: " in c.type("/model nobody/none") and c.model() == "fake/scripted"
+    text = c.type("/model openai/gpt-5.5")
+    assert re.fullmatch(r"  Model: openai/\S+ \(from the next prompt\)\n", text), text
+    assert c.model().startswith("openai/")
+
+
+def test_mode_and_plan(chat):
+    c = chat(["No plan yet.", "<proposed_plan>\n1. Fit it.\n</proposed_plan>"])
+    assert c.type("/mode") == "  Mode: auto\n"
+    assert c.type("/mode x") == "  Unknown mode 'x': use plan, manual, edits, auto or yolo.\n"
+    assert "Mode: edits" in c.type("/mode edits") and c.session.mode == "edits"
+    assert "not a sandbox" in c.type("/mode yolo") and c.session.mode == "yolo"
+    assert "Mode: plan" in c.type("/plan") and c.session.mode == "plan"
+    assert "Carry out" not in c.type("what is there?")
+    assert "Carry out the plan?" in c.type("/plan fit it", "keep") and c.session.turns == 2
+
+
+def test_permissions(chat):
+    c = chat([python("import os\nos.remove('pyproject.toml')"), "ok"], mode="manual")
+    assert "Added allow rule python(fn:os.remove)" in c.type("/permissions allow python(fn:os.remove)")
+    assert "python(fn:os.remove)" in c.type("/permissions")
+    assert "Allow python?" not in c.type("remove it") and c.session.status == "done"
+    assert "Removed python(fn:os.remove)" in c.type("/permissions remove python(fn:os.remove)")
+    assert "Usage: /permissions" in c.type("/permissions grant x") and "Usage" in c.type("/permissions allow")
+    assert "error: " in c.type("/permissions allow nonsense(")
+
+
+def test_undo_and_redo(chat, isolated):
+    space = {"__name__": "__main__", "x": [1]}
+    write = {"name": "write", "args": {"path": "a.txt", "content": "a\n"}}
+    c = chat([python("x.append(2)"), python("y = 3"), write, "First.", python("x.append(4)"), "Second."], ns=space)
+    assert c.type("/undo") == "  Nothing to undo.\n" and c.type("/redo") == "  Nothing to redo.\n"
+    c.type("one")
+    c.type("two")
+    assert space["x"] == [1, 2, 4]
+    messages = list(c.session.messages)
+    assert c.type("/undo") == "  Undone.\n  The prompt was: two\n"
+    assert space["x"] == [1, 2] and c.session.turns == 1 and c.session.messages[-1].text == "First."
+    assert "The prompt was: one" in c.type("/undo")
+    assert space["x"] == [1] and "y" not in space and not c.session.messages and c.session.turns == 0
+    assert not (isolated / "a.txt").exists()
+    assert c.type("/redo") == c.type("/redo") == "  Done again.\n"
+    assert space["x"] == [1, 2, 4] and space["y"] == 3 and (isolated / "a.txt").read_text() == "a\n"
+    assert c.session.messages == messages and c.session.turns == 2
+    assert c.type("/redo") == "  Nothing to redo.\n"
+    assert c.type("again") and c.session.turns == 3
+
+
+def test_undo_and_redo_are_in_the_file(chat):
+    c = chat([python("x = 1"), "First.", python("y = 2"), "Second."])
+    c.type("one")
+    c.type("two")
+    c.type("/undo")
+    assert len(_store.resume(c.session.file).messages) == len(c.session.messages) == 4
+    before = _store.usage(c.session)["requests"]
+    c.type("/redo")
+    again = _store.resume(c.session.file)
+    assert [m.text for m in again.messages] == [m.text for m in c.session.messages] and again.turns == 2
+    assert _store.usage(c.session)["requests"] == before
+
+
+def test_undo_leaves_code_that_was_kept_before(chat):
+    c = chat([python("x = 1"), "First.", python("x = 2"), "Second.", python("y = 5"), "Third."])
+    for prompt in ("one", "two"):
+        c.type(prompt)
+    c.type("/rewind", "2", "conversation")
+    c.type("three")
+    c.type("/undo")
+    assert c.session.ns["x"] == 2 and "y" not in c.session.ns and c.session.turns == 1
+    c.type("/undo")
+    assert "x" not in c.session.ns
+    c.type("/redo")
+    c.type("/redo")
+    assert c.session.ns["y"] == 5 and c.session.ns["x"] == 2 and c.session.turns == 2
+
+
+def test_undo_waits_for_a_background_run(chat):
+    go = threading.Event()
+    c = chat(["First.", lambda request: go.wait(20) and "Second."])
+    c.type("one")
+    peter("two", session=c.session, background=True)
+    said = [c.type("/undo"), c.type("/redo"), c.type("/rewind 0")]
+    go.set()
+    c.session.wait()
+    assert all("is running" in text for text in said) and c.session.turns == 2 and len(c.session.messages) == 4
+
+
+def test_undo_says_when_the_objects_stay(chat):
+    c = chat([python("x = 1"), "First."])
+    c.type("one")
+    c.type("/fork")
+    text = c.type("/undo")
+    assert "Undone, in part:" in text and "an earlier process or session made these calls" in text
+    assert c.session.ns["x"] == 1 and c.session.turns == 0
+
+
+def test_redo_is_gone_after_the_next_run(chat):
+    c = chat([python("x = 1"), "First.", python("y = 2"), "Second."])
+    c.type("one")
+    c.type("/undo")
+    c.type("two")
+    assert c.type("/redo") == "  Nothing to redo.\n"
+
+
+def test_undo_asks_when_something_cannot_be_restored(chat, monkeypatch):
+    c = chat([python("import os\nos.system('echo x > made.txt')\nz = 1"), "ok"], mode="yolo")
+    c.type("one")
+    lost = [{**point, "lost": ["object big (too large)"]} for point in c.session.checkpoints.list()]
+    monkeypatch.setattr(c.session.checkpoints, "list", lambda: lost)
+    text = c.type("/undo", "2")
+    assert "Some items cannot be restored:\n    object big" in text and "Nothing was undone." in text
+    assert c.session.turns == 1 and "Undone" in c.type("/undo", "1") and c.session.turns == 0
+
+
+def test_rewind(chat):
+    c = chat([python("x = 1"), "First.", python("x = 2"), "Second.", python("x = 3"), "Third."])
+    assert c.type("/rewind") == "  Nothing to rewind.\n"
+    for prompt in ("one", "two", "three"):
+        c.type(prompt)
+    assert "from 0 to 2" in c.type("/rewind 3") and "from 0 to 2" in c.type("/rewind x")
+    text = c.type("/rewind", "3", "never mind")
+    assert "1  Before turn 1" in text and "3  Keep turns 1 to 2: two" in text and "Nothing was undone." in text
+    c.type("/rewind", "3", "conversation")
+    assert c.session.turns == 2 and c.session.ns["x"] == 3
+    c.type("/redo")
+    assert c.session.turns == 3
+    c.type("/rewind", "3", "code")
+    assert c.session.turns == 3 and c.session.ns["x"] == 2
+    c.type("/redo")
+    assert c.session.ns["x"] == 3
+    c.type("/rewind 0")
+    assert c.session.turns == 0 and "x" not in c.session.ns
+
+
+def test_compact(chat):
+    c = chat(["First.", "Second.", "A summary."])
+    assert c.type("/compact") == "  There is nothing to compact yet.\n"
+    c.type("one")
+    c.type("two")
+    assert "compact" in c.type("/compact")
+
+
+def test_status_and_usage(chat):
+    c = chat()
+    c.type("one")
+    text = c.type("/status")
+    assert (
+        f"{c.session.id} (done, 1 turn)" in text and "99%" in text and str(c.session.file) in text.replace("\n  ", "")
+    )
+    assert re.search(r"  fake/scripted  1 request · tokens: .* input, .*\n    total  ", c.type("/usage"))
+
+
+def test_an_unknown_cost_is_unknown(chat, monkeypatch):
+    c = chat()
+    row = dict.fromkeys([*_store._COUNTS, "requests"], 5) | {"cost": None}
+    monkeypatch.setattr(_store, "usage", lambda session: {"models": {"m": row}, **row})
+    text = c.type("/usage")
+    assert text.count("unknown") == 2 and "$" not in text
+
+
+def test_sessions_resume_fork_clear(chat):
+    c = chat(["First.", "Second.", "Third."], ns={"x": 1})
+    assert c.type("/sessions") == "  No recorded sessions.\n" and "No other" in c.type("/resume")
+    c.type("one")
+    first = c.session
+    assert first.id in c.type("/sessions")
+    assert "New conversation. Your objects are kept." in c.type("/clear")
+    assert c.session is not first and c.session.ns is first.ns and c.model() == "fake/scripted"
+    c.type("two")
+    second = c.session
+    assert f"Resumed {first.id} (1 turn)" in c.type("/resume", "1") and c.session.id == first.id
+    assert f"Resumed {second.id}" in c.type(f"/resume {second.id}")
+    assert "error: " in c.type("/resume nothing-like-it") and c.session.id == second.id
+    assert f"Forked {second.id} into " in c.type("/fork") and c.session.id != second.id
+    assert len(c.session.messages) == len(second.messages)
+
+
+def test_calls(chat):
+    c = chat([python("print(1)\nprint(2)"), python("print(3)"), "ok"])
+    assert c.type("/calls") == "  No tool call yet.\n" and "above 0" in c.type("/calls 0")
+    c.type("go")
+    assert "print(3)" in c.type("/calls") and "print(2)" not in c.type("/calls") and "print(2)" in c.type("/calls 2")
+
+
+def test_parts(chat, monkeypatch):
+    c = chat()
+    assert "(none)" in c.type("/mcp")
+    assert c.type("/skills") and "error: No MCP server named" in c.type("/mcp nothing")
+    monkeypatch.setattr(_session, "optional", lambda module, name: None)
+    assert "The list of agents is not available in this version of pyptr." in c.type("/agents")
+    assert "/goal is not available" in c.type("/goal x is 3") and "Usage: /goal <condition>." in c.type("/goal")
+    assert "/loop is not available" in c.type("/loop tidy") and "Usage: /loop <prompt>." in c.type("/loop")
+    assert "error: " in c.type("/mcp serve") and "Exporting a script is not available" in c.type("/export")
+    assert "error: " in c.type("/doc x.ipynb") and "Notebook: " in c.type("/doc")
+
+
+def test_goal_and_loop_use_the_session(chat, monkeypatch):
+    calls = []
+    real = _session.optional
+
+    def optional(module, name):
+        return (lambda *args, **more: calls.append((args, more))) if name == "run_loop" else real(module, name)
+
+    monkeypatch.setattr(_session, "optional", optional)
+    c = chat()
+    c.type("/goal the tests pass")
+    c.type("/loop tidy")
+    assert [args for args, _ in calls] == [("goal", "the tests pass"), ("loop", "tidy")]
+    assert calls[0][1]["until"] is None and calls[0][1]["options"]["session"] is c.session
+
+
+def test_goal_with_a_judge(chat):
+    verdict = '{"verdict": "met", "reason": "x is 3"}'
+    c = chat([python("x = 3"), "Done.", verdict, verdict])
+    text = c.type("/goal x is 3")
+    assert c.session.ns["x"] == 3 and "Round 1 of 5" in text, text
+
+
+def test_agents_that_work_in_the_session_are_served_at_the_prompt(chat, monkeypatch):
+    from pyptr._mcp import server
+
+    served, c = [], chat()
+    monkeypatch.setattr(server, "drain", lambda: served.append(c.term.state))
+    c._idle()
+    assert not served
+    monkeypatch.setattr(server, "_jobs", ["work"])
+    c._idle()
+    assert served == ["another agent works"]
+
+
+def test_added_commands(chat):
+    def greet(chat, args):
+        """Say hello."""
+        return f"Hello {args}, model {chat.model()}"
+
+    _registry.command("greet", greet)
+    _registry.command("ask-it", lambda chat, args: {"prompt": f"Look at {args}"}, help="Ask")
+    _registry.command("help", lambda chat, args: "mine")
+    c = chat()
+    assert c.type("/greet you") == "  Hello you, model fake/scripted\n"
+    assert "/greet" in c.type("/help") and "greet" in names()
+    assert "ok" in c.type("/ask-it df") and c.model_.requests[0].messages[-1].text.endswith("Look at df")
+
+
+def test_a_command_that_ends_the_program_does_not_end_the_chat(chat):
+    _registry.command("cli", lambda chat, args: sys.exit("usage: [red]\x1b[31m"))
+    assert chat().type("/cli") == "  error: usage: [red]<U+001B>[31m\n"
+
+
+def test_setup_asks_in_the_chat(chat, monkeypatch):
+    c = chat()
+    text = c.type("/setup nobody")
+    assert "nobody" in text
+    c.session.route = None
+    monkeypatch.setattr("pyptr._providers.resolve", _no_model)
+    monkeypatch.setattr("pyptr._setup.setup", lambda what=None, ask=None: ask.text("Which?") and _Ready())
+    assert "Which?" in c.type("hello", "this one")
+
+
+def _no_model(ref):
+    raise SetupError("No model is set up.")
+
+
+class _Ready:
+    message = "Not finished."
+
+    def __bool__(self) -> bool:
+        return False
+
+
+# ---------------------------------------------------------------- the person's own code
+
+
+def test_code_runs_and_the_next_prompt_tells(chat):
+    c = chat(ns={"x": 20})
+    assert c.type("!y = x + 1\ny * 2") == "    42\n"
+    assert c.session.ns["y"] == 21 and c.type("!!z = 'mine'\nz") == "    'mine'\n"
+    c.type("go on")
+    text = c.model_.requests[0].messages[-1].text
+    assert "> y = x + 1\n  y * 2\n#> 42" in text and "mine" not in text
+    c.type("again")
+    assert "y * 2" not in c.model_.requests[1].messages[-1].text
+
+
+def test_a_secret_in_the_persons_code_stays_here(chat):
+    register_secret("DEMO", "hunter4-hunter4")
+    c = chat()
+    c.type("!print('hunter4-hunter4')")
+    c.type("go on")
+    sent = c.model_.requests[0].messages[-1].text
+    assert "#> " in sent and "hunter4" not in sent and "hunter4" not in c.session.file.read_text()
+
+
+def test_errors_of_the_persons_code(chat):
+    c = chat()
+    assert "ZeroDivisionError: division by zero\n" in c.type("!1 / 0") and "SyntaxError" in c.type("!def f(:")
+    assert "NameError" in c.type("```\nnope\n```")
+
+
+def test_no_code_is_no_code(chat):
+    c = chat()
+    assert c.type("!") == c.type("!! ") == c.type("```\n```") == c.type('""""""') == ""
+    assert "ran" not in c.session.state and c.session.turns == 0
+
+
+def test_threads_that_print(chat):
+    code = """import threading
+def rows(n):
+    for i in range(200): print('row', n, i)
+threads = [threading.Thread(target=rows, args=(n,)) for n in range(8)]
+[t.start() for t in threads]; [t.join() for t in threads];"""
+    text = chat().type("!" + code)
+    assert text.count("row") == 1600
+
+
+def test_what_other_code_writes(isolated):
+    register_secret("DEMO", "hunter5-hunter5")
+    term, before = Lines(), len(os.listdir("/dev/fd"))
+    term.live, seen = "", []
+    write = term.write
+
+    def keep(rows: str = "", live: str = "") -> None:
+        write(rows)
+        term.live = live
+
+    term.write = keep
+    with captured(term):
+        for piece in (b"abc", b"def\n", b"hunter5-hunter5\n"):
+            os.write(1, piece)
+            term.drain()
+            seen.append(term.live)
+        term.live = "mine"
+        os.system("echo a child")
+        term.drain()
+    assert seen == ["    abc", "", ""] and term.live == "mine"
+    assert term.text.startswith("    abcdef\n") and "    a child\n" in term.text and "hunter5" not in term.text
+    assert len(os.listdir("/dev/fd")) == before
+
+
+def test_a_lot_of_output_is_cut_for_the_model(chat):
+    c = chat()
+    for n in range(12):
+        c.type(f"!first_{n} = 1\nprint('word ' * 200)")
+    c.type("go")
+    text = c.model_.requests[0].messages[-1].text
+    assert "> first_11" in text and "> first_3 " not in text and "earlier omitted)" in text
+
+
+def test_the_persons_code_is_recorded(chat):
+    c = chat()
+    c.type("!a = 1")
+    assert c.session.file is None or not c.session.file.exists()
+    c.type("go")
+    c.type("!b = 2")
+    entries = [entry for entry in map(_json, c.session.file.read_text().splitlines()) if entry["type"] == "code"]
+    assert [(entry["code"], entry["by"]) for entry in entries] == [("a = 1", "user"), ("b = 2", "user")]
+    assert not c.session.objects
+
+
+def _json(line: str) -> dict:
+    import json
+
+    return json.loads(line)
+
+
+# ---------------------------------------------------------------- names in a prompt
+
+
+def test_mentions(chat, isolated):
+    pd = pytest.importorskip("pandas")
+    (isolated / "notes.md").write_text("x" * 100)
+    (isolated / "data").mkdir()
+    c = chat(ns={"df": pd.DataFrame({"a": [1, 2]}), "notes": 3})
+    text = c.type('look at @notes.md, @data/ and @df.a or @"no file.csv"')
+    assert "  @ notes.md (100 B)\n  @ data/ (folder)\n  @ df (DataFrame, 2 x 1)\n" in text
+    assert "  @ no file.csv not found, sent as text\n" in text
+    sent = c.model_.requests[0].messages[-1].text
+    assert '<attached name="df">' in sent and "xxxx" not in sent and "look at @notes.md" in sent
+
+
+def test_a_skill_is_named(chat, isolated, monkeypatch):
+    monkeypatch.setattr("pyptr._console.chat.skills", lambda: ["plots"])
+    c = chat()
+    assert "  $ plots (skill)\n" in c.type("use $plots, not $nothing")
+    assert "skill:plots/SKILL.md" in c.model_.requests[0].messages[-1].text
+    c.type("go on")
+    assert "skill:plots" not in c.model_.requests[1].messages[-1].text
+
+
+# ---------------------------------------------------------------- completion
+
+
+@pytest.mark.parametrize(
+    "text, found",
+    [
+        ("plain words", None),
+        ("a/b", None),
+        ("me@home", None),
+        ("/he", ("/", "he")),
+        ("/help me", None),
+        ("see @no", ("@", "no")),
+        ("$pl", ("$", "pl")),
+        ("x peter.re", ("peter.", "peter.re")),
+        ("!len(fi", ("!", "fi")),
+        ("!x = ", ("!", "")),
+    ],
+)
+def test_triggers(text, found):
+    assert triggered(text) == found
+
+
+def test_the_lists_of_the_chat_are_short(chat, monkeypatch):
+    from pyptr._mcp.namespace import Listing
+
+    rows = Listing([{"name": "plots", "description": "Make [red]plots[/red]\n" + "word " * 40, "path": "/a/b"}])
+    rows.footer = "left out: x"
+    monkeypatch.setattr("pyptr._console.commands._part", lambda module, name, what: lambda: rows)
+    text = chat().type("/skills")
+    assert re.fullmatch(r"    plots  Make \[red\]plots\[/red\] word .*…\n  left out: x\n", text) and len(text) < 110
+    monkeypatch.setattr("pyptr._console.commands._part", lambda module, name, what: Listing)
+    assert chat().type("/agents") == "  None.\n"
+
+
+def test_the_first_rows(chat):
+    c = chat(ns={"In": [""], "Out": {}, "peter": 1, "_x": 1, "re": re, "fitted": 1})
+    c._welcome()
+    assert "  objects: fitted\n" in c.term.text
+
+
+def test_completions(isolated):
+    from prompt_toolkit.completion import CompleteEvent
+    from prompt_toolkit.document import Document
+
+    (isolated / "a b\x1b.txt").touch()
+    (isolated / ".hidden").touch()
+    (isolated / "fig").mkdir()
+    completer = TriggerCompleter(lambda: {"fit": "text", "_own": 1}, lambda: ["help", "model"], lambda: ["plots"])
+
+    def offered(text: str) -> list[str]:
+        return [c.text for c in completer.get_completions(Document(text), CompleteEvent())]
+
+    assert offered("/he") == ["help"] and offered("$") == ["plots"] and offered("words fi") == []
+    assert offered("@fi") == ["fit", "fig/"] and offered("!fi") == ["fit"]
+    assert "fit.upper" in offered("!fit.up") and "@fit.upper"[1:] in offered("@fit.up")
+    assert ".hidden" not in offered("@") and ".hidden" in offered("@.") and "_own" not in offered("@")
+    assert "peter.read" in offered("peter.re") and offered("@nowhere/x") == []
+
+
+def test_a_file_name_with_a_space_is_completed_in_quotes(isolated):
+    from prompt_toolkit.completion import CompleteEvent
+    from prompt_toolkit.document import Document
+
+    (isolated / "my data.csv").touch()
+    (isolated / "数据.csv").touch()
+    completer = TriggerCompleter(dict, list, list)
+    found = [c.text for word in ("@my", "@数") for c in completer.get_completions(Document(word), CompleteEvent())]
+    assert found == ['"my data.csv"', "数据.csv"]
+    assert mentions(f"@{found[0]} @{found[1]}") == [("@", "my data.csv"), ("@", "数据.csv")]
+
+
+# ---------------------------------------------------------------- imports
+
+
+def test_the_package_is_light():
+    import subprocess
+
+    code = "import sys, pyptr._console; print([m for m in ('rich', 'prompt_toolkit', 'asyncio', 'httpx2') if m in sys.modules])"
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout == "[]\n"

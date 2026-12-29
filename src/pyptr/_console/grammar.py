@@ -1,0 +1,112 @@
+"""What typed text means: a prompt, Python, a command, and the names in it."""
+
+from __future__ import annotations
+
+import ast
+import codeop
+import re
+import textwrap
+import warnings
+from typing import NamedTuple
+
+from .._types import Answer
+
+_FENCE = re.compile(r"(`{3,})[ \t]*(\S*)[ \t]*(?:\n|\Z)")
+_COMMAND = re.compile(r"/([\w:.-]+)(?:\s+(.*))?", re.DOTALL)
+_MENTION = re.compile(r'(?<![\w@$/.])(?:@"([^"\n]+)"|@([\w./~-]*[\w/~-])|\$([A-Za-z][\w-]*))')
+_NO = re.compile(r"no?(?:[,.;:!]*\s+(.*)|[,.;:!]*)", re.IGNORECASE | re.DOTALL)
+
+
+class Entry(NamedTuple):
+    """One input. `kind` is prompt, code, own (code the model is not told of) or command."""
+
+    kind: str
+    text: str
+    args: str = ""
+
+
+def more(text: str) -> str | None:
+    """The text to go on with when it is not complete, else None."""
+    if text.endswith("\\"):
+        return text[:-1] + "\n"
+    if text.startswith('"""'):
+        return None if len(text) > 5 and text.rstrip().endswith('"""') else text + "\n"
+    if fence := _FENCE.match(text):
+        closed = re.search(rf"\n[ \t]*`{{{len(fence[1])},}}[ \t]*\Z", text)
+        return None if closed else text + "\n"
+    return text + "\n" if text.startswith("!") and not _complete(text.lstrip("! \t")) else None
+
+
+def _complete(code: str) -> bool:
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # the code says it when it runs
+            if codeop.compile_command(code, "<input>", "exec") is None:
+                return False
+            last = ast.parse(code).body[-1:]
+    except (SyntaxError, ValueError, OverflowError):  # or a line that only IPython knows
+        return True
+    # As at the Python prompt, an empty line ends a block of several lines.
+    return "\n" not in code or code.endswith("\n") or not last or not hasattr(last[0], "body")
+
+
+def parse(text: str) -> Entry:
+    """Read one complete input."""
+    if text.startswith("!"):
+        own = text.startswith("!!")
+        return Entry("own" if own else "code", text[1 + own :].lstrip(" \t"))
+    if (fence := _FENCE.match(text)) and fence[2].lower() in ("", "py", "python"):
+        body = re.sub(r"\n?[ \t]*`{3,}[ \t]*\Z", "", text[fence.end() :])
+        return Entry("code", textwrap.dedent(body))
+    if text.startswith('"""'):
+        return Entry("prompt", text[3:].removesuffix('"""').strip())
+    if found := _COMMAND.fullmatch(text):
+        return Entry("command", found[1], (found[2] or "").strip())
+    return Entry("prompt", text)
+
+
+def mentions(text: str) -> list[tuple[str, str]]:
+    """The names after `@` and `$` in a prompt, each once: ("@", "notes.md"), ("$", "plots")."""
+    found = [("$", m[3]) if m[3] else ("@", m[1] or m[2]) for m in _MENTION.finditer(text)]
+    return list(dict.fromkeys(found))
+
+
+def approval(text: str, rule: str | None) -> Answer | None:
+    """The answer to an approval question, or None when the text is not one."""
+    word = text.strip().lower()
+    if word in ("y", "yes"):
+        return Answer(True)
+    if rule and word in ("a", "always"):
+        return Answer(True, "session")
+    if rule and word in ("p", "project"):
+        return Answer(True, "always")
+    if found := _NO.fullmatch(text.strip()):
+        return Answer(False, text=(found[1] or "").strip() or None)
+    return None
+
+
+def choices(text: str, options: list[str], *, multi: bool = False) -> str:
+    """An answer in the words of the options, given by number or by how they start. Else the text itself."""
+    parts = [part.strip() for part in text.split(",")] if multi else [text.strip()]
+    chosen = []
+    for part in parts:
+        if part.isdecimal() and 0 < int(part) <= len(options):
+            chosen.append(options[int(part) - 1])
+            continue
+        starts = [option for option in options if part and option.lower().startswith(part.lower())]
+        exact = [option for option in starts if option.lower() == part.lower()]
+        if len(exact or starts) != 1:
+            return text.strip()
+        chosen.append((exact or starts)[0])
+    return ", ".join(dict.fromkeys(chosen))
+
+
+def clock(seconds: float) -> str:
+    """A running time: 4s, 1m 05s."""
+    minutes, rest = divmod(int(seconds), 60)
+    return f"{minutes}m {rest:02d}s" if minutes else f"{rest}s"
+
+
+def elapsed(seconds: float) -> str:
+    """How long something took: 3.1 s, 1m 05s."""
+    return f"{seconds:.1f} s" if seconds < 59.95 else clock(round(seconds))

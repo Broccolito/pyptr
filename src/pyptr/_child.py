@@ -1,0 +1,322 @@
+"""One trial of a harness in a process of its own: `python -m pyptr._child JOB RESULT`.
+
+`coach()` wrote the job as JSON, and what the trials share, such as the person's objects, as a pickle. The result is
+JSON: the code of a trial could change it, so its reader trusts nothing in it and never unpickles.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import pickle
+import re
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Iterator, Mapping
+from contextlib import suppress
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ._gate import Op, Verdict
+    from ._types import Event, Message
+
+RESULT_BYTES = 64 * 2**20  # of a result file
+_ITEMS = 100_000  # in one value; a larger one is described
+_ARRAY_BYTES = 16 * 2**20
+_INT_BITS = 10_000  # Python does not write longer numbers as text
+_SAID = 50_000  # characters of a transcript
+_INTERPRETERS = re.compile(r"(python|pypy|rscript|r|perl|ruby|node|julia|ipython|jupyter)[\d.]*")
+_LOGINS = re.compile(r"\.codex/auth\.json|\.claude/\.credentials\.json|find-generic-password")
+
+FENCE_TEXT = "the coaching run's fence: {}"
+
+
+class Summary(str):
+    """The description of an object that does not travel between processes."""
+
+
+# ---------------------------------------------------------------- values as JSON
+
+
+def encode(x: Any) -> Any:
+    """A value of plain data, NumPy or pandas as JSON, and anything else as its description."""
+    from ._describe import describe
+    from ._redact import redact
+
+    try:
+        return _encoded(x, iter(range(_ITEMS)), 0)
+    except Exception:  # too large, nested too deeply, or its own code fails
+        return {"summary": redact(describe(x))}
+
+
+def _encoded(x: Any, left: Iterator[int], depth: int) -> Any:
+    next(left)  # StopIteration: too many items
+    if depth > 20:
+        raise ValueError("nested too deeply")
+    numpy, pandas = sys.modules.get("numpy"), sys.modules.get("pandas")
+    if numpy and isinstance(x, numpy.generic) and x.dtype.kind in "biufcUS":
+        x = x.item()
+    if type(x) in (str, float, bool, type(None)) or (type(x) is int and x.bit_length() < _INT_BITS):
+        return x
+
+    def each(items: Any) -> list[Any]:
+        return [_encoded(item, left, depth + 1) for item in items]
+
+    if type(x) in (list, tuple, set, frozenset):
+        return each(x) if type(x) is list else {type(x).__name__: each(x)}
+    if isinstance(x, dict) and type(x).__module__ in ("builtins", "collections"):  # a Counter too
+        return {"dict": [each(pair) for pair in x.items()]}
+    if type(x) is bytes:
+        return {"bytes": base64.b64encode(x).decode()}
+    if type(x) is complex:
+        return {"complex": [x.real, x.imag]}
+    if numpy and type(x) is numpy.ndarray:
+        if x.dtype.kind not in "biufcmM":
+            return {"array": each(x.ravel().tolist()), "shape": x.shape}
+        if x.nbytes > _ARRAY_BYTES:
+            raise ValueError("too large")
+        return {"array": base64.b64encode(x.tobytes()).decode(), "dtype": x.dtype.str, "shape": x.shape}
+    if pandas and (type(x) in (pandas.Series, pandas.DataFrame) or isinstance(x, pandas.Index)):
+
+        def column(values: Any) -> Any:
+            array = values.to_numpy()
+            return _encoded(array if array.dtype.kind in "biufcmM" else values.tolist(), left, depth + 1)
+
+        if type(x) is pandas.DataFrame:
+            columns = [column(x.iloc[:, i]) for i in range(x.shape[1])]
+            return {"frame": columns, "index": each([x.index, x.columns])}
+        if type(x) is pandas.Series:
+            return {"series": column(x), "index": each([x.index, x.name])}
+        return {"labels": column(x), "names": each(x.names)}
+    from ._describe import describe
+    from ._redact import redact
+
+    return {"summary": redact(describe(x))}
+
+
+def decode(x: Any) -> Any:
+    """What `encode()` wrote. Only plain data, arrays and tables come out of it, whatever the text holds."""
+    if isinstance(x, list):
+        return [decode(item) for item in x]
+    if not isinstance(x, dict):
+        return x
+    kind = next(iter(x))
+    match kind:
+        case "tuple" | "set" | "frozenset":
+            return {"tuple": tuple, "set": set, "frozenset": frozenset}[kind](decode(x[kind]))
+        case "dict":
+            return {decode(key): decode(value) for key, value in x[kind]}
+        case "bytes":
+            return base64.b64decode(x[kind])
+        case "complex":
+            return complex(*x[kind])
+        case "summary":
+            return Summary(x[kind])
+    library = sys.modules.get("numpy" if kind == "array" else "pandas")
+    if library is None:
+        return Summary(f"{kind} that needs a library which is not loaded here")
+    if kind == "array":
+        if "dtype" not in x:
+            values = library.empty(len(x[kind]), dtype=object)
+            values[:] = decode(x[kind])
+        elif re.fullmatch(r"[<>|=][biufcmM]\d+(\[\w+\])?", x["dtype"]):
+            values = library.frombuffer(bytearray(base64.b64decode(x[kind])), dtype=x["dtype"])
+        else:
+            raise ValueError(x["dtype"])
+        return values.reshape(x["shape"])
+    if kind == "labels":
+        values, names = decode(x[kind]), decode(x["names"])
+        return (
+            library.MultiIndex.from_tuples(values, names=names)
+            if len(names) > 1
+            else library.Index(values, name=names[0])
+        )
+    index, name = decode(x["index"])
+    if kind == "series":
+        return library.Series(decode(x[kind]), index=index, name=name)
+    table = library.DataFrame({i: decode(column) for i, column in enumerate(x[kind])}, index=index)
+    table.columns = name
+    return table
+
+
+# ---------------------------------------------------------------- the fence
+
+
+def fence(folders: tuple[str, ...]) -> Any:
+    """A policy that keeps a trial in its own folders."""
+    from . import _gate
+
+    programs = {*_gate.table()["shells"], *_gate.table()["managers"]}
+
+    def policy(op: Op) -> Verdict | None:
+        why = ""
+        if op.kind in ("write", "delete", "chdir") and not _gate._inside(op.target, folders):
+            why = "it stays in its scratch folder" if op.kind == "chdir" else "it writes only inside its scratch folder"
+        elif op.kind in ("read", "spawn") and _LOGINS.search(op.target):
+            why = "it does not read the login of Claude Code or Codex"
+        elif op.kind == "spawn":
+            for words, cwd, _ in _gate._simple(op.target, op.detail or "."):
+                name = _gate._program(words)
+                own = "/" in "".join(words[:1]) and _gate._inside(
+                    os.path.realpath(os.path.join(cwd, words[0])), folders
+                )
+                if own or name in programs or _INTERPRETERS.fullmatch(name):
+                    why = "it installs nothing and starts no shell or interpreter, whose code pyptr cannot read"
+        return _gate.Verdict("deny", FENCE_TEXT.format(why)) if why else None
+
+    return policy
+
+
+# ---------------------------------------------------------------- the trial
+
+
+def trial(job: Mapping[str, Any], args: dict[str, Any], objects: dict[str, Any]) -> dict[str, Any]:
+    """Run the task once, and tell what came of it."""
+    from . import _config, _gate, _harness, _loop, _registry
+    from ._errors import PyptrError
+    from ._gateway import _bind
+    from ._providers.fake import Fake
+    from ._session import Input, new_session
+    from ._types import to_json
+
+    ns: dict[str, Any] = {"__name__": "__main__"}
+    bound = _bind(ns, objects)
+    calls: dict[str, tuple[str, Mapping[str, Any]]] = {}
+    refused: list[str] = []
+    risks = [0]
+
+    def started(event: Event) -> None:
+        calls[event.id] = event.name, event.args
+
+    def ended(event: Event) -> None:
+        name, args = calls.pop(event.id, ("", {}))
+        if event.refused:
+            refused.append(f"{name}: {event.result.text[:1000]}")
+        elif name == "python":
+            risks.append(_gate.risk(args["code"]).level)
+        elif name in ("sh", "bg"):
+            risks.append(_gate.risk(str(args["cmd"]), kind="sh").level)
+        elif name in ("write", "edit"):
+            risks.append(2)
+
+    _harness.install()
+    _registry.hook("tool_start", started)
+    _registry.hook("tool_end", ended)
+    _registry.policy(fence(tuple(map(os.path.realpath, (os.getcwd(), os.environ["TMPDIR"])))))
+    if isinstance(args.get("model"), tuple):
+        args["model"] = Fake(*args["model"])
+    harness = _harness.Harness(args, job["rules"], job["coaching"])
+    system = "\n\n".join(filter(None, [args.get("system"), job["system"]])) or None
+    args = {**args, "system": system, "budget": job["budget"] or None}
+    error = ""
+    with _config.override(**job["settings"]):
+        session = new_session(ns=ns, kind="trial", harness=harness, **args)
+        session.state["attached"] = {name: ns[name] for name in bound}
+        session.put(Input("prompt", job["prompt"]))
+        try:
+            for _ in _loop.run(session):
+                pass
+        except PyptrError as problem:
+            session.status, error = "error", str(problem)
+    return {
+        "status": session.status,
+        "error": error or session.reason or "",
+        "text": session.text,
+        "turns": len(session.usage.rows),
+        "usage": to_json(session.usage.rows),
+        "risk": max(risks),
+        "refused": refused[:100],
+        "unmet": session.state.get("harness", {}).get("unmet", []),
+        "transcript": _transcript(session.messages),
+        "value": encode(session.value),
+        "objects": {name: encode(x) for name, x in session.objects.items() if name != "peter"},
+    }
+
+
+def _transcript(messages: list[Message]) -> str:
+    from ._types import Text
+
+    lines = []
+    for message in messages:
+        # of a prompt only what was asked, which comes after pyptr's own blocks
+        texts = [block.text for block in message.content if isinstance(block, Text)]
+        text = "\n".join(texts[-1:] if message.role == "user" else texts).strip()
+        if text:
+            lines.append(f"[{message.tool_name or message.role}] {text}")
+        for call in message.tool_calls:
+            code = call.args.get("code") if call.name == "python" else None
+            lines.append(f"[call {call.name}] {code or json.dumps(call.args, ensure_ascii=False, default=str)}")
+    return "\n".join(lines)[:_SAID]
+
+
+def write_result(result: dict[str, Any], path: str) -> None:
+    """Write the file in one step. When it is too large, the objects are only described."""
+    text = json.dumps(result, ensure_ascii=False)
+    if len(text) > RESULT_BYTES // 4:
+        result |= {"value": {"summary": "(too large)"} if result["value"] is not None else None}
+        result |= {"objects": {name: {"summary": "(too large)"} for name in result["objects"]}}
+        text = json.dumps(result, ensure_ascii=False)
+    with open(f"{path}.new", "w", encoding="utf-8", errors="backslashreplace") as file:
+        file.write(text)
+    os.replace(f"{path}.new", path)
+
+
+def read_result(path: Path) -> dict[str, Any]:
+    """The result of a trial, with its values as objects. Raises for anything that is not as it should be."""
+    if path.stat().st_size > RESULT_BYTES:
+        raise ValueError("it is too large")
+    given = json.loads(path.read_text("utf-8"))
+    kinds = {"status": str, "error": str, "text": str, "turns": int, "risk": int, "transcript": str}
+    kinds |= {"usage": list, "refused": list, "unmet": list, "objects": dict}
+    for name, kind in kinds.items():
+        if type(given[name]) is not kind:
+            raise ValueError(f"{name} is not {kind.__name__}")
+    texts = {name: list(map(str, given[name])) for name in ("refused", "unmet")}
+    objects = {name: decode(x) for name, x in given["objects"].items()}
+    return {**{name: given[name] for name in kinds}, **texts, "value": decode(given["value"]), "objects": objects}
+
+
+def kill_below(pid: int) -> None:
+    """Kill what a process started, also what has a process group of its own."""
+    below: dict[int, list[int]] = {}
+    with suppress(OSError, ValueError, subprocess.SubprocessError):
+        rows = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=30).stdout
+        for row in rows.splitlines():
+            one, parent = map(int, row.split())
+            below.setdefault(parent, []).append(one)
+    found = below.get(pid, [])
+    for one in found:
+        found += below.get(one, [])
+        with suppress(OSError):
+            os.kill(one, 9)
+
+
+def main(job: str, result: str) -> None:
+    parent = os.getppid()
+
+    def watch() -> None:
+        while os.getppid() == parent:
+            time.sleep(2)
+        kill_below(os.getpid())
+        os._exit(3)  # whoever wanted the result is gone
+
+    threading.Thread(target=watch, daemon=True).start()
+    given = json.loads(Path(job).read_text("utf-8"))
+    with open(given["shared"], "rb") as file:
+        args, objects = pickle.load(file)
+    write_result(trial(given, args, objects), result)
+    from ._tools import proc
+
+    proc._stop_all()
+    kill_below(os.getpid())
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)  # a thread that the code left behind cannot keep the process
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

@@ -1,4 +1,9 @@
-"""One lane for agent code: a process-wide lock, and a queue that brings calls to the thread that owns it."""
+"""One lane for agent code: a process-wide lock, and a queue that brings calls to the thread that owns it.
+
+A call of agent code holds the lane while it runs. The sub-agents it starts, from any of its threads and tasks, run
+inside that call: they take turns with each other and not with the call, which may be waiting for them. A background
+session waits for the lane itself, except while agent code waits for that session: then it runs inside that call too.
+"""
 
 from __future__ import annotations
 
@@ -14,10 +19,44 @@ from ._errors import Cancelled
 T = TypeVar("T")
 
 EXEC_LOCK = threading.RLock()
-_POLL = 0.02  # seconds between two looks at `done` while nothing is queued
+_POLL = 0.02  # seconds between two looks at `done` while nothing is queued, and at which lock to wait for
+
+
+class Turns:
+    """The lock that agent code of one place waits for. It changes while other agent code waits for that place."""
+
+    def __init__(self, lock: threading.RLock) -> None:
+        self._locks = [lock]
+
+    def acquire(self) -> threading.RLock:
+        while not (lock := self._locks[-1]).acquire(timeout=_POLL):  # without a timeout, Windows ignores Ctrl-C
+            pass
+        return lock
+
+    @contextmanager
+    def use(self) -> Iterator[None]:
+        """Agent code that starts inside the block waits for this."""
+        token = _turns.set(self)
+        try:
+            yield
+        finally:
+            _turns.reset(token)
+
+    @contextmanager
+    def inside(self) -> Iterator[None]:
+        """The agent code around this block waits for the session with these turns, which goes on inside its call."""
+        lock = _turns.get()._locks[-1]
+        self._locks.append(lock)
+        try:
+            yield
+            with lock:  # the code that runs now ends first
+                pass
+        finally:
+            self._locks.remove(lock)
 
 
 _agent: contextvars.ContextVar[bool] = contextvars.ContextVar("pyptr_agent", default=False)
+_turns: contextvars.ContextVar[Turns] = contextvars.ContextVar("pyptr_turns", default=Turns(EXEC_LOCK))  # noqa: B039
 _running: contextvars.ContextVar[Lane | None] = contextvars.ContextVar("pyptr_lane", default=None)
 
 
@@ -31,7 +70,8 @@ def in_agent() -> bool:
 
 
 @contextmanager
-def _marked(agent: bool) -> Iterator[None]:
+def marked(agent: bool) -> Iterator[None]:
+    """Mark what runs in the block as agent code, or as not."""
     token = _agent.set(agent)
     try:
         yield
@@ -41,20 +81,19 @@ def _marked(agent: bool) -> Iterator[None]:
 
 @contextmanager
 def agent_code() -> Iterator[None]:
-    """Hold EXEC_LOCK and mark this thread as running agent code."""
-    while not EXEC_LOCK.acquire(timeout=0.5):  # a wait without a timeout ignores Ctrl-C on Windows
-        pass
+    """Hold the lane and mark this thread as running agent code."""
+    lock = _turns.get().acquire()
     try:
-        with _marked(True):
+        with marked(True), Turns(threading.RLock()).use():
             yield
     finally:
-        EXEC_LOCK.release()
+        lock.release()
 
 
 @contextmanager
 def person() -> Iterator[None]:
     """Mark this thread as acting for the person, e.g. to store the answer to a question asked during agent code."""
-    with _marked(False):
+    with marked(False):
         yield
 
 
@@ -80,7 +119,7 @@ class _Call:
         return False
 
     def _unmarked(self) -> Any:
-        with _marked(False):
+        with marked(False):
             return self.fn()
 
     def cancel(self) -> None:

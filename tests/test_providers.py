@@ -18,10 +18,20 @@ from pyptr._types import ModelInfo
 KEY = "sk-live-0123456789"
 
 
+class Cli:
+    found = False
+
+    def find(self):
+        if not self.found:
+            raise SetupError("It is not installed.")
+        return ["/bin/x"]
+
+
 class Adapter:
     """Stands for the adapters other units write."""
 
     offered: list[ModelInfo] | ProviderError = []
+    cli = Cli()
 
     def __init__(self, rec):
         self.record, self.name = rec, rec.name
@@ -51,7 +61,7 @@ def table(monkeypatch):
     monkeypatch.setattr(_providers, "_registered", {})
     monkeypatch.setattr(_providers, "_origins", {})
     monkeypatch.setattr(Adapter, "offered", [])
-    monkeypatch.setattr(_providers.shutil, "which", lambda name: None)
+    monkeypatch.setattr(Cli, "found", False)
     for name in ("AWS_REGION", "AWS_DEFAULT_REGION", "AZURE_OPENAI_ENDPOINT"):
         monkeypatch.delenv(name, raising=False)
 
@@ -205,7 +215,7 @@ def test_the_provider_with_a_key_serves_an_unqualified_id(monkeypatch):
         ("openai/gpt-6.2-sol", r'No key for OpenAI\. Run pyptr\.setup\("openai"\)\.'),
         ("jev", r'No key for Jev\. Run pyptr\.setup\("jev"\)\.'),
         ("azure/x", r'No address for Azure OpenAI\. Set AZURE_OPENAI_ENDPOINT or run pyptr\.setup\("azure"\)\.'),
-        ("claude-code", "Claude Code is not installed"),
+        ("claude-code", r'It is not installed. Run pyptr\.setup\("claude-code"\)'),
     ],
 )
 def test_what_is_wrong_and_what_to_do(ref, text):
@@ -224,7 +234,7 @@ def test_a_provider_without_a_default_model(keys):
 def test_default_order(monkeypatch):
     with pytest.raises(SetupError, match=r"No model is set up\. Run pyptr\.setup\(\)\."):
         resolve()
-    monkeypatch.setattr(_providers.shutil, "which", lambda name: "/bin/x" if name in ("claude", "codex") else None)
+    monkeypatch.setattr(Cli, "found", True)
     provider, model, _ = resolve()
     assert (provider.name, model.id, model.price_in, model.images) == ("claude-code", "default", None, True)
     monkeypatch.setenv("GEMINI_API_KEY", KEY)

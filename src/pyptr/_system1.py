@@ -60,7 +60,7 @@ class Decision:
         meta: What is known about the call: `ref`, `model`, `question`, `calibrated` (None: unknown), `date`,
             `cached`, `errors`, `requests` and `usage`. All answers of one call share it.
 
-    Example:
+    Examples:
         >>> answer = peter("Is it about a dog?", text, model="jev")
         >>> if answer: print(answer.prob)
     """
@@ -190,7 +190,7 @@ def prob(x: Any) -> Any:
     Raises:
         ConfigError: `x` carries no probabilities.
 
-    Example:
+    Examples:
         >>> answers = peter("Is this a randomised trial?", papers["abstract"], model="jev")
         >>> papers["p"] = pyptr.prob(answers)
     """
@@ -773,7 +773,7 @@ class Cache:
         Returns:
             `path` ("memory" outside a project), `answers` (how many) and `bytes`.
 
-        Example:
+        Examples:
             >>> pyptr.cache.info()["answers"]
         """
         folder = self._folder()
@@ -785,7 +785,7 @@ class Cache:
     def prune(self, days: float = 90) -> int:
         """Remove the answers of this project that were not used for some days, and return how many.
 
-        Example:
+        Examples:
             >>> pyptr.cache.prune(days=30)
         """
         return self._remove(time.time() - days * 86400)
@@ -793,7 +793,7 @@ class Cache:
     def clear(self) -> int:
         """Remove all answers of this project, and return how many. The next calls ask the model again.
 
-        Example:
+        Examples:
             >>> pyptr.cache.clear()
         """
         found = len(self._memory) if self._folder() is None else 0

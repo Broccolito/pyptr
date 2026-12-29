@@ -203,7 +203,7 @@ def _summary(run: Run, older: list[int], size: int, window: int) -> str | None:
         if reply.stop_reason == "stop" and not reply.tool_calls and reply.text.strip():
             return reply.text.strip()
         problem = reply.error or NO_SUMMARY_TEXT
-        if reply.error and not _TOO_LONG.search(reply.error):
+        if (reply.error or reply.stop_reason == "refusal") and not _TOO_LONG.search(problem):
             break
         if reply.error and not attempt:
             history = _prompt.sendable(session.messages, _newer_half(session.messages, older), run, model)

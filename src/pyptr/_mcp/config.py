@@ -359,7 +359,7 @@ def mcp_add(
         ConfigError: An argument is wrong or holds a secret, or the file is not usable. Nothing is changed then.
         PermissionDenied: Code run by the model called it.
 
-    Example:
+    Examples:
         >>> pyptr.mcp_add("files", "npx", ["-y", "@modelcontextprotocol/server-filesystem", "."])
     """
     _refuse_agent("pyptr.mcp_add()")
@@ -401,7 +401,7 @@ def mcp_remove(name: str, scope: str = "user") -> bool:
     Raises:
         PermissionDenied: Code run by the model called it.
 
-    Example:
+    Examples:
         >>> pyptr.mcp_remove("files")
         True
     """

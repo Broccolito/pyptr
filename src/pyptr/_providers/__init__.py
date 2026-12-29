@@ -11,7 +11,6 @@ import importlib
 import json
 import os
 import re
-import shutil
 import socket
 import threading
 from collections.abc import Callable, Iterator, Sequence
@@ -178,10 +177,8 @@ def _credential(rec: ProviderRecord) -> tuple[str | None, str]:
             why = f'{name} holds a Claude subscription token, which the API refuses. Use an API key, or model="claude-code".'
         elif value:
             return value, name
-    try:
-        from .._auth import stored_key
-    except ImportError:
-        return None, why
+    from .._auth import stored_key
+
     key = stored_key(rec.name)
     return (key, f"{rec.name} key") if key else (None, why)
 
@@ -192,9 +189,11 @@ def _status(rec: ProviderRecord) -> tuple[bool, str]:
     if rec.extra.get("enabled") is False:
         return False, f"{rec.label} is turned off in the settings (providers.{rec.name}.enabled)."
     if command := rec.extra.get("command"):
-        chosen = _config.get("cli_path").get(command, command)
-        found = shutil.which(chosen if isinstance(chosen, str) else chosen[0])
-        return bool(found), f"{command} command" if found else f"{rec.label} is not installed. Run {setup}."
+        try:
+            cli_command(rec)
+        except SetupError as error:
+            return False, f"{error.message} Run {setup}."
+        return True, f"{command} command"
     if rec.api not in (*ADAPTERS, "custom"):
         return False, f"providers.{rec.name}.api is {rec.api!r}. Use one of {', '.join(ADAPTERS)}."
     if rec.api != "custom" and rec.base_url is None:
@@ -210,6 +209,16 @@ def _status(rec: ProviderRecord) -> tuple[bool, str]:
     if rec.env and not rec.extra.get("key_optional"):
         return False, why or f"No key for {rec.label}. Run {setup}."
     return True, rec.base_url or "no key needed"
+
+
+def cli_command(rec: ProviderRecord) -> list[str]:
+    """The command of a provider that is a program on this computer.
+
+    Raises:
+        SetupError: It is not installed.
+    """
+    route: Any = _provider(rec, "")
+    return route.cli.find()
 
 
 def resolve(ref: str | Provider | None = None, *, kind: str = "chat") -> tuple[Provider, ModelInfo, str | None]:
@@ -367,7 +376,7 @@ def providers() -> list[dict[str, Any]]:
         One dict per provider: `name`, `label`, `ready`, `why` (the key's source, or what to do) and `models` (how
         many the catalogue lists).
 
-    Example:
+    Examples:
         >>> [p["name"] for p in pyptr.providers() if p["ready"]]
     """
     rows = []
@@ -375,7 +384,7 @@ def providers() -> list[dict[str, Any]]:
         row = {"name": name, "label": name, "ready": False, "why": "", "models": 0}
         try:
             rec = record(name)
-            row["label"], row["models"] = rec.label, len(_offline(rec))
+            row["label"], row["models"] = rec.label, len(offline(rec))
             if rec.api == "custom":
                 _provider(rec, "")
             row["ready"], row["why"] = _status(rec)
@@ -391,27 +400,28 @@ def models(provider: str | None = None, *, kind: str | None = None) -> list[Mode
     """The models pyptr knows.
 
     Args:
-        provider: A provider's name, or text to look for in model names. A local provider (`ollama`) is asked what
-            it has installed; the others are listed from the shipped catalogue, which may be behind.
+        provider: A provider's name, or text to look for in model names. A program on this computer (`ollama`,
+            `claude-code`, `codex`) is asked what it has; the others are listed from the shipped catalogue, which may
+            be behind.
         kind: `chat` or `decision`; both when omitted.
 
     Raises:
-        ProviderError: The local server does not answer.
+        ProviderError: The local program does not answer.
 
-    Example:
+    Examples:
         >>> pyptr.models("anthropic")
         >>> pyptr.models("gemini", kind="chat")
     """
     if provider and _name(provider) in _names():
         rec = record(_name(provider))
-        found = _provider(rec, "").models() if rec.local else _offline(rec)
+        found = _provider(rec, "").models() if rec.local or "command" in rec.extra else offline(rec)
     else:
         text = (provider or "").lower()
-        found = [m for name in _names() for m in _offline(record(name)) if text in f"{m.ref} {m.name}".lower()]
+        found = [m for name in _names() for m in offline(record(name)) if text in f"{m.ref} {m.name}".lower()]
     return [m for m in found if kind in (None, m.kind)]
 
 
-def _offline(rec: ProviderRecord) -> list[ModelInfo]:
+def offline(rec: ProviderRecord) -> list[ModelInfo]:
     """The declared and catalogue models of a provider, each id once."""
     known = {m.id: m for m in _catalog.listing(rec.name)}
     known |= {m.id: m for m in _declared(rec)}

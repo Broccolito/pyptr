@@ -18,7 +18,7 @@ from urllib.parse import quote, urlsplit
 from .._errors import ProviderError, SetupError
 from .._redact import redact, register_secret
 from .._types import Delta, Image, Message, ModelInfo, Request, Thinking, ToolCall
-from . import ProviderRecord, _catalog, _http, _offline, key_for
+from . import ProviderRecord, _catalog, _http, key_for, offline
 from .anthropic import (
     NO_IMAGES_TEXT,
     Reply,
@@ -51,7 +51,7 @@ class Bedrock:
         self.name, self.record = record.name, record
 
     def models(self) -> list[ModelInfo]:
-        return _offline(self.record)
+        return offline(self.record)
 
     def stream(self, request: Request) -> Iterator[Delta | Message]:
         yield from respond(request, self._events)
@@ -209,7 +209,7 @@ def _frame_headers(data: bytes) -> dict[str, str]:
 def _error(headers: Mapping[str, str], payload: bytes) -> ProviderError:
     """The error of an exception or error message inside the stream."""
     kind = headers.get(":exception-type") or headers.get(":error-code") or "error"
-    text = _http._explain(payload.decode("utf-8", "replace"))[1] or headers.get(":error-message") or "no message"
+    text = _http.explain(payload.decode("utf-8", "replace"))[1] or headers.get(":error-message") or "no message"
     return ProviderError(redact(f"{kind}: {text}"), retryable=kind in TRANSIENT)
 
 

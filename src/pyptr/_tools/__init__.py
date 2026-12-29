@@ -20,7 +20,7 @@ from .._types import EvalResult, Image, Question, Text, Tool, ToolCall, ToolResu
 from . import files, output
 
 if TYPE_CHECKING:
-    from .._loop import Run  # type: ignore[import-not-found, unused-ignore]
+    from .._loop import Run
 
 RESULT_TOKENS = 4000  # of one result
 _ROOM = 500  # tokens for the notes on top of a result that was already cut
@@ -109,11 +109,9 @@ def read_file(path: str, *, offset: int | None = None, limit: int | None = None)
     """`files.read`, which also finds the files of skills: `skill:<name>/<path>`."""
     if not str(path).startswith("skill:"):
         return files.read(path, offset=offset, limit=limit)
-    found = None
-    with suppress(ImportError):
-        from .. import _skills  # type: ignore[attr-defined, unused-ignore]
+    from .._session import attempt
 
-        found = _skills.resolve(path)
+    found = attempt("_skills", "resolve", path)
     if found is None:
         return ToolResult.of(f"There is no file {path}.", is_error=True)
     return files.read(found, offset=offset, limit=limit)
@@ -311,7 +309,7 @@ def _dispatch(run: Run, tool: Tool, call: ToolCall) -> ToolResult:
         if run.cancel.is_set():
             raise _Refused(ABORTED_TEXT)
         ran = True
-        result = _as_result(_execute(run, tool, args))
+        result = _registry.as_result(_execute(run, tool, args))
         refused = result.details.get("status") == "blocked"
     except _Refused as error:
         result, refused = ToolResult.of(str(error), is_error=True), True
@@ -349,11 +347,7 @@ def _end(run: Run, id: str, name: str, result: ToolResult, begun: float, refused
     """Announce the end of a call. Returns the result, or what a hook puts in its place."""
     elapsed = time.perf_counter() - begun
     for answer in run.session.emit("tool_end", id=id, name=name, result=result, elapsed=elapsed, refused=refused):
-        if "result" in answer:
-            given = _as_result(answer["result"])
-            if given is not answer["result"]:  # only a text: it failed, or ends the run, as before
-                given = replace(result, content=given.content, value=given.value)
-            result = given
+        result = answer.get("result", result)
     return result
 
 
@@ -377,7 +371,7 @@ def _detail(name: str, args: Mapping[str, Any]) -> str:
         return str(args.get("code" if name == "python" else "content", ""))
     if name == "edit":
         with suppress(Exception):  # wrong edits are the tool's to report
-            pairs = files._pairs(args["edits"])
+            pairs = files.edit_pairs(args["edits"])
             sides = [[*("-" + x for x in old.split("\n")), *("+" + x for x in new.split("\n"))] for old, new in pairs]
             return "\n@@\n".join("\n".join(lines) for lines in sides)
     return _json(args, indent=2)
@@ -392,14 +386,6 @@ def _execute(run: Run, tool: Tool, args: dict[str, Any]) -> Any:
             return tool.fn(run, **args)
 
     return run.lane.call(work)
-
-
-def _as_result(value: Any) -> ToolResult:
-    if isinstance(value, ToolResult):
-        return value
-    if isinstance(value, Image):
-        return ToolResult([value], value=value)
-    return ToolResult([Text(value if isinstance(value, str) else "" if value is None else repr(value))], value=value)
 
 
 def _redacted(result: ToolResult) -> ToolResult:

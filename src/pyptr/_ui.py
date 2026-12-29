@@ -27,16 +27,18 @@ _NO = re.compile(r"no?(?:[,.;:!]*\s+(.*)|[,.;:!]*)$", re.IGNORECASE | re.DOTALL)
 
 def pick(session: Session | None) -> UI:
     """The front end for a run that starts here."""
-    from ._session import optional
+    from ._session import attempt
 
     settings = session.settings if session is not None else {}
     quiet = settings.get("quiet")
     if quiet or (quiet is None and _config.get("quiet")) or (_lane.in_agent() and not getattr(session, "parent", None)):
         return QuietUI()
     if session is not None:
-        for make in [*FRONTENDS, optional("_jupyter", "ui"), optional("_console", "ui")]:
-            if make and (ui := make(session)) is not None:
+        for make in FRONTENDS:
+            if (ui := make(session)) is not None:
                 return ui
+        if (ui := attempt("_jupyter", "ui", session) or attempt("_console", "ui", session)) is not None:
+            return ui
     person, verbose = _config.can_ask(), _config.get("verbose")
     return PlainUI(can_ask=person) if (person if verbose is None else verbose) else QuietUI()
 

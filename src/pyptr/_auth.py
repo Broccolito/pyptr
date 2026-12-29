@@ -574,7 +574,7 @@ def _callback(path: str, state: str | None, port: int | None) -> Iterator[tuple[
         server.server_close()
 
 
-def _open_browser(url: str) -> bool:
+def open_browser(url: str) -> bool:
     """Open a page in a browser on this computer. False when there is none, as over SSH."""
     import webbrowser
 
@@ -586,7 +586,7 @@ def _open_browser(url: str) -> bool:
 
 def _returned(url: str, wait: Callable[[], str], ask: Ask) -> str:
     """Send the person to a page and return the address the browser ended on, pasted when no browser is here."""
-    if _open_browser(url):
+    if open_browser(url):
         return wait()
     question = (
         f"Open this address in a browser and sign in:\n{url}\n"

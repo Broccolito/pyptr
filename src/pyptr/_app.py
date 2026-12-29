@@ -28,7 +28,7 @@ from types import ModuleType
 from typing import Any, overload
 from urllib.parse import parse_qs, urlsplit
 
-from . import _config, _gate, _lane, _text, _workspace
+from . import _config, _gate, _lane, _text, _ui, _workspace
 from ._errors import ConfigError, Denied, PermissionDenied, PyptrError, SetupError
 from ._redact import child_env, redact
 
@@ -162,7 +162,7 @@ def app(
         ConfigError: There is no `app.py`, or it fails the static checks.
         PyptrError: The app did not start.
 
-    Example:
+    Examples:
         >>> peter.app("markers", App(app_ui, server)).url
     """
     _check_id(id)
@@ -191,7 +191,7 @@ def artifacts(id: str | None = None, *, open: bool = False, stop: bool = False, 
     Raises:
         ValueError: There is no such app or version, or the arguments do not go together.
 
-    Example:
+    Examples:
         >>> pyptr.artifacts("markers", version=2)
     """
     if id is None:
@@ -229,9 +229,9 @@ def _allowed[T](id: str, what: str, fn: Callable[[], T]) -> T:
 # ---------------------------------------------------------------- files
 
 
-def _root() -> Path:
+def artifacts_dir(*, create: bool = False) -> Path:
     """`.pyptr/artifacts` of the project, or in the temporary folder that sessions use without a project."""
-    sessions = _config.sessions_dir()
+    sessions = _config.sessions_dir(create=create)
     return (sessions.parent if sessions.name == "sessions" else sessions) / "artifacts"
 
 
@@ -244,7 +244,7 @@ def _shown(path: Path) -> str:
 def _find(id: str) -> Artifact:
     if id in _running:
         return _running[id]
-    folder = _root() / id
+    folder = artifacts_dir() / id
     stored = _config.read_object(folder / "artifact.json")
     if not stored:
         raise ValueError("`id` does not name an existing artifact; see pyptr.artifacts().")
@@ -266,8 +266,7 @@ def _listing() -> list[dict[str, Any]]:
     from ._mcp.namespace import Listing
 
     found, unreadable = dict(_running), []
-    project = _config.project_dir()
-    for file in () if project and not project.exists() else _root().glob("*/artifact.json"):
+    for file in artifacts_dir().glob("*/artifact.json"):
         id = file.parent.name
         try:
             found.setdefault(id, _find(id))
@@ -378,7 +377,7 @@ def _publish_file(
     id: str, title: str | None, ns: dict[str, Any], port: int | None, open: bool | None, version: int | None = None
 ) -> Artifact:
     """Serve app.py as a new version, or a version that was kept."""
-    folder = _root() / id
+    folder = artifacts_dir(create=True) / id
     stored = _config.read_object(folder / "artifact.json")
     path = folder / "app.py"
     if version is not None:
@@ -427,7 +426,12 @@ def _run() -> Any:
 def _guard(source: str = "", ns: Mapping[str, Any] | None = None) -> _gate.Guard:
     """The gate for an app the agent wrote. Launching it was the approval its mode asks for."""
     run = _run()
-    base = run.guard if run else _gate.Guard(_config.get("mode"), _config.project_root(), _gate.rules(), None)
+    if run:
+        base = run.guard
+    else:
+        ui = _ui.pick(None)  # a person, whom the terminal can ask
+        ask = ui.approve if ui.can_ask else None
+        base = _gate.Guard(_config.get("mode"), _config.project_root(), _gate.rules(), ask)
     mode = "yolo" if base.mode == "yolo" else "auto"
     guard = _gate.Guard(mode, base.root, base.rules, base.ask, on_write=base.on_write)
     refusal = _gate.decide(_gate.check_code(source, guard, ns or {}), guard, tool="python", detail=source)
@@ -486,14 +490,14 @@ def _launch(
 
 
 def _open_page(artifact: Artifact) -> None:
-    from ._auth import _open_browser
+    from ._auth import open_browser
 
-    _open_browser(artifact.url or "")
+    open_browser(artifact.url or "")
 
 
 def _explain(error: BaseException) -> str:
     """The error, and the lines of the user's or the agent's code it came through."""
-    frames = [f for f in traceback.extract_tb(error.__traceback__) if _workspace._place(f.filename) == "user"]
+    frames = [f for f in traceback.extract_tb(error.__traceback__) if _workspace.place(f.filename) == "user"]
     lines = [f"  {os.path.basename(f.filename)}, line {f.lineno}, in {f.name}: {f.line}" for f in frames[-5:]]
     return "\n".join(["".join(traceback.format_exception_only(error)).strip(), *lines])
 
@@ -736,7 +740,7 @@ def _browse(artifact: Artifact, url: str, done: threading.Event) -> None:
                 report("the Shiny session disconnected: the server function failed")
             elif not state["connected"]:
                 report(f"the Shiny session did not connect within {PAGE_LIMIT} s")
-            file = _root() / artifact.id / "run" / f"screenshot-v{artifact.version:03d}.png"
+            file = artifacts_dir() / artifact.id / "run" / f"screenshot-v{artifact.version:03d}.png"
             file.parent.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=file)
             artifact.screenshot = file

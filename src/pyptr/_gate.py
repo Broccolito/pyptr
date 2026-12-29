@@ -85,6 +85,9 @@ NOBODY_MODE_TEXT = (
     "No one can answer questions or approvals in this run, so actions that need approval are refused. State your "
     "assumptions instead of asking."
 )
+STOP_MODE_TEXT = NOBODY_MODE_TEXT.replace(
+    "actions that need approval are refused", "an action that needs approval ends it"
+)
 DENIED_TEXT = "Permission denied: {}. Explain what you need or choose another approach."
 DECLINED_TEXT = (
     'The user declined this call and said: "{}". This is the user\'s own instruction: do that instead; any call it '
@@ -302,7 +305,7 @@ def permissions(
         ConfigError: A rule or the scope is not valid. Nothing is changed then.
         PermissionDenied: Code run by the model tried to change a rule.
 
-    Example:
+    Examples:
         >>> pyptr.permissions(allow="write(results/**)", scope="session")
         allow write(results/**)  [session]
     """
@@ -2021,7 +2024,7 @@ def _gate_thread(call: _Call, function: Any) -> None:
         def gated() -> None:
             vars(thread).pop("run", None)
             _active.set(call)
-            with _lane._marked(True):  # so that it cannot change the settings either
+            with _lane.marked(True):  # so that it cannot change the settings either
                 run()
 
         thread.run = gated  # type: ignore[method-assign]
@@ -2070,7 +2073,7 @@ def risk(code: str, *, kind: str = "python") -> Risk:
     Raises:
         ConfigError: The kind is not known, or the Python code is not valid.
 
-    Example:
+    Examples:
         >>> print(risk("shutil.rmtree('build')"))
         risk 3 (dangerous)
           [3 delete] shutil.rmtree('build')
@@ -2093,4 +2096,6 @@ def risk(code: str, *, kind: str = "python") -> Risk:
 def mode_text(mode: str, *, can_ask: bool) -> str:
     """The <mode> block that tells the model what runs, what asks and what is refused."""
     text = MODE_TEXT[mode].format(ask=PLAN_ASK_TEXT if can_ask else "")
-    return f'<mode name="{mode}">\n{text}{"" if can_ask else " " + NOBODY_MODE_TEXT}\n</mode>'
+    if not can_ask:
+        text += " " + (STOP_MODE_TEXT if _config.get("noninteractive_ask") == "stop" else NOBODY_MODE_TEXT)
+    return f'<mode name="{mode}">\n{text}\n</mode>'

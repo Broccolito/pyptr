@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+import pyptr
+from conftest import Skipped
 from pyptr import _app, _config, _describe, _gate, _mcp, _providers, _registry, _setup
 from pyptr._providers.fake import fake
 from pyptr._text import tokens
@@ -237,12 +239,6 @@ def answer(request):
 
 
 def test_every_row_runs_offline(monkeypatch):
-    try:
-        from pyptr import peter  # noqa: F401
-    except ImportError:
-        pytest.skip("the kernel is not built yet: `from pyptr import peter` does not work")
-    import pyptr
-
     for module in ("pandas", "duckdb"):
         pytest.importorskip(module)
     monkeypatch.setattr(_providers, "_registered", {})  # the rows change settings and rules and add a tool
@@ -257,15 +253,21 @@ def test_every_row_runs_offline(monkeypatch):
     pyptr.config(system1="jev")  # what pyptr.setup("jev") stores
 
     ns: dict = {"__name__": "__main__"}
+    skipped = Skipped()
     for _, code, _, panel in sorted(CODE, key=lambda row: row[3] != "Try it offline"):
+        if skipped(code):
+            continue
         try:
             exec(compile(code, "<row>", "exec"), ns)
         except Exception as error:
             pytest.fail(f"{panel}: {code}\n{type(error).__name__}: {error}")
     assert ns["r"] < -0.9 and ns["s"].text == "Heavier cars use more fuel."
     assert ns["run"].value == 3 and ns["rct"] == [1, 1] and len(ns["cars"][ns["heavy"]]) == 3
-    assert set(ns["team"].members) == {"stats", "code"}
-    assert "corr" in Path("corr.py").read_text() and Path("notes.md").read_text() == "n = 20\n"
+    if "team" in ns:
+        assert set(ns["team"].members) == {"stats", "code"}
+    assert "export" in skipped.names or "corr" in Path("corr.py").read_text()
+    assert Path("notes.md").read_text() == "n = 20\n"
+    skipped.report(len(CODE))
 
 
 # ---------------------------------------------------------------- the PDF

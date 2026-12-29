@@ -15,14 +15,14 @@ import types
 import typing
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from ._errors import ConfigError, PermissionDenied
 from ._lane import in_agent
 from ._redact import redact
 from ._text import closest
-from ._types import EVENTS, Event, Tool
+from ._types import EVENTS, Event, Image, Text, Tool, ToolResult
 
 Matcher = str | Callable[[Event], Any] | None
 
@@ -147,7 +147,7 @@ def tool(
     Raises:
         ConfigError: The name, a parameter type or a missing docstring makes it unusable.
 
-    Example:
+    Examples:
         >>> @pyptr.tool(readonly=True)
         ... def count_rows(table: str) -> int:
         ...     '''Count the rows of a table in the lab database.'''
@@ -345,7 +345,7 @@ def hook(event: str, fn: Callable[[Event], Any] | None = None, *, matcher: Match
     Raises:
         ConfigError: There is no such event.
 
-    Example:
+    Examples:
         >>> @pyptr.hook("tool_start", matcher="write")
         ... def only_results(event):
         ...     if not event.args["path"].startswith("results/"):
@@ -377,10 +377,12 @@ def emit(event: Event, listeners: Iterable[Callable[[Event], Any]] = ()) -> list
     answers: list[dict[str, Any]] = []
     for fn, matcher in (*((fn, None) for fn in listeners), *((h.fn, h.matcher) for h in hooks)):
         try:
-            if not _matches(matcher, event):
+            if not matches(matcher, event):
                 continue
             answer = fn(event)
             if isinstance(answer, dict):
+                if event.type == "tool_end" and "result" in answer:
+                    answer = answer | {"result": as_result(answer["result"], event.data["result"])}
                 event.data.update({key: value for key, value in answer.items() if key in event.data})
                 answers.append(answer)
             elif answer is not None and event.type == "tool_start":
@@ -400,7 +402,15 @@ def emit(event: Event, listeners: Iterable[Callable[[Event], Any]] = ()) -> list
     return answers
 
 
-def _matches(matcher: Matcher, event: Event) -> bool:
+def as_result(value: Any, before: ToolResult | None = None) -> ToolResult:
+    """What a tool or a hook gave, as a result. A text in place of one says no more than that: the call failed as before."""
+    if isinstance(value, ToolResult):
+        return value
+    text = value if isinstance(value, str) else "" if value is None else repr(value)
+    return replace(before or ToolResult(), content=[value if isinstance(value, Image) else Text(text)], value=value)
+
+
+def matches(matcher: Matcher, event: Event) -> bool:
     if matcher is None:
         return True
     if callable(matcher):
@@ -435,7 +445,7 @@ def command(name: str, fn: Callable[[Any, str], Any] | None = None, *, help: str
     Raises:
         ConfigError: The name has a space or a slash.
 
-    Example:
+    Examples:
         >>> @pyptr.command("rows")
         ... def rows(console, args):
         ...     '''Show the size of an object.'''
@@ -466,7 +476,7 @@ def provider(name: str, factory: Callable[[], Any] | None = None, **meta: Any) -
     Returns:
         The factory, or a decorator when called without one.
 
-    Example:
+    Examples:
         >>> @pyptr.provider("lab", local=True)
         ... class Lab:
         ...     name = "lab"
@@ -505,7 +515,7 @@ def policy(fn: Callable[[Any], Any]) -> Callable[[Any], Any]:
         fn: Called with each operation that is about to happen. It returns a verdict, or None for no opinion. It
             is returned unchanged.
 
-    Example:
+    Examples:
         >>> @pyptr.policy
         ... def keep_raw(op):
         ...     if op.kind in ("write", "delete") and "/raw/" in op.target:
@@ -526,7 +536,7 @@ def listing() -> list[dict[str, str]]:
     Returns:
         One dict per item: `kind`, `name` and `source` ("builtin", "user", or the package or plugin).
 
-    Example:
+    Examples:
         >>> [item["name"] for item in pyptr.registry() if item["source"] == "user"]
         ['count_rows']
     """

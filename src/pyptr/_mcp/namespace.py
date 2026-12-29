@@ -343,7 +343,7 @@ def mcp(server: str | None = None, *, tools: bool = False, refresh: bool = False
         McpError: The named server does not exist or cannot be used. A failing server is only a warning when all
             are listed.
 
-    Example:
+    Examples:
         >>> pyptr.mcp("github", tools=True)
     """
     specs = load()

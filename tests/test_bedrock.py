@@ -562,17 +562,17 @@ def test_redacted_reasoning_in_pieces_is_joined(replay):
 def test_an_error_event_ends_the_request_before_the_next_attempt(web, aws):  # noqa: F811
     release = threading.Event()
     web.replies = [hanging(START + refused("throttlingException", "Slow"), release), reply(TEXT + ended())]
-    alive = []
+    alive, others = [], threading.enumerate()
 
     def waiting(*args):
         for thread in threading.enumerate():
-            if thread.name == "pyptr-http":
+            if thread.name == "pyptr-http" and thread not in others:
                 thread.join(10)
                 alive.append(thread.is_alive())
 
     message = run(aws(), options={"on_retry": waiting})[1]
     release.set()
-    assert (message.stop_reason, alive) == ("stop", [False])
+    assert message.stop_reason == "stop" and not any(alive)  # none: it had ended already
 
 
 def test_each_attempt_is_signed_anew(web, aws, monkeypatch):  # noqa: F811

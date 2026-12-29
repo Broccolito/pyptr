@@ -172,7 +172,7 @@ def _end(
     process: subprocess.Popen[bytes], outbox: queue.SimpleQueue[bytes | None], errors: IO[bytes], owner: int
 ) -> None:
     if os.getpid() == owner and process.poll() is None:  # a forked copy of this process does not own it
-        proc._kill(process)
+        proc.kill(process)
     outbox.put(None)
     errors.close()
 

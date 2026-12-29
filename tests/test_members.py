@@ -18,7 +18,7 @@ import polars as pl
 import pytest
 
 import pyptr
-from pyptr import _gate, _lane, _registry
+from pyptr import _gate, _lane, _registry, _store
 from pyptr._errors import PermissionDenied, PyptrError
 from pyptr._tools.members import Members, _mismatch
 from pyptr._types import Answer, Image, Text, Tool, ToolResult
@@ -451,10 +451,10 @@ def test_compact(agent, monkeypatch):
     run = agent()
     assert not python(run, "peter.compact()").is_error
     assert seen == [(run, "agent")]
-    monkeypatch.setattr(pyptr, "last", lambda: SimpleNamespace(compact=lambda: seen.append("person")), raising=False)
+    monkeypatch.setattr(_store, "last", lambda: SimpleNamespace(compact=lambda: seen.append("person")))
     peter.compact()
     assert seen[-1] == "person"
-    monkeypatch.setattr(pyptr, "last", lambda: None, raising=False)
+    monkeypatch.setattr(_store, "last", lambda: None)
     with pytest.raises(PyptrError, match="no session"):
         peter.compact()
 
@@ -504,7 +504,7 @@ def test_app_and_mcp_are_loaded_when_used():
 
 
 def test_a_registered_tool_is_a_member(agent):
-    @pyptr.registry.tool if hasattr(pyptr, "registry") else _registry.tool
+    @pyptr.tool
     def double(n: int, times: int = 2) -> int:
         """Double a number."""
         return n * times

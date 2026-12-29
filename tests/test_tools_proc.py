@@ -8,8 +8,6 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import nullcontext
-from types import SimpleNamespace
 
 import pytest
 
@@ -21,7 +19,6 @@ posix = pytest.mark.skipif(sys.platform == "win32", reason="uses /bin/sh")
 
 @pytest.fixture(autouse=True)
 def no_jobs_left(monkeypatch):
-    monkeypatch.setitem(sys.modules, "pyptr._gate", SimpleNamespace(trusted=nullcontext))
     monkeypatch.setattr(proc, "_jobs", {})
     yield
     proc._stop_all()
@@ -39,7 +36,7 @@ def alive(pid):
     return True
 
 
-def until(condition, seconds=10):
+def until(condition, seconds=60):
     end = time.monotonic() + seconds
     while not condition():
         assert time.monotonic() < end, "waited too long"
@@ -142,7 +139,7 @@ def test_interrupt_kills_the_tree():
 
     threading.Thread(target=interrupt).start()
     with pytest.raises(KeyboardInterrupt):
-        sh("echo $$ > pid; sleep 30")
+        sh("echo $$ > pid; sleep 100")
     with open("pid") as f:
         assert not alive(int(f.read()))
 

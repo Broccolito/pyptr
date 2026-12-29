@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import contextvars
 import json as jsonlib
@@ -74,7 +75,15 @@ def client() -> httpx2.Client:
                 mounts={f"all://{host}": None for host in ("127.0.0.1", "localhost", "[::1]")},
             )
             _client_pid = os.getpid()
+            atexit.register(_close)
         return _client
+
+
+def _close() -> None:
+    global _client
+    if _client is not None:
+        _client.close()
+        _client = None  # another part of pyptr may still say goodbye to a server
 
 
 def send(
@@ -105,7 +114,7 @@ def stream_sse(
     headers: Mapping[str, str],
     json: Any,
     cancel: threading.Event,
-    timeout: float = 120,
+    timeout: float | None = None,
 ) -> Iterator[tuple[str, str]]:
     """Send a request and yield the (event, data) pairs of its server-sent event stream.
 
@@ -117,7 +126,8 @@ def stream_sse(
         headers: Request headers, the key included.
         json: The request body.
         cancel: Set it to stop.
-        timeout: Longest silence in seconds, before the first byte or between two chunks.
+        timeout: Longest silence in seconds. By default the settings `first_byte_timeout` and, after the first byte,
+            `idle_timeout`.
 
     Raises:
         ProviderError: The server cannot be reached, answers with an error, or `cancel` was set.
@@ -132,21 +142,25 @@ def stream_bytes(
     headers: Mapping[str, str],
     json: Any,
     cancel: threading.Event,
-    timeout: float = 120,
+    timeout: float | None = None,
+    on_headers: Callable[[Mapping[str, str]], None] | None = None,
 ) -> Iterator[bytes]:
-    """The raw chunks of a streamed reply; as `stream_sse()` otherwise. A `json` of type bytes is sent as it is."""
+    """The raw chunks of a streamed reply; as `stream_sse()` otherwise. A `json` of type bytes is sent as it is.
+    `on_headers` gets the headers of a reply that is no error, before the first chunk."""
     sent, body = _prepare(headers, json)
     if cancel.is_set():
         raise ProviderError("The request was cancelled.")
-    reader = _Reader(method, url, sent, body, timeout)
+    first, idle = timeout or _config.get("first_byte_timeout"), timeout or _config.get("idle_timeout")
+    reader = _Reader(method, url, sent, body, max(first, idle), on_headers)
     settings = contextvars.copy_context()  # those of this call count on the thread too
     threading.Thread(target=settings.run, args=(reader.run,), name="pyptr-http", daemon=True).start()
+    end = time.monotonic() + _config.get("connect_timeout") + first
     try:
         while True:
             try:
                 item = reader.chunks.get(timeout=0.1)
             except queue.Empty:
-                item = b""
+                item = b"" if time.monotonic() < end else _silent(urlsplit(url).netloc)
             if cancel.is_set():
                 raise ProviderError("The request was cancelled.")
             if item is None:
@@ -155,6 +169,7 @@ def stream_bytes(
                 raise item
             if item:
                 yield item
+                end = time.monotonic() + idle
     finally:
         reader.stop()
 
@@ -162,8 +177,17 @@ def stream_bytes(
 class _Reader:
     """Reads one reply on its own thread."""
 
-    def __init__(self, method: str, url: str, headers: dict[str, str], body: bytes | None, timeout: float) -> None:
+    def __init__(
+        self,
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        body: bytes | None,
+        timeout: float,
+        on_headers: Callable[[Mapping[str, str]], None] | None,
+    ) -> None:
         self.method, self.url, self.headers, self.body = method, url, headers, body
+        self.on_headers = on_headers
         self.chunks: queue.SimpleQueue[bytes | ProviderError | None] = queue.SimpleQueue()  # None ends it
         self.timeout = timeout
         self.log: list[bytes] | None = [] if _config.get("wire_log") else None
@@ -194,6 +218,8 @@ class _Reader:
             if self.stopped:  # before the headers came
                 return None
             refused, problem = response.status_code >= 300, b""
+            if self.on_headers and not refused:
+                self.on_headers(response.headers)
             for chunk in response.iter_bytes():
                 if self.stopped or len(problem) > ERROR_BYTES:
                     break
@@ -369,7 +395,7 @@ def failed(request: Request, error: Exception, content: Sequence[Block] = (), *,
 def status_error(status: int, headers: Mapping[str, str], body: bytes, *, secrets: Mapping[str, str]) -> HttpError:
     """The error of a reply with an error status. `secrets` are the request headers; their keys never appear in it."""
     raw = body.decode("utf-8", "replace")
-    kind, text = _explain(raw)
+    kind, text = explain(raw)
     if 300 <= status < 400:
         text = f"the server redirects to {headers.get('location', 'another address')}, which is not followed"
     message = f"HTTP {status}{f' {kind}' if kind else ''}: {text.strip() or 'no message'}"
@@ -385,7 +411,7 @@ def status_error(status: int, headers: Mapping[str, str], body: bytes, *, secret
     return error
 
 
-def _explain(raw: str) -> tuple[str, str]:
+def explain(raw: str) -> tuple[str, str]:
     """The error type and text of the body shapes providers use."""
     try:
         data = jsonlib.loads(raw)
@@ -431,9 +457,13 @@ def _unreachable(error: Exception, url: str, headers: Mapping[str, str]) -> Prov
         local = parts.hostname in ("127.0.0.1", "localhost", "::1")
         return ProviderError(f"Cannot reach {where}: {reason}", retryable=not local)
     if isinstance(error, httpx2.TimeoutException):
-        return ProviderError(f"{where} went silent: no data within the time limit.")
+        return _silent(where)
     lost = isinstance(error, httpx2.NetworkError | httpx2.RemoteProtocolError)
     return ProviderError(f"The request to {where} failed: {reason}", retryable=lost)
+
+
+def _silent(where: str) -> ProviderError:
+    return ProviderError(f"{where.rpartition('@')[2]} went silent: no data within the time limit.")
 
 
 def _prepare(headers: Mapping[str, str] | None, json: Any) -> tuple[dict[str, str], bytes | None]:

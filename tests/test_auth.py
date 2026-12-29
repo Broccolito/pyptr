@@ -396,7 +396,7 @@ def browser(monkeypatch):
             visit(url)
         return True
 
-    monkeypatch.setattr(_auth, "_open_browser", open_browser)
+    monkeypatch.setattr(_auth, "open_browser", open_browser)
     return seen
 
 
@@ -589,7 +589,7 @@ def test_the_issuer_must_be_named_when_promised(web, browser):
 
 
 def test_without_a_browser_the_address_is_pasted(web, monkeypatch):
-    monkeypatch.setattr(_auth, "_open_browser", lambda url: False)
+    monkeypatch.setattr(_auth, "open_browser", lambda url: False)
 
     def paste(change):
         def answer(question):
@@ -626,7 +626,7 @@ def test_a_client_id_is_asked_for_when_the_server_does_not_register(web, browser
 
 
 def test_nobody_signs_in(web, monkeypatch):
-    monkeypatch.setattr(_auth, "_open_browser", lambda url: True)
+    monkeypatch.setattr(_auth, "open_browser", lambda url: True)
     monkeypatch.setattr(_auth, "SIGN_IN_WAIT", 0.0)
     with pytest.raises(SetupError, match="No sign-in arrived"):
         signed_in(web)
@@ -652,9 +652,9 @@ def test_no_browser_is_opened_over_ssh(monkeypatch):
     monkeypatch.setattr("webbrowser.open", lambda url: opened.append(url) or True)
     monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.setenv("SSH_CONNECTION", "1 2 3 4")
-    assert _auth._open_browser("https://x.example") is False
+    assert _auth.open_browser("https://x.example") is False
     monkeypatch.delenv("SSH_CONNECTION")
-    assert _auth._open_browser("https://x.example") is True
+    assert _auth.open_browser("https://x.example") is True
     assert opened == ["https://x.example"]
 
 
@@ -721,7 +721,7 @@ def test_a_record_with_parts_missing_asks_for_a_sign_in():
 
 def test_the_interactive_token_and_a_person_who_stops(web, monkeypatch, browser):
     assert _auth.oauth_token(MCP, web.resource, interactive=True) == "access-0000000001"
-    monkeypatch.setattr(_auth, "_open_browser", lambda url: False)
+    monkeypatch.setattr(_auth, "open_browser", lambda url: False)
     monkeypatch.setattr("pyptr._setup.Terminal", lambda: Answers("/cancel"))
     assert _auth.oauth_token(MCP, web.resource, interactive=True) is None
     web.pages.clear()

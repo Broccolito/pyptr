@@ -2,18 +2,64 @@
 
 from __future__ import annotations
 
+import ast
 import os
+import re
 import socket
+from pathlib import Path
 
 import pytest
 
+import pyptr
+
 SECRET_MARKS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
+OPTIONS = {"agents": "agent", "parallel": "parallel", "skills": "skills", "plugins": "plugins"}  # options of peter()
+
+
+def contract_names() -> set[str]:
+    """The public names of contract section 4, without the classes of `_errors.py` and `_types.py`."""
+    text = (Path(__file__).parents[1] / "dev/CONTRACT.md").read_text("utf-8")
+    table = text.split("\n## 4. Public API\n")[1].split("\n## 5.")[0]
+    return set(re.findall(r"`(\w+)`", table)) - {"pyptr"}
+
+
+def unbuilt(code: str) -> set[str]:
+    """The public names that an example needs and that pyptr does not export yet. An example that has any is skipped."""
+    used = set(re.findall(r"\bpyptr\.([A-Za-z]\w*)", code))
+    used |= {name for option, name in OPTIONS.items() if re.search(rf"\b{option} ?= ?", code)}
+    return used & contract_names() - set(pyptr.__all__)
+
+
+class Skipped:
+    """The examples of a page that are left out: those that need an unbuilt name, or what another one left out made."""
+
+    def __init__(self) -> None:
+        self.names: set[str] = set()  # not made, or not built
+        self.examples: list[str] = []
+
+    def __call__(self, code: str) -> bool:
+        names = [node for node in ast.walk(ast.parse(code)) if isinstance(node, ast.Name)]
+        used = {node.id for node in names if isinstance(node.ctx, ast.Load)}
+        if not (missing := unbuilt(code) | used & self.names):
+            return False
+        self.names |= missing | {node.id for node in names if isinstance(node.ctx, ast.Store)}
+        self.examples.append(code)
+        return True
+
+    def report(self, of: int) -> None:
+        """Print how many there were."""
+        if self.examples:
+            left = "\n".join(self.examples)
+            print(f"{len(self.examples)} of {of} examples skipped: not built yet ({sorted(self.names)}):\n{left}")
 
 
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
-    """A temporary PYPTR_HOME and working directory, no keys in the environment, no network."""
+    """A temporary PYPTR_HOME and working directory, no settings of an earlier test, no keys, no network."""
+    from pyptr import _config
+
+    monkeypatch.setattr(_config, "_session", {})
     home = tmp_path / "home"
     project = tmp_path / "project"
     home.mkdir()

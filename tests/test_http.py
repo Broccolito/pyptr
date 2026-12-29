@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import random
@@ -14,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from pyptr import _config
 from pyptr._errors import ProviderError
 from pyptr._providers import _http
 from pyptr._types import ModelInfo, Request, Text
@@ -272,6 +274,35 @@ def test_a_header_that_cannot_be_sent_is_not_quoted(server, value):
 # ---------------------------------------------------------------- cancelling
 
 
+def test_the_silence_before_the_first_byte_and_after_it(server):
+    done = threading.Event()
+
+    def slow(handler):
+        time.sleep(0.5)  # a model that loads
+        handler.send_response(200)
+        handler.end_headers()
+        handler.wfile.write(b"data: 1\n\n")
+        done.wait(60)
+
+    server.replies.append(slow)
+    with _config.override(first_byte_timeout=60, idle_timeout=0.2):
+        got = events(server)
+        assert next(got)[1] == "1"
+        with pytest.raises(ProviderError, match="went silent"):
+            list(got)
+    done.set()
+
+
+def test_the_headers_of_a_reply_are_reported(server):
+    server.replies = [reply(200, b"ok", x_session="s1"), reply(400, b"no", x_session="s2")]
+    seen = []
+    for _ in range(2):
+        with contextlib.suppress(ProviderError):
+            more = {"cancel": threading.Event(), "on_headers": lambda headers: seen.append(headers["x-session"])}
+            assert list(_http.stream_bytes("POST", server.url, headers={}, json={}, **more)) == [b"ok"]
+    assert seen == ["s1"]
+
+
 @pytest.mark.parametrize("first", [b"", b"data: 1\n\n"])
 def test_cancel_takes_effect_while_the_server_is_silent(server, first):
     gone = threading.Event()
@@ -484,6 +515,7 @@ def test_a_forked_process_gets_its_own_client(monkeypatch):
     second = _http.client()
     assert second is not first
     assert _http.client() is second
+    second.close()
 
 
 def test_a_key_cut_by_the_length_limit_does_not_show():

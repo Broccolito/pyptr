@@ -140,6 +140,7 @@ class Peter:
             ...         print(event.delta, end="")
         """
         call = _Call(prompt, data, *_split(options))
+        call.runs_here("stream")
         session, back = call.build()
         with _undone(session, back):
             return session.events()
@@ -152,17 +153,14 @@ class Peter:
         """
         import asyncio
 
-        from . import _lane
-
         call = _Call(prompt, data, *_split(options))
+        call.runs_here("aio")
         if call.is_question():
             return asyncio.to_thread(self, prompt, *data, **options)
         session, back = call.build()  # now: the caller's names are known only here
 
         async def work() -> Session:
             with _undone(session, back):
-                if _lane.in_agent():  # it holds the lane that the session needs
-                    return session.go()
                 session.go(background=True, loop=asyncio.get_running_loop())
             try:
                 return await session
@@ -268,6 +266,12 @@ class _Call:
         if self.prompt is not None and not self.prompt.strip():
             raise ConfigError(_NO_PROMPT)
 
+    def runs_here(self, member: str) -> None:
+        """ConfigError for the options that say when to run: this member of `peter` says it already."""
+        for name in ("background", "run"):
+            if name in self.options:
+                raise ConfigError(f"peter.{member}() takes no {name}=.", hint=f"Use peter(..., {name}=...).")
+
     # ---- one question to System 1
 
     def is_question(self) -> bool:
@@ -302,6 +306,8 @@ class _Call:
         from ._usage import Ledger
 
         options = self.options
+        if not (self.data or self.named) and "session" in options:
+            self.data = (options["session"],)  # what it answered is judged
         run = _loop.current_run()
         session = run.session if run else options.get("session")
         ui = run.ui if run else _ui.pick(None)
@@ -373,18 +379,17 @@ class _Call:
     def _replayed(self, prompt: str, session: Session | None) -> Any:
         """The session with the turn that a recording has for this call, or None to ask the model."""
         from . import _config
-        from ._session import optional, working_for
+        from ._session import attempt, working_for
 
         replay = self.options.get("replay") or _config.get("replay")
         if replay not in ("auto", "replay"):
             return None
-        lookup = optional("_replaying", "lookup")
-        if lookup is None:
-            if replay == "replay":
-                raise ConfigError("Replaying a recording is not available in this version of pyptr.")
-            return None
+        where = prompt, self.frame.f_code.co_filename
         with _config.override(replay=replay):
-            recording = lookup(prompt, self.frame.f_code.co_filename)
+            if replay == "auto":
+                recording = attempt("_replaying", "lookup", *where)
+            else:
+                recording = _part("_replaying", "lookup", "Replaying a recording")(*where)
             if recording is None:
                 return None
             play = _part("_replaying", "play", "Replaying a recording")
@@ -420,7 +425,10 @@ class _Call:
 
     def home(self) -> CodeType | None:
         """The function that the session works for, if a function made the call without `ns=`."""
-        inside = "ns" not in self.options and self.frame.f_locals is not self.frame.f_globals
+        from ._workspace import globals_of
+
+        names = globals_of(self.frame)
+        inside = "ns" not in self.options and names is self.frame.f_globals and self.frame.f_locals is not names
         return self.frame.f_code if inside else None
 
     def labelled(self) -> dict[str, Any]:
@@ -443,6 +451,7 @@ class _Call:
         """The session with the prompt queued and the options set, and a function that takes all of it back."""
         from . import _lane, _loop
         from ._session import Input, new_session
+        from ._workspace import globals_of
 
         options = {key: value for key, value in self.options.items() if key not in ("background", "run")}
         session, ns = options.pop("session", None), options.pop("ns", None)
@@ -455,7 +464,7 @@ class _Call:
         objects = self.labelled()
         if session is None:
             if run:  # the names that this code sees, not those of the function it is in
-                names = self.frame.f_globals if ns is None else ns
+                names = globals_of(self.frame) if ns is None else ns
                 session = new_session(ns=names, parent=run.session, kind="child", **options)
             else:
                 session = new_session(ns=self.namespace(), **options)

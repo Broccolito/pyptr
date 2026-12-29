@@ -17,7 +17,7 @@ from .._errors import ProviderError, PyptrError
 from .._redact import redact
 from .._types import Block, Delta, Image, Message, ModelInfo, Request, Text, Thinking, ToolCall, Usage
 from .._usage import price
-from . import ProviderRecord, _catalog, _http, _offline, key_for
+from . import ProviderRecord, _catalog, _http, key_for, offline
 
 VERSION = "2026-10-21"  # this version refuses temperature, top_p and top_k, so none is sent
 HOUR = {"type": "ephemeral", "ttl": "1h"}
@@ -54,7 +54,7 @@ class Anthropic:
         self.name, self.record = record.name, record
 
     def models(self) -> list[ModelInfo]:
-        return _offline(self.record)
+        return offline(self.record)
 
     def stream(self, request: Request) -> Iterator[Delta | Message]:
         hour = _lasts_an_hour(request.session_id)
@@ -69,9 +69,9 @@ class Anthropic:
             event = json.loads(data)
             kind = event.get("type")
             if kind == "content_block_delta":
-                yield from _delta(reply, event)
+                yield from block_delta(reply, event)
             elif kind == "content_block_start":
-                yield from _start(reply, event["index"], event["content_block"])
+                yield from start_block(reply, event["index"], event["content_block"])
             elif kind == "content_block_stop":
                 if event["index"] in reply.parts:
                     reply.parts[event["index"]].done = True
@@ -199,7 +199,7 @@ def _image(image: Image, model: ModelInfo) -> dict[str, Any]:
     return {"type": "image", "source": {"type": "base64", "media_type": image.media_type, "data": b64(image.data)}}
 
 
-def _start(reply: Reply, index: int, block: dict[str, Any]) -> Iterator[Delta]:
+def start_block(reply: Reply, index: int, block: dict[str, Any]) -> Iterator[Delta]:
     kind = block.get("type")
     if kind == "text":
         yield from reply.add(reply.part(index, "text"), block.get("text"))
@@ -215,7 +215,7 @@ def _start(reply: Reply, index: int, block: dict[str, Any]) -> Iterator[Delta]:
         part.args = block.get("input")
 
 
-def _delta(reply: Reply, event: dict[str, Any]) -> Iterator[Delta]:
+def block_delta(reply: Reply, event: dict[str, Any]) -> Iterator[Delta]:
     part, delta = reply.parts.get(event["index"]), event["delta"]
     if part is None:  # a block of a type pyptr does not use
         return
@@ -246,7 +246,7 @@ def _count(reply: Reply, usage: Any) -> None:
 
 def _error(event: dict[str, Any], data: str) -> ProviderError:
     """The error of an `error` event."""
-    kind, text = _http._explain(data)
+    kind, text = _http.explain(data)
     again = kind in TRANSIENT and _http.retryable(data)  # its details tell a spending limit from a rate limit
     return ProviderError(redact(f"{kind or 'error'}: {text}"), request_id=event.get("request_id"), retryable=again)
 

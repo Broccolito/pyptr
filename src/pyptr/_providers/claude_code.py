@@ -20,7 +20,7 @@ from typing import Any
 from .._errors import ProviderError, SetupError
 from .._types import Block, Delta, Image, Message, ModelInfo, Text, ToolCall, Usage
 from ._cli import SERVER, Child, Cli, Line, Lost, Route, Steps, Turn, answer, ask, count, new_id, rpc
-from .anthropic import STOPS, Reply, _delta, _start, b64
+from .anthropic import STOPS, Reply, b64, block_delta, start_block
 
 PREFIX = f"mcp__{SERVER}__"
 FLAGS = (
@@ -149,9 +149,9 @@ class ClaudeTurn(Turn):
         elif (reply := self.reply) is None:
             return
         elif kind == "content_block_start":
-            yield from _start(reply, event["index"], event["content_block"])
+            yield from start_block(reply, event["index"], event["content_block"])
         elif kind == "content_block_delta":
-            yield from _delta(reply, event)
+            yield from block_delta(reply, event)
         elif kind == "content_block_stop" and event["index"] in reply.parts:
             reply.parts[event["index"]].done = True
         elif kind == "message_delta":

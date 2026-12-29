@@ -865,9 +865,10 @@ def test_closing_the_stream_early_ends_the_request(web, claude):
     release = threading.Event()
     web.replies = [hanging(sse(start(), *said("Some", closed(0))), release)]
     provider, model, _ = claude()
+    others = threading.enumerate()
     stream = provider.stream(Request(model, "", [Message("user", [Text("Hi")])]))
     assert next(stream).text == "Some"
-    (reader,) = [t for t in threading.enumerate() if t.name == "pyptr-http"]
+    (reader,) = [t for t in threading.enumerate() if t.name == "pyptr-http" and t not in others]
     stream.close()
     reader.join(30)
     assert not reader.is_alive()

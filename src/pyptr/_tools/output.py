@@ -40,7 +40,7 @@ def cap(text: str, budget: int) -> str:
     Returns:
         The text itself when it fits, else its first 40% and last 60% and a line that names the id.
 
-    Example:
+    Examples:
         >>> cap("short", 100)
         'short'
     """

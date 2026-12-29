@@ -1,0 +1,659 @@
+"""Recordings: cells, the append-only notebook, .py and .qmd, undo, and what the public functions refuse."""
+
+import json
+import os
+import random
+import re
+import signal
+import sys
+import threading
+import time
+
+import pytest
+
+import pyptr
+from pyptr import _config, _lane, _notebook, _redact
+from pyptr._errors import ConfigError, PermissionDenied
+from pyptr._gateway import peter
+from pyptr._notebook import defang, export, read, record, recordings
+from pyptr._providers.fake import fake
+
+nbformat = pytest.importorskip("nbformat")
+
+
+@pytest.fixture(autouse=True)
+def fresh(monkeypatch):
+    monkeypatch.setattr(pyptr, "peter", peter, raising=False)  # exported by the integrator
+    monkeypatch.setattr(_notebook, "_bound", None)
+
+
+def py(code, **args):
+    return {"name": "python", "args": {"code": code, **args}}
+
+
+def ask(*script, prompt="Go", ns=None, **options):
+    return peter(prompt, ns={} if ns is None else ns, model=fake(list(script)), **options)
+
+
+def cells(path, kind=None):
+    found = read(path)
+    return [cell for cell in found if kind is None or _notebook.about(cell).get("kind") == kind]
+
+
+def kinds(path):
+    return [_notebook.about(cell).get("kind") for cell in read(path)]
+
+
+def valid(path):
+    """The notebook is valid, and is byte for byte what nbformat writes."""
+    raw = path.read_text(encoding="utf-8")
+    book = nbformat.reads(raw, 4)
+    nbformat.validate(book)
+    assert raw == nbformat.writes(book) + "\n"
+    ids = [cell.id for cell in book.cells]
+    assert len(set(ids)) == len(ids)
+    return book
+
+
+# ---------------------------------------------------------------- the notebook of a session
+
+
+def test_a_session_is_a_valid_notebook():
+    code = "import sys\nx = 1\nprint('héllo')\nprint('e', file=sys.stderr)\nx + 1"
+    session = ask(["Let me look.", py(code)], "x is 1.", prompt="Set x\nto 1")
+    book = valid(session.notebook)
+    assert session.notebook == session.file.with_suffix(".ipynb")
+    assert kinds(session.notebook) == ["prompt", "text", "code", "answer"]
+    assert book.metadata.pyptr == {
+        "format": 1,
+        "model": "fake/scripted",
+        "pyptr": pyptr.__version__,
+        "session": session.id,
+    }
+    prompt, text, ran, answer = book.cells
+    assert re.fullmatch(r"## 1 · \d{4}-\d\d-\d\d \d\d:\d\d UTC\n\n> Set x\n> to 1", prompt.source)
+    assert (text.source, answer.source) == ("Let me look.", "x is 1.")
+    assert ran.source == code and ran.execution_count == 1
+    assert [o.output_type for o in ran.outputs] == ["stream", "stream", "execute_result"]
+    assert ran.outputs[2].execution_count == 1 and ran.outputs[2].data["text/plain"] == "2"
+
+
+def test_the_next_turn_is_appended():
+    session = ask(py("x = 1"), "One.", py("x = 2"), "Two.")
+    session("Again")
+    book = valid(session.notebook)
+    assert kinds(session.notebook) == ["prompt", "code", "answer"] * 2
+    assert [cell.execution_count for cell in book.cells if cell.cell_type == "code"] == [1, 2]
+
+
+def test_code_that_failed_is_tagged_and_code_that_did_not_run_is_text():
+    session = ask(py("x = 1\n1 / 0"), py("def"), "Done.")
+    failed, refused = valid(session.notebook).cells[1:3]
+    assert failed.metadata.tags == ["raises-exception"] and failed.outputs[-1].ename == "ZeroDivisionError"
+    assert refused.cell_type == "markdown" and "Not valid Python, so this does not run again" in refused.source
+
+
+def test_refused_code_is_text_with_the_reason():
+    session = ask(py("open('new.txt', 'w').write('a')"), "Done.", mode="manual")
+    (cell,) = cells(session.notebook, "not_run")
+    assert cell["cell_type"] == "markdown"
+    assert cell["source"].startswith("Refused, so this does not run again:\n\n```python\nopen('new.txt'")
+    assert cell["source"].count("```") == 4  # the code and the reason
+    assert not os.path.exists("new.txt")
+
+
+@pytest.mark.parametrize(
+    ("done", "ran", "rest"),
+    [(0, "", "a = 1; b = '''x\ny'''; c = 3\nd = 4"), (2, "a = 1; b = '''x\ny'''", "c = 3\nd = 4")],
+)
+def test_stopped_code_is_split_where_it_stopped(done, ran, rest):
+    assert _notebook._split("a = 1; b = '''x\ny'''; c = 3\nd = 4", done) == (ran, rest)
+
+
+def test_throwaway_code_is_left_out():
+    session = ask(py("1 + 1", record=False), py("y = 1", record=False), "Done.")
+    assert [cell["source"] for cell in cells(session.notebook, "code")] == ["y = 1"]
+
+
+def test_the_import_comes_before_the_first_cell_that_needs_it():
+    session = ask(py("a = 'peter'"), py("peter.ret(a)"), py("peter.ret(a)"), "Done.")
+    assert kinds(session.notebook) == ["prompt", "code", "import", "code", "code", "answer"]
+    assert cells(session.notebook, "import")[0]["source"] == "from pyptr import peter"
+    assert _notebook.about(cells(session.notebook, "code")[1])["value"] == {"name": "a", "class": "str"}
+
+
+def test_file_changes_are_noted_after_the_code_that_made_them():
+    (_config.project_root() / "a.txt").write_text("```\nhallo\n")
+    edit = {"name": "edit", "args": {"path": "a.txt", "edits": [{"oldText": "hallo", "newText": "hello"}]}}
+    session = ask(edit, py("peter.write('b.txt', 'x')"), "Done.")
+    valid(session.notebook)
+    assert kinds(session.notebook) == ["prompt", "file", "import", "code", "file", "answer"]
+    tool, code = cells(session.notebook, "file")
+    assert "A file tool changed `" in tool["source"] and "which a replay does not do" in tool["source"]
+    assert "<details><summary>Diff</summary>\n\n````diff\n" in tool["source"]
+    assert "The code above changed `" in code["source"]
+
+
+def test_the_code_of_a_sub_agent_is_kept_in_metadata():
+    model = fake([py("s = peter('Sub <b>task</b>')\ny = s.objects['z']"), py("z = 7"), "z is 7.", "Done."])
+    session = peter("Go", ns={}, model=model)
+    valid(session.notebook)
+    assert kinds(session.notebook) == ["prompt", "import", "code", "agent", "answer"]
+    (agent,) = cells(session.notebook, "agent")
+    noted = _notebook.about(agent)
+    assert (noted["prompt"], noted["text"]) == ("Sub <b>task</b>", "z is 7.")
+    assert [step["source"] for step in noted["code"]] == ["z = 7"]
+    assert "&lt;b>" in agent["source"]
+
+
+def test_an_undone_call_does_not_run_again():
+    ns = {}
+    session = ask(py("x = 1"), py("x = 2"), "Done.", ns=ns)
+    session.rewind()
+    assert ns["x"] == 1
+    book = valid(session.notebook)
+    assert [cell.source for cell in book.cells if cell.cell_type == "code"] == ["x = 1"]
+    undone = book.cells[2]
+    assert undone.source == "Undone:\n\n```python\nx = 2\n```" and undone.metadata.pyptr.undone
+    assert book.cells[3].source == "Done.\n\n*Undone.*"
+    session.rewind()
+    assert all(cell.cell_type == "markdown" for cell in valid(session.notebook).cells)
+
+
+def test_a_resumed_session_goes_on_in_its_notebook():
+    session = ask(py("x = 1"), "One.")
+    path, id = session.notebook, session.id
+    del session
+    from pyptr import _store
+
+    _store.live.pop(id, None)
+    again = _store.resume(id, ns={})
+    again("More", model=fake([py("x = 2"), "Two."]))
+    assert again.notebook == path and kinds(path) == ["prompt", "code", "answer"] * 2
+    again.rewind()
+    assert [cell["source"] for cell in cells(path, "code") if cell["cell_type"] == "code"] == ["x = 1"]
+    valid(path)
+
+
+def test_a_fork_says_where_it_comes_from():
+    session = ask("One.", "Two.")
+    fork = session.fork()
+    fork("Again")
+    note, *rest = read(fork.notebook)
+    assert session.id in note["source"] and [_notebook.about(cell)["kind"] for cell in rest] == ["prompt", "answer"]
+
+
+def test_a_run_that_failed_says_so():
+    from pyptr._errors import ProviderError
+    from pyptr._types import Message
+
+    with pytest.raises(ProviderError) as caught:
+        ask(Message("assistant", stop_reason="error", error="no such model"))
+    assert (
+        "**The run ended: error**: The model call failed: no such model"
+        in read(caught.value.session.notebook)[1]["source"]
+    )
+
+
+def test_a_compaction_removes_nothing(monkeypatch):
+    from pyptr import _compact
+
+    monkeypatch.setattr(_compact, "KEPT_TOKENS", 100)
+    session = ask(*[py(f"x = {i}\nprint('word ' * 20000)") for i in range(3)], "Done.", "The summary.")
+    before = len(read(session.notebook))
+    session.compact()
+    assert len(read(session.notebook)) == before + 1
+    assert "## Compaction" in cells(session.notebook, "compaction")[0]["source"]
+
+
+def test_secrets_stay_out_even_when_printed_in_pieces():
+    secret = "sk-" + "q8Z" * 12
+    _redact.register_secret("DEMO_KEY", secret)
+    code = f"import sys\nk = '{secret[:9]}' + '{secret[9:]}'\nsys.stdout.write(k[:12])\nsys.stdout.write(k[12:])"
+    session = ask(py(code), f"It is {secret}.", prompt=f"Use {secret}")
+    assert secret not in session.notebook.read_text() and "[secret:" in session.notebook.read_text()
+
+
+def test_long_output_is_cut(monkeypatch):
+    session = ask(py("for i in range(5000): print(i)"), "Done.")
+    text = cells(session.notebook, "code")[0]["outputs"][0]["text"]
+    assert len(text) == _notebook.OUTPUT_LINES + 1 and "[... 4,800 lines omitted ...]\n" in text
+    monkeypatch.setitem(_config.DEFAULTS, "record_outputs", 0)
+    session = ask(py("print(1)"), "Done.")
+    assert cells(session.notebook, "code")[0]["outputs"] == []
+
+
+def test_control_c_while_recording_loses_and_repeats_nothing():
+    """A Ctrl-C at any line of the recorder: the notebook has each entry of the session once."""
+
+    def run(at):
+        seen = 0
+
+        def line(frame, event, arg):
+            nonlocal seen
+            if event == "line":
+                seen += 1
+                if seen == at:
+                    signal.raise_signal(signal.SIGINT)
+            return line
+
+        session = ask(py("x = 1"), "Done.", run=False)
+        sys.settrace(lambda frame, event, arg: line if frame.f_code.co_filename == _notebook.__file__ else None)
+        try:
+            session.go()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            sys.settrace(None)
+        return session, seen
+
+    whole = run(0)[1]
+    for at in range(1, whole, 7):
+        session = run(at)[0]
+        if session.file and session.file.exists():
+            entries = [json.loads(line) for line in session.file.read_text().splitlines()]
+            count = [sum(entry["type"] == kind for entry in entries) for kind in ("code", "message")]
+            assert [len(cells(session.notebook, "code")), session._recorder.count] == count, at
+            assert len(cells(session.notebook, "prompt")) == 1, at
+
+
+def test_a_file_name_cannot_open_a_block():
+    path = "a\n```\nb"
+    (_config.project_root() / path).write_text("one\n")
+    edit = {"path": path, "edits": [{"oldText": "one", "newText": "```\n<img src=x>"}]}
+    session = ask({"name": "edit", "args": edit}, "Done.", mode="yolo")
+    (found,) = cells(session.notebook, "file")
+    head, _, fold = found["source"].partition("\n\n")
+    assert head.endswith("a ``` b`, which a replay does not do.") and "\n" not in head and "\n````diff\n" in fold
+
+
+def test_no_recording_when_it_is_off():
+    with _config.override(record=False):
+        assert ask("Hi.").notebook is None
+    assert recordings() == [] and not (_config.project_root() / ".pyptr").exists()
+
+
+# ---------------------------------------------------------------- the file
+
+
+def book(path="big.ipynb"):
+    return _notebook._Notebook(_config.project_root() / path, {"format": 1})
+
+
+def test_appending_does_not_get_slower(monkeypatch):
+    saves = []
+    save = _notebook._Notebook._save
+    monkeypatch.setattr(_notebook._Notebook, "_save", lambda self, book: saves.append(1) or save(self, book))
+    big, times = book(), []
+    image = [{"output_type": "display_data", "metadata": {}, "data": {"image/png": "iVBO" * 20_000}}]
+    for i in range(300):
+        begun = time.thread_time()
+        big.add([_notebook._code("code", f"x = {i}", image)])
+        times.append(time.thread_time() - begun)
+    assert saves == [1]  # the file was written as a whole only once
+    assert sorted(times[200:])[50] < 10 * sorted(times[1:101])[50] + 0.001
+    assert len(valid(big.path).cells) == 300
+
+
+def test_what_an_editor_saved_survives():
+    mine = book()
+    mine.add([_notebook._markdown("text", "one"), _notebook._code("code", "x = 1")])
+    edited = nbformat.read(mine.path, 4)
+    edited.metadata["language_info"]["version"] = "3.13"
+    edited.cells[0].source = "edited by hand\nin two lines"
+    edited.cells.insert(1, nbformat.v4.new_code_cell("mine = 1"))
+    nbformat.write(edited, mine.path)
+    for i in range(3):
+        mine.add([_notebook._code("code", f"y = {i}")])
+    found = valid(mine.path)
+    assert [cell.source for cell in found.cells] == [
+        "edited by hand\nin two lines",
+        "mine = 1",
+        "x = 1",
+        "y = 0",
+        "y = 1",
+        "y = 2",
+    ]
+    assert found.cells[-1].execution_count == 5 and found.metadata.language_info.version == "3.13"
+
+
+def test_an_emptied_a_deleted_and_a_broken_notebook():
+    mine = book()
+    mine.add([_notebook._code("code", "x = 1")])
+    mine.path.write_text('{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 4}')
+    mine.add([_notebook._code("code", "x = 2")])
+    assert [cell.source for cell in valid(mine.path).cells] == ["x = 2"]
+    mine.path.unlink()
+    mine.add([_notebook._code("code", "x = 3")])
+    assert [cell.source for cell in valid(mine.path).cells] == ["x = 3"]
+    mine.path.write_text("half a notebook")
+    with pytest.raises(ConfigError, match="not a Jupyter notebook"):
+        mine.add([_notebook._code("code", "x = 4")])
+    assert mine.path.read_text() == "half a notebook"
+
+
+def test_odd_text_is_written_as_nbformat_does():
+    mine = book()
+    outputs = [
+        {"output_type": "stream", "name": "stdout", "text": "a\rb\x0bc\u2028d\n"},
+        {
+            "output_type": "display_data",
+            "metadata": {},
+            "data": {"image/svg+xml": "<svg>\n</svg>", "text/html": "<p>\n"},
+        },
+        {
+            "output_type": "display_data",
+            "metadata": {},
+            "data": {"application/json": {"b": [1.5, None]}, "text/plain": ""},
+        },
+        {"output_type": "error", "ename": "E", "evalue": "\x1b[0m", "traceback": ["one\n", "two"]},
+    ]
+    mine.add([_notebook._code("code", "s = '日本 \u2028'\n", outputs), _notebook._markdown("text", "")])
+    valid(mine.path)
+    mine.add([_notebook._markdown("text", "half a pair: \ud83d")])
+    assert json.loads(mine.path.read_text())["cells"][-1]["source"] == ["half a pair: \ud83d"]
+
+
+# ---------------------------------------------------------------- defang
+
+LIVE = [
+    "<script>x()</script>",
+    "<img src=x onerror=x()>",
+    "a <b\nonclick=x()>b",
+    "<!-- a -->",
+    "<?x?>",
+    "</p>",
+    "<svg/onload=x()>",
+]
+
+
+@pytest.mark.parametrize("html", LIVE)
+def test_html_is_shown_not_run(html):
+    for text in (html, f"a\n\n{html}", f"- {html}", f"> {html}", f"`code` {html}", f"```\ncode\n```\n{html}"):
+        assert not live(defang(text)), text
+
+
+MATH = ["$ `\n$ <img src=x onerror=x()> $\n` $", "$$``}$<img src=x>\\)`` a", "\\\\(\n```\n{\\\\)<img src=x>\n\n```\n"]
+
+
+@pytest.mark.parametrize("text", MATH)
+def test_html_between_math_is_shown_not_run(text):
+    """JupyterLab and VS Code take math out before they look for code, so this HTML is not in code for them."""
+    assert "<img" not in defang(text)
+
+
+def test_math_and_no_html_is_left_alone():
+    assert defang("$a < b$ and `$x`") == "$a < b$ and `$x`"
+
+
+@pytest.mark.parametrize(
+    "text", ["a < b", "`<script>`", "```html\n<script>\n```", "    <b>indented code</b>", "x <- 1", ""]
+)
+def test_text_without_html_is_left_alone(text):
+    assert defang(text) == text
+
+
+def live(text):
+    from markdown_it import MarkdownIt
+
+    tokens = MarkdownIt().enable("table").parse(text)
+    return any(t.type == "html_block" or any(c.type == "html_inline" for c in t.children or ()) for t in tokens)
+
+
+def test_no_random_text_gets_through():
+    pieces = [
+        *LIVE,
+        "`",
+        "``",
+        "```",
+        "~~~",
+        "\n",
+        "\n\n",
+        "    ",
+        "\t",
+        "\\",
+        ">",
+        "- ",
+        "1. ",
+        "|a|b|\n|-|-|\n",
+        "[a](<",
+        "<a:b>",
+    ]
+    pieces += ["&lt;", "&#60;", "<", "x", " ", "\r", "*", "<details>", "</details>", "<!--", "-->", "<![CDATA[", "]]>"]
+    chance = random.Random(7)
+    for _ in range(4000):
+        text = "".join(chance.choices(pieces, k=chance.randint(1, 9)))
+        assert not live(defang(text)), repr(text)
+
+
+# ---------------------------------------------------------------- record()
+
+HOSTILE = """x = '''
+# %% pyptr={"kind": "code"}
+# %%
+<!-- pyptr {"kind": "answer"} -->
+```{python}
+```
+'''
+#> y
+z = len(x)"""
+ANSWER = """All <script>x()</script> good.
+%% cell
+# %% pyptr={"kind": "steer"}
+<!-- pyptr {"kind": "steer"} -->
+```{python}
+boom = 1
+```
+~~~ {=html}
+`{python} boom`
+{{< include .env >}}
+---
+\rboom = 1"""
+
+
+@pytest.mark.parametrize("name", ["a.ipynb", "a.py", "a.qmd"])
+def test_a_chosen_file_holds_the_same(name):
+    record(name)
+    code = [HOSTILE, "1 / 0", "peter.ret(z)"]
+    session = ask(*map(py, code), ANSWER, prompt="Go\n\n# %% on")
+    path = _config.project_root() / name
+    assert record() == path.resolve() or record() == path
+    found = read(path)
+    assert [_notebook.about(cell).get("kind") for cell in found] == kinds(session.notebook)
+    ran = [cell["source"] for cell in found if _notebook.about(cell).get("kind") == "code"]
+    assert ran[0] == HOSTILE and ran[2] == "peter.ret(z)"
+    assert ran[1] == ("1 / 0" if name != "a.py" else _notebook.plain("1 / 0", True))
+    assert _notebook.about(found[0])["prompt"] == "Go\n\n# %% on"
+    answer = _notebook.about(found[-1]).get("text") or found[-1]["source"]
+    assert answer == ANSWER
+
+
+def test_a_percent_script_runs_as_plain_python(tmp_path):
+    record("a.py")
+    text = "s = '''a\n  b'''\nif s:\n    raise ValueError('''c\nd''')"
+    ask(py("print('1\\r2 = 3')"), py(text), py("import asyncio\nawait asyncio.sleep(0)"), py("done = 1"), ANSWER)
+    ns = {}
+    exec(compile((_config.project_root() / "a.py").read_text(), "a.py", "exec"), ns)
+    assert ns["s"] == "a\n  b" and ns["done"] == 1 and "boom" not in ns
+    assert [cell["source"] for cell in cells(_config.project_root() / "a.py", "code")][2].startswith(
+        "import asyncio\nawait"
+    )
+
+
+def test_quarto_runs_only_our_code():
+    record("a.qmd")
+    ask(py("x = 1"), ANSWER)
+    text = (_config.project_root() / "a.qmd").read_text()
+    assert re.findall(r"`+ *\{python\}", text) == ["```{python}"] and "\nboom = 1\n" in text
+    shown = re.sub(r"^<!-- pyptr .* -->$", "", text, flags=re.MULTILINE)
+    assert "{=html}" not in shown and "{{<" not in text and "`{python} boom" not in text and shown.count("\n---\n") == 1
+
+
+@pytest.mark.parametrize("name", ["a.py", "a.qmd"])
+def test_a_chosen_script_keeps_odd_code(name):
+    record(name)
+    code = ["x = '\x1b[0m\x0c'", "y = '''\n#> a'''", "z = '''\n#~ b'''", "w = 1\n#> not an output"]
+    ns, new = {}, {}
+    ask(*map(py, code), "Done.", ns=ns)
+    for cell in cells(_config.project_root() / name, "code"):
+        exec(cell["source"], new)
+    assert [new[key] for key in "xyzw"] == [ns[key] for key in "xyzw"]
+
+
+def test_reading_a_script_takes_linear_time():
+    text = '# %% pyptr={"kind": "code"}\n' + "#>" * 5000 + "\nx = 1\n"
+    assert _notebook._script_cells(text, ".py")[0]["source"].endswith("x = 1")
+    begun = time.thread_time()
+    _notebook.prompt_hash("a" + " " * 200_000 + "b")
+    assert time.thread_time() - begun < 5
+
+
+@pytest.mark.parametrize("name", ["a.py", "a.qmd"])
+def test_undo_in_a_chosen_script(name):
+    record(name)
+    path = _config.project_root() / name
+    session = ask(py("x = 1"), py("x = 2\n\n# note\ny = 3"), "Done.")
+    mine = "\n# %%\nmine = 1\n" if name == "a.py" else "\n```{python}\nmine = 1\n```\n"
+    with open(path, "a") as file:
+        file.write(mine)
+    session.rewind()
+    assert [cell["source"] for cell in read(path) if cell["cell_type"] == "code"] == ["x = 1", "mine = 1"]
+    assert path.read_text().endswith(mine)
+
+
+def test_two_sessions_share_a_chosen_file_and_go_on_with_it():
+    record("a.ipynb")
+    model = fake(lambda request: "Done.")
+    prompts = [f"Task {i}" for i in range(8)]
+    threads = [threading.Thread(target=lambda p=p: peter(p, ns={}, model=model)) for p in prompts]
+    [thread.start() for thread in threads]
+    [thread.join() for thread in threads]
+    path = _config.project_root() / "a.ipynb"
+    valid(path)
+    assert sorted(_notebook.about(cell)["prompt"] for cell in cells(path, "prompt")) == prompts
+    assert record(False) == record("a.ipynb") or record() is not None
+    ask("More.")
+    assert len(cells(path, "prompt")) == 9
+
+
+def test_a_chosen_file_that_breaks_does_not_stop_the_session():
+    record("a.ipynb")
+    session = ask("One.", "Two.")
+    (_config.project_root() / "a.ipynb").write_text("broken")
+    heard = []
+    session.on("notice", lambda event: heard.append(event.text))
+    session("Again")
+    assert record() is None and "a.ipynb is no longer written" in heard[0]
+    assert len(cells(session.notebook, "prompt")) == 2
+
+
+def test_a_listener_of_that_notice_can_choose_another_file():
+    record("a.ipynb")
+    session = ask("One.", "Two.")
+    (_config.project_root() / "a.ipynb").write_text("broken")
+    session.on("notice", lambda event: record("b.ipynb"))
+    thread = threading.Thread(target=session, args=("Again",), daemon=True)
+    thread.start()
+    thread.join(60)
+    assert not thread.is_alive() and record().name == "b.ipynb"
+
+
+def test_the_notebook_of_a_session_as_the_chosen_file():
+    session = ask(py("x = 1"), "One.", py("x += 1"), "Two.")
+    record(session.notebook)
+    session("More")
+    assert [cell["source"] for cell in cells(session.notebook, "code")] == ["x = 1", "x += 1"]
+
+
+def test_an_import_in_a_text_is_no_import():
+    record("a.ipynb")
+    ask("Yes.", prompt="Is it from pyptr import peter?")
+    record(False)
+    record("a.ipynb")
+    ask(py("peter.ret(1)"), "Done.")
+    assert len(cells(_config.project_root() / "a.ipynb", "import")) == 1
+
+
+def test_record_returns_the_file_before():
+    assert record() is None and record("a.ipynb") is None
+    assert record("b.py").name == "a.ipynb"
+    assert record(False).name == "b.py" and record() is None
+
+
+def test_record_refuses(monkeypatch):
+    root = _config.project_root()
+    (root / "mine.py").write_text("x = 1\n")
+    nbformat.write(nbformat.v4.new_notebook(), root / "mine.ipynb")
+    (root / "text.ipynb").write_text("text")
+    for name in ("a.txt", "no/a.ipynb", "mine.py", "mine.ipynb", "text.ipynb"):
+        with pytest.raises(ConfigError):
+            record(name)
+    monkeypatch.setenv("JPY_SESSION_NAME", str(root / "open.ipynb"))
+    with pytest.raises(ConfigError, match="the notebook you have open"):
+        record("open.ipynb")
+    with pytest.raises(PermissionDenied), _lane.agent_code():
+        record("a.ipynb")
+    with _config.override(record=False), pytest.raises(ConfigError, match="Recording is off"):
+        record("a.ipynb")
+    assert record() is None and (root / "mine.py").read_text() == "x = 1\n"
+
+
+# ---------------------------------------------------------------- recordings() and export()
+
+
+def test_recordings_are_listed_newest_first(monkeypatch):
+    from pyptr import _store
+
+    paths = []
+    for day in (1, 2, 3):
+        name = f"2026010{day}T000000"
+        monkeypatch.setattr(_store, "path_of", lambda id, name=name: _config.sessions_dir() / f"{name}_{id}.jsonl")
+        paths.append(ask("Hi.").notebook)
+    assert recordings() == paths[::-1]
+
+
+def test_export_is_a_script_that_gives_the_same_objects():
+    code = ["import math\nx = [1, 2]", "x.append(3)\n1 / 0", "peter.ret(x)", "y = math.prod(x)"]
+    session = ask(*map(py, code), "Done.", prompt="Make x " + "and more " * 20)
+    session("Undo me", model=fake([py("x = None"), "Done."]))
+    session.rewind()
+    target = export(session.notebook)
+    assert target.name == session.notebook.stem + ".py" and export(session, "b.py").name == "b.py"
+    text = target.read_text()
+    assert "# Make x and more" in text and "None" not in text and max(map(len, text.split("\n"))) <= 90
+    ns = {}
+    exec(compile(text, "x.py", "exec"), ns)
+    assert ns["x"] == [1, 2, 3] and ns["y"] == 6
+
+
+def test_export_of_a_prompt_with_control_characters():
+    session = ask(py("x = 1"), "Done.", prompt="a\0b\x0cc\u2028d\re = 1")
+    ns = {}
+    exec(compile(export(session, "a.py").read_text(), "a.py", "exec"), ns)
+    assert ns["x"] == 1 and "e" not in ns
+
+
+def test_export_refuses():
+    session = ask(py("await_me = 1\nimport asyncio\nawait asyncio.sleep(0)"), "Done.")
+    with pytest.raises(ConfigError, match=r"The code of turn 1 .* is not plain Python"):
+        export(session, "a.py")
+    root = _config.project_root()
+    (root / "mine.py").write_text("x = 1\n")
+    for src, dst, more in [("mine.py", "b.py", {}), ("no.ipynb", "b.py", {}), (session, "b.py", {"format": "r"})]:
+        with pytest.raises(ConfigError):
+            export(src, dst, **more)
+    with pytest.raises(ConfigError, match="exists"):
+        export(ask("Hi."), "mine.py")
+    assert not (root / "b.py").exists()
+
+
+def test_a_recording_runs_in_jupyter(monkeypatch):
+    nbclient = pytest.importorskip("nbclient")
+    pytest.importorskip("ipykernel")
+    for name in list(os.environ):  # the kernel gets the real home of this machine's Jupyter
+        if name.startswith("PYTEST"):
+            monkeypatch.delenv(name)
+    ns = {}
+    session = ask(py("x = [1]\nprint(x)\n1 / 0"), py("x.append(2)\nx"), "Done.", ns=ns)
+    done = nbclient.NotebookClient(nbformat.read(session.notebook, 4), timeout=110, kernel_name="python3").execute()
+    assert done.cells[-2].outputs[0].data["text/plain"] == repr(ns["x"]) == "[1, 2]"

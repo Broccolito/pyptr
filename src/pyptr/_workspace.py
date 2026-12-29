@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import ctypes
 import functools
 import os
@@ -38,17 +39,17 @@ def caller_frame() -> FrameType:
     frame: FrameType | None = sys._getframe(1)
     outside: FrameType | None = None  # of pyptr: the answer when every caller is a library
     while frame is not None:
-        place = _place(frame.f_code.co_filename)
-        if place == "user":
+        kind = place(frame.f_code.co_filename)
+        if kind == "user":
             return frame
-        if place == "library" and outside is None:
+        if kind == "library" and outside is None:
             outside = frame
         frame = frame.f_back
     return outside or sys._getframe(1)
 
 
 @functools.lru_cache(maxsize=4096)
-def _place(filename: str) -> str:
+def place(filename: str) -> str:
     """Whose code a file is: pyptr, library or user. `<stdin>`, `<string>` and agent code are the user's."""
     if filename.startswith(_PACKAGE + os.sep):
         return "pyptr"
@@ -58,11 +59,22 @@ def _place(filename: str) -> str:
     return "library" if "site-packages" in parts or "dist-packages" in parts else "user"
 
 
+def globals_of(frame: FrameType) -> dict[str, Any]:
+    """The globals of a caller. When only a library is one, as in a thread pool: those of the running session or script."""
+    if place(frame.f_code.co_filename) != "library":
+        return frame.f_globals
+    from ._loop import current_run
+
+    run = current_run()
+    return sys.modules["__main__"].__dict__ if run is None else run.session.ns
+
+
 def of_frame(frame: FrameType) -> dict[str, Any]:
     """The namespace of a caller: its globals, or in a function a flat dict of the globals, then the variables."""
-    if frame.f_locals is frame.f_globals:
-        return frame.f_globals
-    return {**frame.f_globals, **frame.f_locals}
+    names = globals_of(frame)
+    if names is not frame.f_globals or frame.f_locals is names:
+        return names
+    return {**names, **frame.f_locals}
 
 
 def write_back(frame: FrameType, before: Mapping[str, Any], ns: Mapping[str, Any]) -> dict[str, Any]:
@@ -338,15 +350,24 @@ def _front_end() -> str:
 
 def _installed() -> Iterator[str]:
     """Data packages with their versions. None is imported to find out."""
-    from importlib import metadata
-
+    folders = [folder for folder in sys.path if os.path.isdir(folder)]
+    known = _versions(tuple((folder, os.stat(folder).st_mtime_ns) for folder in folders))
     for package in _PACKAGES.split():
         loaded = sys.modules.get(_IMPORTS.get(package, package))
-        try:
-            version = getattr(loaded, "__version__", None) or metadata.version(package)
-        except metadata.PackageNotFoundError:
-            continue
-        yield f"{package} {version}{' (imported)' if loaded else ''}"
+        if version := getattr(loaded, "__version__", None) or known.get(package):
+            yield f"{package} {version}{' (imported)' if loaded else ''}"
+
+
+@functools.lru_cache(maxsize=1)
+def _versions(folders: tuple[tuple[str, int], ...]) -> dict[str, str]:
+    """The versions of the data packages in these folders, looked up again when a folder has changed."""
+    from importlib import metadata
+
+    found = {}
+    for package in _PACKAGES.split():
+        with contextlib.suppress(metadata.PackageNotFoundError):
+            found[package] = metadata.version(package)
+    return found
 
 
 def _shell() -> Any:

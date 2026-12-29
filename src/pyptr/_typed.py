@@ -23,7 +23,7 @@ def typed(default: Callable[..., Any]) -> Any:
     Returns:
         The dispatching function, with `register(*classes_or_names)` and `find(cls)`.
 
-    Example:
+    Examples:
         >>> @typed
         ... def describe(x): return type(x).__name__
         >>> @describe.register("pandas.DataFrame", dict)

@@ -1,5 +1,20 @@
-Third-party material in this folder
-===================================
+Third-party material in pyptr
+=============================
+
+pi (https://github.com/earendil-works/pi)
+-----------------------------------------
+
+Copyright (c) 2025 Mario Zechner
+
+Derived material: the context-overflow message patterns in _loop.py, the wording of the read, write and edit tool
+descriptions, and the grammar of prompt templates.
+
+gitleaks (https://github.com/gitleaks/gitleaks)
+-----------------------------------------------
+
+Copyright (c) 2019 Zachary Rice
+
+Derived material: the shapes of the regular expressions in _redact.py that recognise keys.
 
 models.dev (https://github.com/anomalyco/models.dev)
 ----------------------------------------------------
@@ -8,8 +23,15 @@ Copyright (c) 2025 models.dev
 
 Derived material: the pruned model catalogue in models.json.gz.
 
-MIT License
------------
+system-one-adapter-python (https://github.com/typesafe-ai/system-one-adapter-python)
+-------------------------------------------------------------------------------------
+
+Copyright (c) 2026 TypeSafe AI
+
+Derived material: the prompt in prompts/emulate.txt and the answer schema that goes with it.
+
+MIT License (applies to the works above)
+---------------------------------------
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

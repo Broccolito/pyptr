@@ -9,6 +9,7 @@ import secrets
 import sys
 import threading
 import time
+import warnings
 from collections import deque
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
@@ -36,13 +37,28 @@ _BOOL_TEXT = "A session is neither true nor false: a chat model answered in word
 
 
 def optional(module: str, name: str) -> Any:
-    """A function of a module that may not be there, or None."""
+    """A function of a module that may not be there, or None. One that cannot be loaded gives a warning."""
     try:
         return getattr(importlib.import_module(f"pyptr.{module}"), name, None)
-    except ModuleNotFoundError as error:
-        if (error.name or "").startswith("pyptr"):
-            return None
-        raise
+    except Exception as error:
+        if not (isinstance(error, ModuleNotFoundError) and (error.name or "").startswith("pyptr")):
+            _left_out(module, error)
+        return None
+
+
+def attempt(module: str, name: str, *args: Any) -> Any:
+    """What such a function gives, or None. A session goes on without it, and one that fails gives a warning."""
+    if fn := optional(module, name):
+        try:
+            return fn(*args)
+        except Exception as error:
+            _left_out(module, error)
+    return None
+
+
+def _left_out(module: str, error: Exception) -> None:
+    text = f"pyptr.{module} does not work and is left out: {type(error).__name__}: {error}"
+    warnings.warn(redact(text), RuntimeWarning, stacklevel=3)
 
 
 @dataclass(slots=True)
@@ -139,7 +155,8 @@ class Session:
         self._listeners: list[tuple[str, Callable[[Event], Any], Any]] = []
         self._run: Run | None = None
         self._thread: threading.Thread | None = None
-        self._questions: queue.SimpleQueue[Any] = queue.SimpleQueue()  # that a background run asks
+        self._turns = _lane.Turns(_lane.EXEC_LOCK)  # of a background run
+        self._questions: queue.SimpleQueue[Any] = queue.SimpleQueue()  # that it asks
         self._lock = threading.RLock()
         self._store: _store.Store | None = None
         self._recorder: Callable[[dict[str, Any]], None] | None = None
@@ -151,14 +168,18 @@ class Session:
 
     @classmethod
     def restored(cls, stored: _store.Stored, ns: dict[str, Any]) -> Session:
-        """A session as its file tells it. One of another project keeps neither its mode nor its system prompt."""
+        """A session as its file tells it. One of another project keeps neither its mode nor its system prompt.
+
+        A file can be forged, so it gives no mode less strict than the usual one.
+        """
         header, root = stored.header, _config.project_root()
         home = Path(str(header.get("cwd")))  # both are as the system gives the working directory
         ours = home.is_relative_to(root) if root else home == Path.cwd()
+        usual = _config.get("mode")
         session = cls(
             ns,
             model=stored.model or None,
-            mode=stored.mode if ours and stored.mode in _gate.MODES else _config.get("mode"),
+            mode=stricter(stored.mode, usual) if ours and stored.mode in _gate.MODES else usual,
             kind=header.get("kind", "chat"),
             name=header.get("name"),
         )
@@ -261,20 +282,17 @@ class Session:
         if getattr(shell, "kernel", None) is None:
             print(repr(self))
             return
-        shown, defang = optional("_jupyter", "shown"), optional("_notebook", "defang")
-        if shown and shown(self):
+        if attempt("_jupyter", "shown", self):
             return
         from IPython.display import Markdown, display
 
         answer = redact(self.text)
-        if defang and answer:
-            display(Markdown(defang(answer)))
+        if safe := answer and attempt("_notebook", "defang", answer):
+            display(Markdown(safe))
         else:
             display({"text/plain": answer or repr(self)}, raw=True)
 
     def __await__(self) -> Generator[Any, None, Session]:
-        if _lane.in_agent():  # `wait()` gives up the lane only on the thread that holds it
-            return self.wait()
         import asyncio
 
         return (yield from asyncio.to_thread(self.wait).__await__())
@@ -319,21 +337,25 @@ class Session:
         Raises:
             PyptrError: The run did not end well, as with `peter()`.
         """
-        from . import _ui
-
         if self.rests() and self.has_work():
             return self.go()
-        end = None if timeout is None else time.monotonic() + timeout
-        ui: UI | None = None
+        with self._turns.inside() if _lane.in_agent() else nullcontext():
+            if not self._ended(None if timeout is None else time.monotonic() + timeout):
+                return self
+        self._thread = None
+        self.check()
+        return self
+
+    def _ended(self, end: float | None) -> bool:
+        """Wait for the thread of a background run, and have the person answer what it asks. False at the time `end`."""
+        from . import _loop, _ui
+
+        run = _loop.current_run() if _lane.in_agent() else None
+        ui = run.ui if run else None
         thread = self._thread
         while thread is not None and thread.is_alive():
             left = 0.1 if end is None else min(0.1, max(0.0, end - time.monotonic()))
-            asked = None
-            if _lane.in_agent():
-                self._let_work(left)
-            else:
-                asked = self._asked(left)
-            if asked:
+            if asked := self._asked(left):
                 question, box = asked
                 try:
                     ui = ui or _ui.pick(self.root)  # the person's own, not that of the run
@@ -342,10 +364,8 @@ class Session:
                     self._questions.put(asked)
                     raise
             elif end is not None and time.monotonic() >= end:
-                return self
-        self._thread = None
-        self.check()
-        return self
+                return False
+        return True
 
     def rests(self) -> bool:
         """Whether it does not run, and nothing is left of a background run for `wait()` to report."""
@@ -356,14 +376,6 @@ class Session:
             return self._questions.get(timeout=timeout) if timeout else self._questions.get_nowait()
         except queue.Empty:
             return None
-
-    def _let_work(self, timeout: float) -> None:
-        """Agent code waits: it gives up its lane meanwhile, or the session could never run code."""
-        lane = threading.Condition(_lane.EXEC_LOCK)
-        try:
-            lane.wait(timeout)
-        except RuntimeError:  # a thread of the agent's code, which does not hold the lane
-            time.sleep(timeout)
 
     def check(self) -> None:
         """Raise the error the last run ended with, if any."""
@@ -458,6 +470,10 @@ class Session:
         self.check_free()
         with _gate.trusted():
             report = self.checkpoints.rewind(self.ns, to)
+        for item in report.restored:
+            if item.startswith("file ") and item.endswith("artifact.json"):
+                again = f'pyptr.artifacts("{Path(item[5:]).parent.name}", version=...)'
+                report.restored[item] += f"; an app that runs is still the later version, {again} starts another"
         undone = [self.checkpoints.places[id] for id in report.checkpoints]
         if undone:
             cut = min(undone)
@@ -508,16 +524,19 @@ class Session:
         heard = [
             fn
             if matcher is None
-            else (lambda event, fn=fn, matcher=matcher: fn(event) if _registry._matches(matcher, event) else None)
+            else (lambda event, fn=fn, matcher=matcher: fn(event) if _registry.matches(matcher, event) else None)
             for name, fn, matcher in tuple(self._listeners)
             if name == type
         ]
-        try:
-            answers = _registry.emit(event, heard)
-        except Exception:
-            answers = []
-        if run := self._run:
-            run.show(event)
+        from ._evaluate import aside
+
+        with aside():
+            try:
+                answers = _registry.emit(event, heard)
+            except Exception:
+                answers = []
+            if run := self._run:
+                run.show(event)
         return answers
 
     # ---- the record
@@ -736,7 +755,7 @@ class Session:
         next(events)  # it has begun, or this raises what is in the way
 
         def work() -> None:
-            with _gate.trusted(), _lane.person():
+            with _gate.trusted(), _lane.person(), self._turns.use():
                 run.lane = _lane.Lane()
                 try:
                     for _ in events:
@@ -753,7 +772,7 @@ class Session:
 
 
 class _Background:
-    """The front end of a background session: it shows nothing, and leaves questions to `wait()`."""
+    """The front end of a background session: it shows only that a question is open, and leaves it to `wait()`."""
 
     def __init__(self, session: Session) -> None:
         from . import _ui
@@ -761,7 +780,9 @@ class _Background:
         self.session, self.ui = session, _ui.pick(session)
         self.can_ask = self.ui.can_ask
 
-    def emit(self, event: Event) -> None: ...
+    def emit(self, event: Event) -> None:
+        if event.type == "notice" and self.session.status == "waiting":
+            self.ui.emit(event)
 
     def approve(self, request: Approval) -> Answer:
         return self._put(lambda ui: ui.approve(request), f"approval: {request.summary}")
@@ -775,7 +796,9 @@ class _Background:
             return question(self.ui)
         box: queue.SimpleQueue[Any] = queue.SimpleQueue()
         session.status, session.reason = "waiting", f"waiting for {what}"
-        session.emit("notice", text=f"Background session {session.id} is {session.reason}", level="info")
+        session.emit(
+            "notice", text=f"Background session {session.id} is {session.reason}. Call its wait()", level="info"
+        )
         session._questions.put((question, box))
         try:
             while True:

@@ -293,7 +293,7 @@ def preimage(obj: Any) -> Callable[[], None] | None:
         A function that puts the content back into the same object, or None when the object never changes or
         cannot be copied. The objects inside it are not copied.
 
-    Example:
+    Examples:
         >>> x = [1, 2]
         >>> restore = preimage(x)
         >>> x.append(3)

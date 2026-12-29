@@ -319,9 +319,20 @@ def test_a_broken_tool_is_an_error_result(make_run, schema, fn):
     assert not python(run, "1").is_error
 
 
-def test_a_hook_with_a_broken_result_is_an_error_result(make_run):
+def test_a_hook_with_a_broken_result_changes_nothing(make_run):
     _registry.hook("tool_end", lambda event: {"result": Broken()})
-    assert python(make_run(), "1").is_error
+    run = make_run()
+    assert python(run, "1").text == "1"
+    assert any("failed" in event.data.get("text", "") for event in run.session.events)
+
+
+def test_the_second_hook_gets_a_result_too(make_run):
+    seen = []
+    _registry.hook("tool_end", lambda event: {"result": "one"})
+    _registry.hook("tool_end", lambda event: seen.append(event.result) or {"result": event.result.text + " two"})
+    result = python(make_run(), "1 / 0")
+    assert (result.text, result.is_error) == ("one two", True)
+    assert seen[0].text == "one" and seen[0].is_error
 
 
 def test_deeply_nested_arguments_are_an_error(make_run):

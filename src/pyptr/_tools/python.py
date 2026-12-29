@@ -11,7 +11,7 @@ from .. import _gate, _redact
 from .._types import Changes, EvalResult, Text, ToolResult, to_json
 
 if TYPE_CHECKING:
-    from .._loop import Run  # type: ignore[import-not-found, unused-ignore]
+    from .._loop import Run
 
 IMAGES = 3  # figures of one call that the model gets
 UNATTENDED_SECONDS = 3600.0  # after which code is stopped when nobody is there to do it
@@ -89,16 +89,32 @@ class _Stream:
         self.redactor = _redact.Redactor()
         self.held: list[str] = []
         self.sent = 0.0
+        self.late: threading.Timer | None = None  # sends what was held when no more comes
         self.lock = threading.RLock()  # threads of the code may write too
 
     def write(self, text: str) -> None:
         with self.lock:
             self.held.append(text)
-            if time.monotonic() - self.sent >= _PAUSE:
+            left = _PAUSE - (time.monotonic() - self.sent)
+            if left <= 0:
+                self._send(self._ready())
+            elif self.late is None:
+                self.late = threading.Timer(left, self._send_late)
+                self.late.daemon = True
+                with _gate.trusted():
+                    self.late.start()
+
+    def _send_late(self) -> None:
+        with self.lock:
+            if self.late:
+                self.late = None
                 self._send(self._ready())
 
     def close(self) -> None:
         with self.lock:
+            if self.late:
+                self.late.cancel()
+                self.late = None
             self._send(self._ready() + self.redactor.flush())
 
     def _ready(self) -> str:

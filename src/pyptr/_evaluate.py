@@ -38,6 +38,7 @@ import time
 import traceback
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from types import CodeType, ModuleType
 from typing import IO, Any, TextIO, cast
 
@@ -94,7 +95,7 @@ def evaluate(
     Raises:
         KeyboardInterrupt: The person pressed Ctrl-C. Its attribute `result` is the EvalResult.
 
-    Example:
+    Examples:
         >>> evaluate("x = 20\\nx + 1", {}).output
         '21\\n'
     """
@@ -157,6 +158,16 @@ def stop(ns_or_thread: Any = None) -> None:
 def real_stdout() -> TextIO:
     """The person's own standard output, also while agent code runs."""
     return _real("stdout")
+
+
+@contextmanager
+def aside() -> Iterator[None]:
+    """What is printed in the block goes to the person, not into the output of the agent code around it."""
+    token = _current.set(None)
+    try:
+        yield
+    finally:
+        _current.reset(token)
 
 
 def result_text(result: EvalResult, *, budget: int) -> str:

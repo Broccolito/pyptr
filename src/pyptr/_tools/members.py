@@ -385,14 +385,13 @@ def compact() -> None:
     """
     run = active_run()
     if run is not None:
-        from .. import _compact  # type: ignore[attr-defined, unused-ignore]
+        from .. import _compact
 
         _compact.compact(run, reason="agent")
         return
-    import pyptr
+    from .. import _store
 
-    session = typing.cast(Any, pyptr).last()
-    if session is None:
+    if (session := _store.last()) is None:
         raise PyptrError("There is no session to compact.")
     session.compact()
 
@@ -498,6 +497,7 @@ def _entries() -> Iterator[tuple[str, str]]:
 
     from .._mcp.client import known_tools
     from .._mcp.config import load
+    from .._session import attempt
 
     peter = Members()
     for name in dir(peter):
@@ -507,11 +507,8 @@ def _entries() -> Iterator[tuple[str, str]]:
     for name in getattr(pyptr, "__all__", ()):
         if name != "peter" and (found := getattr(pyptr, name, None)) is not None:
             yield _entry(f"pyptr.{name}", found)
-    with suppress(ImportError):
-        from .. import _skills  # type: ignore[attr-defined, unused-ignore]
-
-        for row in _skills.skills():
-            yield f'peter.read("skill:{row["name"]}/SKILL.md")', f"{row['name']}. {row['description']}"
+    for row in attempt("_skills", "skills") or ():
+        yield f'peter.read("skill:{row["name"]}/SKILL.md")', f"{row['name']}. {row['description']}"
     for spec in load().values():
         for tool in () if spec.problem else known_tools(spec) or ():
             if spec.exposed(tool["name"]) != "hidden":

@@ -64,7 +64,7 @@ def nbytes(obj: Any) -> int | None:
     Args:
         obj: Any object.
 
-    Example:
+    Examples:
         >>> nbytes(b"")
         33
     """
@@ -193,7 +193,7 @@ def describe(obj: Any, *, budget: int = 150) -> str:
     Returns:
         The description.
 
-    Example:
+    Examples:
         >>> describe([3, 1, 2])
         'list of 3: 1 to 3, median 2\\n[3, 1, 2]'
     """

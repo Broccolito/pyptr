@@ -367,7 +367,7 @@ def grep(
         ValueError: The pattern or the glob is not valid.
         FileNotFoundError: The path does not exist.
 
-    Example:
+    Examples:
         >>> grep(r"def \\w+", "src", glob="*.py")  # doctest: +SKIP
     """
     try:
@@ -470,7 +470,7 @@ def find(pattern: str, path: str | os.PathLike[str] = ".", *, limit: int = 1000)
         ValueError: The glob is not valid.
         FileNotFoundError: The folder does not exist.
 
-    Example:
+    Examples:
         >>> find("*.csv", "data")  # doctest: +SKIP
     """
     matches = _glob(pattern, 0 if pattern != pattern.lower() else re.IGNORECASE).fullmatch
@@ -508,7 +508,7 @@ def ls(path: str | os.PathLike[str] = ".", *, limit: int = 500) -> Listing:
         FileNotFoundError: The folder does not exist.
         NotADirectoryError: The path is a file.
 
-    Example:
+    Examples:
         >>> ls("data")  # doctest: +SKIP
     """
     root, _ = _start(path)

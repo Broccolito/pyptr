@@ -1689,6 +1689,8 @@ def test_mode_text():
     assert G.PLAN_ASK_TEXT in G.mode_text("plan", can_ask=True)
     silent = G.mode_text("plan", can_ask=False)
     assert G.PLAN_ASK_TEXT not in silent and silent.endswith(f"{G.NOBODY_MODE_TEXT}\n</mode>")
+    with config.override(noninteractive_ask="stop"):
+        assert "so an action that needs approval ends it." in G.mode_text("auto", can_ask=False)
     assert "{" not in "".join(G.mode_text(mode, can_ask=True) for mode in MODES)
 
 

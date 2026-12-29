@@ -19,6 +19,7 @@ import pytest
 import yaml
 
 import pyptr
+from conftest import Skipped, contract_names
 from pyptr import _config
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -72,18 +73,8 @@ def test_page_has_title_description_and_matching_heading(path):
 
 
 def public_names() -> set[str]:
-    """pyptr.__all__; until it exists, the table of contract section 4 and the classes of the two contract modules."""
-    if exported := getattr(pyptr, "__all__", None):
-        return {name for name in exported if not name.startswith("_")}
-    table = (ROOT / "dev/CONTRACT.md").read_text().split("\n## 4. Public API\n")[1].split("\n## 5.")[0]
-    names = {name for name in re.findall(r"`(\w+)`", table) if name != "pyptr"}
-    for module in ("_types", "_errors"):
-        names |= {
-            node.name
-            for node in ast.parse((ROOT / f"src/pyptr/{module}.py").read_text()).body
-            if isinstance(node, ast.ClassDef)
-        }
-    return names
+    """What pyptr exports, and what the contract promises for the units that are not built yet."""
+    return set(pyptr.__all__) | contract_names()
 
 
 def test_every_public_name_is_in_exactly_one_reference_group():
@@ -202,15 +193,15 @@ def test_examples_run_and_show_what_the_page_says(path):
         if block["lang"] == "python":
             ast.parse(dedent(block["body"]))
     examples = blocks(text)
-    if not examples:
-        return
-    if not hasattr(pyptr, "peter"):
-        pytest.skip("`from pyptr import peter` does not work yet")
     ns: dict = {"__name__": "__main__"}
+    skipped = Skipped()
     for code, expected in examples:
+        if skipped(code):
+            continue
         shown = run_example(code, ns)
         if expected is not None:
             assert shown.strip() == expected.strip()
+    skipped.report(len(examples))
 
 
 # ---------------------------------------------------------------- the built site

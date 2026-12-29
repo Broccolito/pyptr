@@ -17,6 +17,8 @@ import pytest
 
 from pyptr import _auth, _config, _lane, _providers, _redact, _setup
 from pyptr._errors import ConfigError, NobodyToAsk, PermissionDenied, ProviderError, PyptrError, SetupError
+from pyptr._providers.claude_code import CLAUDE
+from pyptr._providers.codex import CODEX
 from pyptr._types import ModelInfo
 
 KEY = "test-key-0123456789"
@@ -30,6 +32,7 @@ class Adapter:
 
     def __init__(self, record):
         self.record, self.name = record, record.name
+        self.cli = {"claude": CLAUDE, "codex": CODEX}.get(record.extra.get("command"))
 
     def models(self):
         found = self.installed.get(self.name)
@@ -498,7 +501,7 @@ def test_cli_sign_in(tmp_path, name, says, code, expected):
 
 def test_a_missing_cli_is_said():
     _config.config(cli_path={"claude": "/no/such/claude"})
-    with pytest.raises(SetupError, match="Claude Code is not installed"):
+    with pytest.raises(SetupError, match="set in cli_path does not exist"):
         _setup.setup("claude-code", ack=True, ask=NOBODY)
 
 

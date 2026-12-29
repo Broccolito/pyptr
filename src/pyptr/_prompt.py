@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import functools
-import importlib
 import importlib.util
 import itertools
 import os
@@ -78,9 +77,9 @@ def _core() -> str:
         _, model, _ = resolve(kind="decision")
         more.append(DECIDE_TEXT.format(_config.get("system1") or model.ref))
     if importlib.util.find_spec("shiny"):
-        from ._app import _root
+        from ._app import artifacts_dir
 
-        more.append(APP_TEXT.format(_root()))
+        more.append(APP_TEXT.format(artifacts_dir()))
     lines = [line for line in _shipped().split("\n") if line != "{more}" or more]
     return "\n".join(lines).replace("{more}", "\n".join(more)).replace("{modes}", _gate.MODES_TEXT)
 
@@ -171,7 +170,8 @@ def tag(kind: str, text: str | None, /, **attributes: object) -> str | None:
     if not text or not text.strip():
         return None
     given = "".join(f' {key}="{str(value).replace(chr(34), "&quot;")}"' for key, value in attributes.items())
-    return f"<{kind}{given}>\n{text.strip()}\n</{kind}>"
+    end = f"</{kind}>"  # text that holds it could go on as a block of its own
+    return f"<{kind}{given}>\n{text.strip().replace(end, '<' + chr(92) + end[1:])}\n{end}"
 
 
 def _registered(session: Session, when: str) -> list[str]:
@@ -182,9 +182,10 @@ def _registered(session: Session, when: str) -> list[str]:
 
 def _catalog(session: Session, kind: str, module: str, argument: Any) -> str | None:
     """The catalog of a module that may not be there."""
-    if importlib.util.find_spec(f"pyptr.{module}") is None:
-        return None
-    return _made(session, kind, importlib.import_module(f"pyptr.{module}").catalog, argument)
+    from ._session import optional
+
+    catalog = optional(module, "catalog")
+    return catalog and _made(session, kind, catalog, argument)
 
 
 def _made(session: Session, kind: str, fn: Callable[[Any], str | None], argument: Any) -> str | None:
@@ -486,7 +487,7 @@ def preview(prompt: str | None = None, *data: Any, **options: Any) -> str:
     Returns:
         The system prompt, the tools and the first message, each with its size in tokens (an estimate).
 
-    Example:
+    Examples:
         >>> print(pyptr.prompt("Fit a model", df))
     """
     import inspect
@@ -521,7 +522,8 @@ def preview(prompt: str | None = None, *data: Any, **options: Any) -> str:
         on=lambda *args, **kwargs: None,
         emit=lambda type, **event: notices.append(event.get("text", "")),
     )
-    mode = options.get("mode") or _config.get("mode")
+    with _config.override(mode=options.get("mode")):  # checks the name
+        mode = _config.get("mode")
     run: Any = SimpleNamespace(
         session=session,
         ui=SimpleNamespace(can_ask=_config.can_ask()),

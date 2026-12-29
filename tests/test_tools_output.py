@@ -8,11 +8,10 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from types import SimpleNamespace
 
 import pytest
 
-from pyptr import _config, _redact
+from pyptr import _config, _gate, _redact
 from pyptr._tools import output
 
 LINES = "\n".join(f"line {i} of the output" for i in range(1, 10_001))
@@ -20,17 +19,18 @@ LINES = "\n".join(f"line {i} of the output" for i in range(1, 10_001))
 
 @pytest.fixture(autouse=True)
 def entered(monkeypatch):
-    """An empty store and a stand-in for the gate, which notes that it was asked to stand aside."""
-    calls = []
+    """An empty store, and a note of each time the gate was asked to stand aside."""
+    calls, aside = [], _gate.trusted
 
     @contextmanager
     def trusted():
         calls.append("in")
-        yield
+        with aside():
+            yield
         calls.append("out")
 
     monkeypatch.setattr(output, "_store", {})
-    monkeypatch.setitem(sys.modules, "pyptr._gate", SimpleNamespace(trusted=trusted))
+    monkeypatch.setattr(_gate, "trusted", trusted)
     return calls
 
 
