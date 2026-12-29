@@ -260,6 +260,7 @@ class Changes:
 class EvalResult:
     status: Literal["ok", "error", "timeout", "interrupt", "blocked", "syntax"]
     output: str = ""  # stdout, stderr, warnings, the last value and the traceback, in order
+    outputs: list[dict[str, Any]] = field(default_factory=list)  # the same as nbformat output dicts, in order
     images: list[Image] = field(default_factory=list)
     value: Any = None  # the last expression's value, or None
     error: BaseException | None = None

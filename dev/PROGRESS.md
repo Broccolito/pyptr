@@ -55,10 +55,10 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | Step | State |
 |---|---|
 | Study gptr: 16 briefs, research brief 21 | done (`dev/briefs/`) |
-| Prototypes 17 gate, 18 evaluator, 19 console, 20 Jupyter | running in workflow `wf_33c9f717-d20`; results go to `dev/briefs/17..20-*.md` and `dev/prototypes/` |
+| Prototypes 17 gate, 18 evaluator, 19 console, 20 Jupyter | 17, 18 done (briefs written, decisions folded into the contract); 19, 20 finishing in workflow `wf_33c9f717-d20` |
 | Design, contract, `_types.py`, `_errors.py`, `tests/conftest.py`, pyproject, repository | done, pushed |
-| Wave A (A1 base, A2 evaluate, A3 gate and undo, A4 providers core, A5 file and process tools) | A1, A4, A5 built, hardened, pushed (commit 19daf41, 552 tests). A3 running in workflow `wf_7efcd974-7d8` (launched 20:50 PST). A2 waits for brief 18; spec in `dev/units/wave-A2.json`. Wave B specs are ready in `dev/units/wave-B.json` |
-| Early C units that need only A1, A4, A5: C1, C2, C4, C5, C7 | running in workflow `wf_97303381-4a6` (launched 20:40 PST); specs in `dev/units/wave-C-early.json` |
+| Wave A (A1 base, A2 evaluate, A3 gate and undo, A4 providers core, A5 file and process tools) | A1, A4, A5 built, hardened, pushed (commit 19daf41, 552 tests). A3 running in workflow `wf_7efcd974-7d8`, A2 in `wf_1c231086-334` (launched about 21:00 PST); specs in `dev/units/wave-A2.json`. Wave B specs are ready in `dev/units/wave-B.json` |
+| Early C units that need only A1, A4, A5: C1, C2, C4, C5, C7 | built, hardened, pushed (1,222 tests with wave A); loose ends in `dev/INTEGRATION.md` |
 | Wave B (B1 loop, session, gateway; B2 prompt, compaction; B3 tools surface) | after A |
 | Milestone M1: north-star examples of brief 15 pass offline on the fake provider | after B, one integration agent |
 | Wave C (C1 to C13, see contract section 2) | after M1 |

@@ -299,7 +299,7 @@ def _is_json(text: str) -> bool:
     return True
 
 
-def with_retries(
+def with_retries[T](
     fn: Callable[[], T],
     *,
     cancel: threading.Event,

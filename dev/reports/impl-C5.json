@@ -1,0 +1,59 @@
+{
+ "files": [
+  "src/pyptr/_auth.py",
+  "src/pyptr/_setup.py",
+  "tests/test_auth.py",
+  "tests/test_setup.py"
+ ],
+ "code_lines": 1084,
+ "tests_passed": 103,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Built as specified. A pseudo-terminal run and a login/logout run against C7's current modules also worked. Importing loads no heavy module.\n\nChoices where the contract was silent:\n- From agent code, setup() also refuses ask= and scope=, since a model-made Ask could forge consent (R18). Front ends call it inside _lane.person().\n- setup(provider) replaces an existing default only when a model is named or chosen, or the provider is a decision provider.\n- Naming a model of a ready provider asks nothing.\n- A key that cannot be checked (offline, 404, 5xx) is saved and the result says so. 401, 403, and 400 mentioning the API key count as refused.\n- Scope \"session\" keeps key, address and default in memory; consent is always saved.\n- Stored provider keys are bound to the server's origin through `resource`; no endpoint_hash.\n- stored_key() falls back to load_env(set_env=False) values, then a trusted project's .env.\n- Only secret-named .env variables are redacted, so ENVIRONMENT=production is not.\n- An OAuth sign-in without a refresh token lasts for the process only. Token expiry is kept in memory, not in the file.\n- Without a local browser (SSH, Linux without a display) the person pastes the final address.\n- Sign-in servers need https or loopback addresses.\n- login() does not verify keys.",
+ "needs_from_others": [
+  "C7: before using a stored `mcp:<server>:env:<SLOT>` record, check `record[\"binding\"] == spec.key`. client.py currently uses it unchecked, so a changed command would receive the secret.",
+  "C7: on a 401, call oauth_token(key, url, challenge=<WWW-Authenticate value, or any non-empty text>) once. It refreshes the refused token, or returns None when a sign-in is needed. client.py does not do this yet.",
+  "C7: keep `_mcp.config.current(name)`, `_mcp.config.expand(text)`, `_mcp.client.forget(name)` and `ServerSpec.key`; login() and logout() use them.",
+  "A4: HttpError drops the reply headers, so the WWW-Authenticate challenge cannot be read. An attribute with the headers would let discovery use its resource_metadata.",
+  "A4: _credential() can import stored_key without the `except ImportError` guard now. _auth uses the private _providers._address and LOOPBACK, and _setup uses _providers._address; please keep them.",
+  "A3: `_gate.trusted()` is used by setup() called from agent code; that path was tested only with a stand-in.",
+  "B3/C9/C10: when the model calls pyptr.setup(\"openai\"), the default Terminal uses input(), whose prompt could land in the captured stdout. Offer a member or front-end path that runs `with _lane.person(): setup(what, ask=<front end's Ask>)`.",
+  "C9/C10: an Ask gets complete questions (no trailing blank), choose() returns an index from 0, and None means cancelled.",
+  "Integrator: `pyptr setup <what> [--key FILE] [--url ADDRESS] [--ack]` prints str(result) and exits non-zero when the result is false or a PyptrError is raised. Export setup, login, logout, load_env from _setup."
+ ],
+ "contract_changes": [
+  "setup(what: str | None = None, *, key: str | os.PathLike[str] | None = None, url: str | None = None, ack: bool = False, scope: str = \"user\", ask: Ask | None = None) -> SetupResult",
+  "login(provider: str, method: str = \"auto\", scope: str = \"user\", slot: str | None = None, *, ask: Ask | None = None) -> LoginResult",
+  "SetupResult: ready: bool, message: str, provider: str | None, model: str | None; true when ready; prints as its message",
+  "LoginResult: status: str (stored | skipped | cancelled), message: str; true when stored",
+  "EnvReport: path: Path, variables: list[EnvVariable], bad_lines: list[int]; EnvVariable: name, variable, fingerprint, action",
+  "Ask.can_prompt is a read-only property in the protocol; Ask.choose(title: str, options: Sequence[str]) -> int | None counts from 0",
+  "added: _setup.Terminal, the default Ask",
+  "added: _auth.key_of(rec: ProviderRecord) -> str | None",
+  "added: _auth.storage(key: str, scope: str | None = None) -> str",
+  "added: _auth.discover(resource: str, *, challenge: str | None = None, scopes: Sequence[str] = ()) -> SignIn | None",
+  "added: _auth.sign_in(key: str, server: SignIn, ask: Ask, *, client_id: str | None = None, callback_port: int | None = None, scope: str) -> str",
+  "oauth_token(): signature unchanged. A challenge without interactive=True means the server refused the current token, so it is refreshed. login() calls discover() and sign_in() itself, because oauth_token() has no scope or ask."
+ ],
+ "concerns": [
+  "The unit is 1,084 code lines (_auth 559, _setup 525) against a budget of 900. I found nothing to drop without losing something the brief or contract asks for; the automatic read of a trusted project's .env (about 17 lines) is the first candidate.",
+  "The model-list endpoints used to check keys were tested only against a loopback server. Bedrock (GET https://bedrock.<region>.amazonaws.com/foundation-models with a bearer key) and OpenRouter (GET /key) need a live check. The brief says the Vercel gateway has no listing for Jev, so its key will probably be saved with a 'could not be checked' line.",
+  "An OpenAI key restricted from listing models may answer 403 and would be refused, as brief 05 says. The provider's own text is shown.",
+  "Resource metadata that names a parent address (for example the origin for a server at /mcp) is refused, as the brief says. Some real MCP servers may publish that.",
+  "login(\"mcp:...\") finds sign-in metadata only at the well-known addresses, because no 401 challenge is available to it.",
+  "The pasted redirect address goes through getpass. macOS terminals limit such a line to about 1,024 characters, so a very long code could be cut.",
+  "Keyring scope was tested only with a stand-in for the keyring package, never the real system store. Windows code paths are untested.",
+  "providers() reports Claude Code and Codex as ready when the command exists, so the setup() list shows them as ready before a sign-in is known.",
+  "After a sign-in to another account in a different process, this process keeps its access token until it expires."
+ ],
+ "parity_lines": [
+  "gptr_login(): pyptr.login(). The result object is true when stored and has .status (stored, skipped, cancelled) instead of a status attribute on FALSE.",
+  "gptr_env(): pyptr.load_env(). A file inside the project needs pyptr.trust() first; only variables whose name looks secret are redacted.",
+  "Reloading a .env file does not deactivate its previous values.",
+  "Stored provider keys are bound to the server's scheme, host and port, not to a hash of the full endpoint.",
+  "MCP slot credentials are bound to the server's configuration as written, not to the resolved executable as well.",
+  "Key order: an environment variable wins over a stored key (gptr ends up with the same order in practice); setup() says when that happens.",
+  "First-run chooser (console menu of Codex, Claude Code, manual): replaced by the list of pyptr.setup()."
+ ],
+ "defects_fixed": []
+}

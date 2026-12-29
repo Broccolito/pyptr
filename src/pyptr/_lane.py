@@ -17,27 +17,26 @@ EXEC_LOCK = threading.RLock()
 _POLL = 0.02  # seconds between two looks at `done` while nothing is queued
 
 
-class _Thread(threading.local):
-    agent = False
-
-
-_thread = _Thread()
+_agent: contextvars.ContextVar[bool] = contextvars.ContextVar("pyptr_agent", default=False)
 _running: contextvars.ContextVar[Lane | None] = contextvars.ContextVar("pyptr_lane", default=None)
 
 
 def in_agent() -> bool:
-    """True while agent code is running on this thread."""
-    return _thread.agent
+    """True while agent code is running in this context: on this thread, or on a thread that agent code started.
+
+    The mark is a context variable. The evaluator starts the threads of agent code in a copy of the starter's
+    context, so they carry it; a thread started any other way begins unmarked.
+    """
+    return _agent.get()
 
 
 @contextmanager
 def _marked(agent: bool) -> Iterator[None]:
-    before = _thread.agent
-    _thread.agent = agent
+    token = _agent.set(agent)
     try:
         yield
     finally:
-        _thread.agent = before
+        _agent.reset(token)
 
 
 @contextmanager
@@ -72,14 +71,17 @@ class _Call:
     def run(self) -> bool:
         """Run it for the caller. True when a person interrupted it."""
         try:
-            with _marked(False):
-                self.value = self.context.run(self.fn)
+            self.value = self.context.run(self._unmarked)
         except BaseException as exc:
             self.error = exc
             return isinstance(exc, KeyboardInterrupt)
         finally:
             self.done.set()
         return False
+
+    def _unmarked(self) -> Any:
+        with _marked(False):
+            return self.fn()
 
     def cancel(self) -> None:
         if not self.done.is_set():

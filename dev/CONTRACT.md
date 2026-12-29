@@ -11,7 +11,7 @@ These settle the conflicts the briefs raised against DESIGN.md.
 | # | Topic | Rule |
 |---|---|---|
 | R1 | One lane | Agent code runs one call at a time per process (`_lane.EXEC_LOCK`), on the thread that runs the session's loop: the caller's thread for a foreground run, the session's own thread for `background=True`. Model requests of parallel sessions run concurrently; their tool calls are marshalled to the coordinating thread through a `Lane`. Nothing claims parallel execution of agent code. |
-| R2 | Namespace | The namespace is the globals of the first calling frame outside pyptr, the standard library and installed packages. From a function: a session dict seeded with that frame's globals then locals; after each run, names that are the function's locals and were rebound are written back through `f_locals` (Python 3.13+; before that, a notice says they are in `session.objects`). Module globals are never rebound from a function call. `ns=` overrides everything. `peter` is put into the namespace only when the name is free. |
+| R2 | Namespace | The namespace is the globals of the first calling frame outside pyptr, the standard library and installed packages. From a function: a flat session dict seeded with that frame's globals then locals; after each run, the function's existing variables that were rebound are written back (`f_locals`; `PyFrame_LocalsToFast` on 3.12), and names the function does not have stay in `session.objects`. Module globals are never rebound from a function call. A sub-agent gets a `Layer`: a flat copy of the parent's names plus its own, refreshed before each call. `ns=` overrides everything. `peter` is put into the namespace only when the name is free. |
 | R3 | Context objects | Positional arguments after the prompt are context objects; the model is told their names, found by identity in the namespace, else from the call-site source, else `data`, `data2`. Unknown keyword arguments are context objects under that name; a keyword within edit distance 2 of an option raises `TypeError` naming the option. No `{name}` interpolation: f-strings do it. |
 | R4 | Result | `peter("...")` returns a `Session`. `repr(session)` is one status line; `str(session)` is the answer. `bool(session)` raises `TypeError`. `session.value` is the object passed to `peter.ret()`, by reference. `session.objects` maps the names the agent added or rebound to the live objects. A run that ends in `error`, `blocked`, `budget` or `max_turns` raises the matching exception with `.session` attached; Ctrl-C settles the run as `aborted`, then `KeyboardInterrupt` propagates in scripts and the console returns to its prompt. |
 | R5 | Limits | No default token or cost limit. `max_turns` (model requests per run) is 50, 200 for a console prompt; nested `peter()` calls per evaluation 20; sub-agent depth 1 (setting, at most 2); 8 active sub-agents. |
@@ -157,25 +157,47 @@ agent code runs on the thread. Session threads start with `contextvars.copy_cont
 answers `{"decision": "block", "reason": ...}` or `{"args": {...}}`; any decision other than `allow` blocks.
 Redact before truncating. `sessions_dir()` creates the folder; listing code uses `project_dir() / "sessions"`.
 
-### A2 `_evaluate`, `_workspace`, `_describe`
+### A2 `_evaluate`, `_workspace`, `_describe` (and `_typed`, contract code)
 
 ```python
+# _typed (written; shared by A2 and A3)
+def typed(default) -> Callable                  # dispatch on the first argument's class; .register(*classes_or_"package.Class"), .find(cls)
+# _evaluate
+CODE_PREFIX = "<peter-"                         # agent code is compiled as "<peter-N>"; the gate finds the agent's line by it
 def evaluate(code: str, ns: dict, *, timeout: float | None = None, cancel: threading.Event | None = None,
-             on_output: Callable[[str], None] | None = None) -> EvalResult
+             on_output: Callable[[str], None] | None = None, loop: Any = None) -> EvalResult
 # Never raises except KeyboardInterrupt (after filling the result into exc.result). Statement by statement,
-# stops at the first error, shows the last expression as Jupyter does, top-level await works, figures made by
-# this call come back as PNG images, the traceback starts at the agent's frames. Does not gate and does not
-# hold EXEC_LOCK: the caller does. Captures only output written by this thread and threads it starts.
+# stops at the first error, shows the last expression as Jupyter does, top-level await works (a loop kept per
+# thread; inside a running loop a helper thread turns it; `loop=` is the caller's loop for peter.aio), figures made
+# by this call come back as PNG images and as nbformat outputs, the traceback starts at the agent's frames.
+# Does not gate and does not hold EXEC_LOCK: the caller does. Captures only output written in this call's context:
+# sys.stdout, sys.stderr and sys.stdin are proxies routed by a ContextVar while an evaluation runs, and
+# threading.Thread.start is patched for that time so a thread started by agent code runs in a copy of the
+# starter's context (capture and the gate's ContextVar follow it). input() raises EOFError; `!cmd` runs as a
+# captured subprocess. Denied passes through as status "blocked", a stop as "interrupt" or "timeout".
+def stop(ns_or_thread: Any = None) -> None      # interrupt the evaluation that is running (signal on the main thread, async exception elsewhere)
+def result_text(result: EvalResult, *, budget: int) -> str      # the one way a python result is printed for the model
 def real_stdout() -> TextIO                    # the stream before capture, for front ends
+# _workspace
+def caller_frame() -> FrameType                # first frame outside pyptr, the standard library and installed packages
+def of_frame(frame: FrameType) -> dict[str, Any]               # the frame's globals, or for a function a flat dict of globals then locals
+def write_back(frame: FrameType, before: Mapping[str, Any], ns: Mapping[str, Any]) -> dict[str, Any]   # rebinds the function's own variables; returns what it wrote
+class Layer:                                    # a sub-agent's namespace: .ns (flat dict), own(), refresh(), trim()
 def snapshot(ns: Mapping[str, Any]) -> Snapshot                # cheap, never raises, keeps no reference to data
 def diff(before: Snapshot, after: Snapshot) -> Changes
 def workspace_block(ns: Mapping[str, Any], *, budget: int = 600, focus: Iterable[str] = ()) -> str
 def environment_block() -> str                 # Python, platform, working directory, installed packages that matter
 def user_ran(since: Any) -> list[str]          # code the person ran since the mark (IPython history), else []
-@singledispatch
-def describe(obj: Any, *, budget: int = 150) -> str            # public; pyptr.describer = describe.register (by class or dotted class name)
+# _describe
+@typed
+def describe(obj: Any, *, budget: int = 150) -> str            # public; pyptr.describer = describe.register (a class or "package.Class")
 def nbytes(obj: Any) -> int | None             # honest size without walking data
 ```
+
+`EvalResult.outputs` holds nbformat output dicts in order (stream, execute_result with rich reprs, display_data,
+error); `output` is their plain text; B3 stores both in the `code` entry and C6 writes `outputs` into the notebook
+unchanged. `preimage` (A3) is a `typed` function too: `pyptr.preimage.register("package.Class")`. `_evaluate` and
+`_undo` are imported at the first call, never at `import pyptr`.
 
 ### A3 `_gate`, `_undo`
 
@@ -210,8 +232,8 @@ class Checkpoints:                              # one per session
     def rewind(self, ns: dict, to: int | None = None) -> RewindReport                  # None: one step
     def redo(self, ns: dict) -> RewindReport
     def list(self) -> list[dict[str, Any]]
-@singledispatch
-def preimage(obj: Any) -> Callable[[], None] | None            # returns a function restoring obj in place, or None
+@typed
+def preimage(obj: Any) -> Callable[[], None] | None            # returns a function restoring obj in place, or None; register by class or "package.Class"
 ```
 
 ### A4 `_providers`, `_usage` (built; signatures as implemented)
@@ -423,6 +445,24 @@ cache: Cache                                                    # public pyptr.c
 # Decision is the base all scalar answers share (isinstance works); Yes/No values are YesNo(Decision, int),
 # Choice(Decision, str), Score(Decision, float); NoAnswer; Decisions(list).
 ```
+
+Built (C1, C2, C4, C5, C7), as implemented; the reports in `dev/reports/` have the details:
+
+- `_lane.in_agent()` is a context variable: it is true on threads that agent code starts (through the evaluator's
+  `Thread.start` patch), so configuration, consent, trust, setup and login are refused there too.
+- `setup(what=None, *, key=None, url=None, ack=False, scope="user", ask=None) -> SetupResult` (ready, message,
+  provider, model; true when ready); `login(provider, method="auto", scope="user", slot=None, *, ask=None) ->
+  LoginResult` (status stored | skipped | cancelled). `_setup.Terminal` is the default `Ask`; `choose()` counts
+  from 0 and None means cancelled. Front ends pass their own `Ask` when the model calls `peter.setup(what)`.
+- `_auth`: also `key_of(record)`, `storage(key, scope)`, `discover(resource, challenge=, scopes=) -> SignIn | None`,
+  `sign_in(key, server, ask, client_id=, callback_port=, scope=) -> str`.
+- `_system1`: `SystemOne.decide(state, question, *, model=None, cancel=None)`; `YesNo`, `Choice` (`.member`),
+  `Score`, `NoAnswer` (`.reason`) all subclass `Decision`; `Decisions` has `.kind`, `.options`, `.meta`;
+  `cache.info()`, `cache.prune(days=90)`, `cache.clear()`. `decide()` checks consent but does not ask: B1 asks
+  first. B1 applies `replay=` through `_config.override(replay=...)` and calls `decide()` directly.
+- `_mcp/__init__.py` imports its exports eagerly (the function `namespace` and the module of that name would
+  otherwise replace each other); nothing heavy is loaded. `_mcp.config.current(name)`, `expand(text)`,
+  `_mcp.client.forget(name)`, `known_tools(spec)` are used by `_auth`, `_setup` and B3's search and help.
 
 ```python
 # hand-offs among B and later units

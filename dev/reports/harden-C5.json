@@ -1,0 +1,77 @@
+{
+ "files": [
+  "src/pyptr/_auth.py",
+  "src/pyptr/_setup.py",
+  "tests/test_auth.py",
+  "tests/test_setup.py"
+ ],
+ "code_lines": 1136,
+ "tests_passed": 141,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "I read the contract, briefs and code, then wrote 20 probes for suspected faults. Most exposed a real defect; those are fixed. The two test files went from 103 to 141 passing tests. ruff and mypy are clean. A run of setup(\"openai\") from agent code under A3's current _gate (armed, scripted answers, no network) also worked.\n\nChoices where the contract was silent:\n- setup(what) called by model code first asks \"The agent wants to set up 'openai'. Go on?\". With nobody to ask, it raises SetupError with the command line.\n- A sign-in server or MCP server that cannot be reached is an error, not \"offers no OAuth\".\n- User, password, query and fragment are dropped from an address before it is saved in the settings.\n- discover() sends the MCP server one request without a token to get its WWW-Authenticate challenge. A resource_metadata address that is neither https nor loopback is ignored.\n- Key files and .env files over 1 MB are refused.\n- setup(), login() and logout() share one name parser, so \"jev\", \"Claude Code\" and \"sonnet:high\" work.\n\nI removed the callback listener's handlers for POST and HEAD; the standard library answers 501.",
+ "defects_fixed": [
+  "Model code could change the user's default model without asking (R18). From agent code, setup(\"opus\") with Anthropic already set up went straight to saving the user's default model, also with nobody present. The person is now asked first; without one it raises SetupError.",
+  "An access token could go to another address. If another process signed in again after the server's URL changed, oauth_token() returned the old address's token for the new one (reproduced). Tokens are now tied to the sign-in's resource and client id.",
+  "A refresh under way overwrote a credential that login() stored meanwhile, bringing the old one back (reproduced with a slow token endpoint). store() and sign_in() now take the same per-key lock as remove().",
+  "login(\"mcp:...\") never saw the server's WWW-Authenticate challenge, so servers that name their metadata only there could not be signed in to. Brief 10 section 2.5 puts the challenge first. discover() now asks for it.",
+  "An unreachable MCP server counted as offering no OAuth, so login() went on to ask for a bearer token. It now raises ProviderError \"Cannot reach ...\".",
+  "\"registration_endpoint\": null in the sign-in server's metadata was refused as not naming https addresses. It now means no dynamic registration.",
+  "oauth.callbackPort given as text or out of range raised a bare TypeError or OverflowError. \"8080\" now works; others give SetupError.",
+  "oauth_token(interactive=True) let the private Dismissed exception escape when the person cancelled. It now returns None.",
+  "A stored OAuth record without token_endpoint raised KeyError. It now asks for a sign-in.",
+  "A key file or .env that cannot be read raised a bare PermissionError, and a file of any size was read whole. Both are now a ConfigError.",
+  "A locked system credential store raised its own raw exception. It is now a SetupError without the key, and nothing is written.",
+  "setup(url=\"https://user:password@host/v1?...\") could put the password in settings.json, and the client sent it as Basic auth instead of the key. Both parts are now dropped.",
+  "setup(\"sonnet:high\") and login(\"jev\") failed with \"Unknown provider\", although the messages of other units tell people to use \"jev\".",
+  "A provider added with register() had its key sent to a guessed <base_url>/models. It is no longer checked that way.",
+  "A local server that answered with an error such as 401 was reported as \"does not answer. Start it first.\" The server's own error is now shown.",
+  "The command in a hint was not shell-quoted (`pyptr setup openai/x; rm -rf ~ ...`), and the model can choose that text. It is now quoted.",
+  "A name such as \"müller lab!\" with url= failed with an unrelated message about the \"providers\" setting. Names are now reduced to a-z, 0-9 and '-'."
+ ],
+ "contract_changes": [
+  "setup(what: str | None = None, *, key: str | os.PathLike[str] | None = None, url: str | None = None, ack: bool = False, scope: str = \"user\", ask: Ask | None = None) -> SetupResult",
+  "login(provider: str, method: str = \"auto\", scope: str = \"user\", slot: str | None = None, *, ask: Ask | None = None) -> LoginResult",
+  "SetupResult: ready: bool, message: str, provider: str | None, model: str | None; true when ready; prints as its message",
+  "LoginResult: status: str (stored | skipped | cancelled), message: str; true when stored",
+  "EnvReport: path: Path, variables: list[EnvVariable], bad_lines: list[int]; EnvVariable: name, variable, fingerprint, action",
+  "Ask.can_prompt is a read-only property in the protocol; Ask.choose(title: str, options: Sequence[str]) -> int | None counts from 0",
+  "added: _setup.Terminal, the default Ask",
+  "added: _auth.key_of(rec: ProviderRecord) -> str | None",
+  "added: _auth.storage(key: str, scope: str | None = None) -> str",
+  "added: _auth.discover(resource: str, *, challenge: str | None = None, scopes: Sequence[str] = ()) -> SignIn | None; raises ProviderError when a server cannot be reached",
+  "added: _auth.sign_in(key: str, server: SignIn, ask: Ask, *, client_id: str | None = None, callback_port: int | None = None, scope: str) -> str",
+  "oauth_token(): signature unchanged. A challenge without interactive=True means the server refused the current token, so it is refreshed. interactive=True returns None when the person stops. login() calls discover() and sign_in() itself, because oauth_token() has no scope or ask."
+ ],
+ "needs_from_others": [
+  "A1/A3: _lane.in_agent() is False on a thread that agent code starts (checked). On such a thread config(), trust(), set_consent(), setup(key=..., ack=True) and login() are not refused. The mark should follow the ContextVar that R6 already carries into threads.",
+  "A3/B3: setup(what) from agent code asks the person itself, so the gate need not ask a second time for that call.",
+  "B3/C9/C10: when the model calls pyptr.setup(\"openai\"), the default Terminal uses input(), whose prompt could land in the captured output. Offer a member or front-end path that passes the front end's own Ask. If it does so inside _lane.person(), it must also ask whether to go on, because setup() then cannot tell that the agent called it.",
+  "C9/C10: an Ask gets complete questions (no trailing blank), choose() returns an index from 0, and None means cancelled.",
+  "A4: _credential() can import stored_key without the `except ImportError` guard now. _auth uses the private _providers._address and LOOPBACK; please keep them.",
+  "C7: nothing open. The binding check and the single retry after a 401 that the first report asked for are in client.py. _auth and _setup use _mcp.config.current(name), _mcp.config.expand(text), _mcp.client.forget(name) and ServerSpec.key.",
+  "Integrator: `pyptr setup <what> [--key FILE] [--url ADDRESS] [--ack]` prints str(result) and exits non-zero when the result is false or a PyptrError is raised. Export setup, login, logout, load_env from _setup."
+ ],
+ "concerns": [
+  "Size: 1,136 code lines (_auth 594, _setup 542) against a budget of 900. My fixes added 52. I found nothing left to cut without dropping something the brief or contract asks for; the automatic read of a trusted project's .env (about 18 lines) is the first candidate.",
+  "The model-list endpoints used to check keys were tested only against a loopback server. Bedrock (/foundation-models with a bearer key), OpenRouter (/key), Jev and Jev on Vercel need a live check.",
+  "An OpenAI key restricted from listing models may answer 403 and would be refused, as the brief says. The provider's own text is shown.",
+  "Metadata that names a parent address (for example the origin for a server at /mcp) is refused, as the brief says. Some real MCP servers may publish that.",
+  "login() does not check a provider key, and a file path typed at its prompt is stored as if it were the key. Only setup() accepts paths there.",
+  "When a trusted project sets a provider's base_url, the consent question of setup() names the provider but not that address. login() does show it.",
+  "If the person cancels at the last question (model name), the message says the setup is not finished, although the key is already saved.",
+  "After a sign-in to another account in another process, a server with a fixed clientId keeps this process's old token until it expires. With dynamic registration this is now detected.",
+  "The pasted sign-in address goes through getpass; macOS terminals cut such a line at about 1,024 characters.",
+  "The keyring scope was tested only with a stand-in, and the Windows code paths are untested."
+ ],
+ "parity_lines": [
+  "gptr_login(): pyptr.login(). The result object is true when stored and has .status (stored, skipped, cancelled) instead of a status attribute on FALSE.",
+  "gptr_env(): pyptr.load_env(). A file inside the project needs pyptr.trust() first; only variables whose name looks secret are redacted.",
+  "Reloading a .env file does not deactivate its previous values.",
+  "Stored provider keys are bound to the server's scheme, host and port, not to a hash of the full endpoint.",
+  "MCP slot credentials are bound to the server's configuration as written, not to the resolved executable as well.",
+  "Key order: an environment variable wins over a stored key (gptr ends up with the same order in practice); setup() says when that happens.",
+  "First-run chooser (console menu of Codex, Claude Code, manual): replaced by the list of pyptr.setup().",
+  "MCP sign-in: pyptr asks the server for its WWW-Authenticate challenge before the well-known addresses; gptr_login() uses only the well-known addresses."
+ ]
+}

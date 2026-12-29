@@ -1,0 +1,40 @@
+{
+ "files": [
+  "src/pyptr/_providers/openai.py",
+  "src/pyptr/_providers/google.py",
+  "tests/test_openai.py",
+  "tests/test_google.py"
+ ],
+ "code_lines": 903,
+ "tests_passed": 127,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Built OpenAIResponses, OpenAIChat and Google on one shared Adapter/Reply base in openai.py. 903 code lines: openai.py 758, google.py 145.\n\nChoices where the contract was silent:\n- The records have no field for an OpenAI message phase or a Google call signature. Phases go in Message.meta[\"phase\"], one per Text block. A signature that came with a text or a call goes in an empty Thinking placed before that block.\n- Responses item ids (msg_, fc_) are not sent back, so no `call|fc` ids reach other adapters. Reasoning items go back whole, and only with encrypted content and the item they led to.\n- Another model's thinking becomes plain text.\n- A failed or cancelled message keeps its text and thinking and drops all tool calls.\n- Content filters map to `refusal`, with the reason in `error`.\n- Structured output is native on Responses, on Google without tools, and on local chat servers without tools. Elsewhere the schema is sent as an instruction, as gptr does.\n- `<think>` counts only at the start of a reply, so an answer that mentions the tag is not cut.\n- OpenRouter's cache mark also goes on the last user message. That goes beyond the brief and is untested on the real service.\n- Local model lists are cached for 30 s.\n- SetupError (key or address) is raised, not turned into a message.",
+ "needs_from_others": [
+  "A4: the xai row has supports_reasoning_effort false, so a thinking level is silently not sent to Grok. gptr removed this flag because xAI takes effort by name, and the catalogue marks 4 of its 5 thinking models with effort. I honour the row as written; please review it for xai (together uses its own thinking format, so the flag has no effect there).",
+  "B1/B2: keep Thinking blocks with empty text and Message.meta['phase'] in recordings and requests. They carry signatures and phases the same model needs back. Front ends should not show an empty Thinking.",
+  "B1/B2: decide whether turns that ended in error or aborted are sent again. These adapters send whatever is in request.messages and do not skip such turns.",
+  "B1: set usage.cost when it is None. These adapters leave it None. Compaction on overflow can match on message.error, which holds the provider's text.",
+  "Integrator: anthropic.py (C1) was written at the same time and has its own Reply, argument parser, id cleaner and schema instruction. The two sets could be merged once both units are finished."
+ ],
+ "contract_changes": [
+  "None to the signatures in section 3."
+ ],
+ "concerns": [
+  "Nothing was run against a live provider. Wire formats come from the brief, gptr's code and streams modelled on gptr's fixtures.",
+  "Ollama context: when num_ctx is not configured, models() reports the trained length from /api/show, although the brief says unknown. Ollama may run with a smaller window and cut the prompt silently.",
+  "An Ollama model whose /api/show fails is still listed with default facts (tools true, context unknown), and that list is cached for 30 s like any other.",
+  "A model pulled in Ollama less than 30 s after the last listing gets default facts until the list is asked again.",
+  "LM Studio's /models does not say which models only embed, so resolve('lmstudio') with no model id could pick an embedding model.",
+  "Request.options is read only for on_retry. Temperature, tool_choice and service_tier are not supported, so supports_tool_choice is met by never sending tool_choice.",
+  "Strict schema enforcement on OpenAI is requested only when every object is closed and no known unsupported keyword is used. The keyword list is from memory.",
+  "The brief's switches requires_thinking_as_text and requires_assistant_after_tool_result are not implemented; no provider row uses them."
+ ],
+ "parity_lines": [
+  "Compat flags requires_thinking_as_text and requires_assistant_after_tool_result: dropped; no listed provider needs them.",
+  "Request parameters temperature, tool_choice, service_tier, metadata, user, labels and safety_identifier: dropped.",
+  "OpenAI item ids (msg_, fc_) are not replayed. Reasoning items and message phases are.",
+  "Live model listing of remote providers: dropped; only local servers are asked.",
+  "Ollama thinking.values per model: dropped; local servers get none, low, medium or high."
+ ]
+}

@@ -1,0 +1,52 @@
+{
+ "files": [
+  "src/pyptr/_mcp/__init__.py",
+  "src/pyptr/_mcp/config.py",
+  "src/pyptr/_mcp/client.py",
+  "src/pyptr/_mcp/namespace.py",
+  "tests/test_mcp_config.py",
+  "tests/test_mcp_client.py",
+  "tests/fixtures/mcp_server.py"
+ ],
+ "code_lines": 1261,
+ "tests_passed": 80,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Built: MCP configuration, stdio and HTTP client, and tools as Python functions. Tests run a real child process and a loopback HTTP server in both protocol eras. `_gate` and `_tools.gated` do not exist yet, so the tests stub them; the permission path is not tested end to end.\n\nThe code is 1,261 lines against a budget of 800. I found no large cut left that keeps every listed feature.\n\nChoices where the contract was silent:\n- pyptr advertises no client capabilities. It answers ping and refuses every other server request with -32601.\n- Member calls return whole values. The 4,000-token cap applies to direct tools and error texts.\n- Text with images is a str subclass with `.images`.\n- Signatures use Python types.\n- A tool call is sent once. It is resent only after a 401 with a renewed token, or after 404/400 on an open session.\n- A server that dies on the probe is restarted and initialized the old way.\n- The last output of a dead server is redacted and shown in the error.\n- A stored credential is refused when the server's configuration has changed since.\n\nChecks: 80 passed on Python 3.13. On 3.12 and 3.14, run ad hoc with the 3.13 site-packages, all passed except the numpy/pandas test, which I left out. No heavy imports, no leftover servers.",
+ "needs_from_others": [
+  "B3: provide `_tools.gated(name, args, fn, *, level=None, summary=\"\")`. make_tool() always calls it, and gated decides whether the caller is agent code. Until it exists, no peter.mcp tool call works.",
+  "A3: provide `_gate.trusted()` as a context manager; threads started inside it (stdio reader, writer and stderr threads, HTTP reader) must stay trusted. Risk `level` must be honoured. Direct tools carry only `readonly`.",
+  "A1: add \"gptr\" to the default of `mcp.import`, and `.gptr/mcp.json` to the trust-gated files if gptr's project file should be imported.",
+  "A4: close the shared httpx2 client at exit. Its idle connection causes a ResourceWarning at the end of the test run (confirmed: closing it removes the warning).",
+  "A5: make `proc._spawn` and `proc._kill` public names; the client reuses them.",
+  "A2/B3: display `_types.Image` values and the `.images` of a text result.",
+  "B2: call `catalog(_config.get(\"mcp.budget\"))` when building the prompt.",
+  "B3: peter.help(\"server/tool\") can use the tool's `__doc__` and `.schema`; peter.search can use `client.known_tools(spec)` over `config.load()`.",
+  "C5: keep storing `binding=spec.key` with slot credentials, as _setup.py does now; the client refuses a slot credential whose binding differs.",
+  "Integrator: export `mcp`, `mcp_add` and `mcp_remove` from pyptr, and rerun test_mcp_client.py against the real gate and dispatcher."
+ ],
+ "contract_changes": [
+  "`pyptr._mcp.__init__` imports its exports eagerly, not lazily: the function `namespace` and the submodule `namespace.py` share a name, and a later submodule import would replace the function. No heavy third-party module is loaded."
+ ],
+ "concerns": [
+  "Size: 1,261 code lines (client 555, config 353, namespace 349, init 4) against a budget of 800.",
+  "The two test files took 20 to 28 s together on the heavily loaded machine (load average 150 to 270), near or over the 20 s rule. The slowest tests are the two progress tests, which must outlast a 3 s timeout.",
+  "Session recovery: HTTP 404 or 400 on an open session is taken as a forgotten session, so the request is sent once more. The specification says 404; I added 400 because I recall some servers using it. A server that ran a tool and then answered 400 would run it twice.",
+  "When a result has both structured content and images, the structured content wins and the images are lost.",
+  "The run on Python 3.12 and 3.14 borrowed the 3.13 site-packages, so it checks this unit's code but is not a proper environment for those versions.",
+  "Not tried against any real MCP server, on Windows, or with a real sign-in; oauth_token is stubbed in the sign-in tests."
+ ],
+ "defects_fixed": [
+  "_refuse_secrets checked url, args, env and headers but not `command`; a secret-looking or non-text command is now refused."
+ ],
+ "parity_lines": [
+  "Elicitation and roots are not answered; sampling is refused, as are all server requests but ping.",
+  "MCP resources and prompts are not exposed.",
+  "No server log files and no mcp_debug; the last output of a server that died is in the error.",
+  "No cap on the number of live server processes (gptr has 64).",
+  "No mcp_servers_change hook.",
+  "Arguments are not coerced to the tool's schema; only values JSON lacks (arrays, tables, dates, paths, sets) are converted.",
+  "mcp(\"name\") lists only that server.",
+  "gptr's user mcp.json can be imported; its project .gptr/mcp.json is not."
+ ]
+}

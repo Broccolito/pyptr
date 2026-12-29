@@ -1,0 +1,68 @@
+{
+ "files": [
+  "src/pyptr/_mcp/__init__.py",
+  "src/pyptr/_mcp/config.py",
+  "src/pyptr/_mcp/client.py",
+  "src/pyptr/_mcp/namespace.py",
+  "tests/test_mcp_config.py",
+  "tests/test_mcp_client.py",
+  "tests/fixtures/mcp_server.py"
+ ],
+ "code_lines": 1297,
+ "tests_passed": 105,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "I reviewed the unit against the contract and briefs, added 25 test cases, and fixed what they and the review found. Sixteen of the new cases failed on the code as delivered; the rest passed. All 105 now pass, and ruff and mypy are clean. The contract's public signatures are unchanged.\n\nChoices where the contract was silent:\n- An HTTP 400 counts as a forgotten session only when its text mentions a session or initialization. Any other 400 is final.\n- A running server is kept when only its timeout, exposure or trust setting changes. It restarts when its command, address, environment, headers, folder or protocol changes.\n- Attribute access, `dir()` and `repr()` of a server ask it again when the tool list on disk has expired. The prompt catalog still uses the old list and never starts a server.\n- Tools whose schema uses a top-level `anyOf`, `oneOf`, `allOf` or `$ref` accept any keyword argument.\n- Values returned to agent code are whole. The 4,000-token cap applies to direct tools and error texts, as the first engineer chose.\n\nChecked by hand on macOS: a 20 MB result, a forked child using its own server, and four servers that ignore the request to end (closed in 2.0 s together).\n\nThe gate and dispatcher are still stubbed in the tests.",
+ "defects_fixed": [
+  "A tool call could be sent twice: any HTTP 400 on an open legacy session made the client reconnect and resend it. Evidence: test_a_refused_call_is_not_repeated counted 2 POSTs of tools/call.",
+  "Connecting could hang without end when a legacy HTTP server kept its event stream open after answering `initialize`. Evidence: test_a_reply_that_stays_open[legacy] ran into the 40 s test limit with a 5 s server timeout.",
+  "A server that writes JSON log lines to stdout before the first request caused KeyError: 'id'. Evidence: test_json_that_is_no_message.",
+  "The last output of a dead server was cut before it was redacted, so part of a cut key stayed visible. Evidence: test_a_secret_cut_in_the_last_output.",
+  "mcp_add stored literal secrets given as `--api-key=VALUE`, `--token VALUE`, a URL query value, the default in `${VAR:-VALUE}`, or under names such as DB_PASS. Evidence: five new cases of test_add_refuses; test_add_takes_what_is_no_secret guards against false alarms.",
+  "A refused sign-in raised SetupError instead of McpError, so one server could end direct_tools() or a listing. Evidence: test_a_sign_in_that_fails.",
+  "A `defaults` entry that is not an object in pyptr's mcp.json made load() raise AttributeError for every server. Evidence: test_odd_values_do_not_end_the_listing.",
+  "An Authorization header whose variable is not set failed with \"Illegal header value b'Bearer '\"; it now says the server refused the configured header. Evidence: test_a_header_without_its_variable.",
+  "After a configuration change, tools and status of the old connection were still shown, and a change of only the timeout or exposure restarted the server and lost its state. Evidence: test_a_change_that_needs_no_new_process.",
+  "An expired tool list on disk was still used to build functions. Evidence: test_an_old_list_on_disk_is_not_used_for_calls.",
+  "Tools whose schema has only anyOf/oneOf/allOf/$ref, `additionalProperties: {}`, or required names missing from `properties` could not be given their arguments. Evidence: test_free_arguments.",
+  "Terminal codes and line breaks in a tool name reached the printed listing. Evidence: test_hostile_text_is_only_text.",
+  "Closing several servers that ignore the request to end waited 2 s for each; they now share one 2 s limit. Found by reading; four such servers closed in 2.0 s after the fix. No automated test.",
+  "Each attribute-style call read the configuration about six times; it now reads it three times. Measured 7.8 ms per call before and 1.0 ms after, but the machine load differed between the two runs, so the ratio is not exact."
+ ],
+ "contract_changes": [
+  "`pyptr._mcp.__init__` imports its exports eagerly, not lazily: the function `namespace` and the submodule `namespace.py` share a name, and a later submodule import would replace the function. No heavy third-party module is loaded (unchanged from the first report)."
+ ],
+ "needs_from_others": [
+  "B3: provide `_tools.gated(name, args, fn, *, level=None, summary=\"\")`. Until it exists no peter.mcp tool call works.",
+  "A3: honour the risk `level` in `_gate.check_tool`; direct tools carry only `readonly`. `_gate.trusted()` now exists in the tree but was not run with this unit.",
+  "A4: let `stream_bytes()` report the reply headers (for example an `on_headers` callback). `_Http._opening` in client.py now uses the private `_http._prepare` and `_http._unreachable` to read the session header from a stream, and could then be deleted.",
+  "A4: close the shared httpx2 client at exit; its idle connections cause the ResourceWarning lines at the end of the test run.",
+  "A5: make `proc._spawn` and `proc._kill` public names; the client uses them.",
+  "A1: add \"gptr\" to the default of `mcp.import`, and `.gptr/mcp.json` to the trust-gated files if gptr's project file should be imported.",
+  "A2/B3: display `_types.Image` values and the `.images` of a text result.",
+  "B2: call `catalog(_config.get(\"mcp.budget\"))` when building the prompt.",
+  "B3: peter.help(\"server/tool\") can use the tool's `__doc__` and `.schema`; peter.search can use `client.known_tools(spec)` over `config.load()`.",
+  "C5: keep storing `binding=spec.key` with slot credentials; the client refuses a slot credential whose binding differs.",
+  "Integrator: export `mcp`, `mcp_add` and `mcp_remove` from pyptr, and rerun test_mcp_client.py against the real gate and dispatcher."
+ ],
+ "concerns": [
+  "Size: 1,297 code lines without docstrings, blank and comment lines (client 578, config 359, namespace 356, init 4) against a budget of 800. The fixes added more than I removed, and I found no large cut that keeps the listed features.",
+  "The two test files took 27 to 31 s on the loaded machine, over the 20 s rule; about 5 s of that was CPU time. The slowest tests are the two progress tests, which must outlast a 3 s timeout.",
+  "The permission path is tested only against stubs of the gate and dispatcher.",
+  "A 2025-11-25 HTTP server may close an event stream early and expect the client to resume it with GET. That is not supported; the call fails with \"got no JSON-RPC answer\".",
+  "If a server is removed, or Python exits, while the first tool list of a cached connection is under way, the client may start that server once more. The new process should end when its input closes at exit. Seen in the code, not reproduced.",
+  "When a result has both structured content and images, the images are lost.",
+  "A missing date in a pandas table (NaT) is probably sent as the text \"NaT\", while a missing number is refused with an error. From reading the code; not tested.",
+  "Not tried against a real MCP server, on Windows, or with a real sign-in. My runs used only the project's Python environment, not other Python versions."
+ ],
+ "parity_lines": [
+  "Elicitation and roots are not answered; sampling is refused, as are all server requests but ping.",
+  "MCP resources and prompts are not exposed.",
+  "No server log files and no mcp_debug; the last output of a server that died is in the error.",
+  "No cap on the number of live server processes (gptr has 64).",
+  "No mcp_servers_change hook.",
+  "Arguments are not coerced to the tool's schema; only values JSON lacks (arrays, tables, dates, paths, sets) are converted.",
+  "mcp(\"name\") lists only that server.",
+  "gptr's user mcp.json can be imported; its project .gptr/mcp.json is not."
+ ]
+}

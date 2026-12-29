@@ -1,0 +1,74 @@
+{
+ "files": [
+  "src/pyptr/_system1.py",
+  "src/pyptr/data/prompts/emulate.txt",
+  "tests/test_system1.py"
+ ],
+ "code_lines": 819,
+ "tests_passed": 124,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "I read the contract, brief 07 and the code, then probed with scripts, a 300,000-reply fuzz of the reply parser and a profile. I fixed 13 defects and added 21 test cases (103 to 124). Four full runs of the test file passed (about 7 s each). ruff and mypy are clean. emulate.txt is unchanged.\n\nEmulation and locally listed decision models now also run through the real Ollama adapter (C2) against a loopback server. `_gate`, `_describe` and Session do not exist yet and stay stubbed.\n\nChoices where contract and brief are silent:\n- A batch stops when 20 requests in a row fail for a reason other than their input. HTTP 400, 403, 409, 413 and 422 count as being about the input. Answers so far stay in the cache; the error is raised.\n- NumPy gets `pd.NA` (or a NoAnswer when pandas is not loaded) for a missing yes/no answer. `to_numpy()` still gives None.\n- `prob()` on a returned Series works only while its values and index are unchanged. Probabilities stay in a registry keyed by the object, not in attrs.\n- A failed request that may have been billed adds a ledger row with unknown counts.\n\nSpeed with a fake model: 10,000 texts in 0.5 s; a table of 10,000 rows and 5 text columns in 1.6 s.",
+ "defects_fixed": [
+  "np.where(answers, 1, 0) and np.asarray(answers, dtype=bool) read a missing yes/no answer as False without a word (the probe gave [1, 0, 0]). Both now raise.",
+  "prob() returned probabilities in the old order after a polars answer Series was sorted in place, so they no longer matched the answers. It now refuses a Series whose values or index changed.",
+  "A dead connection was retried for every input of a batch. By my estimate, 10,000 inputs with no network would take over an hour before any message. A batch now ends after 20 such failures in a row (test: 3,000 inputs, fewer than 200 requests).",
+  "After a fatal error, other workers kept sending until the calling thread woke up; with a fast fake, 1,000 or more requests still went out. The failing worker now cancels the batch itself.",
+  "Descriptions in choices={1: 'first', 2: 'second'} or in a dict with Enum keys were dropped silently: the request held null for each.",
+  "choices=[Tissue.LIVER, Tissue.LUNG] sent the labels 'Tissue.LIVER' and 'Tissue.LUNG' instead of the member's value or name.",
+  "Choice descriptions and level texts were sent without redaction, so a registered secret in them left the machine. Question and inputs were already redacted.",
+  "With about 200 or more choices, a reply whose probabilities all round to 0.00 crashed with ZeroDivisionError. Confidence is now 0, as in gptr.",
+  "A reply with a huge integer score crashed with OverflowError. It is now a ProviderError; the fuzz then ran clean.",
+  "uncertain=1000 with choices=[1000, 2000] was refused, because the value was compared by identity.",
+  "A request that timed out or gave an unusable reply added no usage row, so the total cost looked known. It now counts as unknown. Emulation did the opposite: a refused request (HTTP 401, 429) counted as unknown cost and now adds nothing.",
+  "An Ollama model that lists no digest was cached, although the brief says never.",
+  "Smaller ones: choices=5 and levels=5 gave a bare TypeError; an odd /api/tags reply could raise AttributeError; a cache record that cannot be encoded could end the batch; rounding could push a computed score just above the top level."
+ ],
+ "contract_changes": [
+  "SystemOne.decide(self, state: dict[str, Any], question: dict[str, Any], *, model: str | None = None, cancel: threading.Event | None = None) -> dict[str, Any]  (two optional keywords added by the implementer; needed for the model id and for Ctrl-C)",
+  "added: class YesNo(Decision, int), Choice(Decision, str) with .member, Score(Decision, float), NoAnswer(Decision) with .reason",
+  "added: Decisions.kind, .options, .meta",
+  "added: Cache.info() -> dict[str, Any] (path, answers, bytes); Cache.prune(days: float = 90) -> int; Cache.clear() -> int",
+  "NoAnswerError raised by uncertain=\"stop\" carries .answers (all of them) and .index (positions of the uncertain ones)",
+  "I changed no signature."
+ ],
+ "needs_from_others": [
+  "B1: ask for consent before calling decide(). decide() only checks it, and only when something must be sent to a model that is not local; then it raises SetupError naming `pyptr setup <provider> --ack`.",
+  "B1: apply replay= through _config.override(replay=...) around decide(). Pass session=None for a call outside a session. Warnings use stacklevel=3, so Peter.__call__ should call decide() directly.",
+  "B1: Session needs .usage (Ledger), .settings (its \"budget\" is read, else the budget setting) and .emit(\"notice\", text=, level=). usage.add and usage.check are called from worker threads.",
+  "A3: _gate.trusted() must work when entered on worker threads and must cover the HTTP reader threads started under it.",
+  "A2: _describe.describe(obj) is called for objects that are not small plain data.",
+  "Integrator: add the notice for typesafe-ai/system-one-adapter-python (MIT, Copyright (c) 2026 TypeSafe AI) to data/COPYRIGHTS; gptr/inst/COPYRIGHTS item 4 has the text.",
+  "Integrator: export prob, cache, Decision, Decisions and NoAnswer from _system1, and include data/prompts/*.txt in the wheel."
+ ],
+ "concerns": [
+  "819 code lines against a budget of 700 (797 before my fixes). I found no feature to drop that the unit text or the brief does not ask for.",
+  "Not run against a live Jev, OpenRouter, Vercel or Ollama server, nor with the real _gate, _describe and Session.",
+  "After Ctrl-C or a wrong key, requests cut off in flight count as unknown cost, so the session's total shows as unknown. That follows the brief's rule for requests without a reply.",
+  "HTTP 403 does not stop a batch, because gateways use it for single inputs refused by moderation. If a service answers a wrong key with 403, every input is still tried.",
+  "Timeouts are not retried: _http marks a silent server as final, while brief 07 lists timeouts as retryable. This is A4's module.",
+  "Each decision request is one ledger row, so a session budget of turns=20 stops a batch after about 20 requests.",
+  "A fully cached Jev call still needs a key, because _providers.resolve() refuses a provider without one.",
+  "Comparing a NoAnswer (answer == \"liver\") gives False; only bool() raises, as the contract says.",
+  "Secrets used as choice labels, dict keys or column names are sent as they are; values, descriptions and the question are redacted.",
+  "A set given as input is one input and is sent as its description, not as a list.",
+  "A list of answers cannot index a DataFrame directly (KeyError): use answers.to_pandas() or to_numpy(). polars needs df.filter(answers) with a Series.",
+  "On Ollama, the check that the model runs on this computer comes after the inputs are read, though before anything is sent. A generator is therefore consumed even when that check fails."
+ ],
+ "parity_lines": [
+  "I(x) / whole-table judging: no pyptr.whole(). A table gives one answer per row; pass df.to_csv() (a text) to judge it as one input. The once-per-process notice about splitting is dropped.",
+  ".opts$system1_images: not available; System 1 takes text and data only.",
+  "Emulation opt-in: the emulate: prefix is enough, in model= or in the system1 setting.",
+  "output = \"factor\" and factor choices: dropped; a pandas input gives a categorical Series, a list has to_pandas().",
+  "Cutting texts at 100,000 characters: dropped; a text the model cannot take fails visibly.",
+  "gptr.s1_rounds and gptr.s1_state_max: dropped; retries follow max_attempts and max_retry_delay.",
+  "New: a batch stops after 20 failures in a row that are not about the input; gptr tries every element.",
+  "gptr_cache(kind = ): pyptr.cache covers System 1 answers only.",
+  "cache_commit$s1: dropped; .pyptr/ is ignored by Git as a whole.",
+  "Cache records no longer hold hashes of the question and the input, and there are no pin records.",
+  "Client-side checks of Ollama's body size, server version and image types: dropped; the server's own error is shown, with a hint on 404.",
+  "The gptr.decision session entry, the decision event and the printed summary line: dropped; the value shows itself.",
+  "Combining results with c() keeps probabilities in gptr; in Python a slice of Decisions keeps them and + gives a plain list.",
+  "Router plugins (gptr_router): not part of this unit."
+ ]
+}

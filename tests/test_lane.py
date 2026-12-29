@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import gc
+import sys
 import threading
 import time
 import weakref
@@ -218,7 +219,16 @@ def test_agent_code_marks_only_this_thread_and_nests():
         thread = start(lambda: seen.append(lane.call(in_agent)))
         lane.pump(lambda: not thread.is_alive())
     assert not in_agent()
-    assert seen == [False, False]
+    inherits = bool(getattr(sys.flags, "thread_inherit_context", False))  # free-threaded 3.14+
+    assert seen == [inherits, False]
+
+
+def test_a_thread_started_in_a_copy_of_the_context_is_marked():
+    seen = []
+    with agent_code():
+        context = contextvars.copy_context()
+        start(lambda: seen.append(context.run(in_agent))).join()
+    assert seen == [True]
 
 
 def test_agent_code_excludes_other_threads_and_is_released_after_an_error():

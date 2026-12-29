@@ -1,0 +1,61 @@
+{
+ "files": [
+  "src/pyptr/_providers/anthropic.py",
+  "src/pyptr/_providers/bedrock.py",
+  "tests/test_anthropic.py",
+  "tests/test_bedrock.py"
+ ],
+ "code_lines": 611,
+ "tests_passed": 153,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "I checked both adapters against the contract, brief 05, the built HTTP core and the Claude API reference on this machine. The signatures match the contract. The Anthropic request format agrees with that reference: version header, cache markers and their order, system messages inside the conversation, thinking fields. Nothing was sent to a live service.\n\nI added 28 test cases:\n- every field of the recorded streams replaced by nine wrong values or removed\n- streams cut at random places\n- Unicode in both directions\n- 12 parallel requests\n- closing or cancelling early\n- malformed frames\n- a new signature for each retry\n- a time check on 40,000 frames\n\nThey exposed ten defects, all fixed. The code is still 611 lines (355 + 256, no comments or docstrings), and the unit's tests take about 12 s.\n\nChoices where the contract is silent:\n- A reply that says \"tool_use\" but holds no call ends as \"stop\", so the loop cannot spin on it.\n- Token counts of 2^53 or more count as unknown.\n- A request that cannot be written as JSON gives \"The request or its reply is not usable: ...\", because the old text blamed the provider.",
+ "defects_fixed": [
+  "stream() could raise: an absurdly large token count (10**400) gave an OverflowError in pricing, and again while the failure message was built. Such counts are now unknown. Found by the field-replacement test.",
+  "Error events of other shapes lost their words: {\"error\": \"The backend is gone\"} became \"AttributeError: 'str' object has no attribute 'get'\", and a top-level message became \"no message\". Both adapters now use _http._explain, the same reader as for HTTP errors.",
+  "Bedrock: an exception frame whose payload was not JSON lost its type and text. It now reads \"validationException: Try later\".",
+  "Unknown usage was reported as zero tokens and $0: an empty usage object (Anthropic), or a metadata event without usage (Bedrock).",
+  "A null cache_creation_input_tokens hid the split by cache lifetime sent beside it, so cache writes and cost became unknown.",
+  "Tool arguments sent whole and not as an object (input: [\"1\"]) reached ToolCall.args as a list with no error. They are now {} plus an error text.",
+  "stop_reason 'tool_use' without any tool call was passed on as tool_use. It is now 'stop'.",
+  "Bedrock: redacted reasoning sent in several pieces was joined as base64 text, which is invalid when a piece is padded. The bytes are now joined. gptr has the same fault.",
+  "Bedrock: after an error event inside the stream, the old connection and its thread stayed open during the wait before the retry. The new test fails on the old code and passes now.",
+  "A refusal explanation that is not text made Message.error a non-string, and a request that could not be written as JSON was blamed on the provider's reply."
+ ],
+ "needs_from_others": [
+  "A4: the catalogue lacks claude-opus-5-6 and claude-sonnet-5-6 (and their Bedrock ids). Until added they count as text-only, with 16,384 output tokens, no price and no structured output. claude-haiku-5-5 also lacks caps.mid_system, although it takes system messages inside the conversation.",
+  "A4: both adapters use the private names _http._explain and _providers._offline. Please keep them, or make them public.",
+  "B2: put the project instructions as the first Text block of the first message, with the prompt after it in the same message. That block gets the one-hour cache marker.",
+  "B2: answer orphan tool calls and decide whether turns that ended in error or aborted stay in the history. The adapters send what they are given.",
+  "B2: keep the history append-only. Newer Claude models refuse a thinking block when anything before it was changed or removed.",
+  "B1/B2: mark operator messages with meta['kind'] == 'operator' (role user, text only).",
+  "B1: detect overflow from Message.error: 'prompt is too long', 'Input is too long for requested model', or 'model_context_window_exceeded' with stop_reason 'length'.",
+  "B1: run tool calls only when stop_reason is 'tool_use'. Failed, refused and length-limited messages can still hold calls.",
+  "B1: always set request.session_id, because the cache lifetime rule is kept per session. Keep usage.cost when it is set.",
+  "B1: Ctrl-C during a stream leaves stream() as KeyboardInterrupt with no closing message. Keep the partial text from the deltas.",
+  "B1: give a notice when a thinking level is asked of a Bedrock model not made by Anthropic, because the level is not sent.",
+  "C4: a request.schema for an Anthropic model is sent unchanged. Every object needs additionalProperties: false, and limits such as minimum and maximum are refused by the API.",
+  "C5: key_for() ignores an sk-ant-oat token found in the environment, so the bearer route works only if stored_key('anthropic') returns one."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Nothing was checked against the live services. Try first: the thinking fields and cache points on Bedrock, a real AWS key pair, and an sk-ant-oat token.",
+  "Without native structured output (claude-mythos-5-2 and unlisted models, so also claude-opus-5-6 and claude-sonnet-5-6 today), the schema instruction is added at the end of each request and is not kept in the history. In a run of several requests with a schema this changes earlier history, so the cache misses and models that check their thinking blocks may answer 400. A single request, as System 1 emulation makes, is not affected. The brief and gptr do the same.",
+  "Which Bedrock makers take cache points is an assumption (Anthropic and Amazon). A wrong entry would give a 400 for that maker's models.",
+  "Bedrock application inference profiles (ARNs) are unlisted models: no thinking and no cache points, and no price unless the settings declare one.",
+  "Thinking is not sent to Bedrock models of other makers (Nova 2, GPT, Grok), as in gptr, although the catalogue lists levels for them.",
+  "When a stream breaks off, the output count is the provider's last report, so it can be lower than what was billed.",
+  "If a Bedrock stream breaks inside its last (metadata) frame, the reply is reported as an error although its text is complete.",
+  "Usage.request_id holds the Anthropic message id, because _http does not expose response headers. It is None for Bedrock.",
+  "C2's openai.py has its own reply accumulator, close to Reply and respond() here. The integrator could merge them into one module.",
+  "tests/test_bedrock.py imports the test server from tests/test_anthropic.py. A fixture in conftest.py would be cleaner."
+ ],
+ "parity_lines": [
+  "bedrock-converse is built in: gptr's bedrock record used the OpenAI-compatible endpoint, and Converse had to be registered by hand. pyptr's `bedrock` uses Converse with an API key or an AWS key pair.",
+  "Bedrock prompt caching: new. gptr sent no cache points on Converse.",
+  "Opaque Anthropic blocks (server tools) are not kept: pyptr sends no server tools, so none come back.",
+  "tool_choice, service_tier, metadata and mid-conversation tool additions on the Anthropic route: dropped, because nothing in pyptr sets them.",
+  "options gptr.cache_ttl and gptr.cache_gap: dropped. The 240 s pause rule is fixed.",
+  "Tool ids from another provider: any id the API would refuse becomes one hash. gptr replaced characters and resolved collisions separately."
+ ]
+}

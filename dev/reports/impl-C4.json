@@ -1,0 +1,59 @@
+{
+ "files": [
+  "src/pyptr/_system1.py",
+  "src/pyptr/data/prompts/emulate.txt",
+  "tests/test_system1.py"
+ ],
+ "code_lines": 797,
+ "tests_passed": 103,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Built: values, decide(), prob(), SystemOne for Jev routes and Ollama, emulation, cache. Tests stub `_gate`, `_describe` and Session, which did not exist yet.\n\nprob() for a Series uses a registry keyed by the returned object. Limit: filtered or copied Series, and table columns, raise an error that says to filter the probabilities the same way. I rejected pandas attrs: they survive a filter but also reset_index(), which would silently misalign probabilities. polars has no attrs.\n\nChoices:\n- If every request fails, the first error is raised. Partial failures give NoAnswer and one warning. HTTP 401, 402 and 404 stop the batch.\n- `uncertain` also takes a fixed value of the answer's type.\n- Long texts are not cut; the server refuses them visibly.\n- pandas inputs with different indexes are refused, not paired by position.\n- Provider objects are never cached. Ollama records hold the model digest, so a new pull is asked again.\n- The `replay` setting is honoured: \"live\" skips cache reads, \"replay\" raises on a miss.\n- The `emulate:` prefix alone is the opt-in.\n- Retries use `_http.with_retries` (4 attempts), not the brief's 3 rounds.\n\nSpeed with a fake model: 5,000 texts take 2.2 s cold and 1.1 s cached.",
+ "needs_from_others": [
+  "B1: ask for consent before calling decide(). decide() only checks it, and only when something must be sent to a model that is not local; then it raises SetupError naming `pyptr setup <provider> --ack`.",
+  "B1: apply replay= through _config.override(replay=...) around decide(). Pass session=None for a call outside a session; the caller of Peter.__call__ must be 3 frames above the warnings raised in decide() (stacklevel=3).",
+  "B1: Session needs .usage (Ledger), .settings (its \"budget\" is read, else the budget setting) and .emit(\"notice\", text=, level=). usage.add and usage.check are called from worker threads.",
+  "A3: _gate.trusted() must work when entered on worker threads and must cover the HTTP reader threads started under it.",
+  "A2: _describe.describe(obj) is called for objects that are not small plain data.",
+  "C2: OpenAIChat.models() must report Ollama decision models with kind=\"decision\" and local=True; SystemOne.models() goes through _providers.models(name, kind=\"decision\").",
+  "C1-C3: emulation passes Request.schema and max_tokens=4096. The question is only in the schema's descriptions, so an adapter for a model without native structured output must append the schema to the prompt (brief 05).",
+  "Integrator: add the notice for typesafe-ai/system-one-adapter-python (MIT, Copyright (c) 2026 TypeSafe AI) to data/COPYRIGHTS; the emulation prompt and schema derive from it. gptr/inst/COPYRIGHTS item 4 has the text.",
+  "Integrator: export decide's public names prob, cache, Decision, Decisions and NoAnswer from _system1, and include data/prompts/*.txt in the wheel."
+ ],
+ "contract_changes": [
+  "SystemOne.decide(self, state: dict[str, Any], question: dict[str, Any], *, model: str | None = None, cancel: threading.Event | None = None) -> dict[str, Any]  (two optional keywords added: the adapter is built from the provider record alone, so it could not know the model id, and Ctrl-C could not stop a request)",
+  "added: class YesNo(Decision, int), Choice(Decision, str) with .member, Score(Decision, float), NoAnswer(Decision) with .reason",
+  "added: Decisions.kind, .options, .meta",
+  "added: Cache.info() -> dict[str, Any] (path, answers, bytes); Cache.prune(days: float = 90) -> int; Cache.clear() -> int",
+  "NoAnswerError raised by uncertain=\"stop\" carries .answers (all of them) and .index (positions of the uncertain ones)"
+ ],
+ "concerns": [
+  "797 code lines against a budget of 700, counted without blanks, comments and docstrings. I found no feature left to drop that the unit text or the brief does not ask for.",
+  "Not run against a live Jev, OpenRouter, Vercel or Ollama server; the wire formats were tested on a loopback server with replies modelled on gptr's fixtures. The real _gate, _describe and Session were not available.",
+  "Each decision request is one ledger row, as the contract defines rows. A session budget of turns=20 therefore stops a batch of 500 decisions after 20 requests.",
+  "A fully cached Jev call still needs a key, because _providers.resolve() refuses a provider without one. Replaying a colleague's cached decisions without a key therefore fails.",
+  "A failed request that got no reply (timeout, lost connection) adds no usage row, although the provider may bill it.",
+  "decide() has no images argument in the contract, so images= of brief 07 is not supported. An image passed as data is described in words, not seen by the model.",
+  "polars does not accept df[answers] for any boolean Series; its form is df.filter(answers). In pandas an uncertain row counts as not selected.",
+  "A plain list of answers cannot index a DataFrame (pandas reads it as labels): use answers.to_pandas() or to_numpy(). NumPy arrays can be indexed with it directly.",
+  "Decisions.to_numpy() and to_pandas() import their library when it is not loaded, since the caller asked for it by name.",
+  "Row names of a pandas index are not sent to the model; reset_index() makes them a column.",
+  "Retries inside a batch are silent: no retry event is emitted."
+ ],
+ "defects_fixed": [],
+ "parity_lines": [
+  "I(x) / whole-table judging: no pyptr.whole(). A table gives one answer per row; pass df.to_csv() (a text) to judge it as one input. The once-per-process notice about splitting is dropped.",
+  ".opts$system1_images: not available; System 1 takes text and data only.",
+  "Emulation opt-in: the emulate: prefix is enough, in model= or in the system1 setting.",
+  "output = \"factor\" and factor choices: dropped; a pandas input gives a categorical Series, a list has to_pandas().",
+  "Cutting texts at 100,000 characters: dropped; a text the model cannot take fails visibly.",
+  "gptr.s1_rounds and gptr.s1_state_max: dropped; retries follow max_attempts and max_retry_delay.",
+  "gptr_cache(kind = ): pyptr.cache covers System 1 answers only.",
+  "cache_commit$s1: dropped; .pyptr/ is ignored by Git as a whole.",
+  "Cache records no longer hold hashes of the question and the input, and there are no pin records.",
+  "Client-side checks of Ollama's body size, server version and image types: dropped; the server's own error is shown, with a hint on 404.",
+  "The gptr.decision session entry, the decision event and the printed summary line: dropped; the value shows itself.",
+  "Combining results with c() keeps probabilities in gptr; in Python a slice of Decisions keeps them and + gives a plain list.",
+  "Router plugins (gptr_router): not part of this unit."
+ ]
+}

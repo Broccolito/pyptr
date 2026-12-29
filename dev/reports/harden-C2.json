@@ -1,0 +1,55 @@
+{
+ "files": [
+  "src/pyptr/_providers/openai.py",
+  "src/pyptr/_providers/google.py",
+  "tests/test_openai.py",
+  "tests/test_google.py"
+ ],
+ "code_lines": 914,
+ "tests_passed": 145,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "defects_fixed": [
+  "A tool-call id that is not a string (Chat, Responses, Google) was kept as it came, so the next request raised TypeError out of stream() and the session could not go on. Probe: `object of type 'int' has no len()`. Ids and names are now always text.",
+  "An id holding a lone surrogate raised UnicodeEncodeError while the next request was built, wherever the id had to be hashed (seen with a long id; Mistral hashes ids too). Hashing now replaces such characters.",
+  "A Google thoughtSignature that is not a string raised TypeError in the next request. It is now left out.",
+  "Chat: arguments sent as a JSON value that is neither text nor an object (such as [1]) were dropped, so the tool would have run with {} and no error. The call now carries the error 'The arguments are not a JSON object.'",
+  "Responses: a final function_call item with empty arguments wiped the arguments already streamed ({\"a\":1} became {}). An empty final value no longer replaces streamed text.",
+  "Chat: a server that sends a new id with every fragment of one call had that call split in two broken ones. A new id on a known index now starts a new call only when it comes with a name.",
+  "Recorded reasoning altered by redaction would be sent back. redact() changed 1 of 1,500 random 6 KB encrypted payloads, and I expect the provider to refuse such an item on every later request of a resumed session. Those opaque values are now left out.",
+  "An empty usage report ({}) counted as zero tokens on Responses and Google. It is now unknown.",
+  "A token-details field of the wrong type made a good Chat or Responses reply fail. It is now ignored.",
+  "Ollama listing: when the server stopped answering during /api/show, every remaining model was still asked, up to 5 s each. A connection failure now ends the listing with the error; an HTTP error for one model still hides only that model's facts.",
+  "A refusal inside a finished Responses or Chat reply had stop_reason 'refusal' but no error text. It now says 'The model declined to answer.', in line with the Anthropic adapter.",
+  "Simplification: empty text blocks are dropped in one place (history()) instead of three filters. This also stops empty assistant messages going to the Responses API."
+ ],
+ "notes": "I read the contract, brief 05, the provider rows and gptr's three adapters before reviewing the code. No contract signature is missing or changed.\n\nChecks:\n- A scratch fuzzer mutated recorded streams for seven providers, 31,000 cases in two runs after the first fixes. Nothing raised, and every resulting message could be sent on to all seven adapters.\n- A smaller deterministic version is now in the tests: each value of a stream is replaced in turn, for five adapters.\n- New tests also cover twelve threads on one adapter, cancel before the first byte, cancel during a retry wait, odd ids, empty texts, redacted reasoning, and an Ollama server that stops answering.\n\nThe unit's tests grew from 127 to 145 and pass on Python 3.13. The provider and HTTP tests of A4 pass with them. ruff and mypy are clean. I did not run other Python versions or the whole suite.\n\nSize: 914 code lines without docstrings (openai.py 764, google.py 150), against a budget of 1,000.\n\nChoices where the contract is silent: an id or name of the wrong type becomes text rather than an error. Reasoning is also left out when its own summary contains a '[secret:' mark; only the model's earlier reasoning is lost.",
+ "needs_from_others": [
+  "A4: review the xai row. supports_reasoning_effort is false, so a thinking level is silently not sent to Grok, although the catalogue marks four xAI models as taking effort by name and gptr sends it.",
+  "B1/B2: keep Thinking blocks with empty text and Message.meta['phase'] in recordings and requests; the same model needs them back. Front ends should not show an empty Thinking.",
+  "B1/B2: leave out turns that ended in error or aborted when building a request (brief 05 section 2.4). The adapters send every message they are given.",
+  "B1: do not run the tool calls of a message whose stop_reason is length or refusal (brief 01). A call cut before its arguments began has args {} and no error.",
+  "B1: set usage.cost when it is None. Overflow can be recognised from message.error, which holds the provider's text.",
+  "Integrator: anthropic.py and openai.py each have a Reply, an argument parser, an id cleaner and a schema instruction. They could be merged."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Nothing was run against a live provider. Wire formats come from the brief, gptr's code and streams modelled on its fixtures.",
+  "The silence limit is stream_sse's default of 120 s. A local model that loads or reads a long prompt for longer fails with 'went silent', and so could a long silent reasoning phase. The first_byte_timeout and idle_timeout settings still have no effect (A1 and A4 own this).",
+  "Ollama: without num_ctx, the context window reported is the model's trained length, while brief 05 says unknown. I kept it because unknown counts as 200,000 tokens in compaction, which is worse. Ollama may still run with a smaller window and cut the prompt silently.",
+  "Every Ollama model is asked with /api/show one after another, again after 30 s, so many installed models add some delay to a call.",
+  "LM Studio's /models does not say which models only embed, so resolve('lmstudio') without a model id could pick one.",
+  "Gemini 3 and later may refuse a function call without a thought signature in the current turn, as after a model switch in the middle of a turn. gptr has the same gap. This is from memory and untested.",
+  "OpenRouter's cache mark also goes on the last user message, which goes beyond the brief and is untested on the real service.",
+  "Tool arguments nested about 2,000 levels deep parse, but to_json in _types.py then hits the recursion limit, so recording such a call would fail. I saw this only with constructed input.",
+  "Older servers that report an error as {\"object\": \"error\", ...} without an `error` key end as 'The stream ended before the reply was complete' and are retried.",
+  "Strict schema enforcement on OpenAI depends on a keyword list written from memory."
+ ],
+ "parity_lines": [
+  "Compat flags requires_thinking_as_text and requires_assistant_after_tool_result: dropped; no listed provider needs them.",
+  "Request parameters temperature, tool_choice, service_tier, metadata, user, labels and safety_identifier, and the x-client-request-id header: dropped.",
+  "OpenAI item ids (msg_, fc_) are not replayed. Reasoning items and message phases are.",
+  "Live model listing of remote providers: dropped; only local servers are asked.",
+  "Ollama thinking.values per model: dropped; local servers get none, low, medium or high."
+ ]
+}

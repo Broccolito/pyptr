@@ -1,0 +1,48 @@
+{
+ "files": [
+  "src/pyptr/_providers/anthropic.py",
+  "src/pyptr/_providers/bedrock.py",
+  "tests/test_anthropic.py",
+  "tests/test_bedrock.py"
+ ],
+ "code_lines": 611,
+ "tests_passed": 125,
+ "tests_failed": 0,
+ "lint_clean": true,
+ "notes": "Both adapters are built. `Reply` and `respond()` in anthropic.py (accumulation, retries, failures, usage) serve both. SigV4 matches AWS's get-vanilla, post-vanilla and ListUsers vectors.\n\nChoices where the contract was silent:\n- A failed or cancelled reply keeps the streamed text and finished tool calls, and drops a half-sent call.\n- Request ids go into the error text: \"(request req_...)\". `Usage.request_id` is the Anthropic message id, because response headers are not exposed. It is None for Bedrock.\n- A refusal, or a reply that filled the window, also sets `Message.error`.\n- `off` on a model that always thinks becomes its lowest effort (`_catalog.level`).\n- Thinking summaries are requested only when `_config.can_ask()`.\n- One-hour cache markers go on the system block and on the first block of the first message when others follow it. The tail switches to an hour after a 240 s pause.\n- No code acts on cache minimums: I took it that a shorter prefix is just not cached.\n- Tool ids the API would refuse become a hash.\n- Bedrock cache points: system and the last two user messages, only for Anthropic and Amazon models with a cache price.\n- `record.extra`: `auth_header=\"authorization\"`, `cache_control_format=\"none\"`, `region`.\n- Bedrock tolerates 600 s of silence.\n- SetupError and ConfigError are raised, not turned into a message.",
+ "needs_from_others": [
+  "B2: put the project instructions as the first Text block of the first message, with the prompt after it in the same message. That block gets the one-hour cache marker.",
+  "B2: answer orphan tool calls and decide whether turns with stop_reason error or aborted stay in the history. The adapters send whatever they are given.",
+  "B1/B2: mark operator messages with meta['kind'] == 'operator' (role user). Models with the mid_system fact get them as a system message.",
+  "B1: detect overflow from Message.error. The provider's words are kept ('prompt is too long: ...', 'Input is too long for requested model.', and 'model_context_window_exceeded' with stop_reason 'length').",
+  "B1: run tool calls only when stop_reason is 'tool_use'. A failed, refused or length-limited message can still hold calls.",
+  "B1: always set request.session_id, because the cache lifetime rule is kept per session. Keep usage.cost when it is set: the adapters price one-hour cache writes, which price(usage, model) alone does not.",
+  "B1: give a notice when a thinking level is asked of a Bedrock model not made by Anthropic. The level is not sent.",
+  "A4: the catalogue has no claude-opus-5-6 or claude-sonnet-5-6 (nor Bedrock ids for them). Until they are added they count as text-only models with 16,384 output tokens and no known price.",
+  "C4: a request.schema for an Anthropic model is sent unchanged. Every object needs additionalProperties: false, and minimum, maximum and similar limits are refused by the API.",
+  "C5: key_for() ignores an sk-ant-oat token found in the environment, so the bearer route works only if stored_key('anthropic') returns one."
+ ],
+ "contract_changes": [],
+ "concerns": [
+  "Nothing was checked against the live services. Try first: API version 2026-10-21, the thinking fields on Bedrock, Bedrock cache points, and a real AWS key pair.",
+  "Which Bedrock makers take cache points is my assumption (Anthropic and Amazon). A wrong entry would give a 400 for that maker's models.",
+  "C2's openai.py has its own reply accumulator, close to `Reply` and `respond()` here. The integrator could merge them into one shared module.",
+  "Thinking is not sent to Bedrock models of other makers (Nova 2, GPT, Grok), as in gptr, although the catalogue lists levels for them.",
+  "Bedrock application inference profiles (ARNs) are unlisted models: no thinking, no cache points and no price unless declared in the settings.",
+  "When a stream breaks off, the output count is the provider's last report, so it can be lower than what was billed.",
+  "Not sent: service_tier, metadata, tool_choice, mid-conversation tool additions and eager_input_streaming. Request has no field for the first four, and the brief does not list the last.",
+  "Both adapters use the private `_providers._offline(record)` for models().",
+  "tests/test_bedrock.py imports the test server from tests/test_anthropic.py. A shared fixture in conftest.py would be cleaner."
+ ],
+ "defects_fixed": [
+  "Found by my own test: a cancel between two events could leave text in the aborted message that had never been streamed."
+ ],
+ "parity_lines": [
+  "bedrock-converse is built in: gptr's bedrock record used the OpenAI-compatible endpoint, and Converse had to be registered by hand. pyptr's `bedrock` uses Converse with an API key or an AWS key pair.",
+  "Bedrock prompt caching: new. gptr sent no cache points on Converse.",
+  "Opaque Anthropic blocks (server tools) are not kept: pyptr sends no server tools, so none come back.",
+  "tool_choice, service_tier, metadata and mid-conversation tool additions on the Anthropic route: dropped, because nothing in pyptr sets them.",
+  "options gptr.cache_ttl and gptr.cache_gap: dropped. The 240 s pause rule is fixed.",
+  "Tool ids from another provider: any id the API would refuse becomes one hash. gptr replaced characters and resolved collisions separately."
+ ]
+}
