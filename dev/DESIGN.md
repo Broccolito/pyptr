@@ -19,7 +19,7 @@ Status: draft 1 (decisions D1-D26). `dev/briefs/` holds what each part of gptr d
 - Simplicity first. The smallest design that gives the feature. One general rule over many special cases.
   No redundant code, options, wrappers, comments or text. Target: at most 15,000 code lines for everything.
 - Every gptr feature a user can see has a counterpart, or a line in `dev/PARITY.md` saying why not.
-- Python 3.11 or later. Typed (`py.typed`), `ruff` clean, `mypy` clean on the public API.
+- Python 3.12 or later (3.11 has no audit event for a new thread, so the gate could not follow threads there; prototype 17). Typed (`py.typed`), `ruff` clean, `mypy` clean on the public API.
 - Runtime dependencies: `httpx2`, `prompt_toolkit`, `rich`, `pyyaml`. Nothing else without a recorded reason.
   Extras: `pyptr[jupyter]`, `pyptr[app]`, `pyptr[keyring]`. No LLM framework or vendor SDK, and no `mcp` SDK.
 - `import pyptr` is fast (under 50 ms) and has no side effect: no files, network, threads, hooks or patches.

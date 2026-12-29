@@ -15,9 +15,9 @@ These settle the conflicts the briefs raised against DESIGN.md.
 | R3 | Context objects | Positional arguments after the prompt are context objects; the model is told their names, found by identity in the namespace, else from the call-site source, else `data`, `data2`. Unknown keyword arguments are context objects under that name; a keyword within edit distance 2 of an option raises `TypeError` naming the option. No `{name}` interpolation: f-strings do it. |
 | R4 | Result | `peter("...")` returns a `Session`. `repr(session)` is one status line; `str(session)` is the answer. `bool(session)` raises `TypeError`. `session.value` is the object passed to `peter.ret()`, by reference. `session.objects` maps the names the agent added or rebound to the live objects. A run that ends in `error`, `blocked`, `budget` or `max_turns` raises the matching exception with `.session` attached; Ctrl-C settles the run as `aborted`, then `KeyboardInterrupt` propagates in scripts and the console returns to its prompt. |
 | R5 | Limits | No default token or cost limit. `max_turns` (model requests per run) is 50, 200 for a console prompt; nested `peter()` calls per evaluation 20; sub-agent depth 1 (setting, at most 2); 8 active sub-agents. |
-| R6 | Gate | Two layers. Before a call: a static `ast` pass applies the refusals (exit, stdin, debugger), user rules, the secret and environment-dump checks, and the mode: `manual` and `plan` run only code on the read-only list. During a call: one `sys.addaudithook` hook, armed per thread while agent code runs (threads the code starts included), applies the path, process and network policy to the real operation and asks or refuses there. A refusal raises `Denied` (a `BaseException`) and is reported even if caught. With nobody to ask, a call that would ask is refused with its reason and the run continues (`noninteractive_ask="deny"`, default; `"stop"` ends the run as `blocked`). The gate is advisory: C extensions and child processes can write without an audit event; the docs say so. |
+| R6 | Gate | Two layers, both in `_gate`. Before a call: a static `ast` pass applies the refusals (exit, stdin, debugger), user rules, the secret and environment-dump checks, the compiled writers the hook cannot see (pandas `to_parquet`, pyarrow, polars, h5py, duckdb: a short list), and the mode: in `manual` and `edits` code that is not on the read-only list is shown and asked once, and that yes covers what the code then does, except what `auto` would ask about too; `plan` runs read-only code and assignments to new names in a throwaway `dict(ns)` and refuses the rest. During a call: one `sys.addaudithook` hook, installed on first need and idle outside agent code, bound through a `ContextVar` and carried into the threads the code starts, applies the path, process and network policy to the real operation and asks or refuses there (a question names the operation and its line). A refusal raises `Denied` (a `BaseException`), is appended to `guard.notes` and is reported in the tool result even when the code caught it; lines before the refused one have run. With nobody to ask, a call that would ask is refused with its reason and the run continues (`noninteractive_ask="deny"`, default; `"stop"` ends the run as `blocked`). The gate is advisory: compiled extensions, child and worker processes and sub-interpreters can write without an audit event; the docs say so. Agent code is compiled under the file name `<peter-N>`; the gate finds the agent's line by that prefix. |
 | R7 | Rules | Rule grammar: `python(fn:NAME)`, `python(category:NAME)`, `sh(GLOB)`, `sql(KEYWORD)`, `read(PATH_GLOB)`, `write(PATH_GLOB)`, `net(HOST_GLOB)`, `mcp(SERVER.TOOL)`, `level<=N`. Lists `deny`, `ask`, `allow`; deny wins. Risk levels 0 (read) to 4 (critical). |
-| R8 | Undo | Per python call: a shallow copy of the namespace dict (restores rebinding and deletion), a pre-image of each mutable object the code names (registered copiers by type, within `undo.capture_max` per object and `undo.memory` in total), and the old content of each file the hook or the file tools see changed. After a call that started a process or used a known native writer, a bounded stat scan of the project names files that changed outside the hook. Everything that cannot be restored is named with its reason. `session.rewind()`, `/undo`, `/redo`. |
+| R8 | Undo | Per python call: a shallow copy of the namespace dict (restores rebinding and deletion), a pre-image of each mutable object the code names (registered copiers by type, within `undo.capture_max` per object and `undo.memory` in total), and a journal of files: the old content of each file the hook or the file tools see changed (first touch per path; a hard link for a deleted or replaced file, a clone or a bounded copy for one edited in place; renames as moves; secrets never kept), plus the files named in the code for compiled writers and commands. A bounded stat scan of the project is taken when the first process starts or a compiled writer is named, and again after the call, and names files that changed outside the hook. Undo is conservative: a file changed since the call is left alone and named. Everything that cannot be restored is named with its reason. `session.rewind()`, `/undo`, `/redo`. |
 | R9 | System 1 values | One input gives a `Decision` scalar: `Yes`/`No` (an `int` subclass), `Choice` (`str` subclass) or `Score` (`float` subclass), each with `.prob`, `.probs`, `.confidence`. No usable answer gives `NoAnswer`, whose `bool()` raises `NoAnswerError`. A list, tuple or array gives `Decisions` (a list subclass with `.prob`, `.to_numpy()`, `.to_pandas()`). A pandas or polars Series or DataFrame gives a Series of the same library aligned to its index (nullable boolean, categorical or float), so `df[answers]` works; `pyptr.prob(x)` returns the probabilities for all three. Emulation through a chat model is opt-in (`emulate:` prefix) and marked uncalibrated. Answers are cached per element under `.pyptr/cache/s1/`. With `model` omitted, `choices=`, `levels=`, `threshold=`, `min_confidence=`, `uncertain=` or `returns=` of `bool`, `Enum` or `Literal` select the configured System 1 model. |
 | R10 | Recording | Every top-level session writes `.pyptr/sessions/<UTC time>_<id>.jsonl` (the source for resume) and beside it `<same>.ipynb`, appended cell by cell and never regenerated. `.pyptr/.gitignore` holds `*`. When the working directory is the home directory or not writable, both go to a per-process temporary directory removed at exit. No question is asked. The notebook is self-sufficient: prompts and answers are Markdown cells, executed code is code cells with outputs, failed code is tagged `raises-exception`, refused and undone code is Markdown, sub-agent code is kept in cell metadata. |
 | R11 | Replay | `pyptr.replay(file)` runs a recording's code in order in the current namespace with no model call. A script or notebook with `peter()` calls replays them when `replay="replay"` (argument, `PYPTR_REPLAY`, or `pyptr.record(path)` bound to an existing recording); the key is the prompt hash plus its ordinal in the script run or notebook cell. Modes `auto` (replay when a fresh recording exists, else live), `replay` (never call a model; error when missing), `live`, `off`. `pyptr.record(path)` writes the recording where you say (`.ipynb`, `.py` percent format, `.qmd`); `pyptr.export(src, dst)` writes a plain script. pyptr does not write agent code into the script you are running (gptr does); `dev/PARITY.md` records it. |
@@ -129,6 +129,33 @@ class Lane:
 def current() -> Lane                                      # the lane of the running session, else a direct lane
 def agent_code() -> ContextManager[None]                   # holds EXEC_LOCK and marks the thread as running agent code
 ```
+
+Built. Additions (signatures as implemented; `dev/reports/harden-A1.json` has the rest):
+
+```python
+# _lane
+def person() -> ContextManager[None]            # a person's own answer is being stored: config, trust and consent are allowed inside it
+def use(lane: Lane) -> ContextManager[None]     # B1 sets the running lane
+def in_agent() -> bool
+# _config   (DEFAULTS uses flat dotted keys: "undo.turns"; compact_at is always a list)
+def layers(key: str) -> list[tuple[str, Any]]   # (layer, value) for list settings such as permissions.allow; do not change the lists
+def trust_state(root: Path | None = None) -> tuple[bool | None, list[str]]   # None: never asked; False: the person said no
+def write_file(path: Path, text: str, *, private: bool = False) -> None      # atomic
+def locked(path: Path, *, timeout: float = 10) -> ContextManager[None]       # not reentrant
+def read_object(path: Path) -> dict[str, Any]
+def update_object(path: Path, change: Callable[[dict[str, Any]], None], *, private: bool = True) -> str
+# _redact
+class Redactor: feed(chunk: str) -> str; flush() -> str      # for streamed text
+# _registry
+def loading(source: str) -> ContextManager[None]               # records the source; rolls back registry entries on failure
+@dataclass
+class Command: name: str; fn: Callable; help: str = ""
+```
+
+Rules that follow: config(), trust(), set_consent() and public registry additions raise `PermissionDenied` while
+agent code runs on the thread. Session threads start with `contextvars.copy_context().run`. A `tool_start` hook
+answers `{"decision": "block", "reason": ...}` or `{"args": {...}}`; any decision other than `allow` blocks.
+Redact before truncating. `sessions_dir()` creates the folder; listing code uses `project_dir() / "sessions"`.
 
 ### A2 `_evaluate`, `_workspace`, `_describe`
 
@@ -261,6 +288,25 @@ def cap(text: str, budget: int) -> str          # middle-truncates, keeps the fu
 def out(id: str) -> str
 ```
 
+Built. Additions (`dev/reports/harden-A5.json` has the rest):
+
+```python
+# files
+def resolve(path: str | os.PathLike[str]) -> Path             # the file a tool call will touch; the gate and undo use it
+def visible(text: str) -> str                                  # replaces lone surrogates
+READ_TEXT, READ_SCHEMA, EDIT_TEXT, EDIT_SCHEMA, WRITE_TEXT, WRITE_SCHEMA   # the model-facing texts and schemas
+# output
+def clean(text: str) -> str                                    # removes terminal codes and progress-bar frames; cap() does not call it
+# search
+class Match(NamedTuple): file: str; line: int; column: int; text: str; before: tuple[str, ...]; after: tuple[str, ...]
+# proc: ShResult also has .ok, .elapsed, .note (.code is None when killed); Job also has .name, .cmd, .code, .seconds, .wait(timeout)
+```
+
+read, edit and write return failures as `ToolResult(is_error=True)`; grep, find, ls, sh and bg raise built-in
+exceptions. These functions do their own file work, so B3 calls them under `_gate.trusted()` after its own check
+(`out()` included). `cap()` calls `_gate.trusted()` itself. `job.kill()` and `job.output()` run in agent code
+and must pass the gate.
+
 ### B1 `_loop`, `_session`, `_store`, `_gateway`, `_ui`
 
 ```python
@@ -333,6 +379,59 @@ _loops.run_loop(kind: str, prompt: str, *, until, options) -> Session
 _replaying.lookup(prompt: str, frame_key: str) -> Recording | None ; _replaying.play(recording, ns) -> Session
 ```
 
+### Hand-offs fixed for units built before B (C1, C2, C4, C5, C7)
+
+```python
+# _auth (C5): the credential store and OAuth. The only module besides _redact that holds secret values.
+def stored_key(provider: str) -> str | None                    # A4's key_for() calls it; re-reads the store on use
+def lookup(key: str) -> dict[str, Any] | None                   # key: provider id, "mcp:<server>", "mcp:<server>:env:<SLOT>"
+def store(key: str, record: Mapping[str, Any], *, scope: str = "user") -> None     # scope user | session | keyring
+def remove(key: str) -> bool
+def oauth_token(key: str, resource: str, *, challenge: str | None = None, scopes: Sequence[str] = (),
+                client_id: str | None = None, callback_port: int | None = None, interactive: bool = False) -> str | None
+# The bearer token for an MCP HTTP server: from memory, else refreshed from the stored record, else None (sign-in
+# needed). interactive=True runs the browser flow; only login() passes it.
+# _setup (C5)
+def setup(what: str | None = None, *, key=None, url: str | None = None, ack: bool = False, scope: str = "user") -> SetupResult   # public
+def login(provider: str, method: str = "auto", scope: str = "user", slot: str | None = None) -> LoginResult   # public; "mcp:<server>" too
+def logout(provider: str) -> bool                               # public
+def load_env(path=".env", *, aliases=None, set_env: bool = True, override: bool = False, quiet: bool = False) -> EnvReport   # public
+class Ask(Protocol): can_prompt: bool; confirm(q, default=False) -> bool; secret(q) -> str | None; text(q) -> str | None; choose(title, options) -> int | None
+# setup(), login() take ask: Ask | None = None as a keyword for front ends and tests; the default talks to the terminal.
+
+# _mcp (C7): __init__.py exports lazily
+def mcp(server: str | None = None, *, tools: bool = False, refresh: bool = False) -> Listing     # public
+def mcp_add(name, command=None, args=(), url=None, env=None, headers=None, exposure="python", timeout=60, scope="user") -> ServerSpec   # public
+def mcp_remove(name: str, scope: str = "user") -> bool         # public
+def namespace() -> McpNamespace                                 # what peter.mcp returns (B3's Members import it lazily)
+def catalog(budget: int = 1500) -> str | None                   # the prompt block (B2 calls it lazily)
+def direct_tools() -> list[Tool]                                # tools with exposure "direct" (B3 adds them in for_run)
+def close_all() -> None
+
+# _tools (B3): how a member that is not a built-in passes the gate
+def gated(name: str, args: Mapping[str, Any], fn: Callable[[], T], *, level: int | None = None, summary: str = "") -> T
+# A person's own call runs fn directly. From agent code: tool_start hooks, _gate.check_tool(name, args, guard,
+# level=level) and decide (a refusal raises PermissionDenied with the text the model reads), fn under
+# _gate.trusted(), tool_end hooks. MCP members call it with name "mcp__<server>__<tool>".
+# _gate.check_tool therefore is: check_tool(name, args, guard, *, level: int | None = None) -> Verdict
+
+# _system1 (C4)
+class SystemOne:  # Adapter(record) for api "system-one": name, models(), stream() (unsupported: failed message), decide(state, question) -> dict
+def decide(question: str, data: tuple, named: dict, *, model, choices, levels, threshold, min_confidence, uncertain, returns, session) -> Decision | Decisions | Any
+def prob(x) -> Any                                              # public
+cache: Cache                                                    # public pyptr.cache: info(), prune(), clear()
+# Decision is the base all scalar answers share (isinstance works); Yes/No values are YesNo(Decision, int),
+# Choice(Decision, str), Score(Decision, float); NoAnswer; Decisions(list).
+```
+
+```python
+# hand-offs among B and later units
+_evaluate.result_text(result: EvalResult, *, budget: int) -> str      # A2: the one way a python result is printed for the model
+_notebook.recorder(session: Session) -> Callable[[dict[str, Any]], None] | None   # C6: B1 calls it once per top-level session when `record` is on and passes every appended entry
+_skills.catalog(session: Session) -> str | None                        # C11: prompt block, called lazily by B2
+_setup.setup(what=None, *, ask=None)                                   # C5: B1 calls it when no model is ready and a person can answer
+```
+
 ### B2 `_prompt`, `_compact`
 
 ```python
@@ -380,7 +479,7 @@ Texts the model sees (system prompt, tool descriptions, mode blocks, refusals, n
 
 ## 5. Rules for every unit
 
-1. Python 3.11 syntax and later. `from __future__ import annotations`. Full type hints. `ruff check`, `ruff format` and
+1. Python 3.12 or later (decided after prototype 17). `from __future__ import annotations`. Full type hints. `ruff check`, `ruff format` and
    `mypy` clean on your files. Google-style docstrings on public names (what it does, args, returns, raises, one
    example); one line on private ones; no comment that repeats the code.
 2. Smallest design that gives the feature. No option, class, wrapper or branch without a user-visible need. No

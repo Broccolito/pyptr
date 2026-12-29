@@ -7,7 +7,7 @@ name = "pyptr"
 version = "0.1.0"
 description = "A coding agent that lives inside your Python session: live objects, typed decisions, replayable notebooks."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Wanjun Gu", email = "wanjun.gu@ucsf.edu" }]
@@ -18,7 +18,6 @@ classifiers = [
   "Intended Audience :: Developers",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
@@ -84,7 +83,7 @@ markers = ["live: needs PYPTR_LIVE_TESTS=1 and a configured model"]
 
 [tool.ruff]
 line-length = 120
-target-version = "py311"
+target-version = "py312"
 src = ["src", "tests"]
 extend-exclude = ["dev/prototypes"]
 
@@ -93,7 +92,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PIE", "RUF"]
 ignore = ["E501", "SIM108", "RUF012"]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.12"
 files = ["src/pyptr"]
 warn_unused_ignores = true
 check_untyped_defs = true

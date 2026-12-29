@@ -40,6 +40,9 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 - Key order: an environment variable wins over a key stored by `setup()`; `setup()` says when a variable wins.
 - The machine runs other heavy jobs (load above 200); timing tests must not use tight wall-clock limits.
 
+- Python 3.12 or later (prototype 17: 3.11 has no audit event for a new thread).
+- Gate: static pass asks once per call in manual and edits, the hook enforces real operations (contract R6); file undo is a journal of links, clones and bounded copies (R8).
+- Units that need only A1, A4, A5 are built early, beside the prototypes (C1, C2, C4, C5, C7).
 - HTTP library `httpx2>=2.12` (verified on PyPI: pydantic/httpx2). Build backend `uv_build`. Python >= 3.11.
 - Documentation site: Zensical + mkdocstrings-python + markdown-exec (brief 21); fallback Great Docs.
 - Logo colours: gold `#d9a53a` (System 1), blue `#4f81b6` (System 2); contract R21 is the palette.
@@ -54,7 +57,8 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | Study gptr: 16 briefs, research brief 21 | done (`dev/briefs/`) |
 | Prototypes 17 gate, 18 evaluator, 19 console, 20 Jupyter | running in workflow `wf_33c9f717-d20`; results go to `dev/briefs/17..20-*.md` and `dev/prototypes/` |
 | Design, contract, `_types.py`, `_errors.py`, `tests/conftest.py`, pyproject, repository | done, pushed |
-| Wave A (A1 base, A2 evaluate, A3 gate and undo, A4 providers core, A5 file and process tools) | A1, A4, A5 running in workflow `wf_e96d5aec-fef` (launched 19:45 PST); A2 waits for prototype 18, A3 for 17 |
+| Wave A (A1 base, A2 evaluate, A3 gate and undo, A4 providers core, A5 file and process tools) | A1, A4, A5 built, hardened, pushed (commit 19daf41, 552 tests). A3 running in workflow `wf_7efcd974-7d8` (launched 20:50 PST). A2 waits for brief 18; spec in `dev/units/wave-A2.json`. Wave B specs are ready in `dev/units/wave-B.json` |
+| Early C units that need only A1, A4, A5: C1, C2, C4, C5, C7 | running in workflow `wf_97303381-4a6` (launched 20:40 PST); specs in `dev/units/wave-C-early.json` |
 | Wave B (B1 loop, session, gateway; B2 prompt, compaction; B3 tools surface) | after A |
 | Milestone M1: north-star examples of brief 15 pass offline on the fake provider | after B, one integration agent |
 | Wave C (C1 to C13, see contract section 2) | after M1 |
@@ -68,7 +72,7 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 
 ## How each build unit is run
 
-The generic workflow script is `dev/build-workflow.js` (the live copy is the session's `pyptr-build-wf_e96d5aec-fef.js`; re-invoke it with `scriptPath` and new `args.units`, each `{id, title, files, tests, budget, read, what}`). Per unit a pipeline: implement (`model: 'opus'`), then an independent tester
+The generic workflow script is `dev/build-workflow.js` (the live copy is the session's `workflows/scripts/pyptr-build-units-wf_97303381-4a6.js`; re-invoke it with `scriptPath` and `args.units`, each `{id, title, spec}` where `spec` is a file in `dev/units/` holding the unit's `files, tests, budget, read, what`). Per unit a pipeline: implement (`model: 'opus'`), then an independent tester
 (`model: 'opus'`) that reads the contract and the brief, writes tests that try to break the unit, fixes what it
 finds and reports. Prompt for both: read `dev/DESIGN.md`, `dev/CONTRACT.md`, `src/pyptr/_types.py`,
 `src/pyptr/_errors.py`, the unit's brief(s) and prototype; own files only; rules of contract section 5; report
