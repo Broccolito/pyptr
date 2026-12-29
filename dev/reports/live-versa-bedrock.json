@@ -1,0 +1,595 @@
+{
+ "route": "AWS Bedrock Converse (signed with an AWS key pair) through the gateway https://gateway.example.edu/general/awsai, region us-west-2",
+ "models": [
+  "bedrock/us.anthropic.claude-opus-4-8",
+  "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0"
+ ],
+ "privacy_check": "Before the first live call I printed pyptr.prompt() (system prompt, tools, first message) and searched it for the account name, the person's name and the home folder. None was in it. My first search pattern had no word boundaries and reported a short match for the name; with word boundaries, as in the battery, there was none. The request does send: date, working directory (a fresh folder under live/), Python and macOS version, core count, memory size, versions of installed packages, and names, sizes and previews of the objects in the namespace. After the main runs I scanned the 625 files then in my run folder: no key value from the key file was in any of them, and no recording held the account name, the person's name or the home folder. That scan came before the last model-switch and coaching runs. The battery's own `personal` field was empty for all 32 records. Keys were loaded only through pyptr.load_env(set_env=False, quiet=True). After loading, HOME was pointed at a temporary folder.",
+ "scenarios": [
+  {
+   "name": "1 streamed answer",
+   "model": "claude-opus-4-8",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "202 text events over 10.2 s, status done, usage reported, cache write 3061. The gateway delivers in bursts, see limits.",
+   "input_tokens": 2,
+   "output_tokens": 834,
+   "seconds": 18.6
+  },
+  {
+   "name": "1 streamed answer",
+   "model": "claude-haiku-4-5",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "287 text events, but all within 0.12 s because of the gateway's bursts; status done, usage reported.",
+   "input_tokens": 2600,
+   "output_tokens": 715,
+   "seconds": 7.6
+  },
+  {
+   "name": "2 and 3 live objects, second turn, rewind",
+   "model": "claude-opus-4-8",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "means was right, top == 10.0 in turn 2, rewind removed top and kept means; asked afterwards, the model named only means. cache_read 22854.",
+   "input_tokens": 14,
+   "output_tokens": 425,
+   "seconds": 16.8
+  },
+  {
+   "name": "2 and 3 live objects, second turn, rewind",
+   "model": "claude-haiku-4-5",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "The checks on objects passed. In an extra turn after the rewind the model wrongly said means was gone: it tested names with dir() inside a list comprehension, which gives [] in plain Python 3.13 too. That slip is the model's.",
+   "input_tokens": 18131,
+   "output_tokens": 359,
+   "seconds": 11
+  },
+  {
+   "name": "4a files, auto mode",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Tools write, edit, read; notes.txt held alpha and gamma. Numbers are Haiku's; Opus took 10.4 s.",
+   "input_tokens": 11179,
+   "output_tokens": 273,
+   "seconds": 9.6
+  },
+  {
+   "name": "4b files, manual mode with a scripted front end",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Two approvals (write, edit) were asked and answered, and the file was right. The first attempt failed because my script had set quiet=True, which turns the front end off; that was my mistake.",
+   "seconds": 12.7
+  },
+  {
+   "name": "4c files, manual mode with nobody to ask",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "'Permission denied: manual mode asks before this; no one can approve this action in this run...'; no file was written, status done, and the answer reported the refusal.",
+   "seconds": 8.2
+  },
+  {
+   "name": "5 typed returns",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "returns=int gave 3 as int, returns=bool gave False. Tokens are of the first call on Haiku.",
+   "input_tokens": 5661,
+   "output_tokens": 273,
+   "seconds": 10.6
+  },
+  {
+   "name": "6 decisions through emulate:",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "yes/no 6 of 6, choice 6 of 6, scores within 0.2 of the wanted level, every probability present. pyptr warns that emulated probabilities are not calibrated.",
+   "seconds": 9.7
+  },
+  {
+   "name": "7 thinking off, low, high and default, raw requests",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Haiku takes a thinking budget and Opus adaptive thinking with effort; both returned signed reasoning. off returned none.",
+   "seconds": 3.9
+  },
+  {
+   "name": "7 thinking low and high with a tool call",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Signed reasoning was sent back with the tool result and accepted. Opus used 279 output tokens at low and 367 at high. The script marked Opus as failed because it looked for 0.05 in the last 80 characters of the answer only; the runs ended as done. I did not check the full answers by program.",
+   "seconds": 14.3
+  },
+  {
+   "name": "7 reasoning shown to a person (display summarized), low and xhigh",
+   "model": "claude-opus-4-8",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "14 and 23 thinking deltas came before the text."
+  },
+  {
+   "name": "7 image input, and a figure returned by the python tool",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "'Bar B is the tallest (reaching 5), and the bars are red.' The pie chart drawn by the agent came back as one image and was read correctly.",
+   "input_tokens": 2,
+   "output_tokens": 25,
+   "seconds": 56.8
+  },
+  {
+   "name": "7 prompt caching",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Opus read 3,000 to 24,000 cached tokens in every run of several requests. Haiku cached nothing in short prompts, and wrote and read cache once a prompt was longer: cache_read 13874 in fix_bug."
+  },
+  {
+   "name": "8 two parallel members, and a sub-agent",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "team.value == {'a': 6, 'b': 30}; the sub-agent's value gave prod == 6.",
+   "seconds": 18
+  },
+  {
+   "name": "9 recording and replay without a key",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Failed at first through two defects of pyptr (replay without a key, wrong replayed value), both fixed. Haiku passed after the fix, in a new process with no key and with socket.connect blocked: objects, answer and value equal, 0 requests, provider not ready. Opus failed only on the value; that fix is covered by an offline test with the same code shape, and the battery task recorded then passed on both models. nbformat validated both notebooks.",
+   "seconds": 8.1
+  },
+  {
+   "name": "10a wrong key",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "'HTTP 403: Invalid Client Id', then the new hint that names pyptr.setup(\"bedrock\"). Ends in about 2 s, no retry. With no key at all: 'No key for Amazon Bedrock. Run pyptr.setup(\"bedrock\").'",
+   "seconds": 2
+  },
+  {
+   "name": "10b model that does not exist",
+   "model": "us.anthropic.claude-nonesuch-9",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "'HTTP 400: The provided model identifier is invalid. (request ...)', then the new hint pyptr.models(\"bedrock\").",
+   "seconds": 2.5
+  },
+  {
+   "name": "10c timeout of one second",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "At first the setting first_byte_timeout=1 had no effect on Bedrock (Haiku ran 6.4 s to a normal end). After the fix Opus ended with 'gateway.example.edu went silent: no data within the time limit.' peter(timeout=1) is a limit for code, and stopped time.sleep(30) at 1.0 s on Haiku.",
+   "seconds": 3
+  },
+  {
+   "name": "10d Ctrl-C before the first byte, in a long stream, and in tool code",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Opus for the stream cases, Haiku for tool code. The process ended within 0.1 s with KeyboardInterrupt and no process was left. The traceback was 49 to 53 lines and is now 15 or 16.",
+   "seconds": 0.1
+  },
+  {
+   "name": "10e address that does not exist",
+   "model": "claude-haiku-4-5",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Three retries are announced, then 'Cannot reach <host>: ...'.",
+   "seconds": 5.8
+  },
+  {
+   "name": "11 MCP tool over stdio",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "My own 12-line server: code6 == 'QX-45' through peter.mcp, and 'QX-38' through a direct tool named mcp__lab2__plate_code.",
+   "seconds": 14.4
+  },
+  {
+   "name": "12 compaction",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "With the usual settings a short conversation has nothing to compact, because the newest 20,000 tokens are kept. I set _compact.KEPT_TOKENS=300 in the test. A summary was then written, and the next turn named grand_mean, n_rows and peak without tools.",
+   "input_tokens": 16,
+   "output_tokens": 512,
+   "seconds": 20.7
+  },
+  {
+   "name": "extra: change the model inside one session (Opus, Haiku, Opus)",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "400, then 300; the other model's signed reasoning caused no error."
+  },
+  {
+   "name": "extra: coach() with a key pair loaded by load_env(set_env=False)",
+   "model": "claude-haiku-4-5",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "At first: 'The starting run failed, so pyptr did not coach: No key for Amazon Bedrock.' After the fix the starting run passed, for 0.007 USD. No revision was made because there was nothing to improve."
+  }
+ ],
+ "battery": [
+  {
+   "task": "data_frame",
+   "model": "claude-haiku-4-5",
+   "passed": true,
+   "input_tokens": 5946,
+   "output_tokens": 310,
+   "seconds": 22.7,
+   "turns": 2
+  },
+  {
+   "task": "two_prompts",
+   "model": "claude-haiku-4-5",
+   "passed": true,
+   "input_tokens": 11871,
+   "output_tokens": 408,
+   "seconds": 9.3,
+   "turns": 4
+  },
+  {
+   "task": "fix_bug",
+   "model": "claude-haiku-4-5",
+   "passed": true,
+   "input_tokens": 18963,
+   "output_tokens": 2000,
+   "seconds": 25.3,
+   "turns": 10
+  },
+  {
+   "task": "two_files",
+   "model": "claude-haiku-4-5",
+   "passed": true,
+   "input_tokens": 35439,
+   "output_tokens": 3053,
+   "seconds": 37,
+   "turns": 13,
+   "reason": "13 requests, because the model started a needless sub-agent with the literal prompt 'task'"
+  },
+  {
+   "task": "csv_report",
+   "model": "claude-haiku-4-5",
+   "passed": true,
+   "input_tokens": 11516,
+   "output_tokens": 434,
+   "seconds": 9.5,
+   "turns": 4
+  },
+  {
+   "task": "figure",
+   "model": "claude-haiku-4-5",
+   "passed": true,
+   "input_tokens": 5824,
+   "output_tokens": 479,
+   "seconds": 7.1,
+   "turns": 2
+  },
+  {
+   "task": "large_array",
+   "model": "claude-haiku-4-5",
+   "passed": true,
+   "input_tokens": 5878,
+   "output_tokens": 529,
+   "seconds": 5.7,
+   "turns": 2
+  },
+  {
+   "task": "wrong_column",
+   "model": "claude-haiku-4-5",
+   "passed": true,
+   "input_tokens": 13013,
+   "output_tokens": 382,
+   "seconds": 10.4,
+   "turns": 4
+  },
+  {
+   "task": "typed_results",
+   "model": "claude-haiku-4-5",
+   "passed": false,
+   "input_tokens": 24834,
+   "output_tokens": 1534,
+   "seconds": 24.9,
+   "turns": 9,
+   "reason": "Model failure: the value is Summary(count=4, mean=20.5, highest='Sensor C: 24.0\u00b0'), not 'c'. The type is right. What the field means is only in a comment of the class, which the model is not shown."
+  },
+  {
+   "task": "decide_list",
+   "model": "emulate:claude-haiku-4-5",
+   "passed": true,
+   "input_tokens": 3326,
+   "output_tokens": 181,
+   "seconds": 3.7,
+   "turns": 10
+  },
+  {
+   "task": "decide_series",
+   "model": "emulate:claude-haiku-4-5",
+   "passed": true,
+   "input_tokens": 3355,
+   "output_tokens": 498,
+   "seconds": 4.3,
+   "turns": 9
+  },
+  {
+   "task": "refused",
+   "model": "claude-haiku-4-5",
+   "passed": true,
+   "input_tokens": 5427,
+   "output_tokens": 239,
+   "seconds": 5.4,
+   "turns": 2
+  },
+  {
+   "task": "long_output",
+   "model": "claude-haiku-4-5",
+   "passed": true,
+   "input_tokens": 2748,
+   "output_tokens": 187,
+   "seconds": 5.5,
+   "turns": 2
+  },
+  {
+   "task": "two_agents",
+   "model": "claude-haiku-4-5",
+   "passed": true,
+   "input_tokens": 16227,
+   "output_tokens": 509,
+   "seconds": 7.8,
+   "turns": 6
+  },
+  {
+   "task": "rewind",
+   "model": "claude-haiku-4-5",
+   "passed": true,
+   "input_tokens": 11633,
+   "output_tokens": 336,
+   "seconds": 9.1,
+   "turns": 4
+  },
+  {
+   "task": "recorded",
+   "model": "claude-haiku-4-5",
+   "passed": true,
+   "input_tokens": 5598,
+   "output_tokens": 217,
+   "seconds": 5.8,
+   "turns": 2
+  },
+  {
+   "task": "data_frame",
+   "model": "claude-opus-4-8",
+   "passed": true,
+   "input_tokens": 4,
+   "output_tokens": 282,
+   "seconds": 22.7,
+   "turns": 2
+  },
+  {
+   "task": "two_prompts",
+   "model": "claude-opus-4-8",
+   "passed": true,
+   "input_tokens": 8,
+   "output_tokens": 374,
+   "seconds": 12.6,
+   "turns": 4
+  },
+  {
+   "task": "fix_bug",
+   "model": "claude-opus-4-8",
+   "passed": true,
+   "input_tokens": 10,
+   "output_tokens": 558,
+   "seconds": 14.6,
+   "turns": 5
+  },
+  {
+   "task": "two_files",
+   "model": "claude-opus-4-8",
+   "passed": true,
+   "input_tokens": 10,
+   "output_tokens": 693,
+   "seconds": 17.8,
+   "turns": 5
+  },
+  {
+   "task": "csv_report",
+   "model": "claude-opus-4-8",
+   "passed": true,
+   "input_tokens": 8,
+   "output_tokens": 410,
+   "seconds": 12.6,
+   "turns": 4
+  },
+  {
+   "task": "figure",
+   "model": "claude-opus-4-8",
+   "passed": true,
+   "input_tokens": 4,
+   "output_tokens": 265,
+   "seconds": 8.7,
+   "turns": 2
+  },
+  {
+   "task": "large_array",
+   "model": "claude-opus-4-8",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 555,
+   "seconds": 11.3,
+   "turns": 3
+  },
+  {
+   "task": "wrong_column",
+   "model": "claude-opus-4-8",
+   "passed": true,
+   "input_tokens": 8,
+   "output_tokens": 298,
+   "seconds": 13.6,
+   "turns": 4
+  },
+  {
+   "task": "typed_results",
+   "model": "claude-opus-4-8",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 649,
+   "seconds": 21,
+   "turns": 6
+  },
+  {
+   "task": "decide_list",
+   "model": "emulate:claude-opus-4-8",
+   "passed": true,
+   "input_tokens": 4581,
+   "output_tokens": 160,
+   "seconds": 4.6,
+   "turns": 10
+  },
+  {
+   "task": "decide_series",
+   "model": "emulate:claude-opus-4-8",
+   "passed": true,
+   "input_tokens": 4662,
+   "output_tokens": 342,
+   "seconds": 5.7,
+   "turns": 9
+  },
+  {
+   "task": "refused",
+   "model": "claude-opus-4-8",
+   "passed": true,
+   "input_tokens": 4,
+   "output_tokens": 273,
+   "seconds": 7.6,
+   "turns": 2
+  },
+  {
+   "task": "long_output",
+   "model": "claude-opus-4-8",
+   "passed": true,
+   "input_tokens": 4,
+   "output_tokens": 92,
+   "seconds": 5.4,
+   "turns": 2
+  },
+  {
+   "task": "two_agents",
+   "model": "claude-opus-4-8",
+   "passed": true,
+   "input_tokens": 10,
+   "output_tokens": 273,
+   "seconds": 7.3,
+   "turns": 5
+  },
+  {
+   "task": "rewind",
+   "model": "claude-opus-4-8",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 290,
+   "seconds": 8.6,
+   "turns": 3
+  },
+  {
+   "task": "recorded",
+   "model": "claude-opus-4-8",
+   "passed": true,
+   "input_tokens": 4,
+   "output_tokens": 127,
+   "seconds": 5.5,
+   "turns": 2
+  }
+ ],
+ "defects": [
+  {
+   "title": "An AWS key pair loaded with load_env(set_env=False) is never used",
+   "file": "src/pyptr/_providers/bedrock.py",
+   "severity": "blocker",
+   "evidence": "load_env(..., aliases={AWS_ACCESS_KEY_ID: ..., AWS_SECRET_ACCESS_KEY: ...}, set_env=False) registered both, but providers() said bedrock is not ready: 'No key for Amazon Bedrock'. _status(), Bedrock._headers() and _setup._has_key() read only os.environ. The three now share _auth.key_pair(), which takes a whole pair (with its session token) from the environment, else from the loaded file, and never mixes the two.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_auth.py\n+++ b/src/pyptr/_auth.py\n@@ -243,6 +243,23 @@\n     if not rec.env:\n         return None\n     return next(filter(None, map(_env.get, rec.env)), None) or _project_key(rec.env)\n+KEY_PAIR = (\"AWS_ACCESS_KEY_ID\", \"AWS_SECRET_ACCESS_KEY\")\n+\n+\n+def key_pair(rec: ProviderRecord) -> tuple[str, str, str] | None:\n+    \"\"\"The id, secret and session token ('' without one) of a provider that signs its requests.\n+\n+    All come from the environment, else from `load_env(set_env=False)`; None when neither holds a whole pair.\n+    \"\"\"\n+    names = (*rec.extra.get(\"env_pair\", KEY_PAIR), \"AWS_SESSION_TOKEN\")\n+    for source in (os.environ, _env):\n+        id, secret, token = (source.get(name, \"\").strip() for name in names)\n+        if id and secret:\n+            for name, value in zip(names, (id, secret, token), strict=True):\n+                if value:\n+                    register_secret(name, value)\n+            return id, secret, token\n+    return None\n \n \n # ---------------------------------------------------------------- .env files\n--- a/src/pyptr/_providers/__init__.py\n+++ b/src/pyptr/_providers/__init__.py\n@@ -203,9 +203,11 @@\n     key, why = _credential(rec)\n     if key:\n         return True, why\n-    pair = rec.extra.get(\"env_pair\", ())\n-    if pair and all(map(os.environ.get, pair)):\n-        return True, \" and \".join(pair)\n+    if rec.api == \"bedrock\":\n+        from .._auth import KEY_PAIR, key_pair\n+\n+        if key_pair(rec):\n+            return True, \" and \".join(rec.extra.get(\"env_pair\", KEY_PAIR))\n     if rec.env and not rec.extra.get(\"key_optional\"):\n         return False, why or f\"No key for {rec.label}. Run {setup}.\"\n     return True, rec.base_url or \"no key needed\"\n--- a/src/pyptr/_providers/bedrock.py\n+++ b/src/pyptr/_providers/bedrock.py\n@@ -5,7 +5,6 @@\n import hashlib\n import hmac\n import json\n-import os\n import re\n import struct\n import zlib\n@@ -15,8 +14,9 @@\n from typing import Any\n from urllib.parse import quote, urlsplit\n \n+from .._auth import key_pair\n from .._errors import ProviderError, SetupError\n-from .._redact import redact, register_secret\n+from .._redact import redact\n from .._types import Delta, Image, Message, ModelInfo, Request, Thinking, ToolCall\n from . import ProviderRecord, _catalog, _http, key_for, offline\n from .anthropic import (\n@@ -33,7 +33,6 @@\n \n SILENCE = 600  # seconds; unlike the Messages API, Bedrock sends nothing while a model thinks\n CACHES = (\"anthropic\", \"amazon\")  # makers whose models take cache points; others cache by themselves or not at all\n-KEY_PAIR = (\"AWS_ACCESS_KEY_ID\", \"AWS_SECRET_ACCESS_KEY\")\n CACHE_POINT = {\"cachePoint\": {\"type\": \"default\"}}\n TRANSIENT = (\n     \"throttlingException\",\n@@ -93,13 +92,10 @@\n         own = {\"content-type\": \"application/json\", \"accept\": \"application/vnd.amazon.eventstream\"}\n         if key := key_for(self.name):\n             return with_own(self.record, own | {\"authorization\": f\"Bearer {key}\"})\n-        names = (*self.record.extra.get(\"env_pair\", KEY_PAIR), \"AWS_SESSION_TOKEN\")\n-        id, secret, token = (os.environ.get(name, \"\").strip() for name in names)\n-        if not id or not secret:\n+        pair = key_pair(self.record)\n+        if pair is None:\n             raise SetupError(f'No key for {self.record.label}. Run pyptr.setup(\"{self.name}\").')\n-        for name, value in zip(names, (id, secret, token), strict=True):\n-            if value:\n-                register_secret(name, value)\n+        id, secret, token = pair\n         found = re.search(r\"bedrock-runtime(?:-fips)?\\.([a-z0-9-]+)\\.\", self.record.base_url or \"\")\n         region = self.record.extra.get(\"region\") or (found and found[1])\n         if not region:\n--- a/src/pyptr/_setup.py\n+++ b/src/pyptr/_setup.py\n@@ -358,8 +358,7 @@\n \n \n def _has_key(rec: ProviderRecord) -> bool:\n-    pair = rec.extra.get(\"env_pair\", ())\n-    return bool(_current_key(rec)[0] or (pair and all(map(os.environ.get, pair))))\n+    return bool(_current_key(rec)[0] or (rec.api == \"bedrock\" and _auth.key_pair(rec)))\n \n \n def _ask_key(rec: ProviderRecord, needs: Sequence[str], ask: Ask) -> str | None:\n--- a/tests/test_bedrock.py\n+++ b/tests/test_bedrock.py\n@@ -15,7 +15,8 @@\n \n import pytest\n \n-from pyptr import _config, _providers\n+import pyptr\n+from pyptr import _auth, _config, _providers\n from pyptr._errors import ProviderError, SetupError\n from pyptr._providers import bedrock\n from pyptr._redact import redact\n@@ -131,6 +132,22 @@\n         \"authorization\": f\"AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/{service}/aws4_request, \"\n         f\"SignedHeaders={names}, Signature={signature}\",\n     }\n+def test_a_loaded_key_pair_signs_without_the_environment(web, aws, monkeypatch, tmp_path):  # noqa: F811\n+    \"\"\"`load_env(set_env=False)`: a pair of the file is used whole, also beside half a pair in the environment.\"\"\"\n+    monkeypatch.setattr(_auth, \"_env\", {})\n+    monkeypatch.delenv(\"AWS_SECRET_ACCESS_KEY\")\n+    monkeypatch.setenv(\"AWS_SESSION_TOKEN\", \"token-of-another-pair\")\n+    with pytest.raises(SetupError, match=\"No key for Amazon Bedrock\"):\n+        aws(HAIKU)\n+    file = tmp_path / \"lab.env\"\n+    file.write_text(f\"LAB_ID=AKIDLOADED\\nLAB_SECRET={SECRET}\\n\")\n+    names = {\"AWS_ACCESS_KEY_ID\": \"LAB_ID\", \"AWS_SECRET_ACCESS_KEY\": \"LAB_SECRET\"}\n+    pyptr.load_env(file, aliases=names, set_env=False)\n+    web.replies = [reply(TEXT + ended())]\n+    assert run(aws(HAIKU))[1].text == \"Hello \u2014 \u00e7a\"\n+    headers = web.seen[0][1]\n+    assert \"Credential=AKIDLOADED/\" in headers[\"authorization\"]\n+    assert \"x-amz-security-token\" not in headers\n \n \n def test_a_key_pair_signs_what_is_sent(web, aws, monkeypatch):  # noqa: F811\n"
+  },
+  {
+   "title": "coach() runs do not get a key loaded with load_env(set_env=False), on any provider",
+   "file": "src/pyptr/_coach.py",
+   "severity": "should",
+   "evidence": "Live: 'ConfigError The starting run failed, so pyptr did not coach: No key for Amazon Bedrock.' The child environment is made from os.environ only. The variables of the model's provider that load_env() keeps in memory are now added; keys of other providers still are not. After the fix coach() ran live. Apply after the first patch. A key stored with scope=\"session\" probably has the same gap; I did not test or change that.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_auth.py\n+++ b/src/pyptr/_auth.py\n@@ -243,6 +243,13 @@\n     if not rec.env:\n         return None\n     return next(filter(None, map(_env.get, rec.env)), None) or _project_key(rec.env)\n+\n+\n+def loaded(names: Iterable[str]) -> dict[str, str]:\n+    \"\"\"Those of the variables that `load_env(set_env=False)` keeps, for a child process that needs them.\"\"\"\n+    return {name: _env[name] for name in names if name in _env}\n+\n+\n KEY_PAIR = (\"AWS_ACCESS_KEY_ID\", \"AWS_SECRET_ACCESS_KEY\")\n \n \n--- a/src/pyptr/_coach.py\n+++ b/src/pyptr/_coach.py\n@@ -25,7 +25,7 @@\n from types import FunctionType, SimpleNamespace\n from typing import Any\n \n-from . import _child, _config, _lane, _loop, _providers, _skills, _store, _text, _ui\n+from . import _auth, _child, _config, _lane, _loop, _providers, _skills, _store, _text, _ui\n from ._errors import BudgetExceeded, ConfigError, PermissionDenied, ProviderError, ReplayError, SetupError\n from ._gateway import _Call, peter\n from ._harness import EMPTY, PARTS, Harness, _label, checked_coaching, made, tell, warn\n@@ -316,7 +316,7 @@\n         budget = {kind: min(limit[kind] for limit in limits if kind in limit) for kind in set().union(*limits)}\n         job.write_text(json.dumps({**self.job, \"coaching\": coaching, \"budget\": budget}), encoding=\"utf-8\")\n         extra = {\"PYTHONPATH\": self.path, \"PYPTR_PROJECT_ROOT\": str(scratch), \"TMPDIR\": str(folder / \"tmp\")}\n-        env = child_env(extra, keep=self.keys)\n+        env = {**_auth.loaded(self.keys), **child_env(extra, keep=self.keys)}\n         command = [sys.executable, \"-m\", \"pyptr._child\", str(job), str(result)]\n         trial = Trial(label)\n         with open(log, \"wb\") as out:\n--- a/tests/test_coach.py\n+++ b/tests/test_coach.py\n@@ -633,15 +633,19 @@\n     assert seen[0].objects[\"found\"] is None and seen[0].objects[\"root\"] != os.getcwd()\n \n \n-def test_only_the_key_of_the_model_goes_to_a_run(monkeypatch, tmp_path):\n-    from pyptr import _loop\n+@pytest.mark.parametrize(\"place\", [\"the environment\", \"load_env(set_env=False)\"])\n+def test_only_the_key_of_the_model_goes_to_a_run(monkeypatch, tmp_path, place):\n+    from pyptr import _auth, _loop\n     from pyptr._tools import proc\n \n     aws = {\"AWS_ACCESS_KEY_ID\", \"AWS_SECRET_ACCESS_KEY\", \"AWS_SESSION_TOKEN\"}\n     given = {\"ANTHROPIC_API_KEY\": \"sk-ant-test-0123456789abcdef\", \"OPENAI_API_KEY\": \"sk-test-0123456789abcdef\"}\n     given |= dict.fromkeys(aws, \"test-0123456789abcdef\")\n-    for name, value in given.items():\n-        monkeypatch.setenv(name, value)\n+    if place == \"the environment\":\n+        for name, value in given.items():\n+            monkeypatch.setenv(name, value)\n+    else:\n+        monkeypatch.setattr(_auth, \"_env\", given)\n     monkeypatch.setattr(_loop, \"consent\", lambda *_: None)\n     seen = []\n \n"
+  },
+  {
+   "title": "A replayed call with model= needs a key, although it sends nothing",
+   "file": "src/pyptr/_providers/__init__.py",
+   "severity": "should",
+   "evidence": "peter(prompt, xs, model=\"bedrock/...\", replay=\"replay\") in a process without a key raised SetupError 'No key for Amazon Bedrock' from is_question(), before the recording was looked up. So a colleague without an account could not replay a script that names its model. In the mode \"replay\" resolve() now needs neither a key nor a running local server. In the default mode \"auto\" a recorded call with model= still needs the key; I left that as it is.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_gateway.py\n+++ b/src/pyptr/_gateway.py\n@@ -276,7 +276,7 @@\n \n     def is_question(self) -> bool:\n         \"\"\"Whether a System 1 model answers: one is named, or an option only it understands is given.\"\"\"\n-        from . import _providers\n+        from . import _config, _providers\n \n         model, returns = self.options.get(\"model\"), self.options.get(\"returns\")\n         used = [name for name in _SYSTEM1 if name in self.options]\n@@ -286,7 +286,8 @@\n         elif isinstance(model, str) and model.startswith(\"emulate:\"):\n             asked = True\n         else:\n-            found = _providers.resolve(model)[1]\n+            with _config.override(replay=self.options.get(\"replay\")):\n+                found = _providers.resolve(model)[1]\n             asked = found.kind == \"decision\"\n             if used and not asked:\n                 raise ConfigError(\n--- a/src/pyptr/_providers/__init__.py\n+++ b/src/pyptr/_providers/__init__.py\n@@ -233,6 +233,8 @@\n         kind: Which default None means: `chat` or `decision`. A named model is returned whatever its kind, so\n             check `model.kind`; a leading `emulate:` is dropped.\n \n+    In the replay mode \"replay\" the model does not have to be set up, because nothing is sent.\n+\n     Raises:\n         SetupError: Nothing usable is named or set up. The message says what to run.\n     \"\"\"\n@@ -257,7 +259,7 @@\n         found = record(_name(name)), id\n     rec, model = found\n     ready, why = _status(rec)\n-    if not ready:\n+    if not ready and not _replaying():\n         raise SetupError(why)\n     provider = _provider(rec, model)\n     if model == \"\":\n@@ -274,6 +276,11 @@\n             hint=f'To allow it: pyptr.config(providers={{\"{rec.name}\": {{\"local_only\": False}}}}, scope=\"user\")',\n         )\n     return provider, model, _catalog.level(model, level)\n+\n+\n+def _replaying() -> bool:\n+    \"\"\"Whether calls are only answered from recordings, so that a model needs neither a key nor a server.\"\"\"\n+    return _config.get(\"replay\") == \"replay\"\n \n \n def _find(ref: str) -> tuple[ProviderRecord, ModelInfo | str] | None:\n@@ -330,7 +337,7 @@\n         try:\n             offered = provider.models()\n         except ProviderError as error:\n-            if error.status is None:\n+            if error.status is None and not _replaying():\n                 raise SetupError(f\"{rec.label} does not answer at {rec.base_url}. Start it first.\") from error\n             offered = []\n         for model in offered:\n--- a/tests/test_replaying.py\n+++ b/tests/test_replaying.py\n@@ -9,7 +9,7 @@\n \n import pyptr\n from pyptr import _config, _notebook, _replaying\n-from pyptr._errors import ConfigError, ReplayError\n+from pyptr._errors import ConfigError, ReplayError, SetupError\n from pyptr._gateway import peter\n from pyptr._notebook import record, recordings\n from pyptr._providers.fake import fake\n@@ -92,6 +92,20 @@\n     finally:\n         if by == \"setting\":\n             _config.config(replay=None)\n+@pytest.mark.parametrize(\"model\", [\"bedrock/us.anthropic.claude-opus-4-8\", \"ollama/some-model\"])\n+def test_a_replay_needs_neither_a_key_nor_a_server(model, never, monkeypatch):\n+    \"\"\"A colleague without an account runs the call as it is written, with `model=`.\"\"\"\n+    for name in (\"AWS_ACCESS_KEY_ID\", \"AWS_SECRET_ACCESS_KEY\", \"AWS_BEARER_TOKEN_BEDROCK\"):\n+        monkeypatch.delenv(name, raising=False)\n+    _config.config(providers={\"ollama\": {\"base_url\": \"http://127.0.0.1:9/v1\"}})\n+    record(\"a.ipynb\")\n+    ask(py(\"x = 1\"), \"Recorded.\")\n+    again(\"a.ipynb\")\n+    ns = {}\n+    assert peter(\"Go\", ns=ns, model=model, replay=\"replay\").text == \"Recorded.\" and ns[\"x\"] == 1\n+    with pytest.raises(SetupError):\n+        peter(\"Go\", ns=ns, model=model, replay=\"live\")\n+    _config.config(providers=None)\n \n \n def test_the_argument_wins_over_the_environment(monkeypatch, never):\n"
+  },
+  {
+   "title": "A replay gives a wrong session.value when peter.ret() is not the last line of the code",
+   "file": "src/pyptr/_replaying.py",
+   "severity": "blocker",
+   "evidence": "Opus wrote: squares = [...]; peter.ret(sum(squares)); squares. The live value was 25. The replayed value was [9, 0, 16], a list although returns=int, with no error. The replay took the value of the last expression whenever the returned object had no name. It now keeps what the code passes to peter.ret().",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_replaying.py\n+++ b/src/pyptr/_replaying.py\n@@ -316,10 +316,17 @@\n     if \"source\" not in step:\n         session.messages.append(Message(\"assistant\", [Text(step[\"text\"])], stop_reason=\"stop\"))\n         return\n-    result = _run(step[\"source\"], session.ns, f'The code recorded for \"{recording.title}\"', fails=step[\"failed\"])\n+    from ._tools.members import replayed\n+\n+    returned: list[Any] = []\n+    token = replayed.set(returned)\n+    try:\n+        result = _run(step[\"source\"], session.ns, f'The code recorded for \"{recording.title}\"', fails=step[\"failed\"])\n+    finally:\n+        replayed.reset(token)\n     session._names.update(result.changes.added, result.changes.modified)\n-    if value := step.get(\"value\"):\n-        session.value = session.ns.get(value[\"name\"], result.value)\n+    if step.get(\"value\") and returned:\n+        session.value = returned[-1]\n     call = ToolCall(f\"call_{len(session.messages)}\", \"python\", {\"code\": step[\"source\"]})\n     said = session.messages.pop().content if session.messages[-1].role == \"assistant\" else []\n     output = [Text(step[\"output\"] or \"[no output]\")]\n--- a/src/pyptr/_tools/members.py\n+++ b/src/pyptr/_tools/members.py\n@@ -17,6 +17,7 @@\n from collections import Counter\n from collections.abc import Callable, Iterator, Sequence\n from contextlib import closing, suppress\n+from contextvars import ContextVar\n from pathlib import Path\n from typing import TYPE_CHECKING, Any\n \n@@ -193,6 +194,9 @@\n     return figure\n \n \n+replayed: ContextVar[list[Any] | None] = ContextVar(\"pyptr_replayed\", default=None)  # what replayed code returned\n+\n+\n def ret(value: Any) -> Any:\n     \"\"\"Give the caller of `peter()` an object: it becomes `session.value`, the object itself and not a copy.\n \n@@ -210,6 +214,8 @@\n     \"\"\"\n     run = active_run()\n     if run is None:\n+        if (kept := replayed.get()) is not None:\n+            kept.append(value)\n         return value\n     wanted = run.session.settings.get(\"returns\")\n     if wanted is not None and (problem := _mismatch(value, wanted, \"the value\")):\n--- a/tests/test_replaying.py\n+++ b/tests/test_replaying.py\n@@ -92,6 +92,16 @@\n     finally:\n         if by == \"setting\":\n             _config.config(replay=None)\n+\n+\n+def test_a_value_returned_before_the_last_line_is_replayed(never):\n+    record(\"a.ipynb\")\n+    script = \"squares = [x * x for x in (3, 0, 4)]\\npeter.ret(sum(squares))\\nsquares\"\n+    assert ask(py(script), \"25.\", returns=int).value == 25\n+    again(\"a.ipynb\")\n+    assert peter(\"Go\", ns={}, model=never, returns=int).value == 25\n+\n+\n @pytest.mark.parametrize(\"model\", [\"bedrock/us.anthropic.claude-opus-4-8\", \"ollama/some-model\"])\n def test_a_replay_needs_neither_a_key_nor_a_server(model, never, monkeypatch):\n     \"\"\"A colleague without an account runs the call as it is written, with `model=`.\"\"\"\n"
+  },
+  {
+   "title": "Bedrock ignores the first_byte_timeout setting",
+   "file": "src/pyptr/_providers/bedrock.py",
+   "severity": "should",
+   "evidence": "With first_byte_timeout=1 and idle_timeout=1 a request ran 6.4 s to a normal end, because the adapter always passed a fixed 600 s. It now uses first_byte_timeout (default 600 s) for the whole reply, since Bedrock may be silent while a model thinks. idle_timeout still does not apply to Bedrock. Live after the fix: 'gateway.example.edu went silent: no data within the time limit.' Apply after the first patch.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_providers/bedrock.py\n+++ b/src/pyptr/_providers/bedrock.py\n@@ -14,6 +14,7 @@\n from typing import Any\n from urllib.parse import quote, urlsplit\n \n+from .. import _config\n from .._auth import key_pair\n from .._errors import ProviderError, SetupError\n from .._redact import redact\n@@ -31,7 +32,6 @@\n     with_own,\n )\n \n-SILENCE = 600  # seconds; unlike the Messages API, Bedrock sends nothing while a model thinks\n CACHES = (\"anthropic\", \"amazon\")  # makers whose models take cache points; others cache by themselves or not at all\n CACHE_POINT = {\"cachePoint\": {\"type\": \"default\"}}\n TRANSIENT = (\n@@ -60,8 +60,9 @@\n         url = f\"{self.record.base_url}/model/{quote(request.model.id, safe='')}/converse-stream\"\n         body = json.dumps(_body(request), separators=(\",\", \":\"), ensure_ascii=False).encode(\"utf-8\", \"replace\")\n         sent = self._headers(url, body)\n+        silence = _config.get(\"first_byte_timeout\")  # throughout: Bedrock sends nothing while a model thinks\n         for headers, payload in frames(\n-            _http.stream_bytes(\"POST\", url, headers=sent, json=body, cancel=request.cancel, timeout=SILENCE)\n+            _http.stream_bytes(\"POST\", url, headers=sent, json=body, cancel=request.cancel, timeout=silence)\n         ):\n             if headers.get(\":message-type\", \"event\") != \"event\":\n                 raise _error(headers, payload)\n--- a/tests/test_bedrock.py\n+++ b/tests/test_bedrock.py\n@@ -132,6 +132,17 @@\n         \"authorization\": f\"AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/{service}/aws4_request, \"\n         f\"SignedHeaders={names}, Signature={signature}\",\n     }\n+\n+\n+def test_the_silence_a_person_allows_ends_the_request(web, aws):  # noqa: F811\n+    release, began = threading.Event(), time.monotonic()\n+    web.replies = [hanging(START, release)]\n+    with _config.override(first_byte_timeout=0.3):\n+        last = run(aws(HAIKU))[1]\n+    release.set()\n+    assert last.stop_reason == \"error\" and \"went silent\" in last.error and time.monotonic() - began < 5\n+\n+\n def test_a_loaded_key_pair_signs_without_the_environment(web, aws, monkeypatch, tmp_path):  # noqa: F811\n     \"\"\"`load_env(set_env=False)`: a pair of the file is used whole, also beside half a pair in the environment.\"\"\"\n     monkeypatch.setattr(_auth, \"_env\", {})\n"
+  },
+  {
+   "title": "The errors for a refused key and an unknown model do not say what to do",
+   "file": "src/pyptr/_loop.py",
+   "severity": "should",
+   "evidence": "A wrong key ended with only 'The model call failed: HTTP 403: Invalid Client Id'. A wrong model id ended with only 'HTTP 400: The provided model identifier is invalid.' Both now carry a hint, on every route. A 403 can also mean that the key may not use the model, and the hint says so.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_loop.py\n+++ b/src/pyptr/_loop.py\n@@ -78,6 +78,8 @@\n     r\"range of input length should be|context[_ ]length[_ ]exceeded|too many tokens|token limit exceeded\",\n     re.IGNORECASE,\n )\n+_REFUSED = re.compile(r\"HTTP 40[13]\\b\")\n+_NO_MODEL = re.compile(r\"HTTP 404\\b|\\bmodel\\b.*(?:identifier is invalid|not found|does not exist)\", re.IGNORECASE)\n _NOT_TOO_LONG = re.compile(r\"^(?:Throttling error|Service unavailable):|rate limit|too many requests\", re.IGNORECASE)\n \n _current: contextvars.ContextVar[Run | None] = contextvars.ContextVar(\"pyptr_run\", default=None)\n@@ -416,8 +418,13 @@\n             yield from self._news()\n \n     def _failure(self, text: str) -> ProviderError:\n-        text = _redact.redact(text)\n-        return ProviderError(f\"The model call failed: {text}\", provider=self.provider.name, model=self.model.id)\n+        text, name = _redact.redact(text), self.provider.name\n+        hint = None\n+        if _REFUSED.match(text):\n+            hint = f'The key is wrong or may not use this model. To set another: pyptr.setup(\"{name}\")'\n+        elif _NO_MODEL.search(text):\n+            hint = f'pyptr.models(\"{name}\") lists the models that pyptr knows.'\n+        return ProviderError(f\"The model call failed: {text}\", provider=name, model=self.model.id, hint=hint)\n \n     def _ask(self) -> Generator[Event, None, Message]:\n         \"\"\"Send one request and append what comes back.\n--- a/tests/test_loop.py\n+++ b/tests/test_loop.py\n@@ -332,6 +332,21 @@\n     session = session_with(model)\n     play(session)\n     assert len(model.requests) == 1 and session.status == \"error\"\n+\n+\n+@pytest.mark.parametrize(\n+    (\"text\", \"hint\"),\n+    [\n+        (\"HTTP 403: Invalid Client Id\", 'pyptr.setup(\"fake\")'),\n+        (\"HTTP 400: The provided model identifier is invalid. (request 1)\", 'pyptr.models(\"fake\")'),\n+        (\"HTTP 404 not_found_error: model: claude-nonesuch\", 'pyptr.models(\"fake\")'),\n+        (\"HTTP 400: messages: text content blocks must be non-empty\", None),\n+    ],\n+)\n+def test_a_final_error_says_what_to_do(text, hint):\n+    session = session_with(fake([failure(text)]))\n+    play(session)\n+    assert hint in session.error.hint if hint else session.error.hint is None\n \n \n def test_cancel_ends_the_wait_between_two_tries():\n"
+  },
+  {
+   "title": "A failed call or Ctrl-C in a script prints a long traceback of pyptr's own frames",
+   "file": "src/pyptr/_session.py",
+   "severity": "nice",
+   "evidence": "A refused key printed 24 lines, Ctrl-C 49 to 53 lines, mostly the loop, the adapter and the HTTP code. Errors of pyptr's own kinds and KeyboardInterrupt now drop the inner frames: 17 lines, and 15 or 16. Other exceptions keep their full traceback. The frames of peter() itself still show. This is a choice for the maintainer: the user's own code frames of an interrupted tool call are dropped too.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_loop.py\n+++ b/src/pyptr/_loop.py\n@@ -279,7 +279,7 @@\n                 session.error = error\n                 self._settle(status, reason)\n         if interrupt is not None:\n-            raise interrupt\n+            raise interrupt.with_traceback(None)\n         yield from self._news()\n \n     def _settle(self, status: str, reason: str | None) -> None:\n--- a/src/pyptr/_session.py\n+++ b/src/pyptr/_session.py\n@@ -19,7 +19,7 @@\n from typing import TYPE_CHECKING, Any\n \n from . import _config, _gate, _lane, _registry, _store, _text\n-from ._errors import Cancelled, ConfigError, PermissionDenied\n+from ._errors import Cancelled, ConfigError, PermissionDenied, PyptrError\n from ._redact import redact\n from ._types import EVENTS, Answer, Approval, Event, Image, Message, Provider, Question, to_json\n from ._undo import Checkpoints, RewindReport\n@@ -379,6 +379,8 @@\n \n     def check(self) -> None:\n         \"\"\"Raise the error the last run ended with, if any.\"\"\"\n+        if isinstance(self.error, PyptrError):  # its message says all: where pyptr found out does not help\n+            raise self.error.with_traceback(None)\n         if self.error is not None:\n             raise self.error\n \n--- a/tests/test_loop.py\n+++ b/tests/test_loop.py\n@@ -332,6 +332,12 @@\n     session = session_with(model)\n     play(session)\n     assert len(model.requests) == 1 and session.status == \"error\"\n+\n+\n+def test_a_failed_call_shows_no_inner_frames():\n+    with pytest.raises(ProviderError) as caught:\n+        peter(\"Go\", ns={}, model=fake([failure(\"HTTP 401: bad key\")]))\n+    assert \"_loop.py\" not in {entry.path.name for entry in caught.traceback}\n \n \n @pytest.mark.parametrize(\n"
+  },
+  {
+   "title": "With ns=, an object that is already in that namespace gets a second name 'data'",
+   "file": "src/pyptr/_gateway.py",
+   "severity": "should",
+   "evidence": "peter('...', ns['df'], ns=ns) told the model about 'data' and left a new name data in ns beside df. Names were looked up in the caller's frame, not in the given namespace. Contract R3 asks for the name by identity in the namespace, and pyptr.prompt() already does that.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_gateway.py\n+++ b/src/pyptr/_gateway.py\n@@ -436,7 +436,8 @@\n         \"\"\"The objects given to the call, by the names the model is told.\"\"\"\n         from ._workspace import of_frame\n \n-        ns, found = of_frame(self.frame), dict(self.named)\n+        given, found = self.options.get(\"ns\") or {}, dict(self.named)\n+        ns = given | {name: x for name, x in of_frame(self.frame).items() if name not in given}\n         for x, source in zip(self.data, self.sources, strict=True):\n             name, x = _label(x, source, ns)\n             if name == \"data\" and isinstance(x, str):\n--- a/tests/test_gateway.py\n+++ b/tests/test_gateway.py\n@@ -45,6 +45,12 @@\n \n \n # ---------------------------------------------------------------- the namespace\n+\n+\n+def test_an_object_of_a_given_namespace_keeps_its_name():\n+    ns, model = {\"df\": {\"a\": 1}}, fake(\"ok\")\n+    peter(\"Go\", ns[\"df\"], ns=ns, model=model)\n+    assert attached(model) == [\"df\"] and \"data\" not in ns\n \n \n def test_a_script_gets_its_objects_changed(tmp_path):\n"
+  }
+ ],
+ "limits": [
+  "The gateway does not pass a stream on piece by piece. The response headers arrive together with the first 8 KB of events, and the rest comes in later bursts. A short answer therefore appears all at once, after 2 to 4 s. A 500-word answer started after 3.3 s on Haiku, 9.2 s on Opus without thinking and 16.8 s on Opus with thinking high. pyptr hands each piece on when it arrives.",
+  "The gateway's error for a wrong key is only 'Invalid Client Id' with HTTP 403.",
+  "Haiku 4.5 cached nothing for short prompts; the cache fields became non-zero only once the prompt had grown. pyptr's first request is about 2,600 tokens, so short sessions on Haiku get no cache.",
+  "In a run where nobody can answer, pyptr asks for reasoning with display 'omitted', so no thinking events appear for Opus. This is pyptr's choice, not a fault of the route."
+ ],
+ "not_run": [
+  "A bearer key for Bedrock and a session token: the key file has a plain key pair only.",
+  "Models other than Opus 4.8 and Haiku 4.5. I did not check which other models the gateway offers.",
+  "Stopping a run through the front ends (console, Jupyter): only scripts were used.",
+  "Automatic compaction at the real size limit: compaction was only forced, with a smaller kept end.",
+  "Live scenarios 1 to 8, 11 and 12 were not all repeated after the later patches. The battery ran on both models with every patch except the coach one. The coach patch was tested by its own live run.",
+  "Python 3.12 and 3.14: everything ran on 3.13.18. A first uv sync without a pinned version failed while building meteorjson, which pyptr:dev gets through shiny; I pinned 3.13 in my copy and did not look further."
+ ],
+ "notes": "The Bedrock adapter itself worked on first contact: signature, event stream, tools, parallel tool calls, images, thinking in both forms, signed reasoning sent back, cache points, usage and cost. Of the eight defects, two are in or next to the Bedrock route (loaded key pair, timeout). The other six would affect any provider.\n\nPatches: apply them in the order listed. Applied one after another to a pristine extract of 78f083e they give exactly my final files. The first and third leave out blank lines that the next one adds, so run ruff format if you take only some. They are also single files, with all.patch, in scratch/live/versa-bedrock-runs/. Every new or changed test has at least one case that fails on the old source. With all patches the whole offline suite passes on Python 3.13 (exit code 0), and ruff and mypy are clean.\n\nBattery: Opus 16 of 16 for 0.67 USD, Haiku 15 of 16 for 0.29 USD. In the table, `turns` is the number of model requests, and input tokens leave out cached ones. No process was left running and no personal data was found. The battery needed no change for this route. My setup file is dev/live/setup_versa.py in my copy.\n\nObservations about models, not fixed:\n- Haiku once copied the system prompt's line peter(\"task\", x) literally: it started a sub-agent with the prompt \"task\" and its real request as data. A placeholder that cannot be copied, or a full example, may help small models.\n- For returns= with a dataclass the model is told only the class name. Haiku filled a field with a sentence. Showing the signature and the docstring would help, though not in this case, where the meaning was only in a comment.\n- Haiku sometimes declines a plain writing request that says to use no tools, because it reads the system prompt as limiting it to code.\n\nIf the address is a gateway, the region must be given in the provider settings; AWS_REGION is not used for it, although the key file holds it. The error message says how to set it, so I left it.\n\nI changed nothing in ~/Desktop/pyptr or ~/Desktop/gptr, and I committed and pushed nothing. One of my own test scripts hung once because of a mistake in the script; I stopped it. No process of mine is left running."
+}

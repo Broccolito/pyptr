@@ -1,0 +1,536 @@
+{
+ "route": "Claude Code CLI route (provider claude-code), claude 2.1.337, with the sign-in already on this machine. Python 3.13.18, macOS. Clean copy of 78f083e.",
+ "models": [
+  "claude-code/claude-haiku-5-5",
+  "claude-code/claude-opus-5-5"
+ ],
+ "privacy_check": "I checked three things before and around the first calls.\n1. pyptr.prompt() preview (system prompt, tools, first message): no account name, home folder, email or person's name. My runs used project folders under live/ and a temporary HOME for pyptr; only the claude program got the real HOME, for its sign-in.\n2. What the CLI sends: I captured the request body with a local server on 127.0.0.1 and a dummy key, and stored no headers. It held no personal data. The CLI adds its own text about the working folder, shell and OS, some shell advice, a device id and the date.\n3. A signed-in turn: the model, asked for kinds only, said its context holds an email address. The CLI program's code confirms it: it adds 'The user's email address is ...' from the signed-in account. pyptr does not send it. I read the conditions in the CLI and found no supported switch, so I could not turn it off, and it was in my later signed-in runs too. It goes to Anthropic, which already holds it. The risk is that a model could copy it into code or a notebook. The two recordings I searched (scenario 9) held none. The docs should say this.\nAlso: in one battery task (two_files, small model) the model ran `ls -la`, so the owner column gave it the account name. That is ordinary tool output.",
+ "scenarios": [
+  {
+   "name": "1 streamed answer",
+   "model": "claude-haiku-5-5",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "23 text pieces from 4.97 s to 5.92 s; status done; usage 2 in, 154 out, 3763 cache write.",
+   "input_tokens": 2,
+   "output_tokens": 154,
+   "seconds": 5.9
+  },
+  {
+   "name": "1 streamed answer",
+   "model": "claude-opus-5-5",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "20 text pieces from 4.21 s to 5.79 s; status done; usage 2 in, 154 out.",
+   "input_tokens": 2,
+   "output_tokens": 154,
+   "seconds": 5.8
+  },
+  {
+   "name": "2 agent task on a live DataFrame",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "totals == {'a':7,'b':5,'c':1} in the caller's namespace; also from inside a function (total_v == 6, no global left). The objects were right on the untouched code, but usage came back unknown: see defect 1."
+  },
+  {
+   "name": "3 second turn, then rewind",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Column share added in place and top_site == 'a'. rewind() removed both and kept totals. The next turn saw only 'site, count'."
+  },
+  {
+   "name": "4 files in auto mode",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "write, edit, read; the file holds alpha, gamma and the answer names gamma."
+  },
+  {
+   "name": "4 files in manual mode with a front end that answers",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "One approval asked. Allowed: file written. Refused: no file, tool result 'Permission denied: the user said no', run ends done. A first run failed because my own helper set quiet=True."
+  },
+  {
+   "name": "4 files in manual mode with nobody to ask",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "No file; tool result 'Permission denied: manual mode asks before this; no one can approve'; status done."
+  },
+  {
+   "name": "5 typed returns int and bool",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "value is 25 of type int; value is True."
+  },
+  {
+   "name": "6 decisions, before the fix",
+   "model": "claude-haiku-5-5",
+   "ok": false,
+   "kind": "pyptr_defect",
+   "evidence": "In 2 of 12 yes/no questions the model answered {\"answer\":{\"answer\":0.99}}, so the element was NoAnswer 'invalid probability'. The schema was only described in text. See defect 2."
+  },
+  {
+   "name": "6 decisions, after the fix",
+   "model": "claude-haiku-5-5",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "yes/no 6/6, choice 6/6, scores in the right order, 9.1 + 5.3 + 5.2 s. 36 of 36 yes/no right in a repeat test. Passed again after the last change.",
+   "input_tokens": 56,
+   "output_tokens": 3486,
+   "seconds": 19.6
+  },
+  {
+   "name": "6 decisions, after the fix",
+   "model": "claude-opus-5-5",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "yes/no 6/6, choice 6/6, scores in the right order.",
+   "input_tokens": 36,
+   "output_tokens": 1350,
+   "seconds": 22
+  },
+  {
+   "name": "7 effort at two levels, image input",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "--effort low and --effort high were on the command line and both answers were right (17.5 cents). 'off' is sent as low. A matplotlib PNG was named as a red circle through images= and through the read tool."
+  },
+  {
+   "name": "8 parallel members, sub-agent, background",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "parallel gave {'n':3,'s':1} in 4.6 s (small) and 7.3 s (large); the sub-agent's value 40 was stored; the background run ended done with north_sum == 67."
+  },
+  {
+   "name": "9 recording and replay, before the fix",
+   "model": "claude-haiku-5-5",
+   "ok": false,
+   "kind": "pyptr_defect",
+   "evidence": "With the CLI made unavailable, peter(..., model='claude-code/...', replay='replay') raised SetupError instead of replaying. See defect 3."
+  },
+  {
+   "name": "9 recording and replay, after the fix",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "nbformat validates the notebook. The replay ran with a claude path that does not exist and with process start replaced by an error: same text, same object, no request added. replay() of the file: 1 replayed. An unknown prompt gives ReplayError."
+  },
+  {
+   "name": "10 model that does not exist",
+   "model": "claude-code/claude-nonexistent-9",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "ProviderError after 3.3 s. The text told the person to 'Run --model', which is not a pyptr option; after defect 6 it names pyptr.models(\"claude-code\")."
+  },
+  {
+   "name": "10 signed out, and CLI not installed",
+   "model": "claude-haiku-5-5",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Produced with an empty CLAUDE_CONFIG_DIR. SetupError after 1.0 s: 'Claude Code is not signed in ... Run this in a terminal: claude auth login'. Not installed: SetupError naming the path. No process left."
+  },
+  {
+   "name": "10 timeout of one second",
+   "model": "claude-haiku-5-5",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "timeout=1 limits code, not the request. At first the model passed its own longer timeout and the 30 s sleep ran to its end (defect 5). After the fix: '[Timed out after 1.0 s ...]'. A CLI turn limit of 1 s, set by patching a constant, ended after 1.4 s with a clear error."
+  },
+  {
+   "name": "10 Ctrl-C in a child process",
+   "model": "claude-haiku-5-5",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "SIGINT during a long answer and during time.sleep(60), with peter() and peter.stream(): the process ended in about 0.1 s with KeyboardInterrupt and no CLI process left. An uncaught Ctrl-C prints Python's usual long traceback. At first the interrupted call was lost from the history: defect 4."
+  },
+  {
+   "name": "11 MCP tool over stdio",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "My own small server, exposure python and direct: tide == 417 in all four runs; no server process left after close_all()."
+  },
+  {
+   "name": "12 compact(), and going on",
+   "model": "both",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "The route does not compact, by design; notice: 'Nothing was compacted: claude-code keeps the conversation itself.' The next turn named mean_speed, top_speed and gap. Resume and fork also know the earlier objects. After Ctrl-C the session goes on; with the fix (checked live on the small model) the model knows that its code was interrupted."
+  }
+ ],
+ "battery": [
+  {
+   "task": "data_frame",
+   "model": "claude-haiku-5-5",
+   "passed": true,
+   "input_tokens": 4,
+   "output_tokens": 333,
+   "seconds": 3.5,
+   "turns": 2
+  },
+  {
+   "task": "two_prompts",
+   "model": "claude-haiku-5-5",
+   "passed": true,
+   "input_tokens": 8,
+   "output_tokens": 553,
+   "seconds": 6.9,
+   "turns": 4
+  },
+  {
+   "task": "fix_bug",
+   "model": "claude-haiku-5-5",
+   "passed": true,
+   "input_tokens": 8,
+   "output_tokens": 957,
+   "seconds": 7.8,
+   "turns": 4
+  },
+  {
+   "task": "two_files",
+   "model": "claude-haiku-5-5",
+   "passed": true,
+   "input_tokens": 10,
+   "output_tokens": 1458,
+   "seconds": 9.8,
+   "turns": 5,
+   "reason": "passed; the account name was in the output of ls -la that the model ran"
+  },
+  {
+   "task": "csv_report",
+   "model": "claude-haiku-5-5",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 582,
+   "seconds": 5.2,
+   "turns": 3
+  },
+  {
+   "task": "figure",
+   "model": "claude-haiku-5-5",
+   "passed": true,
+   "input_tokens": 4,
+   "output_tokens": 410,
+   "seconds": 5.1,
+   "turns": 2
+  },
+  {
+   "task": "large_array",
+   "model": "claude-haiku-5-5",
+   "passed": true,
+   "input_tokens": 4,
+   "output_tokens": 385,
+   "seconds": 4,
+   "turns": 2
+  },
+  {
+   "task": "wrong_column",
+   "model": "claude-haiku-5-5",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 365,
+   "seconds": 4.7,
+   "turns": 3
+  },
+  {
+   "task": "typed_results",
+   "model": "claude-haiku-5-5",
+   "passed": true,
+   "input_tokens": 14,
+   "output_tokens": 1074,
+   "seconds": 10.2,
+   "turns": 7
+  },
+  {
+   "task": "decide_list",
+   "model": "emulate:claude-haiku-5-5",
+   "passed": true,
+   "input_tokens": 32,
+   "output_tokens": 2701,
+   "seconds": 6.2,
+   "turns": 10
+  },
+  {
+   "task": "decide_series",
+   "model": "emulate:claude-haiku-5-5",
+   "passed": true,
+   "input_tokens": 30,
+   "output_tokens": 2068,
+   "seconds": 6.6,
+   "turns": 9
+  },
+  {
+   "task": "refused",
+   "model": "claude-haiku-5-5",
+   "passed": true,
+   "input_tokens": 4,
+   "output_tokens": 320,
+   "seconds": 3.8,
+   "turns": 2
+  },
+  {
+   "task": "long_output",
+   "model": "claude-haiku-5-5",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 280,
+   "seconds": 4.1,
+   "turns": 3
+  },
+  {
+   "task": "two_agents",
+   "model": "claude-haiku-5-5",
+   "passed": true,
+   "input_tokens": 10,
+   "output_tokens": 454,
+   "seconds": 3.7,
+   "turns": 5
+  },
+  {
+   "task": "rewind",
+   "model": "claude-haiku-5-5",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 470,
+   "seconds": 4.3,
+   "turns": 3
+  },
+  {
+   "task": "recorded",
+   "model": "claude-haiku-5-5",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 339,
+   "seconds": 4.7,
+   "turns": 3
+  },
+  {
+   "task": "data_frame",
+   "model": "claude-opus-5-5",
+   "passed": true,
+   "input_tokens": 4,
+   "output_tokens": 255,
+   "seconds": 6.2,
+   "turns": 2
+  },
+  {
+   "task": "two_prompts",
+   "model": "claude-opus-5-5",
+   "passed": true,
+   "input_tokens": 10,
+   "output_tokens": 507,
+   "seconds": 11.3,
+   "turns": 4
+  },
+  {
+   "task": "fix_bug",
+   "model": "claude-opus-5-5",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 522,
+   "seconds": 11,
+   "turns": 3
+  },
+  {
+   "task": "two_files",
+   "model": "claude-opus-5-5",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 991,
+   "seconds": 16.6,
+   "turns": 6
+  },
+  {
+   "task": "csv_report",
+   "model": "claude-opus-5-5",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 434,
+   "seconds": 8.9,
+   "turns": 3
+  },
+  {
+   "task": "figure",
+   "model": "claude-opus-5-5",
+   "passed": true,
+   "input_tokens": 4,
+   "output_tokens": 391,
+   "seconds": 7.7,
+   "turns": 2
+  },
+  {
+   "task": "large_array",
+   "model": "claude-opus-5-5",
+   "passed": true,
+   "input_tokens": 4,
+   "output_tokens": 379,
+   "seconds": 7.2,
+   "turns": 2
+  },
+  {
+   "task": "wrong_column",
+   "model": "claude-opus-5-5",
+   "passed": true,
+   "input_tokens": 8,
+   "output_tokens": 424,
+   "seconds": 11.5,
+   "turns": 4
+  },
+  {
+   "task": "typed_results",
+   "model": "claude-opus-5-5",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 768,
+   "seconds": 17,
+   "turns": 6
+  },
+  {
+   "task": "decide_list",
+   "model": "emulate:claude-opus-5-5",
+   "passed": true,
+   "input_tokens": 20,
+   "output_tokens": 610,
+   "seconds": 7.1,
+   "turns": 10
+  },
+  {
+   "task": "decide_series",
+   "model": "emulate:claude-opus-5-5",
+   "passed": true,
+   "input_tokens": 18,
+   "output_tokens": 729,
+   "seconds": 8.9,
+   "turns": 9
+  },
+  {
+   "task": "refused",
+   "model": "claude-opus-5-5",
+   "passed": true,
+   "input_tokens": 4,
+   "output_tokens": 233,
+   "seconds": 7,
+   "turns": 2
+  },
+  {
+   "task": "long_output",
+   "model": "claude-opus-5-5",
+   "passed": true,
+   "input_tokens": 8,
+   "output_tokens": 531,
+   "seconds": 11.2,
+   "turns": 4
+  },
+  {
+   "task": "two_agents",
+   "model": "claude-opus-5-5",
+   "passed": true,
+   "input_tokens": 10,
+   "output_tokens": 491,
+   "seconds": 7.3,
+   "turns": 5
+  },
+  {
+   "task": "rewind",
+   "model": "claude-opus-5-5",
+   "passed": true,
+   "input_tokens": 8,
+   "output_tokens": 568,
+   "seconds": 12.3,
+   "turns": 4
+  },
+  {
+   "task": "recorded",
+   "model": "claude-opus-5-5",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 354,
+   "seconds": 7.2,
+   "turns": 3
+  }
+ ],
+ "defects": [
+  {
+   "title": "1. Usage is unknown after any tool call, and budget= never stops a run on the CLI routes",
+   "file": "src/pyptr/_providers/claude_code.py, src/pyptr/_loop.py",
+   "severity": "blocker",
+   "evidence": "Every step with a tool call was stored with unknown counts, and one unknown row makes the whole total unknown: in=None, cost=None on every tool turn. The budget was only checked between CLI turns, and one CLI turn is the whole run: budget={'tokens': 6000} used about 24,700 tokens and ended as done, although the notice says token limits apply. The stream has the real counts of each step, and they add up exactly to the turn's total. After the fix the same call stops at 7,765 of 6,000, and totals are known. A cost budget still cannot stop a turn midway, because the CLI tells the cost only at the end. Codex gets the totals fix and the check between steps from _loop.py, but I did not run Codex live.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_loop.py\n+++ b/src/pyptr/_loop.py\n@@ -429,7 +429,7 @@ class Run:\n         session = self.session\n         self.turn += 1\n         session.emit(\"turn_start\")\n-        session.checkpoints.position = len(session.messages)\n+        begun = session.checkpoints.position = len(session.messages)\n         with self.active():\n             request = _prompt.request(self)\n         request.options |= {\n@@ -451,6 +451,7 @@ class Run:\n         try:\n             for item in stream:\n                 if stepped and not (isinstance(item, Message) and item.role == \"tool\"):\n+                    self._check()\n                     if self.turn >= self.most:\n                         raise self._enough()\n                     self.turn += 1\n@@ -468,7 +469,7 @@ class Run:\n             if shown.partial:\n                 self._receive(self._broken(\"aborted\", \"aborted (interrupted)\", shown.partial))\n             raise\n-        except PyptrError:\n+        except (PyptrError, _Stopped):\n             raise\n         except Exception as error:  # the provider itself is faulty\n             reply = self._broken(\"error\", f\"{type(error).__name__}: {error}\", shown.partial)\n@@ -480,6 +481,11 @@ class Run:\n         if reply is None:\n             reply = self._broken(\"error\", \"the reply ended without a message\", shown.partial)\n             self._receive(reply)\n+        if reply.usage:  # what the steps before it left unknown is counted in it\n+            for usage in filter(None, (message.usage for message in session.messages[begun:-1])):\n+                for name in (\"input\", \"output\", \"cache_read\", \"cache_write\", \"cost\"):\n+                    if getattr(usage, name) is None:\n+                        setattr(usage, name, 0)\n         yield from self._news()\n         return reply\n \n--- a/src/pyptr/_providers/claude_code.py\n+++ b/src/pyptr/_providers/claude_code.py\n@@ -20,7 +20,7 @@ from typing import Any\n from .._errors import ProviderError, SetupError\n from .._types import Block, Delta, Image, Message, ModelInfo, Text, ToolCall, Usage\n from ._cli import SERVER, Child, Cli, Line, Lost, Route, Steps, Turn, answer, ask, count, new_id, rpc\n-from .anthropic import STOPS, Reply, b64, block_delta, start_block\n+from .anthropic import STOPS, Reply, _count, b64, block_delta, start_block\n \n PREFIX = f\"mcp__{SERVER}__\"\n FLAGS = (\n@@ -62,6 +62,7 @@ class ClaudeTurn(Turn):\n         self.calls: dict[str, ToolCall] = {}  # of the messages passed on\n         self.answered: set[str] = set()\n         self.early: list[Message] = []  # results of calls whose message is still arriving\n+        self.steps: list[Usage] = []  # of the messages passed on\n         model = self.request.model.id if self.request.model.id != \"default\" else _own_model()\n         servers = {\"mcpServers\": {SERVER: {\"type\": \"sdk\", \"name\": SERVER}}}\n         command = [\n@@ -146,6 +147,7 @@ class ClaudeTurn(Turn):\n             if self.reply and (self.reply.stop or self.early):  # else the CLI dropped it and asks again\n                 yield from self._pass_on(self.reply)\n             self.reply = Reply(self.request)\n+            _count(self.reply, event[\"message\"].get(\"usage\"))\n         elif (reply := self.reply) is None:\n             return\n         elif kind == \"content_block_start\":\n@@ -156,11 +158,16 @@ class ClaudeTurn(Turn):\n             reply.parts[event[\"index\"]].done = True\n         elif kind == \"message_delta\":\n             reply.stop = event[\"delta\"].get(\"stop_reason\") or reply.stop\n+            _count(reply, event.get(\"usage\"))\n         elif kind == \"message_stop\" and any(part.kind == \"tool\" for part in reply.parts.values()):\n             yield from self._pass_on(reply)\n \n     def _pass_on(self, reply: Reply) -> Iterator[Message]:\n-        yield self._whole(reply)\n+        message = self._whole(reply)\n+        message.usage = reply.usage()\n+        message.usage.model, message.usage.cost = self.model, None  # the CLI tells the cost at the end of the turn\n+        self.steps.append(message.usage)\n+        yield message\n         self.reply = None\n         yield from self.early\n         self.early = []\n@@ -170,7 +177,6 @@ class ClaudeTurn(Turn):\n             reply.stop = \"end_turn\"\n         reply.parts = {i: p for i, p in reply.parts.items() if p.done or p.kind != \"tool\"}  # half a call is none\n         message = reply.message()\n-        message.usage = None  # the CLI reports the whole turn's at its end\n         for call in message.tool_calls:\n             call.name = call.name.removeprefix(PREFIX)\n             self.calls[call.id] = call\n@@ -266,13 +272,17 @@ class ClaudeTurn(Turn):\n         return message\n \n     def _usage(self, line: Line) -> Usage:\n-        \"\"\"The turn's tokens, and its cost as an estimate at API prices. The CLI's total covers the whole session.\"\"\"\n+        \"\"\"The tokens that no earlier message of the turn has, and the cost of the whole turn as an estimate at API\n+        prices. The CLI's total cost covers the whole session.\"\"\"\n         said = line.get(\"usage\") or {}\n         total: Any = line.get(\"total_cost_usd\")\n         usage = Usage(provider=self.request.model.provider, model=self.model)\n         usage.input, usage.output = count(said.get(\"input_tokens\")), count(said.get(\"output_tokens\"))\n         usage.cache_read = count(said.get(\"cache_read_input_tokens\"))\n         usage.cache_write = count(said.get(\"cache_creation_input_tokens\"))\n+        for name in (\"input\", \"output\", \"cache_read\", \"cache_write\"):\n+            if (tokens := getattr(usage, name)) is not None:\n+                setattr(usage, name, max(0, tokens - sum(getattr(step, name) or 0 for step in self.steps)))\n         before = self.before.totals if self.before else 0.0\n         self.totals = before\n         if type(total) in (int, float) and math.isfinite(total) and total >= 0:\n--- a/tests/test_claude_code.py\n+++ b/tests/test_claude_code.py\n@@ -112,6 +112,40 @@ def told(bench: Bench) -> list[list[dict]]:\n # ---------------------------------------------------------------- a turn\n \n \n+def test_the_tokens_of_a_turn_are_counted_once(claude):\n+    \"\"\"Numbers of a real turn of CLI 2.1.337: two steps with calls, then the answer; the result has their sum.\"\"\"\n+\n+    def event(**event):\n+        return {\"say\": {\"type\": \"stream_event\", \"event\": event}}\n+\n+    def said(content, input, output, read, write):\n+        usage = {\"input_tokens\": input, \"cache_read_input_tokens\": read, \"cache_creation_input_tokens\": write}\n+        block = {\"type\": \"tool_use\", \"id\": f\"t{write}\", \"name\": \"mcp__pyptr__python\", \"input\": {}}\n+        delta = {\"type\": \"input_json_delta\", \"partial_json\": '{\"code\": \"z\"}'}\n+        if content == \"text\":\n+            block, delta = {\"type\": \"text\", \"text\": \"\"}, {\"type\": \"text_delta\", \"text\": \"42\"}\n+        return [\n+            event(type=\"message_start\", message={\"id\": \"m\", \"usage\": usage | {\"output_tokens\": 1}}),\n+            event(type=\"content_block_start\", index=0, content_block=block),\n+            event(type=\"content_block_delta\", index=0, delta=delta),\n+            event(type=\"content_block_stop\", index=0),\n+            event(type=\"message_delta\", delta={\"stop_reason\": \"x\"}, usage=usage | {\"output_tokens\": output}),\n+            event(type=\"message_stop\"),\n+        ]\n+\n+    usage = {\"input_tokens\": 6, \"output_tokens\": 154, \"cache_read_input_tokens\": 9131}\n+    usage[\"cache_creation_input_tokens\"] = 2467\n+    steps = [*said(\"tool\", 2, 61, 1488, 2284), *said(\"tool\", 2, 54, 3772, 99), *said(\"text\", 2, 39, 3871, 84)]\n+    claude.plays([*steps, {\"result\": {\"usage\": usage, \"total_cost_usd\": 0.0007}}])\n+    rows = [m.usage for m in whole(claude.turn()) if m.role == \"assistant\"]\n+    assert [(u.input, u.output, u.cache_read, u.cache_write) for u in rows] == [\n+        (2, 61, 1488, 2284),\n+        (2, 54, 3772, 99),\n+        (2, 39, 3871, 84),\n+    ]\n+    assert [u.cost for u in rows] == [None, None, 0.0007]\n+\n+\n def test_text_turn(claude):\n     claude.plays([{\"thinking\": \"hm\", \"write\": \"Hello there\"}, {\"result\": {\"result\": \"Hello there\"}}])\n     items = claude.turn(\"hi\")\n@@ -168,7 +202,7 @@ def test_tool_calls_run_on_the_calling_thread(claude, early, meta):\n         (\"toolu_a\", \"python\", {\"code\": \"x = 1\"}),\n         (\"toolu_b\", \"python\", {\"code\": \"x = 2\"}),\n     ]\n-    assert (first.stop_reason, first.usage) == (\"tool_use\", None)\n+    assert (first.stop_reason, first.usage.output, first.usage.cost) == (\"tool_use\", 9, None)\n     assert (one.role, one.tool_call_id, one.tool_name, one.text) == (\"tool\", \"toolu_a\", \"python\", \"ran x = 1\")\n     assert (two.tool_call_id, two.text, two.is_error) == (\"toolu_b\", \"ran x = 2\", False)\n     assert last.text == \"Done.\" and last.usage.cost == 0.1\n--- a/tests/test_loop.py\n+++ b/tests/test_loop.py\n@@ -522,6 +522,23 @@ def test_route_that_runs_its_own_loop():\n     assert [event.text for event in events if event.type == \"notice\"] == [\"told once\"]\n \n \n+def test_usage_of_such_a_route():\n+    session = session_with(Route([\"x = 1\", \"x += 1\"]))\n+    play(session)\n+    total = session.usage.totals()\n+    assert (total.input, total.output, total.cost, len(session.usage.rows)) == (1, 1, 0.25, 3)\n+    broken = session_with(Route([\"x = 1\"], ProviderError(\"gone\")))\n+    play(broken)\n+    assert broken.usage.totals().output is None  # nobody told\n+\n+\n+def test_a_budget_stops_such_a_route_between_steps():\n+    route = Route([\"x = 1\", \"x += 1\", \"x += 1\"])\n+    session = session_with(route, budget={\"turns\": 2})\n+    play(session)\n+    assert session.status == \"budget\" and session.ns[\"x\"] == 2 and route.closed\n+\n+\n def test_max_turns_on_such_a_route():\n     route = Route([\"x = 1\", \"x += 1\", \"x += 1\"])\n     session = session_with(route, max_turns=2)\n"
+  },
+  {
+   "title": "2. Decisions: the answer's schema is only described in text, so some answers are malformed; each question also leaves a CLI session file",
+   "file": "src/pyptr/_providers/claude_code.py",
+   "severity": "should",
+   "evidence": "With claude-haiku-5-5, 2 of 12 yes/no answers came nested one level too deep, so the element was NoAnswer. The CLI has --json-schema, which checks the answer in the same request. With the option alone (the text instruction removed) the small model got more wrong: 33 of 36 in the comparison, and 'Guten Morgen' as English in 3 of 4 earlier runs. With the option and the text together it got 36 of 36, so the patch sends both. Before the patch one decision run also left 18 session files in the CLI's own folder; the patch sends --no-session-persistence when there is no session to resume. Apply after patch 1.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_providers/claude_code.py\n+++ b/src/pyptr/_providers/claude_code.py\n@@ -23,6 +23,7 @@ from ._cli import SERVER, Child, Cli, Line, Lost, Route, Steps, Turn, answer, as\n from .anthropic import STOPS, Reply, _count, b64, block_delta, start_block\n \n PREFIX = f\"mcp__{SERVER}__\"\n+ANSWER = \"StructuredOutput\"  # the CLI's tool for an answer with a schema; the result line has its input\n FLAGS = (\n     \"-p --input-format stream-json --output-format stream-json --verbose --strict-mcp-config --disable-slash-commands\"\n )\n@@ -75,6 +76,8 @@ class ClaudeTurn(Turn):\n             *(\"--system-prompt-file\", str(system)),\n             *((\"--model\", model) if model else ()),\n             *((\"--effort\", effort) if (effort := self.effort()) else ()),\n+            *((\"--json-schema\", json.dumps(self.request.schema)) if self.request.schema is not None else ()),\n+            *(() if self.request.session_id else (\"--no-session-persistence\",)),  # one answer: nothing resumes it\n             *((\"--resume\", self.before.id) if self.before else ()),\n         ]\n         child = Child(command, env | QUIET)\n@@ -144,13 +147,14 @@ class ClaudeTurn(Turn):\n         \"\"\"One event of the Messages API.\"\"\"\n         kind = event.get(\"type\")\n         if kind == \"message_start\":\n-            if self.reply and (self.reply.stop or self.early):  # else the CLI dropped it and asks again\n+            passed = self.request.schema is None  # else an answer that missed the schema\n+            if self.reply and passed and (self.reply.stop or self.early):  # else the CLI dropped it and asks again\n                 yield from self._pass_on(self.reply)\n             self.reply = Reply(self.request)\n             _count(self.reply, event[\"message\"].get(\"usage\"))\n         elif (reply := self.reply) is None:\n             return\n-        elif kind == \"content_block_start\":\n+        elif kind == \"content_block_start\" and event[\"content_block\"].get(\"name\") != ANSWER:\n             yield from start_block(reply, event[\"index\"], event[\"content_block\"])\n         elif kind == \"content_block_delta\":\n             yield from block_delta(reply, event)\n@@ -264,6 +268,8 @@ class ClaudeTurn(Turn):\n                 raise ProviderError(\"Claude Code's turn was interrupted.\")\n             raise self.problem(detail, status=line.get(\"api_error_status\"))\n         reply = self.reply or Reply(self.request)\n+        if (answer := line.get(\"structured_output\")) is not None:\n+            reply, text = Reply(self.request), json.dumps(answer, ensure_ascii=False)\n         if isinstance(text, str) and not any(part.kind == \"text\" and part.pieces for part in reply.parts.values()):\n             yield from reply.add(reply.part(-1, \"text\"), text)\n         reply.stop = line.get(\"stop_reason\") or reply.stop\n--- a/tests/fixtures/fake_claude.py\n+++ b/tests/fixtures/fake_claude.py\n@@ -131,7 +131,7 @@ def main():\n     log(argv=argv, env=dict(os.environ), system=text, pid=os.getpid())\n     with open(script_file, encoding=\"utf-8\") as file:\n         script = json.load(file)\n-    if \"--no-session-persistence\" in argv:\n+    if system is None:\n         list_models(script.get(\"models\"))\n         return\n     steps = script[\"runs\"][started]\n--- a/tests/test_claude_code.py\n+++ b/tests/test_claude_code.py\n@@ -349,6 +349,22 @@ def test_images_and_a_schema_are_sent(claude):\n     assert content[2][\"text\"].endswith('JSON Schema, with no other text and no code fence: {\"type\":\"object\"}')\n \n \n+def test_the_cli_holds_the_answer_to_the_schema(claude):\n+    \"\"\"CLI 2.1.337 gives the answer in a tool of its own and in the result. One that missed the schema is asked again.\"\"\"\n+    schema = {\"type\": \"object\", \"properties\": {\"answer\": {\"type\": \"number\"}}}\n+    answers = [\n+        {\"tools\": [{\"name\": \"StructuredOutput\", \"id\": id, \"args\": args, \"own\": True, \"refused\": refused}]}\n+        for id, args, refused in ((\"t1\", {\"answer\": {\"answer\": 1}}, True), (\"t2\", {\"answer\": 0.99}, False))\n+    ]\n+    end = {\"stop_reason\": \"tool_use\", \"structured_output\": {\"answer\": 0.99}}\n+    claude.plays([*answers, {\"result\": end}])\n+    [message] = whole(claude.turn(schema=schema, tools=[], session_id=\"\"))\n+    assert (message.text, message.stop_reason, message.tool_calls) == ('{\"answer\": 0.99}', \"stop\", [])\n+    assert message.usage.output == 9  # of both attempts\n+    [argv] = claude.log(\"argv\")\n+    assert json.loads(option(argv, \"--json-schema\")) == schema and \"--no-session-persistence\" in argv\n+\n+\n def test_a_result_without_a_stream(claude):\n     claude.plays([{\"raw\": \"not json\"}, {\"result\": {\"result\": \"All in one\", \"usage\": None, \"total_cost_usd\": None}}])\n     delta, message = claude.turn()\n"
+  },
+  {
+   "title": "3. A recorded call cannot be replayed when its named model is not set up",
+   "file": "src/pyptr/_gateway.py, src/pyptr/_providers/__init__.py",
+   "severity": "blocker",
+   "evidence": "peter(Q, xs, model='claude-code/...', replay='replay') raised 'SetupError: The claude command set in cli_path does not exist' before it looked at the recording. The offline test shows the same for a missing Anthropic key and for an Ollama server that is not running. The README promises replay with no account and no model. Existing tests missed it because they pass a provider object, which is always ready. The default mode replay='auto' still needs the model to be set up, because it may have to ask. Independent of the other patches.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_gateway.py\n+++ b/src/pyptr/_gateway.py\n@@ -276,7 +276,7 @@ class _Call:\n \n     def is_question(self) -> bool:\n         \"\"\"Whether a System 1 model answers: one is named, or an option only it understands is given.\"\"\"\n-        from . import _providers\n+        from . import _config, _providers\n \n         model, returns = self.options.get(\"model\"), self.options.get(\"returns\")\n         used = [name for name in _SYSTEM1 if name in self.options]\n@@ -286,7 +286,8 @@ class _Call:\n         elif isinstance(model, str) and model.startswith(\"emulate:\"):\n             asked = True\n         else:\n-            found = _providers.resolve(model)[1]\n+            with _config.override(replay=self.options.get(\"replay\")):\n+                found = _providers.resolve(model)[1]\n             asked = found.kind == \"decision\"\n             if used and not asked:\n                 raise ConfigError(\n--- a/src/pyptr/_providers/__init__.py\n+++ b/src/pyptr/_providers/__init__.py\n@@ -255,7 +255,7 @@ def resolve(ref: str | Provider | None = None, *, kind: str = \"chat\") -> tuple[P\n         found = record(_name(name)), id\n     rec, model = found\n     ready, why = _status(rec)\n-    if not ready:\n+    if not ready and _config.get(\"replay\") != \"replay\":  # a replay asks no model\n         raise SetupError(why)\n     provider = _provider(rec, model)\n     if model == \"\":\n@@ -328,7 +328,7 @@ def _unlisted(rec: ProviderRecord, provider: Provider, id: str) -> ModelInfo:\n         try:\n             offered = provider.models()\n         except ProviderError as error:\n-            if error.status is None:\n+            if error.status is None and _config.get(\"replay\") != \"replay\":\n                 raise SetupError(f\"{rec.label} does not answer at {rec.base_url}. Start it first.\") from error\n             offered = []\n         for model in offered:\n--- a/tests/test_replaying.py\n+++ b/tests/test_replaying.py\n@@ -9,7 +9,7 @@ import pytest\n \n import pyptr\n from pyptr import _config, _notebook, _replaying\n-from pyptr._errors import ConfigError, ReplayError\n+from pyptr._errors import ConfigError, ReplayError, SetupError\n from pyptr._gateway import peter\n from pyptr._notebook import record, recordings\n from pyptr._providers.fake import fake\n@@ -423,6 +423,19 @@ def test_a_script_replays_without_a_model(bound, capsys, never):\n     assert len(recordings()) == 3\n \n \n+@pytest.mark.parametrize(\"model\", [\"anthropic/claude-haiku-4-5\", \"claude-code/claude-haiku-5-5\", \"ollama/some-model\"])\n+def test_a_named_model_need_not_be_set_up_for_a_replay(model):\n+    \"\"\"Whoever gets a recording has no key, no CLI and no local server.\"\"\"\n+    record(\"a.ipynb\")\n+    ask(py(\"x = 1\"), \"Recorded.\")\n+    again(\"a.ipynb\")\n+    _config.config(cli_path={\"claude\": \"/nowhere/claude\"}, providers={\"ollama\": {\"base_url\": \"http://127.0.0.1:9\"}})\n+    ns = {}\n+    assert peter(\"Go\", ns=ns, model=model, replay=\"replay\").text == \"Recorded.\" and ns[\"x\"] == 1\n+    with pytest.raises(SetupError):\n+        peter(\"Go\", ns=ns, model=model, replay=\"live\")\n+\n+\n def test_a_script_under_replay_mode_is_answered_from_its_sessions(never):\n     path = _config.project_root() / \"job.py\"\n     path.write_text(SCRIPT)\n"
+  },
+  {
+   "title": "4. A tool call stopped by Ctrl-C is lost from the history on the CLI routes",
+   "file": "src/pyptr/_loop.py",
+   "severity": "should",
+   "evidence": "The CLI asks for a call while the message that holds it is still arriving. A KeyboardInterrupt then left neither the call nor its result in the session. On the next turn both models said that nothing had stopped the code, and the usage of the interrupted turn was missing. The API routes already keep the call. After the fix the small model says 'the run was interrupted after 4.1 seconds during time.sleep(60)', and the total reads as unknown. The large model was tested only before the fix. Apply after patch 1.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_loop.py\n+++ b/src/pyptr/_loop.py\n@@ -432,8 +432,20 @@ class Run:\n         begun = session.checkpoints.position = len(session.messages)\n         with self.active():\n             request = _prompt.request(self)\n+        ran: list[tuple[ToolCall, ToolResult]] = []  # by a route that runs the tools itself\n+\n+        def call_tool(call: ToolCall) -> ToolResult:\n+            try:\n+                result = self._call(call)\n+            except KeyboardInterrupt as error:\n+                if isinstance(found := getattr(error, \"result\", None), ToolResult):\n+                    ran.append((call, found))\n+                raise\n+            ran.append((call, result))\n+            return result\n+\n         request.options |= {\n-            \"call_tool\": self._call,\n+            \"call_tool\": call_tool,\n             \"notice\": lambda text: session.emit(\"notice\", text=_redact.redact(text), level=\"info\"),\n             \"on_retry\": lambda attempt, delay, error: session.emit(\n                 \"retry\", attempt=attempt, delay=delay, reason=_redact.redact(str(error))\n@@ -466,8 +478,16 @@ class Run:\n                     stepped = item.role == \"tool\"\n                 yield from self._news()\n         except (KeyboardInterrupt, Cancelled, GeneratorExit):\n-            if shown.partial:\n+            told = session.messages[begun:]  # the route had no chance to pass on the rest\n+            known = {call.id for message in told for call in message.tool_calls}\n+            if calls := [call for call, _ in ran if call.id not in known]:\n+                content = [*shown.partial, *calls]\n+                self._receive(Message(\"assistant\", content, self.model.provider, self.model.id, stop_reason=\"tool_use\"))\n+            elif shown.partial:\n                 self._receive(self._broken(\"aborted\", \"aborted (interrupted)\", shown.partial))\n+            for call, result in ran:\n+                if call.id not in {message.tool_call_id for message in told}:\n+                    self._answer_call(call, result)\n             raise\n         except (PyptrError, _Stopped):\n             raise\n--- a/tests/test_loop.py\n+++ b/tests/test_loop.py\n@@ -539,6 +539,27 @@ def test_a_budget_stops_such_a_route_between_steps():\n     assert session.status == \"budget\" and session.ns[\"x\"] == 2 and route.closed\n \n \n+@pytest.mark.parametrize(\"shown\", [True, False])\n+def test_an_interrupted_call_of_such_a_route_is_kept(shown):\n+    \"\"\"Claude Code asks for the call while the message that holds it is still arriving.\"\"\"\n+    call = ToolCall(\"c1\", \"python\", {\"code\": \"x = 1\\nraise KeyboardInterrupt\"})\n+\n+    def stream(request):\n+        yield Delta(\"text\", \"Let me see.\")\n+        if shown:\n+            yield Message(\"assistant\", [Text(\"Let me see.\"), call], \"faulty\", \"m\", stop_reason=\"tool_use\")\n+        request.options[\"call_tool\"](call)\n+\n+    route = Route([])\n+    route._stream = route.stream = stream\n+    session = session_with(route)\n+    with pytest.raises(KeyboardInterrupt):\n+        play(session)\n+    assert [m.role for m in session.messages] == [\"user\", \"assistant\", \"tool\"] and session.status == \"aborted\"\n+    assert session.messages[1].tool_calls == [call] and session.messages[1].text == \"Let me see.\"\n+    assert \"nterrupt\" in session.messages[2].text and session.messages[2].is_error\n+\n+\n def test_max_turns_on_such_a_route():\n     route = Route([\"x = 1\", \"x += 1\", \"x += 1\"])\n     session = session_with(route, max_turns=2)\n"
+  },
+  {
+   "title": "5. The model can raise the person's timeout",
+   "file": "src/pyptr/_tools/python.py",
+   "severity": "should",
+   "evidence": "peter(..., timeout=1) is documented as 'Seconds that one piece of code may run'. The model passed a longer timeout to the python tool, and time.sleep(30) ran to its end. After the fix it stops: '[Timed out after 1.0 s ...]', and the model reports that its own 60 s did not count. The shorter of the two now applies. This holds for every route. Independent of the other patches.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_tools/python.py\n+++ b/src/pyptr/_tools/python.py\n@@ -26,8 +26,8 @@ def run(ctx: Run, *, code: str, record: bool = True, timeout: float | None = Non\n     session, guard = ctx.session, ctx.guard\n     plan = guard.mode == \"plan\"\n     ns = dict(session.ns) if plan else session.ns  # what a plan assigns is thrown away\n-    asked = timeout if timeout and 0 < timeout < math.inf else session.settings.get(\"timeout\")\n-    limit = asked or (None if ctx.ui.can_ask else UNATTENDED_SECONDS)\n+    asked = [t for t in (timeout, session.settings.get(\"timeout\")) if t and 0 < t < math.inf]\n+    limit = min(asked, default=None if ctx.ui.can_ask else UNATTENDED_SECONDS)  # the model cannot raise the person's\n     loop = getattr(ctx, \"loop\", None)  # of a caller that awaits\n     stream = _Stream(ctx)\n     interrupt: KeyboardInterrupt | None = None\n--- a/tests/test_tools_python.py\n+++ b/tests/test_tools_python.py\n@@ -188,6 +188,10 @@ def test_no_more_than_three_figures(make_run):\n # ---------------------------------------------------------------- stopping\n \n \n+def test_the_model_cannot_raise_the_timeout_of_the_person(make_run):\n+    assert \"Timed out after 0.3 s\" in python(make_run(timeout=0.3), \"while True: pass\", timeout=5).text\n+\n+\n def test_the_timeout_of_the_call_goes_before_the_setting(make_run):\n     run = make_run(timeout=600)\n     result = python(run, \"x = 1\\nwhile True: pass\", timeout=0.3)\n"
+  },
+  {
+   "title": "6. The error for an unknown model names an option that pyptr does not have",
+   "file": "src/pyptr/_providers/_cli.py",
+   "severity": "nice",
+   "evidence": "The CLI's text was passed on: 'Run --model to pick a different model.' Now: 'it does not offer the model claude-nonexistent-9 to you. pyptr.models(\"claude-code\") lists them.' The CLI reports status 404 for this. The test part of the patch applies after patches 1 and 2.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_providers/_cli.py\n+++ b/src/pyptr/_providers/_cli.py\n@@ -379,6 +379,12 @@ class Turn:\n             return SetupError(\n                 f\"{self.cli.label} is not signed in: {text}\", hint=f\"Run this in a terminal: {self.cli.login}\"\n             )\n+        if status == 404:  # what the CLI says names an option of its own\n+            model = self.request.model\n+            text, hint = (\n+                f\"it does not offer the model {model.id} to you.\",\n+                f'pyptr.models(\"{model.provider}\") lists them.',\n+            )\n         return ProviderError(f\"{self.cli.label} reported an error: {text}\", hint=hint)\n \n     def foreign(self, what: str) -> ProviderError:\n--- a/tests/test_claude_code.py\n+++ b/tests/test_claude_code.py\n@@ -349,6 +349,13 @@ def test_images_and_a_schema_are_sent(claude):\n     assert content[2][\"text\"].endswith('JSON Schema, with no other text and no code fence: {\"type\":\"object\"}')\n \n \n+def test_a_model_that_does_not_exist(claude):\n+    said = \"There's an issue with the selected model (x). Run --model to pick a different model.\"\n+    claude.plays([{\"result\": {\"is_error\": True, \"result\": said, \"api_error_status\": 404}}])\n+    error = claude.turn()[-1].error\n+    assert \"does not offer the model\" in error and 'pyptr.models(\"claude-code\")' in error and \"--model\" not in error\n+\n+\n def test_the_cli_holds_the_answer_to_the_schema(claude):\n     \"\"\"CLI 2.1.337 gives the answer in a tool of its own and in the result. One that missed the schema is asked again.\"\"\"\n     schema = {\"type\": \"object\", \"properties\": {\"answer\": {\"type\": \"number\"}}}\n"
+  },
+  {
+   "title": "7. The notice 'is not in pyptr's list of models' appears for models that pyptr.models() itself lists",
+   "file": "src/pyptr/_loop.py",
+   "severity": "nice",
+   "evidence": "It came for claude-haiku-5-5, claude-opus-5-5 and claude-fable-5, all listed by pyptr.models('claude-code'). A person can do nothing about it, and compaction limits do not matter on this route. Not changed, because the statement is true and the wording is the maintainer's choice.",
+   "fixed": false,
+   "patch": ""
+  }
+ ],
+ "limits": [
+  "The CLI adds the signed-in account's email address to the model's context. I found no supported switch.",
+  "The CLI tells the cost only at the end of a turn, so a cost budget cannot stop a turn midway. The figure is an estimate at API prices, not a bill.",
+  "Thinking cannot be turned off: 'off' is sent as effort low. No thinking text arrived in the streams I looked at, so there were no thinking events.",
+  "The CLI keeps the conversation itself, so session.compact() does nothing except give a notice.",
+  "After an undo, a Ctrl-C or a resume, the earlier conversation goes to the CLI as text. Calls appear there as '[called tool python]' without their code; brief 06 asks for this.",
+  "Each decision starts a CLI process. Six yes/no decisions took 4 to 9 s in total.",
+  "The CLI saves its session files in its own folder under ~/.claude/projects, outside pyptr's project folder."
+ ],
+ "not_run": [
+  "An expired sign-in or a plan limit in the middle of a turn: neither can be produced safely.",
+  "A one-second timeout of the model request itself: peter() has no such option. I tested the code timeout and the CLI turn limit.",
+  "Scenario 10 on the large model.",
+  "Ctrl-C after the fix on the large model.",
+  "The Codex route: patches 1, 4 and 6 touch code it shares, checked only by its offline tests.",
+  "Windows and Linux."
+ ],
+ "notes": "Patches: apply in the order 1 to 6. I built them with git diff in a scratch repository and left out the index lines; paths are relative to the repository root. The files are also in scratch/live/claude-code-runs/d1.patch to d6.patch. After each stage the tests of claude_code, codex, loop, replaying and tools_python pass. Every new test fails on the source of 78f083e.\n\nChecks on the final copy: ruff check clean, mypy src clean. ruff format still names src/pyptr/data/agent.md, which I did not touch. My last run of the whole suite had one failure, test_console_chat.py::test_a_steady_input_line_below_a_streaming_answer. That file then passed three times out of three on its own, so it looks sensitive to load, but I have no fully clean run of the whole suite to show.\n\nOrder of the live work: the battery ran with all fixes except --no-session-persistence, which I added afterwards and checked with scenario 6 on the small model. The battery needed no change for this route. No --setup file was needed. Battery cost, as the CLI estimates it: 0.025 USD for the small model, 0.83 USD for the large one.\n\nSetup: `uv sync --locked` failed at first, because uv chose free-threaded Python 3.15 and meteorjson (needed by shiny) does not build there. I pinned 3.13 with a .python-version file in my copy. The repository may want such a file.\n\nLeft behind outside live/: the claude program wrote about 80 session folders for my test projects under ~/.claude/projects (names contain live-claude-code-runs). They hold only the synthetic test conversations, plus whatever the CLI adds itself. I did not delete them, as they are outside my workspace. One short turn was also started on claude-fable-5 and cancelled at once, to read the notices. No key file was used, and no process of mine is left running."
+}

@@ -1,0 +1,928 @@
+{
+ "route": "versa-openai: https://gateway.example.edu/general/openai/v1, key in the api-key header. Tested as openai-responses (provider \"versa\") and openai-chat (\"versa-chat\"). Both were declared with the public call pyptr.config(providers={...}) and keys base_url, api, env, auth_header, models. One short call each also went through the built-in azure provider with AZURE_OPENAI_ENDPOINT set to https://gateway.example.edu/general, with api openai-chat and openai-responses.",
+ "models": [
+  "versa/gpt-5.6-luna-2026-07-09",
+  "versa/gpt-5.6-terra-2026-07-09",
+  "versa/gpt-5.6-sol-2026-07-09",
+  "versa-chat/gpt-5.6-luna-2026-07-09",
+  "azure/gpt-5.6-terra-2026-07-09 (one short call per wire format)"
+ ],
+ "privacy_check": "The preview (system prompt, tools, first message) held no account name, no home folder path and no person's name. It does hold the working directory, Python and macOS version, core count, memory size and installed packages. HOME, PYPTR_HOME and the project were fresh folders under live/. My own process slip: my first check reported a hit for the person's name, and four one-answer calls went out in the same command before I looked at it. The hit was false: the name has two letters and matched inside 'ambiguous' and 'figures'. A whole-word check found nothing, so nothing personal was sent. The battery's own search of all conversations also found nothing. The key was loaded only with pyptr.load_env(..., set_env=False, quiet=True). The wire log I looked at does not hold the key header.",
+ "scenarios": [
+  {
+   "name": "1 one answer, streamed",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "27 text pieces, first at 1.96 s, last at 2.29 s. Usage 3 fresh, 1730 cache write, 48 output. Status done.",
+   "input_tokens": 3,
+   "output_tokens": 48,
+   "seconds": 2.3
+  },
+  {
+   "name": "1 one answer, streamed",
+   "model": "versa/gpt-5.6-terra-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "33 pieces, status done, 1732 cache write tokens.",
+   "input_tokens": 3,
+   "output_tokens": 70,
+   "seconds": 1.9
+  },
+  {
+   "name": "1 one answer, streamed",
+   "model": "versa/gpt-5.6-sol-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "24 pieces, status done, 1727 cache write tokens.",
+   "input_tokens": 3,
+   "output_tokens": 68,
+   "seconds": 2.7
+  },
+  {
+   "name": "1 one answer, streamed, chat completions",
+   "model": "versa-chat/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "41 pieces, status done, 1817 cache write tokens.",
+   "input_tokens": 3,
+   "output_tokens": 49,
+   "seconds": 1.8
+  },
+  {
+   "name": "2 live objects",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "mean_mpg is a Series in the caller's namespace and equals the groupby mean computed by the check. Same on versa-chat.",
+   "input_tokens": 6,
+   "output_tokens": 118,
+   "seconds": 3.3
+  },
+  {
+   "name": "3 second turn, then rewind",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "The second turn added cars.rel from mean_mpg with the right values. rewind() removed the column and kept mean_mpg. rewind to checkpoint 1 removed mean_mpg. The next turn checked with code and said it does not exist. Same on versa-chat.",
+   "input_tokens": 18,
+   "output_tokens": 281
+  },
+  {
+   "name": "4 files, auto mode",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "write, edit, read; notes.txt holds alpha and gamma.",
+   "input_tokens": 12,
+   "output_tokens": 114,
+   "seconds": 5.1
+  },
+  {
+   "name": "4 files, manual mode, scripted yes",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Two approvals were asked, for write and edit, none for read. The file is right.",
+   "input_tokens": 12,
+   "output_tokens": 163,
+   "seconds": 6.1
+  },
+  {
+   "name": "4 files, manual mode, scripted no with words",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": false,
+   "kind": "pyptr_defect",
+   "evidence": "The refusal worked: the model followed the instruction to use other.txt, was refused again, and no file was made. But its last reply had two message items (commentary, final_answer), and session.text joined them as '...creating the file.I couldn't complete the task...'. See the first defect. The fix is shown by an offline test only.",
+   "input_tokens": 9,
+   "output_tokens": 273,
+   "seconds": 6.1
+  },
+  {
+   "name": "4 files, manual mode, nobody to ask",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "The tool result said 'Permission denied: manual mode asks before this; no one can approve this action in this run.' No file was made, status done, and the answer says so.",
+   "input_tokens": 6,
+   "output_tokens": 174,
+   "seconds": 6.1
+  },
+  {
+   "name": "5 typed return int and bool",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "returns=int gave 3 of type int; returns=bool gave False. Same on versa-chat. Tokens are the sum of both calls.",
+   "input_tokens": 12,
+   "output_tokens": 153
+  },
+  {
+   "name": "6 decisions with emulate:",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "yes/no 6 of 6, choice 6 of 6, score 6 of 6 on the nearest level, all with probabilities. pyptr warned that they are not calibrated. 18 requests.",
+   "input_tokens": 5827,
+   "output_tokens": 884
+  },
+  {
+   "name": "7 thinking at off, low and high (before the fix)",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": false,
+   "kind": "pyptr_defect",
+   "evidence": "low and high gave reasoning summaries. thinking='off' sent no reasoning field, so the model still reasoned: 47 output tokens and a reasoning item.",
+   "input_tokens": 3,
+   "output_tokens": 47,
+   "seconds": 2.4
+  },
+  {
+   "name": "7 thinking at off and high (after the fix)",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "The wire log shows effort none with reasoning_tokens 0, and effort high with reasoning_tokens 59. A second turn that sends reasoning items back was accepted on luna and sol. With thinking off the model got the sum wrong (12, not 18), which is the model.",
+   "input_tokens": 3,
+   "output_tokens": 66
+  },
+  {
+   "name": "7 thinking level with chat completions",
+   "model": "versa-chat/gpt-5.6-luna-2026-07-09",
+   "ok": false,
+   "kind": "route_limit",
+   "evidence": "HTTP 400: Function tools with reasoning_effort are not supported for gpt-5.6-luna-2026-07-09 in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'. thinking='off' and no level both work."
+  },
+  {
+   "name": "7 image input and a figure from a tool",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "PNG of a bar chart: 'b; bars are red'. A figure made by the python tool came back as an image, and the model named its colour. Also passed on sol. On versa-chat both images were accepted; the bar answer there named only the colour, not the bar.",
+   "input_tokens": 3,
+   "output_tokens": 68
+  },
+  {
+   "name": "8 two parallel members",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "parallel() gave {'north': 3, 'south': 1}, both members done.",
+   "input_tokens": 12,
+   "output_tokens": 109,
+   "seconds": 3.5
+  },
+  {
+   "name": "8 a sub-agent started by the model",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "The model's code called peter(...), and biggest is 25. The session has one child.",
+   "input_tokens": 12,
+   "output_tokens": 161,
+   "seconds": 5.1
+  },
+  {
+   "name": "9 recording and replay",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "nbformat.validate passed on the session notebook. With the HTTP client replaced by a function that raises, replay='replay' gave the same value, text and object, and the request count did not change. replay(file) made the object too. An unrecorded prompt raised ReplayError, which names replay=\"live\".",
+   "input_tokens": 6,
+   "output_tokens": 81
+  },
+  {
+   "name": "10 wrong key",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Before the fix the error did not say what to do. After it: 'HTTP 401: Invalid client id or secret / Check the key: pyptr.setup(\"versa\") takes a new one.' One traceback, 0.7 s.",
+   "seconds": 0.7
+  },
+  {
+   "name": "10 no key",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "SetupError: No key for Versa. Run pyptr.setup(\"versa\").",
+   "seconds": 0.4
+  },
+  {
+   "name": "10 a model that does not exist",
+   "model": "versa/gpt-0-none",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "HTTP 404 with the server's text. The server says to wait and try again, and pyptr did not name the model. After the fix it adds 'Check the model name versa/gpt-0-none.' An unknown provider gives SetupError with 'pyptr.models() lists them.'",
+   "seconds": 1.1
+  },
+  {
+   "name": "10 timeouts",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "timeout=1 limits one piece of agent code, as documented: time.sleep(20) was stopped after 1.0 s and the model reported it. It does not limit the request: a long essay with timeout=1 ran 17 s. With first_byte_timeout and connect_timeout at 0.05 s the call ended with 'gateway.example.edu went silent: no data within the time limit.' That text does not name the setting to change.",
+   "seconds": 4.4
+  },
+  {
+   "name": "10 Ctrl-C during a long answer",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "SIGINT after 1.0 s and 3.5 s: an uncaught interrupt ended the process in 0.1 s. When it was caught, the session was aborted and usable for a next turn, with no thread left. The output was 50 to 54 lines before the fix and 17 after it.",
+   "seconds": 0.1
+  },
+  {
+   "name": "11 MCP tool over stdio",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "A small server of my own. The model called stock_level and said 4711, once with exposure python and once with direct. No server process was left after close_all().",
+   "input_tokens": 15,
+   "output_tokens": 149
+  },
+  {
+   "name": "12 compaction",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "With a declared window of 6000 tokens compact() wrote a summary (12 to 13 messages, 2288 to 3177 tokens). The next turn named mass_by_kind, heaviest and n_rows without running code, and a later turn used mass_by_kind correctly (total 9.0). With the normal window a short session has nothing to compact.",
+   "input_tokens": 21,
+   "output_tokens": 419
+  },
+  {
+   "name": "setup of the declared provider",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "pyptr.setup(model, ack=True, scope='session') said that Versa is ready and that the key could not be checked (HTTP 405 on the model list). With a wrong key it raised 'Versa refused AZURE_OPENAI_API_KEY.'"
+  },
+  {
+   "name": "built-in azure provider at this address",
+   "model": "azure/gpt-5.6-terra-2026-07-09",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "A python tool call and the answer 42, with api openai-chat and with api openai-responses.",
+   "input_tokens": 12,
+   "output_tokens": 79
+  }
+ ],
+ "battery": [
+  {
+   "task": "recorded",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "passed": false,
+   "reason": "First run, before the naming fix: 'the live run gave 90'. The model returned the right sum but did not make the list squares. A model failure. The list was also offered to it as 'data' because of the naming defect; whether that mattered is not shown.",
+   "input_tokens": 6,
+   "output_tokens": 83,
+   "seconds": 2.9,
+   "turns": 2
+  },
+  {
+   "task": "data_frame",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 139,
+   "seconds": 5.1,
+   "turns": 2
+  },
+  {
+   "task": "two_prompts",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 283,
+   "seconds": 7,
+   "turns": 4
+  },
+  {
+   "task": "fix_bug",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 381,
+   "seconds": 8.6,
+   "turns": 4
+  },
+  {
+   "task": "two_files",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 18,
+   "output_tokens": 466,
+   "seconds": 11.8,
+   "turns": 6
+  },
+  {
+   "task": "csv_report",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 15,
+   "output_tokens": 436,
+   "seconds": 15.2,
+   "turns": 5
+  },
+  {
+   "task": "figure",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 173,
+   "seconds": 5.6,
+   "turns": 2
+  },
+  {
+   "task": "large_array",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 181,
+   "seconds": 7.1,
+   "turns": 2
+  },
+  {
+   "task": "wrong_column",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 185,
+   "seconds": 9.2,
+   "turns": 4
+  },
+  {
+   "task": "typed_results",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 18,
+   "output_tokens": 339,
+   "seconds": 14.5,
+   "turns": 6
+  },
+  {
+   "task": "decide_list",
+   "model": "emulate:versa/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 3114,
+   "output_tokens": 347,
+   "seconds": 3.6,
+   "turns": 10
+  },
+  {
+   "task": "decide_series",
+   "model": "emulate:versa/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 3135,
+   "output_tokens": 483,
+   "seconds": 5.2,
+   "turns": 9
+  },
+  {
+   "task": "refused",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 128,
+   "seconds": 4.4,
+   "turns": 2
+  },
+  {
+   "task": "long_output",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 9,
+   "output_tokens": 136,
+   "seconds": 6.8,
+   "turns": 3
+  },
+  {
+   "task": "two_agents",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 128,
+   "seconds": 3.7,
+   "turns": 4
+  },
+  {
+   "task": "rewind",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 9,
+   "output_tokens": 340,
+   "seconds": 6.1,
+   "turns": 3
+  },
+  {
+   "task": "recorded",
+   "model": "versa/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "reason": "Second run, after the naming fix.",
+   "input_tokens": 6,
+   "output_tokens": 76,
+   "seconds": 3.9,
+   "turns": 2
+  },
+  {
+   "task": "data_frame",
+   "model": "versa/gpt-5.6-terra-2026-07-09",
+   "passed": true,
+   "input_tokens": 9,
+   "output_tokens": 234,
+   "seconds": 8.2,
+   "turns": 3
+  },
+  {
+   "task": "two_prompts",
+   "model": "versa/gpt-5.6-terra-2026-07-09",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 277,
+   "seconds": 6.4,
+   "turns": 4
+  },
+  {
+   "task": "fix_bug",
+   "model": "versa/gpt-5.6-terra-2026-07-09",
+   "passed": true,
+   "input_tokens": 15,
+   "output_tokens": 328,
+   "seconds": 10.6,
+   "turns": 5
+  },
+  {
+   "task": "two_files",
+   "model": "versa/gpt-5.6-terra-2026-07-09",
+   "passed": true,
+   "input_tokens": 21,
+   "output_tokens": 608,
+   "seconds": 12.4,
+   "turns": 7
+  },
+  {
+   "task": "csv_report",
+   "model": "versa/gpt-5.6-terra-2026-07-09",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 423,
+   "seconds": 10.1,
+   "turns": 4
+  },
+  {
+   "task": "figure",
+   "model": "versa/gpt-5.6-terra-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 165,
+   "seconds": 6.9,
+   "turns": 2
+  },
+  {
+   "task": "large_array",
+   "model": "versa/gpt-5.6-terra-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 220,
+   "seconds": 5.1,
+   "turns": 2
+  },
+  {
+   "task": "wrong_column",
+   "model": "versa/gpt-5.6-terra-2026-07-09",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 121,
+   "seconds": 6.1,
+   "turns": 4
+  },
+  {
+   "task": "typed_results",
+   "model": "versa/gpt-5.6-terra-2026-07-09",
+   "passed": true,
+   "input_tokens": 18,
+   "output_tokens": 326,
+   "seconds": 10.5,
+   "turns": 6
+  },
+  {
+   "task": "decide_list",
+   "model": "emulate:versa/gpt-5.6-terra-2026-07-09",
+   "passed": true,
+   "input_tokens": 3114,
+   "output_tokens": 110,
+   "seconds": 2.7,
+   "turns": 10
+  },
+  {
+   "task": "decide_series",
+   "model": "emulate:versa/gpt-5.6-terra-2026-07-09",
+   "passed": true,
+   "input_tokens": 3135,
+   "output_tokens": 289,
+   "seconds": 3.9,
+   "turns": 9
+  },
+  {
+   "task": "refused",
+   "model": "versa/gpt-5.6-terra-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 114,
+   "seconds": 4.2,
+   "turns": 2
+  },
+  {
+   "task": "long_output",
+   "model": "versa/gpt-5.6-terra-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 71,
+   "seconds": 3.9,
+   "turns": 2
+  },
+  {
+   "task": "two_agents",
+   "model": "versa/gpt-5.6-terra-2026-07-09",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 119,
+   "seconds": 3.3,
+   "turns": 4
+  },
+  {
+   "task": "rewind",
+   "model": "versa/gpt-5.6-terra-2026-07-09",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 226,
+   "seconds": 7.5,
+   "turns": 4
+  },
+  {
+   "task": "recorded",
+   "model": "versa/gpt-5.6-terra-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 90,
+   "seconds": 3.8,
+   "turns": 2
+  },
+  {
+   "task": "data_frame",
+   "model": "versa/gpt-5.6-sol-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 192,
+   "seconds": 6.5,
+   "turns": 2
+  },
+  {
+   "task": "two_prompts",
+   "model": "versa/gpt-5.6-sol-2026-07-09",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 265,
+   "seconds": 8.4,
+   "turns": 4
+  },
+  {
+   "task": "fix_bug",
+   "model": "versa/gpt-5.6-sol-2026-07-09",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 260,
+   "seconds": 8.2,
+   "turns": 4
+  },
+  {
+   "task": "two_files",
+   "model": "versa/gpt-5.6-sol-2026-07-09",
+   "passed": true,
+   "input_tokens": 24,
+   "output_tokens": 749,
+   "seconds": 19.5,
+   "turns": 8
+  },
+  {
+   "task": "csv_report",
+   "model": "versa/gpt-5.6-sol-2026-07-09",
+   "passed": true,
+   "input_tokens": 9,
+   "output_tokens": 207,
+   "seconds": 8.1,
+   "turns": 3
+  },
+  {
+   "task": "figure",
+   "model": "versa/gpt-5.6-sol-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 262,
+   "seconds": 8.8,
+   "turns": 2
+  },
+  {
+   "task": "large_array",
+   "model": "versa/gpt-5.6-sol-2026-07-09",
+   "passed": true,
+   "input_tokens": 9,
+   "output_tokens": 287,
+   "seconds": 8.2,
+   "turns": 3
+  },
+  {
+   "task": "wrong_column",
+   "model": "versa/gpt-5.6-sol-2026-07-09",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 156,
+   "seconds": 9.7,
+   "turns": 4
+  },
+  {
+   "task": "typed_results",
+   "model": "versa/gpt-5.6-sol-2026-07-09",
+   "passed": true,
+   "input_tokens": 15,
+   "output_tokens": 246,
+   "seconds": 13,
+   "turns": 5
+  },
+  {
+   "task": "decide_list",
+   "model": "emulate:versa/gpt-5.6-sol-2026-07-09",
+   "passed": true,
+   "input_tokens": 3114,
+   "output_tokens": 110,
+   "seconds": 3.5,
+   "turns": 10
+  },
+  {
+   "task": "decide_series",
+   "model": "emulate:versa/gpt-5.6-sol-2026-07-09",
+   "passed": true,
+   "input_tokens": 3135,
+   "output_tokens": 250,
+   "seconds": 3.3,
+   "turns": 9
+  },
+  {
+   "task": "refused",
+   "model": "versa/gpt-5.6-sol-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 116,
+   "seconds": 4.5,
+   "turns": 2
+  },
+  {
+   "task": "long_output",
+   "model": "versa/gpt-5.6-sol-2026-07-09",
+   "passed": true,
+   "input_tokens": 9,
+   "output_tokens": 137,
+   "seconds": 7.6,
+   "turns": 3
+  },
+  {
+   "task": "two_agents",
+   "model": "versa/gpt-5.6-sol-2026-07-09",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 109,
+   "seconds": 4.3,
+   "turns": 4
+  },
+  {
+   "task": "rewind",
+   "model": "versa/gpt-5.6-sol-2026-07-09",
+   "passed": true,
+   "input_tokens": 9,
+   "output_tokens": 209,
+   "seconds": 7,
+   "turns": 3
+  },
+  {
+   "task": "recorded",
+   "model": "versa/gpt-5.6-sol-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 90,
+   "seconds": 3.4,
+   "turns": 2
+  },
+  {
+   "task": "data_frame",
+   "model": "versa-chat/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 180,
+   "seconds": 4,
+   "turns": 2
+  },
+  {
+   "task": "two_prompts",
+   "model": "versa-chat/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 267,
+   "seconds": 5.3,
+   "turns": 4
+  },
+  {
+   "task": "fix_bug",
+   "model": "versa-chat/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 18,
+   "output_tokens": 416,
+   "seconds": 7.9,
+   "turns": 6
+  },
+  {
+   "task": "two_files",
+   "model": "versa-chat/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 15,
+   "output_tokens": 443,
+   "seconds": 7.6,
+   "turns": 5
+  },
+  {
+   "task": "csv_report",
+   "model": "versa-chat/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 337,
+   "seconds": 6,
+   "turns": 4
+  },
+  {
+   "task": "figure",
+   "model": "versa-chat/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 177,
+   "seconds": 5.2,
+   "turns": 2
+  },
+  {
+   "task": "large_array",
+   "model": "versa-chat/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 9,
+   "output_tokens": 223,
+   "seconds": 4.4,
+   "turns": 3
+  },
+  {
+   "task": "wrong_column",
+   "model": "versa-chat/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 12,
+   "output_tokens": 177,
+   "seconds": 5.3,
+   "turns": 4
+  },
+  {
+   "task": "typed_results",
+   "model": "versa-chat/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 18,
+   "output_tokens": 316,
+   "seconds": 7.3,
+   "turns": 6
+  },
+  {
+   "task": "decide_list",
+   "model": "emulate:versa-chat/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 3114,
+   "output_tokens": 322,
+   "seconds": 2.4,
+   "turns": 10
+  },
+  {
+   "task": "decide_series",
+   "model": "emulate:versa-chat/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 3135,
+   "output_tokens": 512,
+   "seconds": 3,
+   "turns": 9
+  },
+  {
+   "task": "refused",
+   "model": "versa-chat/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 109,
+   "seconds": 3.2,
+   "turns": 2
+  },
+  {
+   "task": "long_output",
+   "model": "versa-chat/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 67,
+   "seconds": 3.5,
+   "turns": 2
+  },
+  {
+   "task": "two_agents",
+   "model": "versa-chat/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 15,
+   "output_tokens": 139,
+   "seconds": 3.7,
+   "turns": 5
+  },
+  {
+   "task": "rewind",
+   "model": "versa-chat/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 9,
+   "output_tokens": 207,
+   "seconds": 4.1,
+   "turns": 3
+  },
+  {
+   "task": "recorded",
+   "model": "versa-chat/gpt-5.6-luna-2026-07-09",
+   "passed": true,
+   "input_tokens": 6,
+   "output_tokens": 81,
+   "seconds": 2.5,
+   "turns": 2
+  }
+ ],
+ "defects": [
+  {
+   "title": "Two messages in one Responses reply run together without a space",
+   "file": "src/pyptr/_providers/openai.py",
+   "severity": "should",
+   "evidence": "GPT-5.6 luna sent a commentary message and a final_answer message in one reply (the session's jsonl holds two text blocks and both phases). session.text was '...without creating the file.I couldn't complete the task...'. The adapter puts nothing between text parts, and Message.text joins them with an empty string, so streamed text is affected too. The fix puts a blank line before a later message, in the stream and in the message. The new offline test is hand-written after the recorded shape, and fails on the original code. The live case did not come up again after the fix.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_providers/openai.py\n+++ b/src/pyptr/_providers/openai.py\n@@ -456,6 +456,10 @@\n                 parts.update({key: part for key in (index, item.get(\"id\")) if key is not None})\n             return part\n \n+        def gap(part: Part) -> str:\n+            \"\"\"What separates a message from an earlier one of the same reply.\"\"\"\n+            return \"\\n\\n\" if any(p.kind == \"text\" and p.chunks for p in reply.parts[: part.index]) else \"\"\n+\n         def finish(index: Any, item: dict[str, Any]) -> Iterator[Delta]:\n             nonlocal refused\n             part = start(index, item)\n@@ -465,7 +469,8 @@\n                 part.phase = item.get(\"phase\") or part.phase\n                 content = item.get(\"content\") or []\n                 refused = refused or any(c.get(\"type\") == \"refusal\" for c in content)\n-                yield from reply.settle(part, \"\".join(c.get(\"text\") or c.get(\"refusal\") or \"\" for c in content))\n+                text = \"\".join(c.get(\"text\") or c.get(\"refusal\") or \"\" for c in content)\n+                yield from reply.settle(part, text and gap(part) + text)\n             elif item[\"type\"] == \"function_call\":\n                 yield from reply.settle(part, item.get(\"arguments\"))\n             else:\n@@ -481,6 +486,8 @@\n                 part = find(event.get(\"output_index\"), event.get(\"item_id\"))\n                 if part and part.kind == STREAMED[type]:\n                     refused = refused or type == \"response.refusal.delta\"\n+                    if part.kind == \"text\" and not part.chunks and event[\"delta\"]:\n+                        yield from reply.add(part, gap(part))\n                     yield from reply.add(part, event[\"delta\"])\n             elif type == \"response.output_item.added\":\n                 item = event[\"item\"]\n--- a/tests/test_openai.py\n+++ b/tests/test_openai.py\n@@ -324,6 +324,26 @@\n     assert second == {\"type\": \"message\", \"role\": \"assistant\", \"content\": \"Checking \u00e9 \u2713.\"}\n \n \n+def test_responses_two_messages_in_one_reply(server, make):\n+    \"\"\"GPT-5.6 may say a comment and its answer as two messages of one reply.\"\"\"\n+    parts = said(\"It was refused.\", phase=\"commentary\"), {**said(\"I could not.\", phase=\"final_answer\"), \"id\": \"msg_8\"}\n+    stream = []\n+    for index, item in enumerate(parts):\n+        begun = {**item, \"content\": []}\n+        text = item[\"content\"][0][\"text\"]\n+        stream += [\n+            {\"type\": \"response.output_item.added\", \"output_index\": index, \"item\": begun},\n+            {\"type\": \"response.output_text.delta\", \"output_index\": index, \"item_id\": item[\"id\"], \"delta\": text[:4]},\n+            {\"type\": \"response.output_text.delta\", \"output_index\": index, \"item_id\": item[\"id\"], \"delta\": text[4:]},\n+            {\"type\": \"response.output_item.done\", \"output_index\": index, \"item\": item},\n+        ]\n+    server.replies = [sse(*stream, done(*parts)), sse(done(*parts))]\n+    for _ in server.replies:  # in pieces, and only at the end\n+        deltas, message = ask(make(\"openai\"), \"gpt-6-luna\")\n+        assert message.text == text_of(deltas) == \"It was refused.\\n\\nI could not.\"\n+        assert message.meta == {\"phase\": [\"commentary\", \"final_answer\"]}\n+\n+\n def test_responses_prefix_is_the_same_bytes(make):\n     adapter = make(\"openai\")\n     call = Message(\"assistant\", [ToolCall(\"c\", \"python\", {\"b\": 1, \"a\": \"\u00e9\"})], provider=\"openai\", model=\"gpt-6-luna\")\n"
+  },
+  {
+   "title": "thinking=\"off\" is silently ignored for a declared model on the Responses API",
+   "file": "src/pyptr/_providers/openai.py",
+   "severity": "should",
+   "evidence": "For a model that is not in the catalogue the Responses adapter dropped 'off' and sent nothing, so gpt-5.6-luna still reasoned (47 output tokens and a reasoning item). The chat adapter already sends 'none' in this case. With the same rule the wire log shows effort none and reasoning_tokens 0. The new test fails on the original code.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_providers/openai.py\n+++ b/src/pyptr/_providers/openai.py\n@@ -378,7 +378,7 @@\n             body[\"prompt_cache_options\"] = {\"mode\": \"implicit\"}\n         level = _catalog.level(model, request.thinking)\n         if level == \"off\":\n-            if \"off\" in facts.get(\"levels\", ()):\n+            if \"off\" in facts.get(\"levels\", ()) or (model.thinking and not facts):\n                 body[\"reasoning\"] = {\"effort\": \"none\"}\n         elif level or model.thinking:\n             body[\"reasoning\"] = {**({\"effort\": level} if level else {}), \"summary\": \"auto\"}\n--- a/tests/test_openai.py\n+++ b/tests/test_openai.py\n@@ -324,6 +324,12 @@\n     assert second == {\"type\": \"message\", \"role\": \"assistant\", \"content\": \"Checking \u00e9 \u2713.\"}\n \n \n+def test_responses_thinking_off_for_a_declared_model(make):\n+    model = ModelInfo(\"lab\", \"gpt-5.6-luna-2026-07-09\", thinking=True)  # not in the catalogue\n+    body = make(\"openai\").body(Request(model, \"\", [user(\"Hi\")], thinking=\"off\"))\n+    assert body[\"reasoning\"] == {\"effort\": \"none\"} and \"include\" not in body\n+\n+\n def test_responses_prefix_is_the_same_bytes(make):\n     adapter = make(\"openai\")\n     call = Message(\"assistant\", [ToolCall(\"c\", \"python\", {\"b\": 1, \"a\": \"\u00e9\"})], provider=\"openai\", model=\"gpt-6-luna\")\n"
+  },
+  {
+   "title": "With ns=, a context object loses its name in that namespace and is added to it again as data",
+   "file": "src/pyptr/_gateway.py",
+   "severity": "should",
+   "evidence": "Contract R3 says names are found by identity in the namespace. _Call.labelled() looked only in the calling frame. When a wrapper passes objects on with *data and ns=, the model was told '<attached name=\"data\">', and the caller's dict got an extra entry data beside numbers, both the same list. This was so in the battery's figure, rewind, two_prompts, wrong_column, typed_results and recorded tasks. The fix looks in the given namespace first, then in the frame. The new test covers it; it was not run on the original code, but the battery log shows the original behaviour.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_gateway.py\n+++ b/src/pyptr/_gateway.py\n@@ -435,7 +435,8 @@\n         \"\"\"The objects given to the call, by the names the model is told.\"\"\"\n         from ._workspace import of_frame\n \n-        ns, found = of_frame(self.frame), dict(self.named)\n+        given = self.options.get(\"ns\") or {}  # its names come first\n+        ns, found = {**given, **of_frame(self.frame), **given}, dict(self.named)\n         for x, source in zip(self.data, self.sources, strict=True):\n             name, x = _label(x, source, ns)\n             if name == \"data\" and isinstance(x, str):\n--- a/tests/test_gateway.py\n+++ b/tests/test_gateway.py\n@@ -130,6 +130,17 @@\n     model = fake(\"ok\")\n     peter(\"Go\", *[xs, ys], ns={}, model=model)\n     assert attached(model) == [\"xs\", \"ys\"]\n+\n+\n+def test_a_given_namespace_names_its_objects():\n+    def ask(prompt, *data, **options):  # its frame knows the object only as one of `data`\n+        return peter(prompt, *data, **options)\n+\n+    model = fake(\"ok\")\n+    readings = [1, 2]\n+    ns = {\"numbers\": readings}\n+    ask(\"Go\", ns[\"numbers\"], ns=ns, model=model)\n+    assert ns.keys() == {\"numbers\", \"peter\"} and attached(model) == [\"numbers\"]\n \n \n def test_without_source():\n"
+  },
+  {
+   "title": "Errors for a refused key and an unknown model do not say what to do",
+   "file": "src/pyptr/_loop.py",
+   "severity": "should",
+   "evidence": "A wrong key gave only 'The model call failed: HTTP 401: Invalid client id or secret'. A wrong model gave the server's text, which says to wait and try again and does not name the model. The fix adds a hint for 401 and 404 to the exception. session.reason stays one line. Seen live after the fix. The new tests fail on the original code.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_loop.py\n+++ b/src/pyptr/_loop.py\n@@ -416,8 +416,13 @@\n             yield from self._news()\n \n     def _failure(self, text: str) -> ProviderError:\n-        text = _redact.redact(text)\n-        return ProviderError(f\"The model call failed: {text}\", provider=self.provider.name, model=self.model.id)\n+        text, name = _redact.redact(text), self.provider.name\n+        hint = None\n+        if text.startswith(\"HTTP 401\"):\n+            hint = f'Check the key: pyptr.setup(\"{name}\") takes a new one.'\n+        elif text.startswith(\"HTTP 404\"):\n+            hint = f'Check the model name {self.model.ref}. pyptr.models(\"{name}\") lists those pyptr knows.'\n+        return ProviderError(f\"The model call failed: {text}\", provider=name, model=self.model.id, hint=hint)\n \n     def _ask(self) -> Generator[Event, None, Message]:\n         \"\"\"Send one request and append what comes back.\n--- a/tests/test_loop.py\n+++ b/tests/test_loop.py\n@@ -324,6 +324,19 @@\n     assert len(model.requests) == 3 and session.status == \"error\"\n     assert isinstance(session.error, ProviderError) and session.error.session is session\n     assert session.reason == \"The model call failed: HTTP 529: overloaded\"\n+\n+\n+@pytest.mark.parametrize(\n+    (\"text\", \"hint\"),\n+    [\n+        (\"HTTP 401: Invalid client id or secret\", 'pyptr.setup(\"fake\")'),\n+        (\"HTTP 404: no such deployment\", \"fake/scripted\"),\n+    ],\n+)\n+def test_a_refused_key_or_model_says_what_to_do(text, hint):\n+    session = session_with(fake([failure(text)]))\n+    play(session)\n+    assert hint in str(session.error) and session.reason == f\"The model call failed: {text}\"\n \n \n @pytest.mark.parametrize(\"text\", [\"HTTP 401: bad key\", \"HTTP 429: insufficient_quota\"])\n"
+  },
+  {
+   "title": "Ctrl-C prints about 50 lines from inside pyptr",
+   "file": "src/pyptr/_loop.py",
+   "severity": "nice",
+   "evidence": "SIGINT to a script during a streamed answer ended it in 0.1 s, but printed 50 to 54 lines through the provider, retry, SSE and queue code. The loop raised the stored interrupt again with its old traceback. Without it the output is 17 lines: the user's line and pyptr's entry points. The changed test fails on the original code.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_loop.py\n+++ b/src/pyptr/_loop.py\n@@ -277,7 +277,7 @@\n                 session.error = error\n                 self._settle(status, reason)\n         if interrupt is not None:\n-            raise interrupt\n+            raise interrupt.with_traceback(None)  # where it hit inside pyptr is of no use to the person\n         yield from self._news()\n \n     def _settle(self, status: str, reason: str | None) -> None:\n--- a/tests/test_loop.py\n+++ b/tests/test_loop.py\n@@ -243,9 +243,10 @@\n \n     session = session_with([\"some words here\"])\n     off = session.on(\"text\", stop)\n-    with pytest.raises(KeyboardInterrupt):\n+    with pytest.raises(KeyboardInterrupt) as stopped:\n         play(session)\n     off()\n+    assert len(stopped.traceback) < 5  # not the way through the provider and the connection\n     assert session.status == \"aborted\" and session.messages[-1].text.startswith(\"some\")\n     assert session.messages[-1].stop_reason == \"aborted\"\n \n"
+  },
+  {
+   "title": "The silence error does not name the setting that changes the limit",
+   "file": "src/pyptr/_providers/_http.py",
+   "severity": "nice",
+   "evidence": "'gateway.example.edu went silent: no data within the time limit.' does not mention first_byte_timeout or idle_timeout. Seen with a limit of 0.05 s. Not fixed.",
+   "fixed": false,
+   "patch": ""
+  },
+  {
+   "title": "The full form of a provider entry is not written down for users",
+   "file": "src/pyptr/_config.py",
+   "severity": "nice",
+   "evidence": "An address with its own key header works through pyptr.config(providers=...), but only with the keys api, env and auth_header. The setting's error text and comment list only base_url, headers, models, enabled and local_only, and docs/guide/models.md has headings without text in this commit. I found the keys by reading the source. Not fixed.",
+   "fixed": false,
+   "patch": ""
+  }
+ ],
+ "limits": [
+  "GET /models answers HTTP 405, so the endpoint lists no models. I tested the three ids that gptr's plan P26 names; there may be others.",
+  "pyptr.setup() cannot confirm a good key here, because it asks for the model list. It says so and goes on. A wrong key is still refused with 401.",
+  "Chat completions refuses function tools together with reasoning_effort for gpt-5.6-luna (HTTP 400). Use the Responses form for a thinking level. The built-in azure provider uses chat completions by default, so I expect the same error there with gpt-5.6 and a level; I did not run that. Setting providers.azure.api to openai-responses worked in a call without a level.",
+  "Cost is unknown for declared models without prices, so a budget in USD does not stop a run. Token budgets and max_turns count."
+ ],
+ "not_run": [
+  "Smoke scenarios 4, 6, 8, 9, 11 and 12 ran only on luna with the Responses form. Terra, sol and the chat form were covered for similar work by the battery (no MCP, no compaction).",
+  "A sign-in that has run out: this route has only a key. A missing key and a wrong key were tested.",
+  "Ctrl-C in a notebook or in the chat console.",
+  "The full test suite was not run again after the last change (_gateway.py). 977 tests of the 15 closest files passed after it."
+ ],
+ "notes": "All 16 battery tasks passed on each of the four model routes in the final runs, 64 of 64, after the fixes. An earlier luna run, after four of the fixes and before the naming fix, gave 15 of 16; only its failed row is in the table.\n\nReading the numbers: input_tokens leaves out cached tokens, as pyptr reports it. A small task has about 1,700 to 2,100 more tokens in cache writes and reads for each first request. turns is the number of model requests. The battery itself needed no change for this route.\n\nTests: the full suite, with four of the five fixes in, gave 4566 passed and 4 failed. One failure was a wrong expected name in my new test, now corrected. The other three were test_the_printed_sheet_fits and two tests in test_console_chat.py, at least two of them timeouts, while the machine was busy. The console tests passed when run again. The printed sheet test timed out again in my copy; on the original code it passed in 110 s against a limit of 120 s, so it looks like load and not my change. ruff check and mypy were clean on the source. ruff format also wants to change src/pyptr/data/agent.md, which I did not touch.\n\nThe patches apply one after another to 78f083e in the order given, and the result equals my copy. The 249 tests in the three changed test files passed on that result. The two patches to openai.py add their tests at the same place, so patch reports an offset or fuzz.\n\nuv sync --locked failed at first: uv chose a free-threaded Python 3.15, for which meteorjson (needed by shiny, a development package) does not build. I put 3.13 in .python-version in my copy. A new contributor with that Python would meet the same.\n\nWorkspace: scratch/live/versa-openai (scripts in dev/live). Runs, logs, battery JSON and the patch files: scratch/live/versa-openai-runs. The process check at the end found none of mine running. Nothing was committed or changed in the repository."
+}

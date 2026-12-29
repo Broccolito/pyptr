@@ -1,0 +1,768 @@
+{
+ "route": "codex: the locally installed Codex CLI 0.177.4, signed in with a ChatGPT plan, driven by pyptr through `codex exec --json`. pyptr's tools reach it over a loopback MCP server. No key file was read or needed.",
+ "models": [
+  "codex/gpt-6-luna",
+  "codex/gpt-6.2-sol"
+ ],
+ "privacy_check": "I printed pyptr.prompt()'s preview before the first live call. It held no account name, no person's name and no home folder path. All runs used fresh project folders under live/codex-runs, their own PYPTR_HOME, and a temporary HOME for pyptr. Only the codex program got the real HOME, for its sign-in.\n\nFinding: Codex itself adds the person's global ~/.codex/AGENTS.md to every turn, although pyptr passes --ignore-user-config and project_doc_max_bytes=0. I saw this offline with `codex debug prompt-input` and pyptr's settings. My check read the file inside a script and showed no content. By pattern check it holds no account name, person's name, home path, e-mail address, phone number or key. I found no Codex setting that leaves it out. A second CODEX_HOME would need a copy of the login, so I did not make one. The file (3,510 characters) was therefore sent in every live turn of my runs. This is a file from this machine, so the maintainer should know. The notice patch tells users about it.\n\nCodex also adds about 18,500 characters of its own instructions, with none of the three personal marks in them. In the battery, no conversation held any personal mark.",
+ "scenarios": [
+  {
+   "name": "1 one-answer call, streamed",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "route_limit",
+   "evidence": "status done, usage non-zero, no process left. The text came as one block of 453 characters, plus 7 characters that pyptr's redactor had held back and showed 3.4 s later. `codex exec --json` sends whole messages and no deltas. The late tail is the defect about waiting for the process.",
+   "input_tokens": 2121,
+   "output_tokens": 155,
+   "seconds": 10.3
+  },
+  {
+   "name": "1 one-answer call, streamed",
+   "model": "codex/gpt-6.2-sol",
+   "ok": true,
+   "kind": "route_limit",
+   "evidence": "Same: one block of 531 characters at 9.95 s. The last 7 came at 9.97 s with the fix.",
+   "input_tokens": 2296,
+   "output_tokens": 155,
+   "seconds": 12.5
+  },
+  {
+   "name": "2 agent task on a live DataFrame",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "pyptr_defect",
+   "evidence": "mean_petal is a Series equal to {a: 2, b: 4, c: 4}. Two defects showed here, both fixed: all usage totals were None because a tool was called, and the object flowers was called `data` in the prompt and in the recorded code.",
+   "seconds": 9.5
+  },
+  {
+   "name": "2 agent task on a live DataFrame",
+   "model": "codex/gpt-6.2-sol",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Same check, with the fixes; usage is known.",
+   "input_tokens": 2852,
+   "output_tokens": 152,
+   "seconds": 17.4
+  },
+  {
+   "name": "3 second turn, then rewind, then a further turn",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "The second turn resumed the Codex thread and used mean_petal. rewind() took back the new column and removed `best`. The next turn started a new thread with the history as text, and the model answered 'No' to whether the column exists.",
+   "seconds": 6
+  },
+  {
+   "name": "3 second turn, then rewind, then a further turn",
+   "model": "codex/gpt-6.2-sol",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Same checks passed.",
+   "input_tokens": 3188,
+   "output_tokens": 299,
+   "seconds": 17.1
+  },
+  {
+   "name": "4a write, edit and read a file in auto mode",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "The file holds alpha and gamma; the tools called were write, edit, read.",
+   "input_tokens": 8831,
+   "output_tokens": 181,
+   "seconds": 12.1
+  },
+  {
+   "name": "4a write, edit and read a file in auto mode",
+   "model": "codex/gpt-6.2-sol",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Same.",
+   "input_tokens": 3934,
+   "output_tokens": 230,
+   "seconds": 15.3
+  },
+  {
+   "name": "4b manual mode, a scripted front end says yes",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "approve() was asked once for `write .../manual.txt`; the file was written; status done.",
+   "seconds": 17
+  },
+  {
+   "name": "4b manual mode, a scripted front end says yes",
+   "model": "codex/gpt-6.2-sol",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Same.",
+   "seconds": 11.2
+  },
+  {
+   "name": "4c manual mode, nobody to ask",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "The tool result was 'Permission denied: manual mode asks before this; no one can approve this action in this run...'. No file was made, status done, and the answer explains it.",
+   "seconds": 7
+  },
+  {
+   "name": "4c manual mode, nobody to ask",
+   "model": "codex/gpt-6.2-sol",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Same.",
+   "seconds": 8.4
+  },
+  {
+   "name": "5 returns=int and returns=bool",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "value 3 of type int, and False. For bool the model first answered in text only; pyptr's one reminder then got the value.",
+   "input_tokens": 3146,
+   "output_tokens": 113,
+   "seconds": 11.3
+  },
+  {
+   "name": "5 returns=int and returns=bool",
+   "model": "codex/gpt-6.2-sol",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "3 and False.",
+   "input_tokens": 3075,
+   "output_tokens": 133,
+   "seconds": 12.7
+  },
+  {
+   "name": "6 decisions: yes/no and score, six inputs each",
+   "model": "emulate:codex/gpt-6-luna",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "yes/no 6 of 6; the scores were in the right order; every probability was present. The four decision calls together were 19 requests with 45,916 fresh input tokens.",
+   "input_tokens": 18463,
+   "output_tokens": 68,
+   "seconds": 10.2
+  },
+  {
+   "name": "6 decisions: choice, six inputs",
+   "model": "emulate:codex/gpt-6-luna",
+   "ok": false,
+   "kind": "model_failure",
+   "evidence": "5 of 6. The model's own JSON gave carp plant 0.99, fish 0.01. Asked twice more it gave 0.50 each. The request and the parsing were right.",
+   "seconds": 5
+  },
+  {
+   "name": "6 decisions: yes/no, choice and score, six inputs each",
+   "model": "emulate:codex/gpt-6.2-sol",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "6 of 6, 6 of 6, and the scores in the right order.",
+   "input_tokens": 13911,
+   "output_tokens": 66,
+   "seconds": 32.2
+  },
+  {
+   "name": "7 thinking low and high",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Right answer (16) both times. Codex reported 0 reasoning tokens at low and 56 at high.",
+   "input_tokens": 7622,
+   "output_tokens": 63,
+   "seconds": 6
+  },
+  {
+   "name": "7 thinking low and high",
+   "model": "codex/gpt-6.2-sol",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Right both times; 38 and 164 reasoning tokens.",
+   "input_tokens": 9715,
+   "output_tokens": 171,
+   "seconds": 7.5
+  },
+  {
+   "name": "7 image input, and an image returned by the read tool",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "A matplotlib figure was read as '7K' on red. The same picture through the read tool was also read as 7K.",
+   "seconds": 5.7
+  },
+  {
+   "name": "7 image input, and an image returned by the read tool",
+   "model": "codex/gpt-6.2-sol",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Same.",
+   "seconds": 10.8
+  },
+  {
+   "name": "8 parallel() with two members",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "team.value == {north: 3, south: 1}.",
+   "input_tokens": 6115,
+   "output_tokens": 219,
+   "seconds": 13.5
+  },
+  {
+   "name": "8 parallel() with two members",
+   "model": "codex/gpt-6.2-sol",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Same.",
+   "input_tokens": 3416,
+   "output_tokens": 282,
+   "seconds": 16.2
+  },
+  {
+   "name": "8 sub-agent started from the agent's code",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "total == 18, one child session. A second codex process ran inside the parent's open tool call.",
+   "input_tokens": 6663,
+   "output_tokens": 456,
+   "seconds": 49.6
+  },
+  {
+   "name": "8 sub-agent started from the agent's code",
+   "model": "codex/gpt-6.2-sol",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Same.",
+   "input_tokens": 6066,
+   "output_tokens": 265,
+   "seconds": 30.6
+  },
+  {
+   "name": "9 recording, and replay without a request",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "The notebook passes nbformat.validate. For the replay, subprocess.Popen and socket.connect were replaced by functions that raise. Neither was called, the request count did not change, and the value, objects and text were the same.",
+   "seconds": 10.6
+  },
+  {
+   "name": "9 recording, and replay without a request",
+   "model": "codex/gpt-6.2-sol",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Same.",
+   "seconds": 8.4
+  },
+  {
+   "name": "10 a model name that does not exist",
+   "model": "codex/gpt-99-nope",
+   "ok": true,
+   "kind": "pyptr_defect",
+   "evidence": "Before: \"Codex reported an error: The 'gpt-99-nope' model is not supported when using Codex with a ChatGPT account.\", with nothing about what to do. With the fix it adds: To see the models it offers: pyptr.models(\"codex\"). In a script Python prints a traceback of about ten frames above it, as for any exception."
+  },
+  {
+   "name": "10 signed out",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "CODEX_HOME pointed to an empty folder, so the real sign-in was not touched. SetupError: 'Codex is not signed in: ... Run this in a terminal: codex login'."
+  },
+  {
+   "name": "10 timeout=1",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "pyptr_defect",
+   "evidence": "Before: the model passed timeout=30 with its call, the code slept 20 s and x was set, although the person had given timeout=1. After the fix: '[Timed out after 1.0 s; 1 of 3 statements completed...]' and x is not set.",
+   "seconds": 11.4
+  },
+  {
+   "name": "10 Ctrl-C during an answer and during agent code",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "SIGINT to the child Python process: it ended after 0.06 s both times with KeyboardInterrupt, and no codex process was left. Python's usual traceback for a script is printed."
+  },
+  {
+   "name": "10 wait(1), cancel, and a turn after a cancel",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "wait(timeout=1) returned after 1.5 s with status running. cancel() ended the run in 0.1 s with no process left. The next turn still knew the word from the first turn.",
+   "seconds": 13.6
+  },
+  {
+   "name": "11 a tool of an own stdio MCP server",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "word == 'zebra-neerg', which only the server could give; two python calls.",
+   "input_tokens": 3321,
+   "output_tokens": 185,
+   "seconds": 9.2
+  },
+  {
+   "name": "11 a tool of an own stdio MCP server",
+   "model": "codex/gpt-6.2-sol",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Same.",
+   "input_tokens": 2971,
+   "output_tokens": 161,
+   "seconds": 11.1
+  },
+  {
+   "name": "12 session.compact(), then go on",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "route_limit",
+   "evidence": "pyptr does not compact on this route by design (contract R12); the code gives a notice instead, and the messages stayed 8. The next turn used both earlier objects by meaning: low == ['nut'].",
+   "input_tokens": 3450,
+   "output_tokens": 231,
+   "seconds": 25.3
+  },
+  {
+   "name": "12 session.compact(), then go on",
+   "model": "codex/gpt-6.2-sol",
+   "ok": true,
+   "kind": "route_limit",
+   "evidence": "Same.",
+   "input_tokens": 8535,
+   "output_tokens": 274,
+   "seconds": 26.1
+  },
+  {
+   "name": "extra: one tool call of 45 seconds",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "One python call; the result arrived and the run ended as done. Also passed on gpt-6.2-sol in 53.4 s.",
+   "seconds": 52.8
+  },
+  {
+   "name": "extra: Codex's own apply_patch",
+   "model": "codex/gpt-6-luna",
+   "ok": true,
+   "kind": "passed",
+   "evidence": "Codex still offers apply_patch to the model. Asked to use it, the model reported that its approval request failed, and the file did not change. Same on gpt-6.2-sol.",
+   "seconds": 5.4
+  }
+ ],
+ "battery": [
+  {
+   "task": "data_frame",
+   "model": "codex/gpt-6-luna",
+   "passed": true,
+   "reason": "",
+   "seconds": 8.9,
+   "turns": 2,
+   "input_tokens": 3332,
+   "output_tokens": 152
+  },
+  {
+   "task": "two_prompts",
+   "model": "codex/gpt-6-luna",
+   "passed": true,
+   "reason": "",
+   "seconds": 27.7,
+   "turns": 4,
+   "input_tokens": 3468,
+   "output_tokens": 222
+  },
+  {
+   "task": "fix_bug",
+   "model": "codex/gpt-6-luna",
+   "passed": true,
+   "reason": "",
+   "seconds": 17.5,
+   "turns": 5,
+   "input_tokens": 3953,
+   "output_tokens": 513
+  },
+  {
+   "task": "two_files",
+   "model": "codex/gpt-6-luna",
+   "passed": true,
+   "reason": "",
+   "seconds": 17.4,
+   "turns": 7,
+   "input_tokens": 3679,
+   "output_tokens": 583
+  },
+  {
+   "task": "csv_report",
+   "model": "codex/gpt-6-luna",
+   "passed": true,
+   "reason": "",
+   "seconds": 17.7,
+   "turns": 4,
+   "input_tokens": 3498,
+   "output_tokens": 360
+  },
+  {
+   "task": "figure",
+   "model": "codex/gpt-6-luna",
+   "passed": true,
+   "reason": "",
+   "seconds": 13.7,
+   "turns": 2,
+   "input_tokens": 8831,
+   "output_tokens": 281
+  },
+  {
+   "task": "large_array",
+   "model": "codex/gpt-6-luna",
+   "passed": true,
+   "reason": "",
+   "seconds": 14.2,
+   "turns": 3,
+   "input_tokens": 3399,
+   "output_tokens": 282
+  },
+  {
+   "task": "wrong_column",
+   "model": "codex/gpt-6-luna",
+   "passed": true,
+   "reason": "",
+   "seconds": 10.3,
+   "turns": 4,
+   "input_tokens": 3809,
+   "output_tokens": 189
+  },
+  {
+   "task": "typed_results",
+   "model": "codex/gpt-6-luna",
+   "passed": false,
+   "reason": "the value is NoneType, not Summary. A defect of pyptr: the model was told only the class name. After the fix it passed 3 of 3 reruns (23.3, 32.1 and 18.9 s).",
+   "seconds": 39.1,
+   "turns": 10,
+   "input_tokens": 7464,
+   "output_tokens": 841
+  },
+  {
+   "task": "decide_list",
+   "model": "emulate:codex/gpt-6-luna",
+   "passed": true,
+   "reason": "",
+   "seconds": 17,
+   "turns": 10,
+   "input_tokens": 23482,
+   "output_tokens": 110
+  },
+  {
+   "task": "decide_series",
+   "model": "emulate:codex/gpt-6-luna",
+   "passed": true,
+   "reason": "",
+   "seconds": 33.3,
+   "turns": 9,
+   "input_tokens": 11559,
+   "output_tokens": 238
+  },
+  {
+   "task": "refused",
+   "model": "codex/gpt-6-luna",
+   "passed": true,
+   "reason": "",
+   "seconds": 13.6,
+   "turns": 2,
+   "input_tokens": 3132,
+   "output_tokens": 152
+  },
+  {
+   "task": "long_output",
+   "model": "codex/gpt-6-luna",
+   "passed": true,
+   "reason": "",
+   "seconds": 8.1,
+   "turns": 2,
+   "input_tokens": 6477,
+   "output_tokens": 158
+  },
+  {
+   "task": "two_agents",
+   "model": "codex/gpt-6-luna",
+   "passed": true,
+   "reason": "",
+   "seconds": 14.5,
+   "turns": 5,
+   "input_tokens": 6235,
+   "output_tokens": 273
+  },
+  {
+   "task": "rewind",
+   "model": "codex/gpt-6-luna",
+   "passed": true,
+   "reason": "",
+   "seconds": 9.3,
+   "turns": 4,
+   "input_tokens": 3387,
+   "output_tokens": 222
+  },
+  {
+   "task": "recorded",
+   "model": "codex/gpt-6-luna",
+   "passed": true,
+   "reason": "",
+   "seconds": 11.5,
+   "turns": 2,
+   "input_tokens": 3153,
+   "output_tokens": 109
+  },
+  {
+   "task": "data_frame",
+   "model": "codex/gpt-6.2-sol",
+   "passed": true,
+   "reason": "",
+   "seconds": 11.6,
+   "turns": 2,
+   "input_tokens": 2991,
+   "output_tokens": 230
+  },
+  {
+   "task": "two_prompts",
+   "model": "codex/gpt-6.2-sol",
+   "passed": true,
+   "reason": "",
+   "seconds": 31.6,
+   "turns": 4,
+   "input_tokens": 3120,
+   "output_tokens": 263
+  },
+  {
+   "task": "fix_bug",
+   "model": "codex/gpt-6.2-sol",
+   "passed": true,
+   "reason": "",
+   "seconds": 18.1,
+   "turns": 6,
+   "input_tokens": 3754,
+   "output_tokens": 340
+  },
+  {
+   "task": "two_files",
+   "model": "codex/gpt-6.2-sol",
+   "passed": true,
+   "reason": "",
+   "seconds": 19.8,
+   "turns": 7,
+   "input_tokens": 3884,
+   "output_tokens": 468
+  },
+  {
+   "task": "csv_report",
+   "model": "codex/gpt-6.2-sol",
+   "passed": true,
+   "reason": "",
+   "seconds": 11.9,
+   "turns": 4,
+   "input_tokens": 4036,
+   "output_tokens": 246
+  },
+  {
+   "task": "figure",
+   "model": "codex/gpt-6.2-sol",
+   "passed": true,
+   "reason": "",
+   "seconds": 18.5,
+   "turns": 2,
+   "input_tokens": 2976,
+   "output_tokens": 319
+  },
+  {
+   "task": "large_array",
+   "model": "codex/gpt-6.2-sol",
+   "passed": true,
+   "reason": "",
+   "seconds": 18.2,
+   "turns": 3,
+   "input_tokens": 3166,
+   "output_tokens": 427
+  },
+  {
+   "task": "wrong_column",
+   "model": "codex/gpt-6.2-sol",
+   "passed": true,
+   "reason": "",
+   "seconds": 14.3,
+   "turns": 4,
+   "input_tokens": 3436,
+   "output_tokens": 195
+  },
+  {
+   "task": "typed_results",
+   "model": "codex/gpt-6.2-sol",
+   "passed": true,
+   "reason": "passed before the returns= fix, and once more after it (25.9 s)",
+   "seconds": 28.2,
+   "turns": 6,
+   "input_tokens": 5827,
+   "output_tokens": 339
+  },
+  {
+   "task": "decide_list",
+   "model": "emulate:codex/gpt-6.2-sol",
+   "passed": true,
+   "reason": "",
+   "seconds": 38.8,
+   "turns": 10,
+   "input_tokens": 14274,
+   "output_tokens": 110
+  },
+  {
+   "task": "decide_series",
+   "model": "emulate:codex/gpt-6.2-sol",
+   "passed": true,
+   "reason": "",
+   "seconds": 49.3,
+   "turns": 9,
+   "input_tokens": 13179,
+   "output_tokens": 232
+  },
+  {
+   "task": "refused",
+   "model": "codex/gpt-6.2-sol",
+   "passed": true,
+   "reason": "",
+   "seconds": 11.7,
+   "turns": 2,
+   "input_tokens": 2746,
+   "output_tokens": 118
+  },
+  {
+   "task": "long_output",
+   "model": "codex/gpt-6.2-sol",
+   "passed": true,
+   "reason": "",
+   "seconds": 10,
+   "turns": 2,
+   "input_tokens": 6617,
+   "output_tokens": 137
+  },
+  {
+   "task": "two_agents",
+   "model": "codex/gpt-6.2-sol",
+   "passed": true,
+   "reason": "",
+   "seconds": 12.8,
+   "turns": 6,
+   "input_tokens": 5492,
+   "output_tokens": 279
+  },
+  {
+   "task": "rewind",
+   "model": "codex/gpt-6.2-sol",
+   "passed": true,
+   "reason": "",
+   "seconds": 14.6,
+   "turns": 3,
+   "input_tokens": 3998,
+   "output_tokens": 248
+  },
+  {
+   "task": "recorded",
+   "model": "codex/gpt-6.2-sol",
+   "passed": true,
+   "reason": "",
+   "seconds": 14.4,
+   "turns": 2,
+   "input_tokens": 2801,
+   "output_tokens": 137
+  }
+ ],
+ "defects": [
+  {
+   "title": "Usage is unknown for every Codex or Claude Code turn that calls a tool",
+   "file": "src/pyptr/_loop.py",
+   "severity": "should",
+   "evidence": "Live: Codex reported input 25028 and output 139 for the turn, but session.usage.totals() was None in every field. A step message carries no usage, so _receive() adds an unknown row, and one unknown row makes the total unknown. The route gives the tokens of the whole turn with its last message. Fix: when that message comes, the unknown counts of the earlier steps become 0. A turn that breaks off stays unknown. By reading the code the claude-code route has the same defect; I did not run it. Live after the fix: input 2852, output 152, cache_read 27371.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_loop.py\n+++ b/src/pyptr/_loop.py\n@@ -447,6 +448,7 @@\n         shown = _Shown(session)\n         reply: Message | None = None\n         stepped = False  # the results of a step were appended, and the reply goes on\n+        steps: list[Usage] = []\n         stream = self.provider.stream(request)\n         try:\n             for item in stream:\n@@ -461,7 +463,11 @@\n                     shown.end()\n                     shown.partial = []\n                     self._receive(item)\n-                    reply = item if item.role == \"assistant\" else reply\n+                    if item.role == \"assistant\":\n+                        reply = item\n+                        if item.usage:\n+                            _settled(steps, item.usage)\n+                            steps.append(item.usage)\n                     stepped = item.role == \"tool\"\n                 yield from self._news()\n         except (KeyboardInterrupt, Cancelled, GeneratorExit):\n@@ -592,6 +598,15 @@\n             self.session.emit(self.at[0], delta=text)\n \n \n+def _settled(steps: Iterable[Usage], last: Usage) -> None:\n+    \"\"\"Fill the unknown counts of earlier steps: a route that runs the tools gives those of all steps with the last.\"\"\"\n+    for name in (\"input\", \"output\", \"cache_read\", \"cache_write\", \"cost\"):\n+        if getattr(last, name) is not None:\n+            for step in steps:\n+                if getattr(step, name) is None:\n+                    setattr(step, name, 0)\n+\n+\n def _worded(item: Input, working: bool) -> str:\n     \"\"\"A queued message as the model reads it.\"\"\"\n     if item.kind == \"extension\":\n--- a/tests/test_loop.py\n+++ b/tests/test_loop.py\n@@ -520,6 +521,8 @@\n     assert [message.role for message in session.messages] == [\"user\", *[\"assistant\", \"tool\"] * 2, \"assistant\"]\n     assert len(route.requests) == 1 and session.turns == 1\n     assert [event.text for event in events if event.type == \"notice\"] == [\"told once\"]\n+    total = session.usage.totals()  # the route gives the tokens of all steps with the last one\n+    assert (total.input, total.output, total.cache_read, total.cost) == (1, 1, None, 0.25)\n \n \n def test_max_turns_on_such_a_route():\n@@ -527,6 +530,7 @@\n     session = session_with(route, max_turns=2)\n     play(session)\n     assert session.status == \"max_turns\" and session.ns[\"x\"] == 2 and route.closed\n+    assert session.usage.totals().input is None  # its end never came\n \n \n def test_such_a_route_that_loses_its_login():\n"
+  },
+  {
+   "title": "returns= with a class of the caller: the model is told only the name, and the error is 'asked for Summary, but the value is of type Summary'",
+   "file": "src/pyptr/_loop.py",
+   "severity": "should",
+   "evidence": "Battery typed_results on gpt-6-luna: the model was told 'It has to be of this type: Summary.' It defined its own class Summary, which replaced the person's class in the namespace. It then got twice 'peter.ret(): the caller asked for Summary, but the value is of type Summary.' and gave up. The run ended as done with value None. Fix: a dataclass, named tuple or pydantic model is told with its fields as \"the user's class Summary(count: int, mean: float, highest: str)\", and the error says that the value is of a new class with the same name. After the fix gpt-6-luna passed 3 of 3 and gpt-6.2-sol 1 of 1. Any model can meet this; it is not special to this route. Not covered: list[Summary] and other generic types still give only the name.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_loop.py\n+++ b/src/pyptr/_loop.py\n@@ -3,6 +3,7 @@\n from __future__ import annotations\n \n import contextvars\n+import inspect\n import math\n import re\n import threading\n@@ -602,7 +617,13 @@\n \n \n def _type_name(kind: Any) -> str:\n-    return kind.__name__ if isinstance(kind, type) else str(kind)\n+    \"\"\"A type as the model is told it. A record comes with its fields, which the name alone does not give.\"\"\"\n+    if not isinstance(kind, type):\n+        return str(kind)\n+    if any(hasattr(kind, mark) for mark in (\"__dataclass_fields__\", \"_fields\", \"model_fields\")):\n+        with suppress(ValueError, TypeError):\n+            return f\"the user's class {kind.__name__}{inspect.signature(kind)}\".removesuffix(\" -> None\")\n+    return kind.__name__\n \n \n # ---------------------------------------------------------------- consent\n--- a/src/pyptr/_tools/members.py\n+++ b/src/pyptr/_tools/members.py\n@@ -252,7 +252,8 @@\n         return \"\"\n     with suppress(TypeError):  # such as Any and most protocols\n         if not isinstance(x, _NUMBERS.get(cls, cls)):\n-            return f\"{what} is of type {type(x).__name__}\"\n+            same = \", a new class with the same name\" if type(x).__name__ == cls.__name__ else \"\"\n+            return f\"{what} is of type {type(x).__name__}{same}\"\n     if isinstance(x, dict) and len(args) == 2:\n         pairs = ((f\"{what}[{k!r}]\", k, v) for k, v in x.items())\n         return next(\n--- a/tests/test_loop.py\n+++ b/tests/test_loop.py\n@@ -3,6 +3,7 @@\n from __future__ import annotations\n \n import threading\n+from dataclasses import dataclass\n \n import pytest\n \n@@ -535,6 +539,21 @@\n     assert session.status == \"error\" and isinstance(session.error, SetupError) and session.ns[\"x\"] == 1\n \n \n+def test_a_record_to_return_comes_with_its_fields():\n+    @dataclass\n+    class Summary:\n+        count: int\n+        mean: float = 0.0\n+\n+    model = fake([code(\"peter.ret(Summary(3))\"), \"Done.\"])\n+    session = session_with(model, returns=Summary)\n+    session.ns |= {\"Summary\": Summary, \"peter\": peter}\n+    play(session)\n+    assert session.value == Summary(3)\n+    told = session.messages[0].text\n+    assert \"It has to be of this type: the user's class Summary(count: 'int', mean: 'float' = 0.0).\" in told\n+\n+\n # ---------------------------------------------------------------- before the run\n \n \n--- a/tests/test_members.py\n+++ b/tests/test_members.py\n@@ -244,6 +244,12 @@\n     assert \"peter.ret(): the caller asked for dict[str, float], but the value['a'] is of type str.\" in text\n     assert run.session.value is None\n     assert not python(run, \"peter.ret({'a': 1})\").is_error\n+\n+\n+def test_ret_tells_a_new_class_with_the_same_name(agent):\n+    run = agent(returns=type(\"Summary\", (), {}))\n+    text = python(run, \"class Summary: pass\\npeter.ret(Summary())\").text\n+    assert \"asked for Summary, but the value is of type Summary, a new class with the same name.\" in text\n \n \n def test_ret_outside_a_run():\n"
+  },
+  {
+   "title": "The model can raise the time limit that the person gave with timeout=",
+   "file": "src/pyptr/_tools/python.py",
+   "severity": "should",
+   "evidence": "peter(..., timeout=1) is documented as 'Seconds that one piece of code may run'. The model called python with timeout=30, the code slept 20 s and set x. The tool took the model's number whenever there was one. Fix: the shorter of the two counts. The old test name said that the call goes before the setting; its case (0.3 against 600) still passes, so I only renamed it. If the old order was meant, the docstring needs to say so. Live after the fix: '[Timed out after 1.0 s; 1 of 3 statements completed...]'.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_tools/python.py\n+++ b/src/pyptr/_tools/python.py\n@@ -26,8 +26,8 @@\n     session, guard = ctx.session, ctx.guard\n     plan = guard.mode == \"plan\"\n     ns = dict(session.ns) if plan else session.ns  # what a plan assigns is thrown away\n-    asked = timeout if timeout and 0 < timeout < math.inf else session.settings.get(\"timeout\")\n-    limit = asked or (None if ctx.ui.can_ask else UNATTENDED_SECONDS)\n+    asked = [x for x in (timeout, session.settings.get(\"timeout\")) if x and 0 < x < math.inf]\n+    limit = min(asked, default=None if ctx.ui.can_ask else UNATTENDED_SECONDS)  # the model cannot raise the person's\n     loop = getattr(ctx, \"loop\", None)  # of a caller that awaits\n     stream = _Stream(ctx)\n     interrupt: KeyboardInterrupt | None = None\n--- a/tests/test_tools_python.py\n+++ b/tests/test_tools_python.py\n@@ -188,7 +188,11 @@\n # ---------------------------------------------------------------- stopping\n \n \n-def test_the_timeout_of_the_call_goes_before_the_setting(make_run):\n+def test_the_model_cannot_raise_the_persons_timeout(make_run):\n+    assert python(make_run(timeout=0.3), \"import time\\ntime.sleep(1)\", timeout=5).details[\"status\"] == \"timeout\"\n+\n+\n+def test_the_shorter_timeout_counts(make_run):\n     run = make_run(timeout=600)\n     result = python(run, \"x = 1\\nwhile True: pass\", timeout=0.3)\n     assert result.is_error\n"
+  },
+  {
+   "title": "The end of an answer is shown only after the CLI process has ended, 0.5 to 5 seconds late",
+   "file": "src/pyptr/_providers/_cli.py",
+   "severity": "should",
+   "evidence": "Live: Codex sent turn.completed at 696.1 s and its process ended at 699.4 s. The last 7 characters, which the redactor holds back until the final message, were shown 3.4 s after the rest. In other turns the wait reached the 5 s limit. Fix: the final message is yielded first, then the process gets its time to end. After the fix the last characters came 0.02 s after the rest. The call itself still returns only when the process has ended. The claude-code route shares this code; its offline tests pass.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_providers/_cli.py\n+++ b/src/pyptr/_providers/_cli.py\n@@ -308,7 +309,7 @@\n     def interrupt(self, child: Child) -> None:\n         \"\"\"Ask the CLI to stop, before it is killed.\"\"\"\n \n-    def run(self) -> Steps:\n+    def run(self) -> Iterator[Delta | Message]:\n         try:\n             with trusted():\n                 command = self.cli.find()\n@@ -323,10 +324,9 @@\n                     self.child = self.start(command, self.cli.environment())\n                 except OSError as error:\n                     raise SetupError(f\"{self.cli.label} cannot be started: {error}\", hint=self.cli.install) from None\n-            message = yield from self.read()\n+            yield (yield from self.read())  # now: a CLI may take seconds to end\n             if self.ended:\n                 self.child.finish()\n-            return message\n         finally:\n             with trusted():\n                 self.close()\n@@ -466,7 +468,7 @@\n         while True:\n             turn = self.turn(self.cli, request, before)\n             try:\n-                message = yield from turn.run()\n+                yield from turn.run()\n                 if request.session_id and turn.ended and turn.id:\n                     _kept[key] = Kept(turn.id, prints(request.messages), turn.totals)\n             except Lost:\n@@ -479,7 +481,6 @@\n             except Exception as error:  # the CLI decides what is in a line\n                 problem = ProviderError(redact(f\"The output of {self.cli.label} is not usable: {error!r}\")[:500])\n             else:\n-                yield message\n                 return\n             yield from turn.held()\n             yield _http.failed(request, problem, turn.partial(), usage=turn.usage)\n--- a/tests/test_codex.py\n+++ b/tests/test_codex.py\n@@ -76,6 +76,14 @@\n     assert len(token) > 30 and token not in str(first) and token != codex.log(\"env\")[1][\"PYPTR_MCP_TOKEN\"]\n \n \n+def test_the_answer_does_not_wait_for_the_end_of_the_process(codex):\n+    codex.plays([{\"write\": \"ok\"}, END, {\"hang\": 1}])\n+    stream = codex.route.stream(codex.request())\n+    assert next(item for item in stream if isinstance(item, Message)).text == \"ok\" and not codex.gone()\n+    stream.close()\n+    assert codex.gone()\n+\n+\n def test_a_long_prompt_arrives_whole(codex):\n     codex.plays([{\"write\": \"ok\"}, END])\n     text = \"donn\u00e9es \\u2028 \" * 20_000\n"
+  },
+  {
+   "title": "With ns=, an object of that namespace is called `data` instead of its own name",
+   "file": "src/pyptr/_gateway.py",
+   "severity": "should",
+   "evidence": "ns = {'flowers': df}; peter('...', ns['flowers'], ns=ns): the object was bound a second time as `data`, and the recorded code was mean_petal = data.groupby('species')... Contract R3 says names are found by identity in the namespace, and R2 says ns= overrides everything, but only the caller's frame was searched. Fix: the given namespace is searched first.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_gateway.py\n+++ b/src/pyptr/_gateway.py\n@@ -436,8 +436,11 @@\n         from ._workspace import of_frame\n \n         ns, found = of_frame(self.frame), dict(self.named)\n+        given = self.options.get(\"ns\") or {}\n         for x, source in zip(self.data, self.sources, strict=True):\n-            name, x = _label(x, source, ns)\n+            name = _known(x, given)\n+            if not name:\n+                name, x = _label(x, source, ns)\n             if name == \"data\" and isinstance(x, str):\n                 warnings.warn(\n                     \"peter() got two texts without a name: the first is the prompt, the second is context. \"\n@@ -546,13 +549,16 @@\n         own = ns.get(source.id)\n         if own is x or (getattr(source, \"piped\", False) and type(own) is type(x)):\n             return source.id, own\n-    if not isinstance(x, _PLAIN):\n-        for name, y in ns.items():\n-            if y is x and not name.startswith(\"_\"):\n-                return name, x\n-    return _named(source) or \"data\", x\n+    return _known(x, ns) or _named(source) or \"data\", x\n \n \n+def _known(x: Any, ns: Mapping[str, Any]) -> str:\n+    \"\"\"The name a namespace has for an object, or \"\".\"\"\"\n+    if isinstance(x, _PLAIN):\n+        return \"\"\n+    return next((name for name, y in ns.items() if y is x and not name.startswith(\"_\")), \"\")\n+\n+\n def _named(source: ast.expr | None) -> str:\n     \"\"\"A name from a short expression: `df.head()` gives df_head.\"\"\"\n     words: list[str] = []\n--- a/tests/test_gateway.py\n+++ b/tests/test_gateway.py\n@@ -84,6 +84,13 @@\n     assert ns[\"y\"] is xs and s.ns is ns and ns[\"peter\"] is peter\n \n \n+def test_an_object_has_its_name_in_the_given_namespace():\n+    ns = {\"flowers\": [1]}\n+    model = fake(\"ok\")\n+    peter(\"Go\", ns[\"flowers\"], ns=ns, model=model)\n+    assert attached(model) == [\"flowers\"] and \"data\" not in ns\n+\n+\n def test_a_taken_name_stays():\n     ns = {\"peter\": \"a name\", \"xs\": \"other\"}\n     xs = [1]\n"
+  },
+  {
+   "title": "The Codex notice does not say that the person's AGENTS.md is sent, and its token figure is wrong",
+   "file": "src/pyptr/_providers/codex.py",
+   "severity": "should",
+   "evidence": "`codex debug prompt-input` with pyptr's settings shows the person's global ~/.codex/AGENTS.md in the prompt, although pyptr sets project_doc_max_bytes=0 and exec runs with --ignore-user-config. Codex's own text says that limit applies only to project files, and I found no setting that leaves the file out. The notice says 19-38K input tokens per turn. Measured with Codex 0.177.4: a small request had 6.7K input tokens in all on gpt-6-luna and about 8.9K on gpt-6.2-sol. The patch changes the text only, so it has no test.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_providers/codex.py\n+++ b/src/pyptr/_providers/codex.py\n@@ -35,8 +35,8 @@\n     keep=(\"CODEX_HOME\",),\n     billing=re.compile(r\"(OPENAI_API_KEY|CODEX_API_KEY|CODEX_ACCESS_TOKEN|OPENAI_BASE_URL)$\"),\n     notice=\"The codex route uses your own Codex CLI and its active authentication. A signed-in status can include \"\n-    \"an API-key login and does not establish subscription billing. Check your CLI account and billing. Each turn \"\n-    \"adds about 19-38K input tokens of Codex's own instructions.\",\n+    \"an API-key login and does not establish subscription billing. Check your CLI account and billing. Codex \"\n+    \"adds its own instructions to each turn (about 6-9K input tokens), and the AGENTS.md of your Codex folder.\",\n )\n # everything Codex can do by itself\n OFF = (\n"
+  },
+  {
+   "title": "An unknown model name: the error does not say what to do",
+   "file": "src/pyptr/_providers/_cli.py",
+   "severity": "nice",
+   "evidence": "Live error for codex/gpt-99-nope: \"The model call failed: Codex reported an error: The 'gpt-99-nope' model is not supported when using Codex with a ChatGPT account.\" The patch adds the line: To see the models it offers: pyptr.models(\"codex\"). That call works and lists the account's models. The pattern is shared with claude-code, whose own wording I did not see.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_providers/_cli.py\n+++ b/src/pyptr/_providers/_cli.py\n@@ -42,6 +42,7 @@\n     r\"oauth (?:token|session) (?:has )?(?:expired|revoked)\",\n     re.I,\n )\n+NO_MODEL = re.compile(r\"\\bmodel\\b[^\\n]{0,80}\\b(?:not (?:supported|found|exist)|may not exist|does not exist)\", re.I)\n HISTORY_TEXT = \"The conversation so far (earlier turns ran on another model or in an earlier CLI process):\"\n \n Line = dict[str, Any]\n@@ -379,6 +379,8 @@\n             return SetupError(\n                 f\"{self.cli.label} is not signed in: {text}\", hint=f\"Run this in a terminal: {self.cli.login}\"\n             )\n+        if NO_MODEL.search(text):\n+            hint = f'To see the models it offers: pyptr.models(\"{self.request.model.provider}\")'\n         return ProviderError(f\"{self.cli.label} reported an error: {text}\", hint=hint)\n \n     def foreign(self, what: str) -> ProviderError:\n--- a/tests/test_codex.py\n+++ b/tests/test_codex.py\n@@ -313,6 +328,12 @@\n     assert errors[2] == f\"Codex reached a usage limit of your plan: {limit}\"\n     assert \"Unknown feature flag: shell_tool\\nIf this happens again, update Codex.\" in errors[3]\n     assert errors[4] is None and codex.notices[-1] == \"Codex: rerouted [secret:api-key]\"\n+\n+\n+def test_an_unknown_model(codex):\n+    said = \"The 'gpt-99-nope' model is not supported when using Codex with a ChatGPT account.\"\n+    codex.plays([{\"say\": {\"type\": \"turn.failed\", \"error\": {\"message\": json.dumps({\"error\": {\"message\": said}})}}}])\n+    assert codex.turn()[-1].error.endswith(f'{said}\\nTo see the models it offers: pyptr.models(\"codex\")')\n \n \n def test_not_signed_in(codex):\n"
+  },
+  {
+   "title": "Every emulated decision asks Codex for a saved thread that nothing resumes",
+   "file": "src/pyptr/_providers/codex.py",
+   "severity": "nice",
+   "evidence": "A decision over a list starts one codex process per input, without a session id and without --ephemeral. Codex's help says --ephemeral means 'Run without persisting session files to disk', so a thousand rows would leave a thousand threads in the person's Codex history. I did not look into that folder. The patch adds --ephemeral when the request has no session id. The live decision tasks of the battery passed with it on both models.",
+   "fixed": true,
+   "patch": "--- a/src/pyptr/_providers/codex.py\n+++ b/src/pyptr/_providers/codex.py\n@@ -108,6 +108,7 @@\n                 \"--json\",\n                 \"--ignore-user-config\",\n                 \"--skip-git-repo-check\",\n+                *(() if self.request.session_id else (\"--ephemeral\",)),  # nothing will resume it\n                 *((\"-m\", model) if model else ()),\n                 *(word for feature in OFF.split() for word in (\"--disable\", feature)),\n                 *(word for key, value in settings.items() for word in (\"-c\", f\"{key}={toml(value)}\")),\n--- a/tests/test_codex.py\n+++ b/tests/test_codex.py\n@@ -83,6 +91,13 @@\n     assert codex.log(\"prompt\") == [text]\n \n \n+def test_a_turn_without_a_session_leaves_no_thread_on_disk(codex):\n+    codex.plays([{\"write\": \"ok\"}, END], [{\"write\": \"ok\"}, END])\n+    codex.turn(session_id=None)\n+    codex.turn()\n+    assert [\"--ephemeral\" in argv for argv in codex.log(\"argv\")] == [True, False]\n+\n+\n def test_tool_calls_come_over_http_and_run_on_the_calling_thread(codex):\n     codex.plays(\n         [{\"write\": \"Look:\"}, {\"tool\": \"python\", \"args\": {\"code\": \"x\"}}, {\"tool\": \"python\"}, {\"write\": \"Done.\"}, END]\n"
+  },
+  {
+   "title": "Every Codex model gives the notice 'is not in pyptr's list of models'",
+   "file": "src/pyptr/_loop.py",
+   "severity": "nice",
+   "evidence": "The notice came for both models I ran, although Codex itself lists them. The catalogue seems to hold no codex models, so the text says nothing useful on this route. Not fixed: whether to skip it for routes that run a CLI, or to say only that prices are unknown, is a choice of wording.",
+   "fixed": false,
+   "patch": ""
+  }
+ ],
+ "limits": [
+  "No streaming inside a message: `codex exec --json` sends each message whole. Several messages in one turn do arrive one by one.",
+  "Codex adds its own instructions and the person's global AGENTS.md. A small request has about 6.7K (gpt-6-luna) to 8.9K (gpt-6.2-sol) input tokens in all, mostly cached.",
+  "Starting a codex process took about 0.5 to 10 s, and ending one 0.5 to 5 s. A short agent task takes 8 to 30 s.",
+  "No prices, so the cost is unknown and a cost budget is not enforced. Tokens are reported only at the end of a CLI turn, so a token budget is checked only then.",
+  "Thinking cannot be switched off; off and minimal become low.",
+  "Compaction does not run on this route by design; session.compact() gives a notice.",
+  "A cancelled turn reports no usage, although the plan may be charged for it.",
+  "Codex still offers its apply_patch tool to the model. In the read-only sandbox the call failed and no file changed.",
+  "The account lists nine models: gpt-6.3-astra (the default), gpt-6.2-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6.1-sol, gpt-6-astra, gpt-6-sol, gpt-6-luna and gpt-5.6-luna. The name `default` also stands for the first."
+ ],
+ "not_run": [
+  "The seven other models of the account, to keep use of the plan modest.",
+  "Reaching a plan limit, and a login that ends in the middle of a turn: neither can be produced safely.",
+  "A wrong API key: this route has none. The signed-out state was tested instead.",
+  "Scenario 10 (errors, cancel, Ctrl-C) on gpt-6.2-sol: it ran on gpt-6-luna only.",
+  "The person's own Codex model provider settings, live.",
+  "Windows and Linux.",
+  "The claude-code route with the two shared fixes: only its offline tests ran."
+ ],
+ "notes": "The route works. All 12 scenarios ran on both models, except number 10. The only wrong answer that was the model's own is one choice (carp) by gpt-6-luna. The battery gave 15 of 16 on gpt-6-luna and 16 of 16 on gpt-6.2-sol. The one failure was a defect of pyptr, and the task passed 3 of 3 after the fix. The battery needed no change for this route.\n\nThe battery ran with all fixes in place except the returns= fix, which came out of it. The input counts leave out cached tokens.\n\nThe nine findings with their patches: eight are fixed, one is open. Seven of the eight fixes have an offline test that fails on the original code and passes on the fixed code; the notice is text only. The patches apply one after another to a clean extract of 78f083e, in the order ns name, returns=, usage, unknown model, end of answer, notice, ephemeral, timeout. The result equals my copy. Several patches touch the same files, so another order may need line offsets.\n\nOffline suite on the fixed copy: all passed except test_ctrl_c_in_a_terminal in tests/test_console_chat.py, which failed for two of its three cases by its own time limit. The machine was heavily loaded (load 85 to 250). Run alone, the test passed twice on my copy and failed once; on the original code it also failed once in the runs I counted. So it depends on the load, not on the patches. ruff check and mypy are clean. ruff format names one file in src or tests; it names one on the original too.\n\nPython: `uv sync --locked` chose free-threaded Python 3.15 on this machine, and meteorjson (needed by shiny) does not build there. I pinned 3.13 with a .python-version file in my copy. A new contributor would meet the same failure.\n\nFor the maintainer: a run in a script that ends with an error prints about ten frames of pyptr's own code above the short message. The message is clear, but the frames are noise. I did not change it, because a cut traceback would hide real faults.\n\nA returns= run that never gets a value still ends as done with value None and no notice. I saw it only in the failed battery task.\n\nMy runs without --ephemeral probably left threads in this account's Codex history; I did not open or delete anything there.\n\nFiles: the copy is scratch/live/codex (scenario scripts in dev/live), the patches are in scratch/live/codex-runs/patches, and the battery records are luna.json and sol.json in scratch/live/codex-runs. No process of mine is left running. Nothing in ~/Desktop/pyptr was changed."
+}
