@@ -104,28 +104,11 @@ findings for its files, the verified hands-on patches, and the open items of the
 `harden-O*.json`), then one integrator. Rules for every brief from now on: stop processes by PID only, never by name
 pattern; run test suites in the foreground.
 
-After that, in order (specs are written and staged; each step starts from the commit of the step before):
+After that, in order (each step starts from the commit of the step before):
 
-1. When the simplification pass has ended: save reports, scrub, clean-copy check, commit, CI. Then, from that commit
-   (so that patches fit the final code), the hands-on round together with the review's finders:
-   - Simplification and speed pass, lanes O1 to O11 in the working tree: build workflow with
-     `spec: "dev/units/optimize.json"` (titles in the file). Each lane measures first (`dev/bench/<lane>.py`),
-     removes what is not needed, keeps behaviour and the contract fixed; its tester defends the user against it.
-   - Hands-on round, lanes H1 to H8 on clean copies of that commit (`dev/units/hands-on.json`: common rules plus
-     lanes: terminal chat in tmux, Python prompt and IPython, JupyterLab in Chrome with Playwright, Notebook 7 and the
-     kernel protocol, Positron and VS Code driven over CDP with a scratch profile, first run and setup, MCP both ways
-     with the real `claude` and `codex` programs, real data-science objects). It needs its own workflow script: one
-     Opus engineer per lane who returns scenarios, friction, screenshots and defects with patches, then one Opus
-     reviewer per lane who looks at the screenshots and tries to refute the `passed` claims. Scratch folder
-     `<session scratchpad>/hands`. Before starting it, delete the live route copies under `<scratchpad>/live/*/`
-     (about 6 GB; their patches are in `dev/reports/live-*.json`).
-2. Commit the pass (clean-copy check, CI green). Then one comprehensive review of the result: finders by lens
-   (correctness and concurrency; security of gate, redaction, trust, MCP server and replay; safety of the user's
-   state and objects; provider wire formats against current API documentation; API design and Python-nativeness;
-   simplicity; other platforms and Python 3.12 to 3.15; packaging, CI and release; docs against code; test quality;
-   parity gaps left; privacy of what is sent) times area for the code lenses, each finding verified by an adversary
-   who must reproduce it by script. Then ONE fix round by file-ownership lane (the O lanes' ownership), which also
-   applies the hands-on patches, and one integrator who runs everything.
+1. Done: the simplification pass (`f1d02f5`). Running: the hands-on round and the comprehensive review (above).
+2. ONE fix round by file-ownership lane, then one integrator who runs everything (clean copy, Python 3.12 and 3.13,
+   foreground), commit, CI green.
 3. Final checks: battery rerun on every live route with the final code (`dev/live/battery.py`, routes and key
    aliases as in `dev/reports/live-*.json`), a short hands-on smoke of terminal and JupyterLab, visual check of the
    site, cheat sheet and logo, re-check of the secret rule on Linux (CI or Docker).
@@ -133,7 +116,7 @@ After that, in order (specs are written and staged; each step starts from the co
    README status note removed, repository topics. Publishing to PyPI stays the maintainer's step.
 Open questions for the maintainer are at the end of `dev/INTEGRATION.md`.
 
-Machine notes: free disk about 31 GB, swap near its 49 GB cap from other work on the machine; weekly plan usage 48% at
+Machine notes (09:25 PST, 29 Dec): free disk about 67 GB, swap near 70 GB from all work on the machine; weekly plan usage 8% after the reset; before that, 48% at
 23:15 PST, reset 06:00 PST on 29 Dec. Never stash or reset the working tree while agents run: their files are
 uncommitted. Commit only finished units; a push cancels the CI run before it.
 
