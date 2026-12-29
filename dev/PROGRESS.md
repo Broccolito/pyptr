@@ -92,11 +92,13 @@ with `python3 dev/reports.py <that folder>`; build script
 1. `wf_5869cecd-290` parity lanes P1 to P8 (spec `dev/units/parity.json`). Most are hardened; P2 (gate) was still
    implementing at 01:45.
 2. `wf_1f1d1120-248` kernel lanes K1, K2, K3 (spec `dev/units/kernel-parity.json`; launched 01:25).
-3. `wf_ae38e16e-445` live first contact (script `pyptr-live-first-contact`): a task battery at
-   `<scratchpad>/live/shared/battery.py` and five route engineers (Claude Code CLI, Codex CLI, the institution's
-   OpenAI-compatible gateway, its Bedrock gateway, System 1), each on a clean copy of 78f083e under
-   `<scratchpad>/live/<route>/`. Its result holds scenarios, battery tables and defects with patches: save it to
-   `dev/reports/live-*.json` (scrubbed), copy the battery to `dev/live/battery.py`, give the patches to M3.
+3. Live first contact is DONE (workflow `wf_ae38e16e-445`): all five routes work after fixes; 41 defects found, 36
+   with patches (unified diffs against 78f083e inside `dev/reports/live-<route>.json`, staged in the index; the
+   gateway address is replaced by `gateway.example.edu` there). The battery is `dev/live/battery.py` (16 tasks;
+   `--model fake` passes offline). Battery, final runs: GPT-5.6 luna/terra/sol 16/16, Bedrock Opus 4.8 16/16 and
+   Haiku 4.5 15/16, Claude Code Haiku 5.5 and Opus 5.5 16/16, Codex gpt-6.2-sol 16/16 and gpt-6-luna 15/16.
+   M3 applies the patches. For the security page: pyptr sends names and descriptions of skills found under the home
+   folder; the codex program sends the person's global AGENTS.md; the claude program adds the account's e-mail.
 
 When 1 and 2 have ended: save reports; `python3 dev/parity.py`; write the M3 spec (one integrator, one tester):
 apply what the lanes list under needs_from_others (`python3 dev/needs.py <ids or words>`), apply the live patches,
