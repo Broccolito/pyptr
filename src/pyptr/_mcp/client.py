@@ -369,16 +369,17 @@ class Result:
     @property
     def value(self) -> Any:
         """The structured content, else the text, else the images. A dict or text that came with images or files has
-        them in `.images` and `.files`, and such a dict has the text in `.text`."""
+        them in `.images` and `.files`, and such a dict has the text in `.text`. A list or a number cannot hold them,
+        so it is then the "result" of a dict."""
         value = self.text if self.structured is None else self.structured
-        if not (self.images or self.files) or not isinstance(value, str | dict):
+        if not (self.images or self.files):
             return value
         if value == "":
             return self.images
         if isinstance(value, str):
             held: TextResult | DictResult = TextResult(value)
         else:
-            held = DictResult(value)
+            held = DictResult(value if isinstance(value, dict) else {"result": value})
             held.text = self.text
         held.images, held.files = self.images, self.files
         return held

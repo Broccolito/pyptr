@@ -776,8 +776,6 @@ def test_kept_files_go_with_their_checkpoint(box):
         calls("x = 1\ndel x\ny = object()")
     assert not [p for p in folder.rglob("*") if p.is_file()]
     del calls
-    import gc
-
     gc.collect()
     assert not folder.exists()
 
@@ -788,10 +786,12 @@ def test_a_forked_child_that_ends_leaves_the_kept_files(box):
     (box / "a.txt").write_text("old")
     calls = Calls()
     calls("open('a.txt', 'w').write('new')")
+    gc.collect()  # now only `calls` holds the session
     if not (child := os.fork()):
-        calls.undo = None  # the session is freed, as at the end of the process
-        gc.collect()
-        os._exit(0)
+        try:
+            calls.undo = None  # it is freed, as at the end of the process
+        finally:
+            os._exit(0)
     os.waitpid(child, 0)
     assert not calls.rewind().not_restored and (box / "a.txt").read_text() == "old"
 
@@ -1241,9 +1241,8 @@ def test_a_title_that_a_person_moved_since_is_kept():
     picture(figure)
     axes.title.set_x(0.2)
     picture(figure)
-    assert (
-        calls.rewind().not_restored == {"object axes": f"only in part: {KEPT}"} and axes.title.get_position()[0] == 0.2
-    )
+    assert calls.rewind().not_restored == {"object axes": f"only in part: {KEPT}"}
+    assert axes.title.get_position()[0] == 0.2
 
 
 @pytest.mark.parametrize(
@@ -1506,8 +1505,6 @@ def test_what_a_kept_folder_holds_is_limited(box, tmp_path):
     calls("import os; os.remove('small.txt'); os.remove('large.bin')")
     assert not old.exists(), "nobody used it for long"
     del calls
-    import gc
-
     gc.collect()
     report = Calls(keep).rewind()
     assert (box / "small.txt").read_text() == "old" and not (box / "large.bin").exists()
@@ -1767,7 +1764,6 @@ def test_kept_files_are_never_links(box, tmp_path):
 
 
 def test_forged_notes_stop_nothing(box, tmp_path):
-
     path = str(box / "q")
     for n, entry in enumerate([
         [path, "weird", "", [33188, 1, 1], None, [0, 0]],

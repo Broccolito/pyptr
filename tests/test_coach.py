@@ -1227,7 +1227,8 @@ def test_a_run_redacts_every_secret_that_this_process_knows(monkeypatch, tmp_pat
     kept = {path.name: path.read_text() for path in folder.iterdir()}
     assert {"start1.jsonl", "start1.ipynb"} <= kept.keys() and model.requests
     said = "\n".join([sent.read_text(), repr([r.messages for r in model.requests]), *kept.values()])
-    assert "[REDACTED" in sent.read_text() and not [value for value in values if value in said]
+    assert not [value for value in values if value in said]
+    assert "[secret:DEMO_SERVICE_TOKEN]" in sent.read_text()  # the model was shown the table
 
 
 def reads_environment(request):

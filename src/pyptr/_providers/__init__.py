@@ -490,7 +490,7 @@ def models(provider: str | None = None, *, kind: str | None = None, refresh: boo
     """
     if provider and _name(provider) in names():
         rec = record(_name(provider))
-        if rec.local or "command" in rec.extra:
+        if (rec.local and rec.api != "system-one") or "command" in rec.extra:  # such a server has no list to ask for
             for module in ("openai", "_cli") if refresh else ():
                 if loaded := sys.modules.get(f"{__name__}.{module}"):
                     loaded._listings.clear()

@@ -381,9 +381,9 @@ def test_a_failed_call_keeps_no_reference_to_the_callers_data():
 FORK = pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork")
 FORKED = """
 import os, signal, sys, threading
-from pyptr import _lane
 signal.alarm(20)  # ends a process that waits forever
-os.register_at_fork(after_in_child=lambda: signal.alarm(20))
+os.register_at_fork(after_in_child=lambda: signal.alarm(20))  # before pyptr, whose own hook may be what waits
+from pyptr import _lane
 {body}
 """
 

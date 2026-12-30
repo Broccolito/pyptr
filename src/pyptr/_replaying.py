@@ -410,7 +410,7 @@ def answered(session: Any) -> bool:
     Each member's code runs in the member's own names, so it finds the element that it was given. Returns False when the
     models are to be asked, and raises as `lookup()` and `play()` do.
     """
-    from . import _lane, _ui
+    from . import _ui
     from ._workspace import caller_frame
 
     replay, scope = session.settings.get("replay") or _config.get("replay"), _scope.get()
@@ -509,8 +509,7 @@ def _step(session: Session, ui: UI, step: dict[str, Any], recording: Recording) 
         return
     returned: list[Any] = []
     call = ToolCall(f"call_{secrets.token_hex(8)}", "python", {"code": step["source"]})
-    line = redact(_tools._preview(call.args))
-    _show(session, ui, "tool_start", id=call.id, name="python", args=call.args, preview=line)
+    _show(session, ui, "tool_start", id=call.id, name="python", args=call.args, preview=_tools._preview(call.args))
     token = replayed.set(returned)
     try:
         what = f'The code recorded for "{recording.title}"'

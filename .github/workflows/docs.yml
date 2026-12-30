@@ -5,8 +5,8 @@ on:
   pull_request:
   workflow_dispatch:
 concurrency:
-  group: docs-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+  group: docs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}  # a run for main may be deploying
 permissions:
   contents: read
 jobs:
@@ -22,12 +22,12 @@ jobs:
       - run: uv sync --locked
       - run: uv run python dev/docs.py check
       - run: uv run python dev/docs.py build
-      - if: github.event_name == 'workflow_dispatch'
+      - if: github.ref == 'refs/heads/main'  # never for a pull request: its ref is refs/pull/<n>/merge
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1
         with:
           path: site
   deploy:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10

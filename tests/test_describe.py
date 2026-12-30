@@ -231,6 +231,7 @@ def test_numpy():
     assert describe(np.array(5)) == "ndarray scalar, 8 B, int64\n  5"
     row = np.zeros(1, dtype=[("a", int)])[0]
     assert "(0,)" in describe([row])  # its values are in memory
+    assert describe([row.dtype]).endswith("[dtype([('a', '<i8')])]")  # though it has a length
     words = np.array(["word" * 100 + str(i) for i in range(1000)], dtype=object)
     assert nbytes(words) > 400_000
 
@@ -315,6 +316,10 @@ def test_a_lazy_collection_inside_a_container_is_not_asked_for_its_text():
     class Mode(enum.Flag):
         READ = 1
 
+    rows = type("Rows", (list,), {})([q] * 1000)
+    assert describe(rows).endswith("[<Query>, <Query>, <Query>, <Query>, <Query>, <Query>, ...]") and describe([rows])
+    assert describe([type("Bag", (dict,), {})(a=q)]) and not asked
+
     names = type("Names", (collections.UserList,), {})(["a"])  # these get their __iter__ from the standard library
     assert "<Mode.READ: 1>" in describe([Mode.READ]) and "['a']" in describe([names])
 
@@ -328,10 +333,34 @@ def test_records_and_models_inside_a_list_show_their_fields_though_they_can_be_i
     user.name = "Bea"
     assert _workspace._signature(user) != before  # a change in place is still seen
     methods = {"__iter__": lambda self: pytest.fail("it was read"), "__len__": lambda self: pytest.fail("it was read")}
-    for name in ("sklearn.base.BaseEstimator", "sqlalchemy.engine.row.Row"):
+    for name in ("sklearn.base.BaseEstimator", "sqlalchemy.engine.row.Row", "jaxlib._jax.ArrayImpl"):
         base = type(fake(name, **methods))
         x = type("Mine", (base,), {"__repr__": lambda self: "its text"})()
         assert describe([x]).endswith("[its text]")
+    plate = type("Plate", (), {**methods, "__repr__": lambda self: "its text"})
+    assert describe([plate()]).endswith("[<Plate>]")
+    describe.register(plate)(lambda x: "a plate")
+    assert describe([plate()]).endswith("[its text]")
+
+
+def test_of_a_large_subclass_of_a_container_only_what_is_shown_gives_its_text():
+    asked = []
+
+    class Item:
+        def __repr__(self):
+            asked.append(1)
+            return "item"
+
+    for base in (list, tuple, collections.deque):
+        many = type("Many", (base,), {})([Item()] * 1000)
+        assert "item, item, item, item, item, item, ..." in describe(many) and describe([many])
+    assert len(asked) < 50
+
+
+def test_the_tags_of_a_web_page_show_their_text():
+    soup = pytest.importorskip("bs4").BeautifulSoup("<p>one</p><p>two</p>", "html.parser")
+    assert describe(soup.find_all("p")) == "ResultSet of 2: Tag\n[<p>one</p>, <p>two</p>]"
+    assert describe([soup.p]) == "list of 1: Tag\n[<p>one</p>]"  # a tag says that it has any attribute
 
 
 def test_a_relation_inside_a_list_runs_no_query():

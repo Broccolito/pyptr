@@ -196,7 +196,7 @@ def test_keys_in_an_address_are_known_to_redaction(isolated):
     )  # a project without trust cannot have words replaced
     _config.trust()
     load()
-    assert _redact.redact("treatment placeholder") == "[secret:api_key] placeholder"
+    assert _redact.redact("treatment ${T:-placeholder}") == "[secret:api_key] ${T:-placeholder}"
 
 
 def test_servers_of_plugins(isolated):
@@ -346,6 +346,19 @@ def test_a_project_that_cannot_be_written(isolated):
             _mcp.mcp_add("lab", "lab-server", scope="project")
     finally:
         isolated.chmod(0o700)
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="files have no such owners")
+def test_a_project_folder_of_another_user_stays_as_it_is(isolated, monkeypatch):
+    file = Path(".pyptr/mcp.json")
+    put(file, servers(theirs={"command": "a"}))
+    isolated.chmod(0o777)  # as /tmp is
+    monkeypatch.setattr(os, "getuid", lambda: isolated.stat().st_uid + 1)
+    before = file.read_bytes()
+    for change in (lambda: _mcp.mcp_add("a", "a", scope="project"), lambda: _mcp.mcp_remove("theirs", scope="project")):
+        with pytest.raises(ConfigError, match=r"has a \.pyptr folder that another user made\."):
+            change()
+    assert file.read_bytes() == before and os.listdir(".pyptr") == ["mcp.json"]
 
 
 def test_adding_to_a_project_keeps_its_trust():

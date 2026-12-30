@@ -55,19 +55,8 @@ SETTINGS_TEXT = """Settings: those in force and where each comes from. A person 
 
 {settings}"""
 _TOPICS = {"data": DATA_TEXT, "security": SECURITY_TEXT, "settings": SETTINGS_TEXT}  # of `help`
-METHODS = (
-    "stream",
-    "aio",
-    "step",
-    "wait",
-    "steer",
-    "cancel",
-    "fork",
-    "rewind",
-    "redo",
-    "compact",
-    "on",
-)  # public, of Session
+# the public methods of Session
+METHODS = ("stream", "aio", "step", "wait", "steer", "cancel", "fork", "rewind", "redo", "compact", "on")
 
 
 # ---------------------------------------------------------------- results
@@ -623,7 +612,8 @@ def help(name: str | None = None) -> str:
 
     Args:
         name: `"sql"`, `"pyptr.setup"`, `"session.rewind"`, `"skill:<name>/SKILL.md"` or `"<server>/<tool>"`;
-            `"security"`, `"data"` (what is sent to a provider) or `"settings"`. Without it, an overview of all that `peter` can do.
+            `"security"`, `"data"` (what is sent to a provider) or `"settings"`. Without it, an overview of all that
+            `peter` can do.
 
     Raises:
         LookupError: There is nothing of that name.

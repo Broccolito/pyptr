@@ -240,8 +240,9 @@ def test_diff():
     assert changes(before, "x\ny\nlen(d)") == ([], [], [])
     assert changes("x = 1.5", "x = x + 1; x = x + 1") == ([], ["x"], [])
     assert changes("l = [3, 1, 2]", "l.sort()") == ([], ["l"], [])
-    for same in ("n = 1", "for n in (0, 1): pass", "n = 1 / 0", "with open('/no/file') as n: pass"):
+    for same in ("n = 1", "for n in (0, 1): pass", "n = 1 / 0", "n += 1 / 0", "with open('/no/file') as n: pass"):
         assert changes("n = 1", same) == ([], [], []), same
+    assert changes("b = bytearray(3)", "b += b'x'") == changes("b = bytearray(3)", "b[0] = 1") == ([], ["b"], [])
     assert changes("class A: pass\na = A(); a.v = 1", "a.v = 2") == ([], ["a"], [])
     assert changes("class A:\n    def fit(self): self.w = 1\na = A()", "a.fit()") == ([], ["a"], [])
 

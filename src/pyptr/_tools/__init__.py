@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 
 _ROOM = 500  # tokens for the notes on top of a result that was already cut
 _DIFF_TOKENS = 4000  # of a diff that is recorded
+_START = 10_000  # characters of an argument, which can be large, that are looked at to show it in a line
 
 BLOCKED_TEXT = "Tool execution was blocked: {}"
 ABORTED_TEXT = "Tool call not executed: the run was aborted."
@@ -246,7 +247,7 @@ def _json(x: Any, indent: int | None = None) -> str:
 
 
 def _short(x: Any) -> str:
-    text = _redact.redact(_json(x))
+    text = _redact.redact(_json(x)[:_START])
     return text if len(text) <= 60 else text[:57] + "..."
 
 
@@ -365,13 +366,14 @@ def _end(run: Run, id: str, name: str, result: ToolResult, begun: float, refused
 
 
 def _preview(args: Mapping[str, Any]) -> str:
-    """One line that tells what a call does, without secrets. An import or a comment tells little."""
+    """One line that tells what a call does, without secrets."""
     first = args.get("path") or args.get("code") or next(iter(args.values()), "")
     if "questions" in args:
         with suppress(LookupError, TypeError):
             first = args["questions"][0]["question"]
-    text = (_redact.redact(first) if isinstance(first, str) else _short(first)).strip()
-    telling = re.search(r"^(?![\s#)]|import |from ).+", text, re.MULTILINE)
+    text = (_redact.redact(first[:_START]) if isinstance(first, str) else _short(first)).strip()
+    # an import or a comment tells little about code
+    telling = re.search(r"^(?![\s#)]|import |from ).+", text, re.MULTILINE) if "code" in args else None
     line = telling[0] if telling else text.partition("\n")[0]
     return line if len(line) <= 100 else line[:97] + "..."
 

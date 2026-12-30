@@ -392,11 +392,14 @@ def _settle(plots: list[Any]) -> None:
             _ = plot.viewLim
 
 
+def _ticks(content: dict[Any, Any]) -> list[Any]:
+    return [*content.get("majorTicks", ()), *content.get("minorTicks", ())]
+
+
 def _parts_drawn(content: dict[Any, Any]) -> list[Any]:
-    ticks = [*content.get("majorTicks", ()), *content.get("minorTicks", ())]
     parts = {id(key[0]) for key in content if isinstance(key, tuple)}
     fields = [(key[1] if isinstance(key, tuple) else key, y) for key, y in content.items() if id(y) not in parts]
-    return ticks + [y for n, y in fields if n not in _DRAWN | _IN_PLACE]
+    return _ticks(content) + [y for n, y in fields if n not in _DRAWN | _IN_PLACE]
 
 
 _FIGURE = How(_copy_drawn, _put_drawn, _same_drawn, _parts_drawn, lambda x: 4000, kept=_only_drawn)
@@ -1056,13 +1059,12 @@ class Checkpoints:
         if (plots := _plots(point.images)) and any(image.changed() for image in point.images):
             _settle(plots)
         changed = {id(image.x) for image in point.images if image.changed()}
-        for image in point.images if changed else ():
+        for image in point.images if plots else ():
             if id(image.x) in changed and _plots([image]) and any(image.content["_stale_viewlims"].values()):
                 # limits that were not computed yet before the call: a rewind computes them, a redo puts these back
                 changed.add(id(image.content["_viewLim"]))
-            elif _is_a(image.x, "matplotlib.axis", "Axis"):  # drawing makes more ticks like the first
-                ticks = [*image.content.get("majorTicks", ()), *image.content.get("minorTicks", ())]
-                changed |= {id(image.x)} if changed.intersection(map(id, ticks)) else set()
+            elif _is_a(image.x, "matplotlib.axis", "Axis") and changed.intersection(map(id, _ticks(image.content))):
+                changed.add(id(image.x))  # drawing makes more ticks like the first
         point.images = [image for image in point.images if id(image.x) in changed]
         for image in point.images:
             image.finish()

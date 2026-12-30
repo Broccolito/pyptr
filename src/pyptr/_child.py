@@ -1,7 +1,8 @@
 """One trial of a harness in a process of its own: `python -m pyptr._child JOB RESULT`.
 
 `coach()` wrote the job as JSON, and what the trials share, such as the person's objects and tools, as pickles. The
-result is JSON: the code of a trial could change it, so its reader trusts nothing in it and never unpickles.
+secrets to redact come on standard input, because no file may hold them. The result is JSON: the code of a trial could
+change it, so its reader trusts nothing in it and never unpickles.
 """
 
 from __future__ import annotations

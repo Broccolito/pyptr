@@ -187,7 +187,9 @@ def test_patterns_at_the_start_of_an_escaped_line(before):
     assert through(text, iter(lambda: 1, 0)) == redact(text)
 
 
-@pytest.mark.parametrize("start", ["gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "xapp-1-", "xoxa-", "xoxe-", "xoxp-"])
+@pytest.mark.parametrize(
+    "start", ["gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "xapp-1-", "xoxa-", "xoxe-", "xoxp-", "xoxr-", "xoxs-"]
+)
 def test_the_other_tokens_of_github_and_slack(start):
     name = "github-token" if start.startswith("g") else "slack-token"
     assert redact(f"x {start}{made(36)} y") == f"x [secret:{name}] y"

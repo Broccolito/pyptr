@@ -724,22 +724,23 @@ def test_network_settings_that_cannot_be_used_are_named(server, network, monkeyp
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "llm.example.org"])
-def test_a_refused_certificate_is_final_and_says_what_to_do(host):
-    import httpx2
-
-    refused = httpx2.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate")
-    error = _http._unreachable(refused, f"https://{host}/v1", {})
-    assert f"{host} has a certificate that this computer does not trust: [SSL" in error.message
-    assert "SSL_CERT_FILE" in error.hint
-    assert not error.retryable
-
-
-@pytest.mark.parametrize("reason", ["“127.0.0.1” certificate is not trusted", "the host's certificate is not trusted"])
-def test_the_reason_the_system_gives_for_a_refused_certificate_is_plain_text(reason):
+@pytest.mark.parametrize("reason", ["the host's certificate is not trusted", "“127.0.0.1”证书不受信任"])
+def test_a_refused_certificate_is_final_and_says_what_to_do(server, network, monkeypatch, host, reason):
+    import socket
     import ssl
 
-    import httpx2
+    import truststore
 
-    # as the check of macOS and Windows raises it
-    refused = httpx2.ConnectError(str(ssl.SSLCertVerificationError(reason)))
-    assert _http._unreachable(refused, "https://127.0.0.1/v1", {}).message.endswith(f"does not trust: {reason}")
+    def refuse(*args, **more):  # as the check of macOS and Windows does, in the language of the system
+        error = ssl.SSLCertVerificationError(reason)
+        error.verify_message = reason
+        raise error
+
+    connect = socket.create_connection
+    monkeypatch.setattr(socket, "create_connection", lambda address, *args, **more: connect(server.server_address))
+    monkeypatch.setattr(truststore.SSLContext, "wrap_socket", refuse)
+    with pytest.raises(ProviderError) as error:
+        _http.send("GET", f"https://{host}/v1")
+    assert error.value.message == f"{host} has a certificate that this computer does not trust: {reason}"
+    assert "SSL_CERT_FILE" in error.value.hint
+    assert not error.value.retryable

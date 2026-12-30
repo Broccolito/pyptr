@@ -1082,7 +1082,7 @@ def test_aio_raises_and_cancels():
 
 
 @pytest.mark.parametrize("new", [False, True])
-@pytest.mark.parametrize("how", ["call", "background", "aio"])
+@pytest.mark.parametrize("how", ["call", "background", "aio", "stream"])
 def test_a_call_refused_at_the_start_leaves_nothing_behind(monkeypatch, how, new):
     model = fake("ok")
     s = None if new else new_session(ns={}, model=model)
@@ -1091,6 +1091,8 @@ def test_a_call_refused_at_the_start_leaves_nothing_behind(monkeypatch, how, new
         patch.setattr(Path, "cwd", Path("no such folder").stat)
         if how == "aio":
             asyncio.run(peter.aio("Refused", **options))
+        elif how == "stream":
+            list(peter.stream("Refused", **options))
         else:
             peter("Refused", background=how == "background", **options).wait()
     s = caught.value.session if new else s

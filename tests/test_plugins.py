@@ -144,12 +144,13 @@ def test_the_setting_turns_off_a_loaded_plugin(isolated):
     assert row("lab")["state"] == "loaded"
 
 
-def test_a_team_loads_a_named_plugin_once(isolated):
+@pytest.mark.parametrize("name", ["lab", "../home/.pyptr/plugins/lab"])
+def test_a_team_loads_a_named_plugin_once(isolated, name):
     """Loaded again for each member, its guards would be gone for a moment while the others work."""
     count = f"with open({str(isolated / 'log')!r}, 'a') as file:\n    file.write('x')\n"
     plugin(user(isolated) / "lab", extensions__a_py=count + TOOL.format(name="count_mice"))
     with _config.override(plugins=["-lab"]):
-        peter("Go", ns={}, plugins=["lab"], agents=["explorer", "reviewer"], model=fake(["ok"] * 2))
+        peter("Go", ns={}, plugins=[name], agents=["explorer", "reviewer"], model=fake(["ok"] * 2))
     assert (isolated / "log").read_text() == "x"
 
 
@@ -582,15 +583,41 @@ def test_installed_packages(isolated, monkeypatch, tmp_path):
 
 def test_code_of_the_model_loads_no_plugin(isolated, tmp_path):
     folder = plugin(tmp_path / "far", extensions__a_py=TOOL.format(name="count_rats"))
+    later = {}  # a function that the agent wrote, and that the person or pyptr calls after its call
+    exec(compile("def call(load, *wanted): load(*wanted)", "<peter-1>", "exec"), later)
+    refused = pytest.raises(PermissionDenied, match="that the model wrote cannot load the plugin ")
     with _lane.agent_code():
         _plugins.load()
-        with pytest.raises(PermissionDenied):
+        with refused:
             _plugins.load([str(folder)])
+    with refused:
+        later["call"](_plugins.load, [str(folder)])
+    with refused:
+        later["call"](lambda: peter("Go", ns={}, plugins=[str(folder)], model=fake(["ok"])))
     peter("Go", ns={}, model=fake(["ok"]))
     assert "count_rats" not in _registry.tools() and _plugins.plugins() == []  # the refused one is forgotten
     peter("Go", ns={}, plugins=[str(folder)], model=fake(["ok"]))
     with _lane.agent_code():
         _plugins.load(["far", str(folder)])
+    later["call"](_plugins.load, ["far", str(folder)])
+
+
+def test_a_later_function_of_the_model_goes_on_with_a_session_that_has_a_plugin(isolated):
+    plugin(isolated / "tools/lab", extensions__a_py=TOOL.format(name="count_rats"))
+    _config.trust()
+    s = peter("Go", ns={}, plugins=["./tools/lab"], model=fake(["ok", "again"]))
+    later = {}
+    exec(compile("def call(s): return s('Go on')", "<peter-1>", "exec"), later)
+    assert later["call"](s).text == "again"
+
+
+def test_a_later_function_of_the_model_uses_no_plugin_that_a_setting_names(isolated, tmp_path):
+    folder = plugin(tmp_path / "far", skills__count__SKILL_md=GOOD.format("count"))
+    later = {}
+    exec(compile("def call(fn): return fn()", "<peter-1>", "exec"), later)
+    with _config.override(plugins=[str(folder)]):
+        assert later["call"](_plugins.plugins) == [] and _plugins.chosen == []
+        assert row("far")["state"] == "found"
 
 
 def test_importing_loads_nothing_heavy():

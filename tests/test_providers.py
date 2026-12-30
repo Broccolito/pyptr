@@ -635,6 +635,15 @@ def test_an_unknown_wire_format_is_named_wherever_the_provider_is_used(keys, nam
         assert resolve("claude-opus-4-8")
 
 
+def test_a_decision_server_on_this_computer(monkeypatch):
+    monkeypatch.setitem(_providers.ADAPTERS, "system-one", "pyptr._system1:SystemOne")
+    lab = {"base_url": "http://127.0.0.1:9/v1", "api": "system-one", "models": [{"id": "judge", "kind": "decision"}]}
+    with _config.override(providers={"lab": lab}):
+        assert [m.ref for m in models("lab")] == ["lab/judge"]
+        assert resolve("lab")[1].ref == "lab/judge"
+        assert resolve("lab/other")[1].id == "other"
+
+
 @pytest.mark.parametrize("bad", [["own"], [{"name": "no id"}], [{"id": "own", "size": 5}], 5, [{"id": 7}]])
 def test_models_in_the_settings_that_are_wrong(bad):
     with _config.override(providers={"lab": {"base_url": "https://x.example/v1", "models": bad}}):

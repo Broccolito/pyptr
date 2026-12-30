@@ -749,6 +749,8 @@ def test_a_provider_is_chosen_by_its_id_too(monkeypatch):
         assert _setup.Terminal().choose("Which?", rows) == labels.index(label), name
     answers = ["on", "?", "q", ""]
     assert _setup.Terminal().choose("Which?", rows) is None and not answers
+    answers = ["5", "7b"]  # no fifth row: a wrong number is asked again, and is not a part of a name
+    assert _setup.Terminal().choose("Which?", ["llama3.1:8b", "qwen2.5:7b"]) == 1 and not answers
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="there a question goes to standard output")
@@ -784,9 +786,10 @@ def test_a_hidden_question_leaves_the_warning_filters_alone(monkeypatch):
         asks.start()
         typing.wait(0.3)
     assert typing.wait(60)
-    with _gate.without_warnings():  # and is not held up while the person types
-        pass
-    answered.set()
+    assert not _gate._filters.locked()  # reading code is not held up while the person types
+    with _gate.without_warnings():  # the answer comes while it reads code again
+        answered.set()
+        asks.join(0.3)
     asks.join()
     assert warnings.filters == before
 

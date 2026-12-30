@@ -451,19 +451,13 @@ def test_versions_are_kept(no_browser):
     assert not (HERE / "demo/v003").exists()
 
 
-TABLE = FILE.replace("BODY", "f'{len(survey)} rows'.encode()")
-
-
 def test_a_version_runs_on_the_objects_of_the_session_and_keeps_only_its_file(no_browser):
     write("demo")
     rows = {"BODY": b"then", "app": 1}
     _app._publish_file("demo", None, rows, None, False)
     assert set(stored("demo")["versions"][0]) == {"n", "created", "checks"}
-    assert sorted(p.relative_to(HERE / "demo").as_posix() for p in (HERE / "demo").rglob("*") if p.is_file()) == [
-        "app.py",
-        "artifact.json",
-        "v001/app.py",
-    ]
+    files = {p.relative_to(HERE / "demo").as_posix() for p in (HERE / "demo").rglob("*") if p.is_file()}
+    assert files == {"app.py", "artifact.json", "artifact.json.lock", "v001/app.py"}
     BODY = b"now"
     assert BODY and fetch(artifacts("demo", version=1).url)[1] == "now"
 
@@ -473,7 +467,10 @@ LOAD_FIRST = "Load the objects, for example by replaying the notebook, then open
 
 @pytest.mark.parametrize("where", ["file", "request"])
 def test_a_version_whose_objects_are_not_in_the_session_says_to_load_them(no_browser, where):
-    write("demo", TABLE + "\nlen(survey)\n" * (where == "file"))
+    if where == "file":
+        write("demo", "len(survey)\n" + FILE)
+    else:  # before the answer starts, so that the request fails
+        write("demo", FILE.replace("    await", "    len(survey)\n    await", 1))
     app("demo", launch=False)
     if where == "file":
         with pytest.raises(PyptrError, match=r"\(stage launch\): NameError: name 'survey' is not defined") as caught:

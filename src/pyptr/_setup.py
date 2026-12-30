@@ -146,7 +146,7 @@ class Terminal:
 
 def _named(answer: str, options: Sequence[str]) -> int | None:
     """The one option that has these letters and digits, as in claude-code, else the one that has these words."""
-    words = re.findall(r"\w+", answer.lower())
+    words = [] if answer.isdecimal() else re.findall(r"\w+", answer.lower())  # a number is a place in the list
     labels = [option.partition(" (")[0].lower() for option in options]
     same = [at for at, label in enumerate(labels) if re.sub(r"\W", "", label) == "".join(words)]
     same = same or [at for at, label in enumerate(labels) if set(words) <= set(re.findall(r"\w+", label))]

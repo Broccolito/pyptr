@@ -205,8 +205,8 @@ class _Client:
             if message.get("method") == "notifications/cancelled":
                 params = message.get("params")
                 wanted = params.get("requestId") if isinstance(params, dict) else None
-                if isinstance(wanted, str | int) and wanted in self._open:  # it gets no answer
-                    del self._open[wanted]
+                if isinstance(wanted, str | int) and (thread := self._open.pop(wanted, None)):
+                    self._threads.discard(thread)  # it gets no answer
                     self.bridge.cancel(wanted)
             elif isinstance(id, str | int):
                 self._open[id] = thread = threading.Thread(target=self._answer, args=(message, id), daemon=True)

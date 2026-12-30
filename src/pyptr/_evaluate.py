@@ -44,7 +44,7 @@ from contextlib import contextmanager
 from types import CodeType, ModuleType
 from typing import IO, Any, TextIO, cast
 
-from . import _lane, _workspace
+from . import _gate, _lane, _workspace
 from ._config import AGENT_ENV
 from ._describe import InOrder, fields_of
 from ._errors import Cancelled, Denied
@@ -611,7 +611,7 @@ class _Evaluation:
 
 _raise_in = ctypes.pythonapi.PyThreadState_SetAsyncExc  # at the next step of Python code in a thread
 # The import system at work itself. Interrupted there, it can keep a lock, and then every import hangs.
-_IMPORTING = vars(importlib._bootstrap)  # type: ignore[attr-defined]
+_IMPORTING = vars(importlib._bootstrap)
 
 
 def _stop_in(thread: int) -> bool:
@@ -661,9 +661,7 @@ def _chain(error: Any) -> Iterator[Any]:
 
 def _traceback(error: BaseException) -> list[str]:
     """The traceback as Python prints it, without pyptr's own frames."""
-    from ._gate import trusted
-
-    with trusted():  # it reads the source of each frame
+    with _gate.trusted():  # it reads the source of each frame
         whole = traceback.TracebackException.from_exception(error)
         for each in _chain(whole):
             each.stack[:] = [frame for frame in each.stack if _workspace.place(frame.filename) != "pyptr"]
@@ -739,10 +737,8 @@ def _bounded(data: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(part, bytes):
             part = base64.b64encode(part).decode()
         with contextlib.suppress(TypeError, ValueError):  # not JSON
-            if (
-                part is not None
-                and len(part if isinstance(part, str) else json.dumps(part, allow_nan=False)) <= RICH_LIMIT
-            ):
+            text = part if isinstance(part, str) else json.dumps(part, allow_nan=False)
+            if part is not None and len(text) <= RICH_LIMIT:
                 kept[str(mime)] = part
     return kept
 
@@ -751,9 +747,8 @@ def _png(figure: Any) -> bytes:
     from matplotlib.transforms import Bbox
 
     from . import _config
-    from ._gate import trusted
 
-    with trusted():
+    with _gate.trusted():
         side = _config.get("result.image_side")
     file = io.BytesIO()
     figure.draw_without_rendering()  # puts everything in its place; "tight" does this too, but after the dpi is chosen
@@ -958,9 +953,7 @@ def _variable(run: _Evaluation, original: Any, environ: Any, name: Any) -> Any:
     """A read of one environment variable. Python has no audit event for it."""
     value = original(environ, name)
     if getattr(_names, "kept", {}).get(id(name)) is not name:
-        from ._gate import read_variable
-
-        read_variable(os.fsdecode(name))
+        _gate.read_variable(os.fsdecode(name))
     return value
 
 
@@ -1030,20 +1023,16 @@ def _route_pyplot(pyplot: Any) -> None:
 def _switch(run: _Evaluation, original: Any, *args: Any, **kwargs: Any) -> None:
     """`matplotlib.use("Agg")`, which agent code often starts with, would close the person's windows for good."""
     if not any(isinstance(x, str) for x in (*args, *kwargs.values())):
-        from ._gate import trusted
-
-        with trusted():
+        with _gate.trusted():
             contextvars.Context().run(original, *args)  # matplotlib finds out which backend the person has
 
 
 def _worker(run: _Evaluation, original: Any, *args: Any, **kwargs: Any) -> Any:
     """What a spawned worker process gets. It runs the main script again, and with it the call that waits here."""
-    from ._gate import trusted
-
     data = original(*args, **kwargs)
     main = sys.modules["__main__"]
     if data.keys() & {"init_main_from_path", "init_main_from_name"}:
-        with trusted():
+        with _gate.trusted():
             source = "".join(linecache.getlines(getattr(main, "__file__", None) or "", vars(main)))
         if "__main__" not in source:
             raise RuntimeError(

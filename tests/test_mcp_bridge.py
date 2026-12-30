@@ -179,10 +179,16 @@ def test_the_end_of_the_stream_stops_what_runs(start):
     client.end()
 
 
-def test_the_end_of_the_stream_waits_for_an_answer_that_is_being_written(monkeypatch):
+@pytest.fixture
+def reading(monkeypatch):
+    """Runs the client's end in this process: the lines that `source` yields, until they end."""
     monkeypatch.setattr(bridge, "LAST", 60)
     monkeypatch.setattr(bridge, "GRACE", 0)
     monkeypatch.setattr(os, "_exit", lambda code: None)
+    return bridge._Client
+
+
+def test_the_end_of_the_stream_waits_for_an_answer_that_is_being_written(reading):
     writing, ended = threading.Event(), []
 
     def source():
@@ -195,9 +201,29 @@ def test_the_end_of_the_stream_waits_for_an_answer_that_is_being_written(monkeyp
             ended.append(client.done.wait(0.3))
             return super().write(data)
 
-    client = bridge._Client(source(), sink := Sink())
+    client = reading(source(), sink := Sink())
     client.read()
     assert ended == [False] and json.loads(sink.getvalue())["id"] == 1
+
+
+def test_the_end_of_the_stream_does_not_wait_for_a_cancelled_call(reading, monkeypatch):
+    running, over, ended = threading.Event(), threading.Event(), []
+
+    def dispatch(message, target):  # a call in the user's session, which is not stopped from here
+        running.set()
+        ended.append(client.done.wait(20))
+        over.set()
+        return {"id": message["id"]}
+
+    def source():
+        yield b'{"jsonrpc": "2.0", "id": 1, "method": "tools/call"}\n'
+        assert running.wait(60)
+        yield b'{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}\n'
+
+    monkeypatch.setattr(bridge, "dispatch", dispatch)
+    client = reading(source(), sink := io.BytesIO())
+    client.read()
+    assert over.wait(60) and ended == [True] and sink.getvalue() == b""
 
 
 def test_it_ends_even_when_the_code_does_not_stop(start):

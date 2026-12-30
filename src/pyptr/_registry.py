@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from ._errors import ConfigError, PermissionDenied
-from ._lane import fork_safe, in_agent
+from ._lane import by_agent, fork_safe
 from ._redact import redact
 from ._text import Listing, closest
 from ._types import EVENTS, Event, Image, Message, ModelInfo, Request, Text, Tool, ToolResult
@@ -90,9 +90,9 @@ def drop(chosen: Callable[[str, _Entry], bool]) -> bool:
 
 def _add_public(kind: str, name: str, value: Any, fn: Any) -> bool:
     """Add for the person or a plugin. PermissionDenied when the model's own code does it."""
-    if in_agent():
+    if by_agent():
         raise PermissionDenied(
-            f"Code that the model runs cannot add a {kind} to pyptr.", hint="Ask the user to run it."
+            f"Code that the model wrote cannot add a {kind} to pyptr.", hint="Ask the user to run it."
         )
     if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn):
         raise ConfigError(
@@ -772,8 +772,8 @@ def listing(*, remove: Any = None) -> list[dict[str, str]]:
         >>> pyptr.registry(remove=count_rows)
     """
     if remove is not None:
-        if in_agent():
-            raise PermissionDenied("Code that the model runs cannot remove anything from pyptr.")
+        if by_agent():
+            raise PermissionDenied("Code that the model wrote cannot remove anything from pyptr.")
         if not drop(lambda name, entry: entry.source != "builtin" and (name == remove or entry.fn == remove)):
             raise ConfigError(f"Nothing was added as {remove!r}.", hint="pyptr.registry() lists what was.")
     return Listing(

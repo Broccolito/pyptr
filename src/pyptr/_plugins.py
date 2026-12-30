@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import _config, _registry, _skills
 from ._errors import ConfigError, PermissionDenied, PyptrError
-from ._lane import fork_safe, in_agent
+from ._lane import by_agent, fork_safe
 from ._redact import redact
 from ._text import Listing
 
@@ -280,7 +280,7 @@ def prepare(session: Session) -> list[str]:
         ConfigError: `plugins=` or `skills=` names something that is not there or not trusted.
     """
     wanted, above = _skills.names(session.settings.get("plugins")), session.parent
-    while above is not None and not in_agent():  # what a call names stays for its sub-agents
+    while above is not None and not by_agent():  # what a call names stays for its sub-agents
         wanted += _skills.names(above.settings.get("plugins"))
         above = above.parent
     load(wanted)
@@ -297,13 +297,14 @@ def load(wanted: Iterable[str] = ()) -> None:
     A plugin whose code or manifest changed is taken back first and loaded again; one that is hidden or not trusted any
     more is only taken back. Code of the model loads none.
     """
-    if in_agent():
-        loaded = [plugin for plugin in known() if plugin.loaded]
+    if by_agent():
+        loaded = {x for plugin in known() if plugin.loaded for x in (plugin.name, plugin.path)}
         for text in wanted:  # nothing is remembered of what it asks for: the next session would load it
-            if not any(text in (plugin.name, str(plugin.path)) for plugin in loaded):
-                raise PermissionDenied(f"Code that the model runs cannot load the plugin {text}.")
+            if not loaded & {text, _folder(text) or text}:
+                raise PermissionDenied(f"Code that the model wrote cannot load the plugin {text}.")
         return
     wanted = list(wanted)
+    asked = {*wanted, *map(_folder, wanted)}
     with _lock:
         for plugin in list(_known.values()):
             if plugin.path and not plugin.entry and plugin.stamp != _stamp(plugin.path):
@@ -311,7 +312,7 @@ def load(wanted: Iterable[str] = ()) -> None:
         _choose()
         for plugin in known():
             # one that is off but named stays: its guards must not be gone for a moment while others of a team work
-            named = plugin.blocked == "off" and (plugin.name in wanted or str(plugin.path) in wanted)
+            named = plugin.blocked == "off" and (plugin.name in asked or plugin.path in asked)
             if plugin.loaded and plugin.blocked and not named:
                 _forget(plugin)
         for plugin in known():
@@ -327,7 +328,7 @@ def load(wanted: Iterable[str] = ()) -> None:
 
 def _choose() -> None:
     """Find the plugins that the setting names. One that is not there is news for the person."""
-    if in_agent():  # code of the model adds none
+    if by_agent():  # code of the model adds none
         return
     with _lock:
         for text in _config.get("plugins"):
@@ -352,13 +353,8 @@ def _forget(plugin: _Plugin) -> None:
 
 def _named(text: str, base: Path | None = None) -> _Plugin:
     """The plugin of a name, or in a folder when the text looks like a path, which may be relative to `base`."""
-    folder: Path | None = None
     if re.search(r"[/\\]|^[.~]", text):
-        with suppress(OSError, ValueError, RuntimeError):  # it is no path
-            there = Path(base or "", os.path.expanduser(text)).resolve()
-            if there.is_dir() or (there.suffix == ".py" and there.is_file()):
-                folder = there
-        if folder is None:
+        if (folder := _folder(text, base)) is None:
             raise ConfigError(f"There is no folder or Python file {text}.")
     else:
         found = known()
@@ -375,6 +371,15 @@ def _named(text: str, base: Path | None = None) -> _Plugin:
     if plugin.blocked == "untrusted":
         raise ConfigError(f"The plugin {text} is in a project that is not trusted.", hint=_skills.UNTRUSTED_TEXT)
     return plugin
+
+
+def _folder(text: str, base: Path | None = None) -> Path | None:
+    """The folder or Python file of a path, which may be relative to `base`; None when there is none."""
+    with suppress(OSError, ValueError, RuntimeError):  # it is no path
+        there = Path(base or "", os.path.expanduser(text)).resolve()
+        if there.is_dir() or (there.suffix == ".py" and there.is_file()):
+            return there
+    return None
 
 
 def _installed(name: str) -> Path | None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import gc
 import http.client
 import json
@@ -259,15 +260,17 @@ def test_in_a_deleted_folder(serve, tmp_path):
 
 
 def test_figures_come_back_as_images(serve):
+    png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\1\0\0\0\1IEND\xaeB`\x82"  # one pixel, by its header
+
     class Figure:
         def _repr_png_(self):
-            return b"\x89PNG\r\n\x1a\n"
+            return png
 
     handle = serve(ns={"figure": Figure()})
     message = request("tools/call", {"name": "python", "arguments": {"code": "figure"}})
     content = pumped(lambda: send(handle, message))[2]["result"]["content"]
     assert [block["type"] for block in content] == ["text", "image"]
-    assert content[1]["mimeType"] == "image/png" and content[1]["data"].startswith("iVBOR")
+    assert content[1]["mimeType"] == "image/png" and base64.b64decode(content[1]["data"]) == png
 
 
 def test_inspect(serve):

@@ -22,6 +22,7 @@ from pyptr import _auth, _config, _lane, _mcp, _text
 from pyptr._errors import McpError, PermissionDenied, SetupError
 from pyptr._mcp import client
 from pyptr._mcp.config import load
+from pyptr._types import Image, Text
 
 NAMES = sys.modules["pyptr._mcp.namespace"]
 SERVER = str(Path(__file__).parent / "fixtures" / "mcp_server.py")
@@ -435,6 +436,9 @@ def test_pictures_beside_structured_content_are_kept():
     both = client._result({"content": blocks, "structuredContent": {"n": 3}}).value
     assert both == {"n": 3} and both.text == "a dot" and [image.media_type for image in both.images] == ["image/png"]
     assert type(client._result({"content": blocks[:1], "structuredContent": {"n": 3}}).value) is dict
+    both = client._result({"content": blocks, "structuredContent": [1, 2]}).value  # a list has no place for them
+    assert both == {"result": [1, 2]} and both.text == "a dot" and len(both.images) == 1
+    assert client._result({"content": blocks[:1], "structuredContent": [1, 2]}).value == [1, 2]
 
 
 def test_binary_results_are_kept_as_bytes():
@@ -1118,6 +1122,16 @@ def test_the_schema_of_a_direct_tool_is_one_that_providers_take(answered):
     }
     sent = json.loads(tool.fn(None, **{first: "a", second: 3, third: 1}).text.removeprefix("s/t "))
     assert sent == {"filter[name]": "a", "max-results": 3, long: 1}
+
+
+def test_a_direct_tool_sends_only_images_that_providers_take(monkeypatch):
+    listed("s", "plot", exposure="direct")
+    result = client.Result(images=[Image(b"<svg/>", "image/svg+xml"), Image(base64.b64decode(PNG), "image/jpeg")])
+    monkeypatch.setattr(NAMES, "connection", lambda spec: SimpleNamespace(call=lambda *_: result))
+    [tool] = _mcp.direct_tools()
+    done = tool.fn(None)
+    assert done.content == [Text("[image/svg+xml, 6 bytes, not shown]"), Image(base64.b64decode(PNG), "image/png")]
+    assert done.value == result.images  # what code gets is what the server sent
 
 
 def test_listing_tools(add):

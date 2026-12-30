@@ -403,7 +403,7 @@ class NotebookUI(PlainUI):
 
     def _approve(self, request: Approval) -> Answer:
         title = safe(f"{request.tool} · {request.summary}")  # whole: it may list several things
-        call = _Call("", title, safe(request.detail or request.summary), _LANGUAGES.get(request.tool, ""))
+        call = _Call("", title, safe(request.detail), _LANGUAGES.get(request.tool, ""))
         same = self._call is not None and self._call.code == call.code
         answer = Answer(False)
         self._show_text(done=True)

@@ -55,6 +55,12 @@ def test_which_front_end(monkeypatch):
         assert _ui.pick(None) is not mine and not _ui.pick(None).can_ask
 
 
+def test_a_question_during_agent_code_is_asked_for_the_person():
+    with _lane.agent_code():
+        assert _ui.as_person(lambda: (_lane.in_agent(), _lane.by_agent())) == (False, False)
+        assert _lane.in_agent()
+
+
 def test_verbose_without_a_person():
     with _config.override(verbose=True):
         ui = _ui.pick(None)

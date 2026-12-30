@@ -477,7 +477,11 @@ def _own_file(scope: str) -> Path:
     root = _config.project_root()
     if root is None:
         raise ConfigError("The home directory is not a project.", hint='Use scope="user".')
-    return root / ".pyptr" / "mcp.json"
+    if (folder := _config.project_dir()) is None:
+        raise ConfigError(
+            f"{root} has a .pyptr folder that another user made.", hint="Start Python in a folder of your own."
+        )
+    return folder / "mcp.json"
 
 
 def _update(path: Path, scope: str, name: str, entry: dict[str, Any] | None) -> None:

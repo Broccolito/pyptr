@@ -362,6 +362,9 @@ def _fitted(function: Callable[..., Any]) -> Callable[..., str]:
 
 describe.register = describer  # type: ignore[method-assign]
 _register(object)(_fitted(_plain))
+# collections and arrays in memory: registered, so inside a container they show their own text (`_Repr.repr_instance`)
+_register("pydantic.BaseModel", "sklearn.BaseEstimator", "sqlalchemy.Row")(_fitted(_plain))
+_register("cupy.ndarray", "jaxlib.ArrayImpl", "numpy.dtype", "bs4.Tag")(_fitted(_plain))
 
 
 def _fit(lines: Sequence[str], budget: int) -> str:
@@ -423,16 +426,6 @@ class InOrder(reprlib.Repr):
         return super().repr_frozenset(x if len(x) <= 1000 else frozenset(itertools.islice(x, 1001)), level)
 
 
-@typed
-def _in_memory(x: Any, /) -> bool:
-    """Whether an object of a package is known to hold its data, so that its text needs no query."""
-    return any(known.find(type(x)) is not known.__wrapped__ for known in (shape_of, _held))
-
-
-# not in `shape_of`, or a change in place would no longer be seen
-_in_memory.register("pydantic.BaseModel", "sklearn.BaseEstimator", "sqlalchemy.Row")(lambda x: True)
-
-
 class _Repr(InOrder):
     def repr_str(self, x: str, level: int) -> str:
         """Secrets go before the middle does: half a key is no longer recognized."""
@@ -443,12 +436,16 @@ class _Repr(InOrder):
     def repr_instance(self, x: Any, level: int) -> str:
         """The same for the text an object gives. Of bytes only the ends are turned into text.
 
-        A collection of a package that is not known to be in memory gives none: making it can run a query.
+        A collection of a package without a describer gives none, nor does lazy data: making it can run a query.
         """
         cls = type(x)
         own = [vars(c) for c in cls.__mro__ if c.__module__.partition(".")[0] not in sys.stdlib_module_names]
-        if not _in_memory(x) and any("__iter__" in c or "__len__" in c for c in own):
+        if describe.find(cls) in (describe.find(object), _lazy) and any("__iter__" in c or "__len__" in c for c in own):
             return f"<{cls.__name__}>"
+        for kind in (list, tuple, set, frozenset, deque, dict):
+            if cls.__repr__ is kind.__repr__:  # a subclass is cut like its base, before its items give their text
+                cut: str = getattr(self, f"repr_{kind.__name__}")(x, level)
+                return cut
         n = self.maxother
         text = _whole.repr_instance(x[:n] + x[-n:] if isinstance(x, bytes) and len(x) > 2 * n else x, level)
         return text if len(text) <= n else f"{_start(text, n // 2 - 2)}...{_end(text, n // 2 - 1)}"
@@ -541,7 +538,7 @@ def _stats(values: list[Any], n: int) -> str:
         if len(counts) <= 3 and not about:
             return shown + gaps
         return f"{'at least ' if about else ''}{len(counts):,} distinct, such as {shown}{gaps}"
-    if all(hasattr(v, "isoformat") for v in there):
+    if all(hasattr(type(v), "isoformat") for v in there):
         try:
             low, high = (str(v).removesuffix(" 00:00:00") for v in (min(there), max(there)))
             return f"{about}{low} to {high}{gaps}"
@@ -732,9 +729,10 @@ def _stored(x: Any) -> str:
     return f"{x.nnz:,} values stored" + (f" ({100 * x.nnz / cells:.2g}% of the cells)" if cells else "")
 
 
-@describe.register("polars.LazyFrame", "pyarrow.Dataset", "pyarrow.RecordBatchReader")
-@describe.register("duckdb.DuckDBPyRelation", "_duckdb.DuckDBPyRelation")
-def _(x: Any, budget: int) -> str:
+@_register("polars.LazyFrame", "pyarrow.Dataset", "pyarrow.RecordBatchReader")
+@_register("duckdb.DuckDBPyRelation", "_duckdb.DuckDBPyRelation")
+@_fitted
+def _lazy(x: Any, budget: int) -> str:
     """Data that is not in memory: its rows are neither read nor counted."""
     if hasattr(x, "collect_schema"):
         found: list[tuple[str, Any]] | None = _within(5, lambda: list(x.collect_schema().items()))

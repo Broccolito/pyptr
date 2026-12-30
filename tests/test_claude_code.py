@@ -273,10 +273,8 @@ def test_a_tool_may_end_the_run(claude):
 def test_a_kernel_that_stops_at_a_message_stops_its_calls(claude):
     claude.plays([{"tools": [{"name": "python", "id": f"t{i}"}]} for i in range(3)])
     stream = claude.route.stream(claude.request())
-    asked = 0
-    for item in stream:  # as the kernel does at its limit of model requests
-        asked += isinstance(item, Message) and item.role == "assistant"
-        if asked == 2:
+    for item in stream:  # as the kernel does at its limit of model requests: where the next message begins
+        if claude.calls and isinstance(item, Delta):
             break
     stream.close()
     assert len(claude.calls) == 1 and claude.gone()

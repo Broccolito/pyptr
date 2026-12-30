@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import functools
 import gc
 import json
 import logging
@@ -31,7 +32,7 @@ from pyptr._gateway import peter
 from pyptr._providers.fake import fake
 from pyptr._redact import register_secret
 from pyptr._session import Input, Session, new_session, wait
-from pyptr._types import Answer, Message, Tool
+from pyptr._types import Answer, Message, Text, Tool, ToolCall
 
 LONG = 60  # seconds: only a test that hangs gets there
 NO_ARGUMENTS = {"type": "object", "properties": {}}
@@ -377,6 +378,7 @@ def test_a_question_of_a_run_that_was_cancelled_is_not_asked(person):
 
 
 def test_a_question_of_a_sub_agent_that_was_cancelled_alone_is_not_asked(person):
+    person.answers = [Answer(True)]
     pyptr.permissions(ask="write(**/a.txt)", scope="user")
     ns = {"model": fake([code("open('a.txt', 'w').close()"), "no"])}
     s = peter("go", ns=ns, model=fake([code("sub = peter('sub', model=model)"), "ok"]), mode="auto", run=False)
@@ -905,6 +907,25 @@ def test_a_rewind_says_that_the_calls_of_an_earlier_process_stay_done():
     assert report.not_restored.keys() == {"objects and files of earlier calls"}
 
 
+def test_a_rewind_knows_the_calls_of_a_route_that_runs_them_itself():
+    """Claude Code and Codex: one request gives several replies with calls."""
+
+    class Route(type(fake())):
+        runs_tools = True
+
+        def stream(self, request):
+            for n, text in enumerate(("a = 1", "b = 2")):
+                call = ToolCall(f"c{n}", "python", {"code": text})
+                result = request.options["call_tool"](call)
+                yield Message("assistant", [call], "fake", "scripted", stop_reason="tool_use")
+                yield Message("tool", list(result.content), tool_call_id=call.id, tool_name=call.name)
+            yield Message("assistant", [Text("ok")], "fake", "scripted", stop_reason="stop")
+
+    s = peter("go", ns={}, model=Route(["-"], "fake", "chat"))
+    report = s.rewind(0)
+    assert report.restored.keys() == {"object a", "object b"} and not report.not_restored
+
+
 @pytest.mark.parametrize("most", [None, 1])
 def test_the_file_tells_how_a_session_stands_after_a_rewind_and_a_redo(most):
     s = ask([code("a = 1"), "ok"], run=False, max_turns=most)
@@ -919,6 +940,15 @@ def test_the_file_tells_how_a_session_stands_after_a_rewind_and_a_redo(most):
         s.redo()
         assert in_file(s) == in_memory(s) == before
         assert _store._row(s.file)["status"] == s.status
+    assert s.notebook.read_text(encoding="utf-8").count("The run ended") == (1 if most else 0)
+
+
+def test_a_redo_in_a_sub_agent_does_not_tell_of_it_again():
+    s = ask([code("sub = peter('sub', model=model)"), "ok"], ns={"model": fake("sub done")})
+    s.children[0].rewind(-1)
+    s.children[0].redo()
+    s("again", model=fake([code("y = 1"), "ok"]))
+    assert s.notebook.read_text(encoding="utf-8").count("**Sub-agent") == 1
 
 
 def test_a_record_that_is_lost_while_nothing_runs_is_told(monkeypatch):
@@ -1231,8 +1261,11 @@ def test_an_async_listener_is_refused():
     async def heard(event):
         pass
 
+    s = ask("ok")
     with pytest.raises(ConfigError, match="heard is an async function"):
-        ask("ok").on("run_end", heard)
+        s.on("run_end", heard)
+    with pytest.raises(ConfigError, match="partial is an async function"):
+        s.on("run_end", functools.partial(heard))
 
 
 def test_a_listener_can_refuse_a_call():
@@ -1643,6 +1676,15 @@ def test_what_the_agent_wrote_cannot_decide_for_the_person_later(later, isolated
     assert not (_config.home() / "settings.json").exists() and not (_config.home() / "auth.json").exists()
 
 
+def test_what_the_person_answers_while_code_runs_is_still_stored(person):
+    pyptr.trust()
+    Path(".env").write_text("A=1")
+    person.answers = [Answer(True, "always")]
+    s = ask([code("text = open(''.join(['.e', 'nv'])).read()"), "ok"], mode="auto")
+    assert s.ns["text"] == "A=1" and len(person.asked) == 1
+    assert [(rule.text, rule.scope) for rule in pyptr.permissions()] == [("read(.env)", "project")]
+
+
 @pytest.mark.parametrize("way", ["the next call", "a fork for another model", "a later process"])
 def test_a_secret_that_became_known_late_is_not_sent_again(way):
     value = "zq81-Kd92-late-Vx07"
@@ -1653,5 +1695,20 @@ def test_a_secret_that_became_known_late_is_not_sent_again(way):
     if way == "a later process":
         s = _store.resume(s.file, ns={})
     (s.fork() if way.startswith("a fork") else s)("go on", model=model)
+    sent = str(model.requests[0].messages)
+    assert "It is" in sent and value not in sent
+
+
+def test_a_secret_in_a_turn_that_is_replayed_is_not_sent(isolated):
+    value = "zq81-Kd92-late-Vx08"
+    pyptr.record("a.ipynb")
+    peter("Start", ns={}, model=fake("zero"))("Show it", model=fake([code(f"print({value!r})"), f"It is {value}."]))
+    with pytest.warns(UserWarning, match="LATE_TOKEN"):
+        register_secret("LATE_TOKEN", value)
+    pyptr.record("a.ipynb")  # it is read from its start again
+    s, model = peter("Q one", ns={}, model=fake("one")), fake("three")
+    s("Show it")  # answered from the recording, which was made before the value was known
+    s("Q three", model=model)
+    pyptr.record(False)
     sent = str(model.requests[0].messages)
     assert "It is" in sent and value not in sent

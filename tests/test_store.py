@@ -453,13 +453,14 @@ def test_a_damaged_file():
     bad.write_text('{"type":"header","id":"sbad"}\n{"type":"message","message":["x"]}\n{"type":"settle"}\n')
     assert [row["id"] for row in _store.sessions()] == [s.id]
     path = forget(s)
+    damaged = [f'"code","changes":{changes}' for changes in ("[1]", "5", "null", '{"added": 5}')]
+    for message in ("5", "[]", '{"role":"user","content":[5]}', '{"role":"user","content":[{"type":"x"}]}'):
+        damaged.append(f'"message","turn":1,"message":{message}')
+    damaged += ['"settle"', '"rewind"', '"compact","message":"x"']
     with open(path, "a") as file:
-        for changes in ("[1]", "5", "null", '{"added": 5}'):
-            file.write(f'{{"type":"code","changes":{changes}}}\n')
-        for message in ("5", "[]", '{"role":"user","content":[5]}', '{"role":"user","content":[{"type":"x"}]}'):
-            file.write(f'{{"type":"message","turn":1,"message":{message}}}\n')
-        file.write('{"type":"settle"}\n{"type":"rewind"}\n{"type":"compact","message":"x"}\n')
-    back = _store.resume(path, ns={})
+        file.writelines(f'{{"id":"{n}","type":{entry}}}\n' for n, entry in enumerate(damaged))
+    with pytest.warns(UserWarning, match=f"{len(damaged)} entries of"):
+        back = _store.resume(path, ns={})
     assert back.text == "A" and len(back.messages) == len(s.messages)
 
 

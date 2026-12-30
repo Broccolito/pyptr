@@ -1568,20 +1568,20 @@ class Reading(ast.NodeVisitor):
 
     def _environ(self, node: ast.expr, parent: ast.AST | None) -> None:
         """The whole environment is used. Reading one variable, a test with `in` and `env=` of a process are fine."""
-        if isinstance(parent, ast.Subscript | ast.Compare):
+        if isinstance(parent, ast.Subscript):
             return
         if isinstance(parent, ast.Attribute) and parent.attr not in ("copy", "items", "keys", "values"):
             return
         top: ast.AST = node
         while (parent := self._parents.get(top)) and (
             isinstance(parent, ast.Dict | ast.BinOp | ast.Attribute)
-            or (isinstance(parent, ast.Call) and self._name(parent.func)[0].endswith(("dict", "copy")))
+            or (isinstance(parent, ast.Call) and self._name(parent.func)[0].endswith(("dict", "copy", "keys")))
         ):
             top = parent
         if isinstance(parent, ast.Assign | ast.AnnAssign | ast.NamedExpr):
             targets = parent.targets if isinstance(parent, ast.Assign) else [parent.target]
             self._environs.update(target.id for target in targets if isinstance(target, ast.Name))
-        elif not (isinstance(parent, ast.keyword) and parent.arg == "env"):
+        elif not (isinstance(parent, ast.Compare) or (isinstance(parent, ast.keyword) and parent.arg == "env")):
             self._refuse(_REFUSED_TEXT["env"])
 
     def _secret(self, node: ast.expr, name: Any) -> None:

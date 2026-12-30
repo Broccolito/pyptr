@@ -325,8 +325,9 @@ def add_assigned(changes: Changes, before: Snapshot, body: Iterable[ast.stmt]) -
         target: ast.AST | None = None
         if isinstance(node, (ast.Attribute, ast.Subscript)) and not isinstance(node.ctx, ast.Load):
             target = node
-        elif isinstance(node, ast.AugAssign):
-            target = node.target
+        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
+            if before.rows.get(node.target.id, (0, 0))[1] not in map(id, PLAIN):  # of these diff() sees every change
+                target = node.target
         elif isinstance(node, ast.Call) and any(
             k.arg == "inplace" and isinstance(k.value, ast.Constant) and k.value.value is True for k in node.keywords
         ):

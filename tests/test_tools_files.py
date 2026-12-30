@@ -245,6 +245,19 @@ def test_an_image_that_is_cut_off_is_not_sent(kind, monkeypatch):
         assert isinstance(files.accepted_image(Image(cut, f"image/{kind.lower()}")), Text)
 
 
+def test_the_end_of_an_image_is_looked_for_where_it_ends(monkeypatch):
+    """The bytes of an end mark can also stand in the middle: in the preview inside a photo, and by chance."""
+    gif, jpeg = (picture(kind, (600, 400), noise=True) for kind in ("GIF", "JPEG"))
+    small = b"Exif\0\0" + picture("JPEG", (16, 12))
+    photo = jpeg[:2] + b"\xff\xe1" + (len(small) + 2).to_bytes(2, "big") + small + jpeg[2:]
+    monkeypatch.setitem(sys.modules, "PIL", None)
+    for whole, kind, end in ((gif, "image/gif", b"\0;"), (photo, "image/jpeg", b"\xff\xd9")):
+        cut = whole[: len(whole) // 2]
+        assert end in cut
+        assert files.accepted_image(Image(whole, kind)) == Image(whole, kind)
+        assert isinstance(files.accepted_image(Image(cut, kind)), Text)
+
+
 def test_read_an_image_that_is_cut_off():
     result = read(put("a.png", picture("PNG", (60, 60))[:-30]))
     assert "[Image omitted: could not be converted" in result.text

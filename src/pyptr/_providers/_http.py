@@ -466,16 +466,18 @@ def _retry_after(headers: Mapping[str, str], raw: str) -> float | None:
 
 def _unreachable(error: Exception, url: str, headers: Mapping[str, str]) -> ProviderError:
     """The error of a request that got no reply, or lost it."""
+    import ssl
+
     import httpx2
 
     if isinstance(error, httpx2.InvalidURL):
         return ProviderError(f"The address is not usable: {_redacted(str(error), headers)}")
     parts = urlsplit(url)
     where, reason = parts.netloc.rpartition("@")[2], _redacted(str(error) or type(error).__name__, headers)
-    if isinstance(error, httpx2.ConnectError) and "certificate" in reason.lower():
-        reason = re.sub(r"""^\(['"](.*)['"],\)$""", r"\1", reason)  # the system's own check gives it as a tuple
+    refused = getattr(error.__cause__, "__context__", None)  # what the network library met
+    if isinstance(refused, ssl.SSLCertVerificationError):  # not by its text, which is in the language of the system
         return ProviderError(
-            f"{where} has a certificate that this computer does not trust: {reason}",
+            f"{where} has a certificate that this computer does not trust: {refused.verify_message}",
             hint="If it is your institution's or your own, set SSL_CERT_FILE to a file with that certificate, which is "
             "then used in place of the system's, and start Python again.",
         )

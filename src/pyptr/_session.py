@@ -709,11 +709,13 @@ class Session:
 
     def _made_elsewhere(self, cut: int) -> bool:
         """Whether a call from this message on is not of this process, so that nothing here can undo it."""
-        ours, reply = set(self.checkpoints.places.values()), cut
+        places, ours = set(self.checkpoints.places.values()), False
         for n, message in enumerate(self.messages[cut:], cut):
-            if message.role == "assistant":
-                reply = n
-            elif message.tool_name in _ACTING and not message.is_error and reply not in ours:
+            if message.role == "user":
+                ours = False
+            elif n in places:  # and so are the replies after it: Claude Code gives several to one request
+                ours = True
+            elif message.tool_name in _ACTING and not message.is_error and not ours:
                 return True
         return False
 
@@ -793,7 +795,7 @@ class Session:
             raise PermissionDenied("Model code cannot answer permission requests.")
         if inspect.iscoroutinefunction(fn):
             raise ConfigError(
-                f"{fn.__qualname__} is an async function, and pyptr calls a listener without await.",
+                f"{_registry._label(fn)} is an async function, and pyptr calls a listener without await.",
                 hint="Make it a plain function, which may run async code itself, as with asyncio.run().",
             )
 
@@ -884,7 +886,8 @@ class Session:
         except OSError as error:
             self._unrecorded(error)
         else:
-            if self._recorder:
+            told = entry["type"] == "settle" and "copied" in entry  # the notebook has the end of that run
+            if self._recorder and not told:
                 try:
                     self._recorder(written)
                 except Exception as error:
@@ -1068,6 +1071,7 @@ class Session:
 
     def _take_over(self, messages: list[Message], *, record: bool = True) -> None:
         """Add messages that a model wrote before, also to the file."""
+        self.state.get("prompt", {}).pop("known", None)  # they are cleaned before the next request
         for message in messages:
             self.messages.append(message)
             if record:

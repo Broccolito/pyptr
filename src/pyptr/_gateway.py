@@ -277,11 +277,21 @@ class Call:
         if self.is_question():
             raise ConfigError("A System 1 question has no events to stream.", hint="Use peter(...) or peter.aio(...).")
         session, back = self.build()
+        runs = session.runs
         try:
-            return session.events()
+            steps = session.events()
         except BaseException:
             back()
             raise
+
+        def events() -> Iterator[Event]:
+            try:
+                yield from steps
+            finally:
+                if session.runs == runs:  # refused at the start, which is at the first event
+                    back()
+
+        return events()
 
     def aio(self) -> Coroutine[Any, Any, Any]:
         """What `peter.aio()` returns for the call."""

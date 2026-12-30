@@ -172,6 +172,13 @@ def test_traceback_of_earlier_call_and_getsource():
     assert ns["g"].__code__.co_filename.startswith(_lane.CODE_PREFIX)
 
 
+def test_code_of_the_person_has_a_name_of_its_own_and_a_traceback():
+    ns = {}
+    run = ev("def f(): 1 / 0\nf()", ns, prefix=_lane.PERSON_PREFIX)
+    assert run.output.count('File "<cell-') == 2 and "1 / 0" in run.output and "_evaluate.py" not in run.output
+    assert ns["f"].__code__.co_filename.startswith("<cell-")
+
+
 @pytest.mark.parametrize("code", ["x = ", "a = 1\nreturn 3", "a = 1\nbreak", "a=1\n  b=2", "a = 1\n'\0'", "a = 1\n!ls"])
 def test_syntax_error_runs_nothing(code):
     ns = {}
@@ -595,19 +602,19 @@ class R:
     def __repr__(self): return 'R!'
     def _repr_html_(self): return '<b>R</b>'
     def _repr_markdown_(self): return '**R**'
-    def _repr_png_(self): return b'\\x89PNG'
+    def _repr_png_(self): return picture
     def _repr_svg_(self): 1/0
     def _repr_latex_(self): return 'x' * 5000
 R()"""
     monkeypatch.setattr(_evaluate, "RICH_LIMIT", 1000)
-    run = ev(code)
+    run = ev(code, {"__name__": "__main__", "picture": png(1)})
     assert run.output == "R!\n" and run.outputs[0]["data"] == {
         "text/plain": "R!",
         "text/html": "<b>R</b>",
         "text/markdown": "**R**",
-        "image/png": base64.b64encode(b"\x89PNG").decode(),
+        "image/png": base64.b64encode(png(1)).decode(),
     }
-    assert [(i.data, i.media_type) for i in run.images] == [(b"\x89PNG", "image/png")]
+    assert [(i.data, i.media_type) for i in run.images] == [(png(1), "image/png")]
     assert set(ev("R", {"R": type("R", (), {"_repr_html_": lambda s: "x"})}).outputs[0]["data"]) == {"text/plain"}
 
 
@@ -898,8 +905,7 @@ def test_a_stop_goes_on_when_the_loop_of_the_caller_is_closed():
     code = "import time\nn = 0\nready.set()\nwhile n < 2:\n    try:\n        while True: time.sleep(.01)\n    except BaseException: n += 1\nn = 9"
 
     def work():
-        run = _evaluate._Evaluation(code, {"ready": ready}, None, None, None)
-        run.loop = loop
+        run = _evaluate._Evaluation(code, {"ready": ready}, None, None, loop, _lane.CODE_PREFIX)
         runs.append(run.run(0.1)[0])
 
     loop.close()
@@ -1013,7 +1019,7 @@ def test_a_timeout_that_limits_nothing_is_refused(timeout):
     reason="without the GIL the thread moves on between the look at it and the stop",
 )
 def test_a_stop_leaves_no_import_locked():
-    code = "import importlib._bootstrap as b\nwhile True: b._lock_unlock_module('colorsys')"
+    code = "import importlib._bootstrap as b\nwhile True:\n    b._lock_unlock_module('colorsys')\n    sum(range(2000))"
     done = python(  # apart, as a lock that is kept hangs every later import
         "import os, threading\nsys.setswitchinterval(1e-5)\n"
         f"def work():\n    for i in range(40): evaluate({code!r}, {{}}, timeout=.001 + i % 5 / 1000)\n"
@@ -1023,6 +1029,16 @@ def test_a_stop_leaves_no_import_locked():
         "print(sum(t.is_alive() for t in threads), flush=True)\nos._exit(0)"
     )
     assert done == "0\n"
+
+
+def test_a_script_whose_code_awaited_ends_without_a_traceback():
+    """Python takes asyncio apart at its end, and the event loop that is kept must be closed before."""
+    call = {"name": "python", "args": {"code": "import asyncio\nawait asyncio.sleep(0)"}}
+    code = f"import pyptr\npyptr.peter('go', model=pyptr.fake([{call}, 'done']))"
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, env=os.environ | {"PYTHONPATH": SOURCE}
+    )
+    assert (done.returncode, done.stderr) == (0, "")
 
 
 def test_interrupted_await_does_not_go_on():
@@ -1615,5 +1631,5 @@ def test_kernel_history(kernel):
 def test_signature_is_the_contract():
     assert str(inspect.signature(evaluate)) == (
         "(code: 'str', ns: 'dict[str, Any]', *, timeout: 'float | None' = None, cancel: 'threading.Event | None' = None, "
-        "on_output: 'Callable[[str], None] | None' = None, loop: 'Any' = None) -> 'EvalResult'"
+        "on_output: 'Callable[[str], None] | None' = None, loop: 'Any' = None, prefix: 'str' = '<peter-') -> 'EvalResult'"
     )

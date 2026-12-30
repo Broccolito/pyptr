@@ -586,22 +586,30 @@ def test_model_code_cannot_add_things():
         """Do."""
 
     built_in.__module__ = "pyptr._jupyter"
+    ways = (
+        lambda: policy(top_level),
+        lambda: hook("tool_start", top_level),
+        lambda: tool(top_level, description="x"),
+        lambda: command("x", top_level),
+        lambda: provider("x", top_level),
+        lambda: prompt_block("x", top_level),
+        lambda: hook("tool_start", built_in),  # whatever module it says it is from
+    )
+    later: dict[str, Any] = {}  # a function that the agent wrote, and that the person or pyptr calls after its call
+    exec(compile("def call(add): add()", "<peter-1>", "exec"), later)
+    for add in ways:
+        with pytest.raises(PermissionDenied, match="that the model wrote cannot add a "):
+            later["call"](add)
+        with agent_code(), pytest.raises(PermissionDenied, match="that the model wrote cannot add a "):
+            add()
     with agent_code():
-        for add in (
-            lambda: policy(top_level),
-            lambda: hook("tool_start", top_level),
-            lambda: tool(top_level, description="x"),
-            lambda: command("x", top_level),
-            lambda: provider("x", top_level),
-            lambda: prompt_block("x", top_level),
-            lambda: hook("tool_start", built_in),  # whatever module it says it is from
-        ):
-            with pytest.raises(PermissionDenied, match="cannot add"):
-                add()
         with loading("plugin:lab"), pytest.raises(PermissionDenied, match="cannot add"):
             command("x", top_level)
         assert listing() == []
         add_tool(Tool("search", "", {}, print, source="mcp:lab"))
+    assert len(listing()) == 1
+    with pytest.raises(PermissionDenied, match="that the model wrote cannot remove anything"):
+        later["call"](lambda: listing(remove="search"))
     assert len(listing()) == 1
 
 
@@ -622,7 +630,7 @@ def test_what_was_added_can_be_removed():
     assert len(listing(remove=note)) == before - 1
     with pytest.raises(ConfigError, match="Nothing was added"):
         listing(remove=note)
-    with agent_code(), pytest.raises(PermissionDenied, match="cannot remove"):
+    with agent_code(), pytest.raises(PermissionDenied, match="that the model wrote cannot remove anything"):
         listing(remove="rows")
 
 

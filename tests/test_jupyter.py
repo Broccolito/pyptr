@@ -545,6 +545,15 @@ def test_an_approval_says_once_and_in_full_what_it_is_about(notebook):
         assert data["text/markdown"].count(summary) == data["text/plain"].count(summary) == 1
 
 
+def test_an_approval_of_an_empty_file_is_one_fold(notebook):
+    notebook.answers = ["y"]
+    front = notebook.ui()
+    start(front, "a.csv", name="write")
+    front.approve(Approval("write", "write data/a.csv", "manual mode asks before this"))
+    asked = next(data["text/markdown"] for _, _, data, _ in notebook.pub.messages if "waiting" in str(data))
+    assert asked.count("<details") == asked.count("write data/a.csv") == 1
+
+
 def test_a_question_without_a_call_stays(notebook):
     """`session.wait()` asks what a background session wants to know."""
     notebook.answers = ["n", "2"]

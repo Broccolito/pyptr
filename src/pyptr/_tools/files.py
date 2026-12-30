@@ -395,7 +395,7 @@ def _accepted(data: bytes, media_type: str, size: tuple[int, int] | None) -> boo
         return False
     if media_type == "image/webp":
         return len(data) >= 8 + int.from_bytes(data[4:8], "little")
-    return _ENDS[media_type] in data
+    return _ENDS[media_type] in data[-64:]  # a few bytes may follow
 
 
 def _read_image(data: bytes, media_type: str, p: Path) -> ToolResult:
@@ -411,7 +411,7 @@ def _read_image(data: bytes, media_type: str, p: Path) -> ToolResult:
             )
             return ToolResult.of(note, path=str(p))
         try:
-            data, new_type, resized = _shrink(data, media_type)
+            data, new_type, resized = _shrink(data)
         except Exception:  # Pillow raises many kinds of error on a damaged file
             note += "\n[Image omitted: could not be converted to a supported inline image format.]"
             return ToolResult.of(note, path=str(p))
@@ -427,16 +427,16 @@ def accepted_image(image: Image) -> Image | Text:
     from pyptr._mcp.config import ours
 
     data, kind = image.data, sniff(image.data[:4096])
-    if kind and _accepted(data, kind, _dimensions(data, kind)):
-        return Image(data, kind)
-    with suppress(Exception), ours():  # Pillow raises many kinds, or is not there
-        if kind:
-            data, kind, _ = _shrink(data, kind)
+    if kind:
+        if _accepted(data, kind, _dimensions(data, kind)):
+            return Image(data, kind)
+        with suppress(Exception), ours():  # Pillow raises many kinds, or is not there
+            data, kind, _ = _shrink(data)
             return Image(data, kind)
     return Text(f"[{image.media_type}, {len(image.data):,} bytes, not shown]")
 
 
-def _shrink(data: bytes, media_type: str) -> tuple[bytes, str, str]:
+def _shrink(data: bytes) -> tuple[bytes, str, str]:
     """The image within the size limits, its type, and a note about the new size."""
     from PIL import Image as Pillow
     from PIL import ImageOps

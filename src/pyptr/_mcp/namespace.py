@@ -484,6 +484,7 @@ def _direct(spec: ServerSpec, tool: Mapping[str, Any], wire: str) -> Tool:
     schema, names = _accepted_schema(tool["schema"])
 
     def fn(ctx: Any, /, **arguments: Any) -> ToolResult:
+        from .._tools.files import accepted_image
         from .._tools.output import cap
 
         try:
@@ -492,7 +493,8 @@ def _direct(spec: ServerSpec, tool: Mapping[str, Any], wire: str) -> Tool:
             return ToolResult.of(str(error), is_error=True)
         text = result.text or ("" if result.structured is None else json.dumps(result.structured, ensure_ascii=False))
         content: list[Text | Image] = [Text(cap(text, RESULT_TOKENS))] if text else []
-        return ToolResult([*content, *result.images], value=result.value)
+        # checked here too, as a route that runs the calls itself sends the images as they come
+        return ToolResult([*content, *map(accepted_image, result.images)], value=result.value)
 
     return Tool(
         name=wire,

@@ -314,6 +314,10 @@ def test_code_of_the_model_loads_a_skill_for_its_sub_agent(isolated):
     model = fake(lambda r: "ok" if r.messages[-1].role == "tool" or "SI" in str(r.messages) else code(below))
     assert peter("Start", ns={}, model=model).status == "done"
     assert ["SI units" in str(request.messages) for request in model.requests] == [False, True, False]
+    later = {"peter": peter, "model": model}  # a function that the agent wrote and the person calls
+    exec(compile("def again(): peter('Go', ns={}, skills='units', model=model)", "<peter-1>", "exec"), later)
+    later["again"]()
+    assert "SI units" in str(model.requests[-1].messages)
 
 
 def test_a_skill_that_is_not_there(isolated):

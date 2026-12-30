@@ -419,6 +419,18 @@ def test_the_preview_of_code_is_the_first_line_that_does_something(code, title):
     assert _tools._preview({"code": code}) == title
 
 
+def test_the_preview_of_a_text_that_is_no_code_is_its_first_line():
+    assert _tools._preview({"task": "# Fix the parser\nIt fails."}) == "# Fix the parser"
+
+
+def test_the_preview_of_a_large_argument_reads_only_its_start(monkeypatch):
+    seen = []
+    monkeypatch.setattr(_tools._redact, "redact", lambda text: seen.append(len(text)) or text)
+    for large in ("word " * 100_000, ["word"] * 100_000):
+        assert len(_tools._preview({"data": large})) <= 100
+    assert max(seen) <= 10_000
+
+
 def test_secrets_are_removed_before_a_preview_is_cut(make_run, monkeypatch):
     secret = "plainpassphrase0123456789zzzyyyxxxwwwvvv"
     monkeypatch.setenv("MY_API_KEY", secret)
