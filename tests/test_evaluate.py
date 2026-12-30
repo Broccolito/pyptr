@@ -994,10 +994,16 @@ def test_a_stop_press_before_the_code_starts_can_be_taken_back(monkeypatch):
     assert (run.status, run.output, pressed) == ("ok", "2\n", [1])
 
 
-def test_a_stop_press_before_code_that_awaits_starts(monkeypatch):
+@pytest.mark.parametrize("this_thread", ["waits", "begins to wait", "starts the other"])
+def test_a_stop_press_before_code_that_awaits_starts(monkeypatch, this_thread):
     """Where a loop runs already, as in Jupyter, the code runs in another thread than the one a signal reaches."""
     import asyncio
 
+    if this_thread == "begins to wait":  # then the signal does not wake it, as here one that another thread gets
+        monkeypatch.setattr(signal, "pthread_kill", lambda _, number: (time.sleep(0.5), signal.raise_signal(number)))
+    elif this_thread == "starts the other":
+        start = threading.Thread.start
+        monkeypatch.setattr(threading.Thread, "start", lambda thread: (start(thread), time.sleep(0.5)))
     snapshot = _evaluate._workspace.snapshot
     presses = [signal.SIGINT]
 
@@ -1016,6 +1022,7 @@ def test_a_stop_press_before_code_that_awaits_starts(monkeypatch):
     result = loop.run_until_complete(call())
     loop.close()
     assert result.status == "interrupt" and result.elapsed < 50
+    assert not [thread for thread in threading.enumerate() if thread.name.startswith("ThreadPool")]
 
 
 @pytest.mark.parametrize("timeout", ["a", -1, float("nan")])

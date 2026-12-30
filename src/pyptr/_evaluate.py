@@ -1132,17 +1132,20 @@ def _drive(run: _Evaluation, coroutine: Any, awaits: bool, kept: Any) -> None:
         _spin(run, coroutine)
         return
     # This thread already turns a loop, as in Jupyter, and loops do not nest. Another thread turns ours meanwhile.
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import ThreadPoolExecutor, wait
 
     with ThreadPoolExecutor(1) as pool:
-        future = pool.submit(contextvars.copy_context().run, _spin, run, coroutine)
+        pool.submit(int).result()  # starts its thread: the pool would not wait for one whose start is interrupted
         try:
+            future = pool.submit(contextvars.copy_context().run, _spin, run, coroutine)
+            while wait([future], _POLL).not_done:
+                pass  # a signal that comes just before a wait does not end it
             future.result()
         except KeyboardInterrupt:
-            if not future.done():  # it reached this thread, not the one that runs the code
+            if not run._over.is_set():  # it reached this thread, not the one that runs the code
                 run.outside = run._why is None
                 run.stop("interrupt")
-                future.exception()
+                pool.submit(int).result()  # its turn comes after the code
             raise
 
 
