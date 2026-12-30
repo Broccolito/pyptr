@@ -72,7 +72,7 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | ONE fix round | first pass done, second pass running (below) |
 | CI (GitHub Actions: test matrix, lint, docs deploy), release notes | `ci.yml` green on Ubuntu 3.12 to 3.15 and macOS 3.13 (`10ec353`); docs deploy and release notes last |
 
-## Now running and next steps (written 17:35 PST, 29 Dec; replace this section at each milestone)
+## Now running and next steps (written 17:25 PST, 29 Dec; replace this section at each milestone)
 
 origin/main is `ab4a2bd` (code as in `10ec353`). Local commits after it hold only dev/ files. The whole fix round is
 in the working tree, UNCOMMITTED. A snapshot of the tree after the first pass is the commit under the local ref
@@ -119,7 +119,7 @@ After that, in order:
 For the maintainer (nothing of it blocks the work): `dev/reports/ledger-ask.json` (19 questions) and the end of
 `dev/INTEGRATION.md`.
 
-Machine notes (17:35 PST, 29 Dec): free disk swings between 30 and 100 GB with the paging of all work on the machine;
+Machine notes (17:25 PST, 29 Dec): free disk swings between 30 and 100 GB with the paging of all work on the machine;
 weekly plan usage was 27% at 12:00. Never stash or reset the working tree while agents run. A Python 3.12
 environment on this source is at `<scratchpad>/fix/venv312`. Health check: `python3 <scratchpad>/bin/health.py <run id>`.
 
