@@ -689,6 +689,12 @@ def test_a_line_typed_before_a_question_is_not_sent_after_a_stop():
         assert "You said: early" not in t.transcript
 
 
+def test_a_half_typed_line_is_no_part_of_the_answer():
+    with terminal("manual", env={"TERM": "dumb"}) as t:
+        t.wait("peter[manual]>").send("ask\nye").wait("Allow python?").at("  >").send("s\n").wait("not an answer")
+        t.at("  >").send("n\n").wait("not run · you denied it")
+
+
 def test_a_long_row_in_progress_is_drawn_over():
     code = """
 import time

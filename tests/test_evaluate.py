@@ -1019,16 +1019,31 @@ def test_a_timeout_that_limits_nothing_is_refused(timeout):
     reason="without the GIL the thread moves on between the look at it and the stop",
 )
 def test_a_stop_leaves_no_import_locked():
-    code = "import importlib._bootstrap as b\nwhile True:\n    b._lock_unlock_module('colorsys')\n    sum(range(2000))"
+    """It never lands in the import system, except at the start of a function there, which holds no lock yet."""
     done = python(  # apart, as a lock that is kept hangs every later import
-        "import os, threading\nsys.setswitchinterval(1e-5)\n"
-        f"def work():\n    for i in range(40): evaluate({code!r}, {{}}, timeout=.001 + i % 5 / 1000)\n"
-        "threads = [threading.Thread(target=work, daemon=True) for _ in range(3)]\n"
-        "for t in threads: t.start()\n"
-        "for t in threads: t.join(60)\n"
-        "print(sum(t.is_alive() for t in threads), flush=True)\nos._exit(0)"
+        """
+import os, threading
+
+inside = []
+sys.setswitchinterval(1e-6)
+
+def work(name):
+    code = f"import importlib._bootstrap as b\\nwhile True:\\n    b._lock_unlock_module({name!r})\\n    sum(range(1000))"
+    for _ in range(40):
+        tb = evaluate(code, {}, timeout=.001).error.__traceback__  # None when it was stopped before it began
+        while tb and tb.tb_next:
+            tb = tb.tb_next
+        if tb and "importlib" in tb.tb_frame.f_code.co_filename and tb.tb_lineno != tb.tb_frame.f_code.co_firstlineno:
+            inside.append(tb.tb_frame.f_code.co_name)
+
+threads = [threading.Thread(target=work, args=(name,), daemon=True) for name in "abc"]
+for thread in threads: thread.start()
+for thread in threads: thread.join(30)
+print(inside, sum(thread.is_alive() for thread in threads), flush=True)
+os._exit(0)
+"""
     )
-    assert done == "0\n"
+    assert done == "[] 0\n"
 
 
 def test_a_script_whose_code_awaited_ends_without_a_traceback():

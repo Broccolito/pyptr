@@ -478,11 +478,30 @@ def test_a_new_name_goes_also_when_its_object_changed_in_the_call_that_made_it()
     assert "ys" not in calls.ns
 
 
+def test_objects_that_share_their_content_are_compared_before_one_is_put_back():
+    a = np.arange(4)
+    calls = Calls(a=a, v=a[:2])
+    calls("w = a[1:]; v[0] = 8; a[1] = 9")
+    assert calls.rewind().restored.keys() == {"object a", "object v", "object w"}
+    assert "w" not in calls.ns and a.tolist() == [0, 1, 2, 3]
+    assert not calls.redo().not_restored and calls.ns["w"].tolist() == [9, 2, 3] and a.tolist() == [8, 9, 2, 3]
+    a[1] = 7  # the person's own
+    assert not calls.rewind().restored and a.tolist() == [8, 7, 2, 3]
+
+
 def test_a_name_that_is_assigned_the_same_object_did_not_change():
     calls = Calls(n=1, i=2, rows=[1])
     calls("n = 1\nfor i in range(3): pass")
     calls("rows = 1 / 0", fails=ZeroDivisionError)
     assert calls.notes == [] and str(calls.rewind()) == "Nothing to undo."
+
+
+def test_an_attribute_that_a_person_added_to_a_list_stays():
+    x = Plain([1])
+    calls = Calls(x=x)
+    calls("x.append(2)")
+    x.note = "mine"
+    assert str(calls.rewind()) == "object x: restored" and x == [1] and x.note == "mine"
 
 
 def test_what_a_person_added_to_a_frame_stays():
@@ -1247,13 +1266,21 @@ def test_a_title_that_a_person_moved_since_is_kept():
 
 @pytest.mark.parametrize(
     "code",
-    ["axes.xaxis.majorTicks[0].label1.set_color('red')", "axes.lines[0].set_ydata([3e7, 4e7, 9e7])", "axes.clear()"],
+    [
+        "axes.xaxis.majorTicks[0].label1.set_color('red')",
+        "axes.get_yticklabels()[0].set_color('red')",
+        "axes.lines[0].set_ydata([3e7, 4e7, 9e7])",
+        "axes.clear()",
+    ],
 )
-@pytest.mark.parametrize("big", [1, 1e7])
-def test_ticks_and_offsets_that_drawing_makes_after_the_call_are_no_change(code, big):
+@pytest.mark.parametrize(("big", "scale"), [(1, "linear"), (1e7, "linear"), (1e7, "log")])
+def test_ticks_and_offsets_that_drawing_makes_after_the_call_are_no_change(code, big, scale):
     def plot():
         figure = pytest.importorskip("matplotlib.figure").Figure()
-        figure.subplots().plot([big, 2 * big, 3 * big])
+        axes = figure.subplots()
+        axes.plot([big, 2 * big, 3 * big])
+        axes.set_yscale(scale)
+        axes.minorticks_on()
         return figure
 
     figure = plot()
@@ -1261,6 +1288,17 @@ def test_ticks_and_offsets_that_drawing_makes_after_the_call_are_no_change(code,
     calls(code)
     after = picture(figure)
     assert not calls.rewind().not_restored and picture(figure) == picture(plot())
+    assert not calls.redo().not_restored and picture(figure) == after
+
+
+def test_a_line_follows_the_scale_that_a_redo_brings_back():
+    figure = line_plot()
+    figure.axes[0].set_yscale("log")
+    before = picture(figure)
+    calls = Calls(axes=figure.axes[0])
+    calls("axes.set_yscale('linear')")
+    after = picture(figure)
+    assert not calls.rewind().not_restored and picture(figure) == before
     assert not calls.redo().not_restored and picture(figure) == after
 
 
@@ -1288,12 +1326,14 @@ def test_a_tensor_with_its_gradient():
     assert y.requires_grad and calls.rewind().restored and not y.requires_grad
 
 
-def test_a_conjugate_view_of_a_tensor():
+@pytest.mark.parametrize("flagged", [lambda x: x.conj(), lambda x: x.conj().imag])  # conjugate, negative
+def test_a_conjugate_view_of_a_tensor(flagged):
     torch = pytest.importorskip("torch")
-    x = torch.ones(3, dtype=torch.complex64).conj()
+    x = flagged(torch.ones(3, dtype=torch.complex64))
+    before = x.tolist()
     calls = Calls(x=x)
-    calls("x.add_(1j)")
-    assert calls.rewind().restored == {"object x": "restored"} and x.tolist() == [1, 1, 1]
+    calls("x.add_(1)")
+    assert calls.rewind().restored == {"object x": "restored"} and x.tolist() == before
 
 
 def test_a_sparse_tensor_is_named():

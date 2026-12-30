@@ -1,4 +1,4 @@
-"""`import pyptr`: the public names, and what an import costs."""
+"""`import pyptr`: the public names, and what an import costs. And what the workflows put before the public."""
 
 from __future__ import annotations
 
@@ -8,12 +8,14 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 import pyptr
 from conftest import contract_names
 
 HEAVY = {"httpx2", "rich", "prompt_toolkit", "yaml", "asyncio", "numpy", "pandas"}
 HEAVY |= {"pyptr._evaluate", "pyptr._undo", "pyptr._session"}
+WORKFLOWS = Path(__file__).parents[1] / ".github/workflows"
 
 
 def fresh(code):
@@ -85,3 +87,25 @@ def test_the_module_can_be_reloaded():
 
 def test_star_import():
     assert "peter" in fresh("from pyptr import *\nprint(sorted(name for name in dir() if name == 'peter'))")
+
+
+def test_the_site_is_deployed_from_main_alone():
+    workflow = yaml.safe_load((WORKFLOWS / "docs.yml").read_text())
+    jobs, main = workflow["jobs"], "github.ref == 'refs/heads/main'"  # of a pull request it is refs/pull/<n>/merge
+    assert set(workflow[True]) == {"push", "pull_request", "workflow_dispatch"}  # YAML reads the key `on` as true
+    (upload,) = [step for step in jobs["build"]["steps"] if "upload-pages-artifact" in step.get("uses", "")]
+    assert upload["if"] == jobs["deploy"]["if"] == main and jobs["deploy"]["needs"] == "build"
+    assert workflow["permissions"] == {"contents": "read"} and "permissions" not in jobs["build"]
+    assert jobs["deploy"]["permissions"] == {"pages": "write", "id-token": "write"}
+    # Two runs for main wait for each other, and none is cancelled in the middle of a deploy.
+    rules = workflow["concurrency"]
+    assert rules["group"] == "docs-${{ github.ref }}"
+    assert rules["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+
+
+def test_pypi_gets_no_file_without_an_attestation():
+    """A published version takes none afterwards."""
+    job = yaml.safe_load((WORKFLOWS / "release.yml").read_text())["jobs"]["pypi"]
+    setup, publish = job["steps"]
+    assert "--preview-features pypi-attestations --attestations always" in publish["run"]
+    assert setup["with"]["version"] and job["permissions"]["id-token"] == "write"  # another uv may drop the preview

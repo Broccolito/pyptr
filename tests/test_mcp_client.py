@@ -439,6 +439,8 @@ def test_pictures_beside_structured_content_are_kept():
     both = client._result({"content": blocks, "structuredContent": [1, 2]}).value  # a list has no place for them
     assert both == {"result": [1, 2]} and both.text == "a dot" and len(both.images) == 1
     assert client._result({"content": blocks[:1], "structuredContent": [1, 2]}).value == [1, 2]
+    both = client._result({"content": blocks, "structuredContent": ""}).value
+    assert both == "" and len(both.images) == 1  # the text is empty, so the pictures do not take its place
 
 
 def test_binary_results_are_kept_as_bytes():

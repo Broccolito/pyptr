@@ -333,7 +333,9 @@ def test_records_and_models_inside_a_list_show_their_fields_though_they_can_be_i
     user.name = "Bea"
     assert _workspace._signature(user) != before  # a change in place is still seen
     methods = {"__iter__": lambda self: pytest.fail("it was read"), "__len__": lambda self: pytest.fail("it was read")}
-    for name in ("sklearn.base.BaseEstimator", "sqlalchemy.engine.row.Row", "jaxlib._jax.ArrayImpl"):
+    # sqlalchemy: the base of Row, and of the RowMapping that `mappings()` gives
+    bases = "sklearn.base.BaseEstimator", "sqlalchemy.engine._py_row.BaseRow"
+    for name in (*bases, "cupy._core.core.ndarray", "jaxlib._jax.ArrayImpl"):
         base = type(fake(name, **methods))
         x = type("Mine", (base,), {"__repr__": lambda self: "its text"})()
         assert describe([x]).endswith("[its text]")
@@ -361,6 +363,12 @@ def test_the_tags_of_a_web_page_show_their_text():
     soup = pytest.importorskip("bs4").BeautifulSoup("<p>one</p><p>two</p>", "html.parser")
     assert describe(soup.find_all("p")) == "ResultSet of 2: Tag\n[<p>one</p>, <p>two</p>]"
     assert describe([soup.p]) == "list of 1: Tag\n[<p>one</p>]"  # a tag says that it has any attribute
+
+
+def test_a_response_inside_a_list_shows_its_status():
+    answer = pytest.importorskip("requests").Response()
+    answer.status_code = 404
+    assert describe([answer]) == "list of 1: Response\n[<Response [404]>]"  # though its body can be iterated
 
 
 def test_a_relation_inside_a_list_runs_no_query():

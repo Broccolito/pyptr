@@ -362,8 +362,8 @@ def _fitted(function: Callable[..., Any]) -> Callable[..., str]:
 
 describe.register = describer  # type: ignore[method-assign]
 _register(object)(_fitted(_plain))
-# collections and arrays in memory: registered, so inside a container they show their own text (`_Repr.repr_instance`)
-_register("pydantic.BaseModel", "sklearn.BaseEstimator", "sqlalchemy.Row")(_fitted(_plain))
+# their text loads nothing: registered, so inside a container they show it though they are collections (`_Repr.repr_instance`)
+_register("pydantic.BaseModel", "sklearn.BaseEstimator", "sqlalchemy.BaseRow", "requests.Response")(_fitted(_plain))
 _register("cupy.ndarray", "jaxlib.ArrayImpl", "numpy.dtype", "bs4.Tag")(_fitted(_plain))
 
 

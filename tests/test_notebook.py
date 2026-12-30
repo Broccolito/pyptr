@@ -173,6 +173,16 @@ def test_the_code_of_a_sub_agent_is_kept_in_metadata():
     assert "&lt;b>" in agent["source"]
 
 
+def test_a_file_that_a_tool_of_a_sub_agent_changed_is_not_said_to_come_from_code():
+    """A replay runs the code of a sub-agent again, and not its other tools."""
+    write = {"name": "write", "args": {"path": "tool.txt", "content": "x"}}
+    sub = [write, py("peter.write('code.txt', 'x')"), "Sub done."]
+    session = peter("Go", ns={}, model=fake([py("s = peter('Sub')"), *sub, "Done."]), mode="yolo")
+    tool, code = cells(session.notebook, "file")
+    assert tool["source"] == "A file tool changed `tool.txt`, which a replay does not do."
+    assert code["source"] == "The code above changed `code.txt`."
+
+
 def test_an_undone_call_does_not_run_again():
     ns = {}
     session = ask(py("x = 1"), py("x = 2"), "Done.", ns=ns)

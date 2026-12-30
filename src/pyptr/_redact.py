@@ -481,7 +481,8 @@ def scrub(path: str | Path | None = None, *, write: bool = False) -> list[str]:
         kept = [folder / name for name in ("sessions", "cache", "artifacts", "plans")] if folder else []
         bound = _notebook.bound()
         places = dict.fromkeys([*kept, _config.sessions_dir(create=False), *([bound] if bound else [])])
-        return [line for place in places if _exists(place) for line in scrub(place, write=write)]
+        told = (line for place in places if _exists(place) for line in scrub(place, write=write))
+        return list(dict.fromkeys(told))  # the recording may lie in one of the folders
     top = Path(path).expanduser()
     if not _exists(top):
         raise ConfigError(f"{top} does not exist.")

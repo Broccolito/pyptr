@@ -200,6 +200,7 @@ class Session:
         self.begun = "new" if parent is None else "child"  # why the session starts, until it has
         self.told: tuple[Any, ...] | None = None  # the `facts` that the file has
         self._starts: list[int] = []
+        self._own: set[int] = set()  # positions of the messages that runs of this process added
         self._names: set[str] = set()
         self._queue: deque[Input] = deque()
         self._listeners: list[tuple[str, Callable[[Event], Any]]] = []
@@ -709,13 +710,11 @@ class Session:
 
     def _made_elsewhere(self, cut: int) -> bool:
         """Whether a call from this message on is not of this process, so that nothing here can undo it."""
-        places, ours = set(self.checkpoints.places.values()), False
+        places, reply = set(self.checkpoints.places.values()), cut  # also of what an earlier process did to files
         for n, message in enumerate(self.messages[cut:], cut):
-            if message.role == "user":
-                ours = False
-            elif n in places:  # and so are the replies after it: Claude Code gives several to one request
-                ours = True
-            elif message.tool_name in _ACTING and not message.is_error and not ours:
+            if message.role == "assistant":
+                reply = n
+            elif message.tool_name in _ACTING and not (message.is_error or n in self._own or reply in places):
                 return True
         return False
 
@@ -748,6 +747,7 @@ class Session:
         first = min((gone.first for gone in self._undone if gone.first), default=None)
         for id in [id for id in self.checkpoints.places if first and id >= first]:
             del self.checkpoints.places[id]
+        self._own = {n for n in self._own if n < len(self.messages)}
         self._undone.clear()
 
     def _turn_of(self, n: int) -> int:
@@ -793,7 +793,7 @@ class Session:
             raise ConfigError(f'There is no event "{event}".', hint=f'Did you mean "{near}"?' if near else None)
         if event == "permission_request" and _lane.by_agent():
             raise PermissionDenied("Model code cannot answer permission requests.")
-        if inspect.iscoroutinefunction(fn):
+        if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn):
             raise ConfigError(
                 f"{_registry._label(fn)} is an async function, and pyptr calls a listener without await.",
                 hint="Make it a plain function, which may run async code itself, as with asyncio.run().",
@@ -848,6 +848,8 @@ class Session:
             self._names.update(changes.get("added", ()), changes.get("modified", ()))
         elif kind == "value" and self._run:
             self._run.returned = True
+        elif kind == "message" and "copied" not in entry:
+            self._own.add(len(self.messages) - 1)
         root = self.root
         root._write(entry if root is self else {**entry, "session": self.id})
 

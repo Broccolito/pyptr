@@ -78,6 +78,7 @@ class Artifact:
     screenshot: Path | None = None
     _server: Any = field(default=None, repr=False)
     _door: Any = field(default=None, repr=False)
+    _hint: str | None = field(default=None, repr=False)  # for a name that the app does not find
     _thread: threading.Thread | None = field(default=None, repr=False)
 
     @property
@@ -106,6 +107,8 @@ class Artifact:
         if (text := _clean(text)) not in self.errors:
             self.errors.append(text)
             del self.errors[:-ERROR_LIMIT]
+            if self._hint and self._hint not in self.notes and _UNDEFINED.search(text):
+                self.notes.append(self._hint)
 
     def __str__(self) -> str:
         where = (self.url if self.running else None) or (_shown(self.path) if self.path else "")
@@ -447,6 +450,8 @@ def _publish_file(
         if guard.on_write:
             guard.on_write(path)
         shutil.copyfile(original, path)  # the bytes, whatever encoding the file declares
+    else:
+        artifact._hint = LOAD_HINT
     artifact.checks["parse"] = True
     if guard.on_write:
         guard.on_write(folder / "artifact.json")
@@ -468,7 +473,7 @@ def _publish_file(
     def load() -> Any:
         return _load(path, source, ns) if code else _page(source)
 
-    return _launch(artifact, guard, load, port, open, None if version is None else LOAD_HINT)
+    return _launch(artifact, guard, load, port, open)
 
 
 def _page(text: str) -> Any:
@@ -536,14 +541,9 @@ def _load(path: Path, source: str, ns: Mapping[str, Any]) -> Any:
 
 
 def _launch(
-    artifact: Artifact,
-    guard: _gate.Guard | None,
-    load: Callable[[], Any],
-    port: int | None,
-    open: bool | None,
-    hint: str | None = None,
+    artifact: Artifact, guard: _gate.Guard | None, load: Callable[[], Any], port: int | None, open: bool | None
 ) -> Artifact:
-    """Load the app, serve it in place of the one it replaces, and check it. `hint` is for a name it does not find."""
+    """Load the app, serve it in place of the one it replaces, and check it."""
     from ._tools import active_run
 
     artifact.checks["launch"] = False
@@ -558,13 +558,10 @@ def _launch(
         if artifact.version:
             _write(artifact)
         why = _clean(str(error) if isinstance(error, PyptrError) else explain(error))
-        raise PyptrError(
-            f"{artifact._name} did not start (stage launch): {why}", hint=hint if _UNDEFINED.search(why) else None
-        ) from None
+        hint = artifact._hint if _UNDEFINED.search(why) else None
+        raise PyptrError(f"{artifact._name} did not start (stage launch): {why}", hint=hint) from None
     artifact.checks["launch"] = True
     _check(artifact)
-    if hint and any(map(_UNDEFINED.search, artifact.errors)):
-        artifact.notes.append(hint)
     if artifact.version:
         _write(artifact)
     if run := active_run():

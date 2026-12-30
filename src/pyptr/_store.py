@@ -196,7 +196,7 @@ def read(path: Path) -> Stored:
         line = b"\n"
         for line in file:
             if (entry := _parse(line)) and entry.get("id") != found.last:
-                found.last = entry.get("id")
+                found.last = entry.get("id", found.last)
                 try:
                     _apply(found, entry, pending)
                 except (AttributeError, KeyError, TypeError, ValueError):

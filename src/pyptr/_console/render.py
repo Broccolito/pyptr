@@ -147,10 +147,11 @@ def _output(text: str) -> str:
 
 
 def _error(result: ToolResult, value: EvalResult | None) -> str:
-    text = _output(value.output if value and value.output.strip() else result.text)
-    if value and value.status in ("error", "syntax"):  # the last line of the traceback says it
-        text = text.rpartition("\n")[2]
-    lines = text.split("\n")
+    text = value.output if value and value.output.strip() else result.text
+    for output in value.outputs if value and value.status in ("error", "syntax") else ():
+        if output["output_type"] == "error":  # all of its message, without the traceback
+            text = ": ".join(filter(None, [output["ename"], output["evalue"]]))
+    lines = _output(text).split("\n")
     return "\n".join(lines[:ERROR_ROWS]) + _more(len(lines) - ERROR_ROWS)
 
 

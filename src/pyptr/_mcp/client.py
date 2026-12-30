@@ -374,7 +374,7 @@ class Result:
         value = self.text if self.structured is None else self.structured
         if not (self.images or self.files):
             return value
-        if value == "":
+        if self.structured is None and not self.text:
             return self.images
         if isinstance(value, str):
             held: TextResult | DictResult = TextResult(value)

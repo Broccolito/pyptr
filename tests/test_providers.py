@@ -82,6 +82,7 @@ def store(monkeypatch):
     module.stored_key = kept.get
     module.unreadable = str
     module.key_pair = lambda rec: {}
+    module.shown = lambda url: url or ""
     monkeypatch.setitem(sys.modules, "pyptr._auth", module)
     monkeypatch.setattr(sys.modules["pyptr"], "_auth", module, raising=False)
     return kept
@@ -453,6 +454,19 @@ def test_a_local_server_that_does_not_run(monkeypatch):
     assert (error.value.__cause__, error.value.__suppress_context__) == (None, True)
     provider, model, _ = resolve("ollama/clef-flash")  # known without asking
     assert (model.kind, type(provider)) == ("decision", Decider)
+
+
+def test_a_password_in_an_address_is_not_printed(monkeypatch):
+    address = "http://annette:hunter22@127.0.0.1:9/v1"
+    monkeypatch.setattr(Adapter, "offered", ProviderError("Cannot reach"))
+    monkeypatch.setattr(_providers, "_listening", lambda url: False)
+    with _config.override(providers={"lab": {"base_url": address}}):
+        with pytest.raises(SetupError, match=r"^lab does not answer at http://127\.0\.0\.1:9/v1\. Start it first\.$"):
+            resolve("lab/x")
+        off = next(row["why"] for row in providers() if row["name"] == "lab")
+        monkeypatch.setattr(_providers, "_listening", lambda url: url == address)  # the request itself keeps it
+        on = next(row["why"] for row in providers() if row["name"] == "lab")
+    assert (off, on) == ("Nothing answers at http://127.0.0.1:9/v1. Start lab.", "http://127.0.0.1:9/v1")
 
 
 def test_a_local_server_without_a_model_list(monkeypatch):

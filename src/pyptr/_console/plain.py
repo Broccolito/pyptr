@@ -121,15 +121,18 @@ class Plain(_Lines):
         return answer.strip()
 
     def _set_aside(self) -> None:
-        """What was typed before the question is no answer to it. It becomes the next prompt."""
+        """What was typed before the question is no answer to it. A whole line becomes the next prompt."""
         if sys.platform == "win32":
             import msvcrt
 
             while msvcrt.kbhit():
                 msvcrt.getwch()
             return
+        import termios
+
         while self._typed(0) and (early := self._in.readline()):
             self._next.append(early.strip())
+        termios.tcflush(self._in, termios.TCIFLUSH)  # a line without its end would go before the answer
 
     def _typed(self, seconds: float) -> bool:
         """Whether something is typed on the terminal, now or within `seconds`."""

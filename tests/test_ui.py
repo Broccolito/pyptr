@@ -56,9 +56,10 @@ def test_which_front_end(monkeypatch):
 
 
 def test_a_question_during_agent_code_is_asked_for_the_person():
+    names = {"ask": lambda: _ui.as_person(lambda: (_lane.in_agent(), _lane.by_agent()))}
     with _lane.agent_code():
-        assert _ui.as_person(lambda: (_lane.in_agent(), _lane.by_agent())) == (False, False)
-        assert _lane.in_agent()
+        exec(compile("seen = ask()", f"{_lane.CODE_PREFIX}1>", "exec"), names)
+        assert names["seen"] == (False, False) and _lane.in_agent()
 
 
 def test_verbose_without_a_person():

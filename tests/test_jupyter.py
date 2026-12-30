@@ -563,6 +563,7 @@ def test_a_question_without_a_call_stays(notebook):
     approval, question = notebook.pub.shown
     assert "delete a.csv · refused" in approval
     assert question == "<div>Which &lt;b&gt;one&lt;/b&gt;?<br>1  left<br>2  right</div>"
+    assert notebook.pub.messages[-2][2]["text/markdown"] == question  # while it waited
 
 
 def test_a_call_that_asks_has_the_question_as_its_title(notebook):

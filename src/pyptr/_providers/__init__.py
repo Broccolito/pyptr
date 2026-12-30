@@ -211,7 +211,7 @@ def status(rec: ProviderRecord) -> tuple[bool, str]:
         return False, f"No address for {rec.label}. Set {rec.extra['url_env'][0]} or run {setup}."
     if rec.base_url and not origin_of(rec.base_url)[1]:
         return False, f"The address of {rec.label} is not usable. Write it in full, as in https://host/v1."
-    from .._auth import key_pair
+    from .._auth import key_pair, shown
     from .._gate import trusted
 
     with trusted():  # code of the model may name a model: it is told whether there is a key, never the key
@@ -223,7 +223,7 @@ def status(rec: ProviderRecord) -> tuple[bool, str]:
         return True, " and ".join(list(pair)[:2])
     if rec.env and not rec.extra.get("key_optional"):
         return False, why or f"No key for {rec.label}. Run {setup}."
-    return True, rec.base_url or "no key needed"
+    return True, shown(rec.base_url) or "no key needed"
 
 
 def cli_command(rec: ProviderRecord) -> list[str]:
@@ -366,7 +366,9 @@ def _unlisted(rec: ProviderRecord, provider: Provider, id: str) -> ModelInfo:
         except ProviderError as error:
             if error.status is None:
                 if not _listening(rec.base_url or ""):
-                    raise SetupError(f"{rec.label} does not answer at {rec.base_url}. Start it first.") from None
+                    from .._auth import shown
+
+                    raise SetupError(f"{rec.label} does not answer at {shown(rec.base_url)}. Start it first.") from None
                 raise SetupError(error.message, hint=error.hint) from None
             offered = []
         for model in offered:
@@ -435,6 +437,8 @@ def providers(*, check: bool = False) -> list[dict[str, Any]]:
         >>> [p["name"] for p in pyptr.providers() if p["ready"]]
         >>> pyptr.providers(check=True)
     """
+    from .._auth import shown
+
     rows = Listing()
     for name in names():
         row = {"name": name, "label": name, "ready": False, "why": "", "models": 0}
@@ -445,7 +449,7 @@ def providers(*, check: bool = False) -> list[dict[str, Any]]:
                 _provider(rec, "")
             row["ready"], row["why"] = status(rec)
             if row["ready"] and rec.local and rec.base_url and not _listening(rec.base_url):
-                row["ready"], row["why"] = False, f"Nothing answers at {rec.base_url}. Start {rec.label}."
+                row["ready"], row["why"] = False, f"Nothing answers at {shown(rec.base_url)}. Start {rec.label}."
             elif row["ready"] and check:
                 from .._setup import checked
 

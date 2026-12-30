@@ -14,6 +14,7 @@ import sys
 import tempfile
 import textwrap
 import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -483,6 +484,20 @@ def test_a_version_whose_objects_are_not_in_the_session_says_to_load_them(no_bro
         found = artifacts("demo", version=1)
         assert "NameError: name 'survey' is not defined" in found.errors[1] and found.notes[-1] == LOAD_FIRST
         assert LOAD_FIRST not in app("demo").notes
+
+
+def test_the_hint_comes_with_an_error_that_is_raised_after_the_answer(no_browser):
+    """As Starlette does, and so Shiny and FastAPI: it answers HTTP 500 first."""
+    source = FILE.replace("200", "500").replace("BODY", "b''") + "    await asyncio.sleep(0.3)\n    len(survey)\n"
+    write("demo", "import asyncio\n" + source)
+    app("demo", launch=False)
+    found = artifacts("demo", version=1)
+    until = time.monotonic() + 30
+    while len(found.errors) < 2 and time.monotonic() < until:
+        time.sleep(0.02)
+    assert "NameError: name 'survey' is not defined" in found.errors[1]
+    found.stop()  # the request has ended
+    assert found.notes == [LOAD_FIRST]
 
 
 NOT_MADE_HERE = r'^Version {} of the app "demo" was not made by pyptr on this computer, or was changed since\.'
@@ -955,15 +970,18 @@ def test_errors_of_outputs_are_reported(browser):
     assert set(backends) == {"FigureCanvasAgg"}  # whatever the person's backend is
 
 
-def test_the_error_of_a_data_frame_comes_without_its_style(browser):
+def test_an_output_that_misses_an_object_is_told_without_its_style_and_says_to_load_it(browser):
+    """The app of the guide. Shiny gives the text of the error without its class, and a style with a data frame."""
     pytest.importorskip("pandas")
     write(
         "table",
         "from shiny import App, render, ui\napp_ui = ui.page_fluid(ui.output_data_frame('tab'))\n"
         "def server(input, output, session):\n    @render.data_frame\n    def tab():\n"
-        "        raise ValueError('boom')\napp = App(app_ui, server)\n",
+        "        return survey\napp = App(app_ui, server)\n",
     )
-    assert app("table").errors == ["output error in tab: boom"]
+    app("table", launch=False)
+    found = artifacts("table", version=1)
+    assert found.errors == ["output error in tab: name 'survey' is not defined"] and found.notes[-1] == LOAD_FIRST
 
 
 def test_a_shiny_server_function_that_raises(browser, agent):

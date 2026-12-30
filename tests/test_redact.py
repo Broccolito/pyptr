@@ -665,6 +665,22 @@ def test_scrub_cleans_the_file_of_record_that_is_in_use(isolated, monkeypatch):
     assert history.read_text() == "late-key-0123456789"
 
 
+def test_scrub_tells_once_of_a_recording_among_the_sessions(isolated):
+    import pyptr
+    from pyptr import peter
+
+    book = _config.sessions_dir() / "chosen.ipynb"
+    pyptr.record(book)
+    try:
+        peter(f"Use {SECRET}", model=fake(["ok"]), ns={}, quiet=True)
+        with pytest.warns(UserWarning, match="already in session"):
+            register_secret("LAB", SECRET)
+        told = scrub()
+        assert [line for line in told if "chosen" in line] == [f"{book}: LAB (2)"] and len(told) == 3
+    finally:
+        pyptr.record(False)
+
+
 def test_scrub_knows_a_value_that_was_just_put_into_the_environment(isolated, monkeypatch):
     (isolated / "a.txt").write_text("plain-words-here")
     monkeypatch.setenv("LAB_API_KEY", "plain-words-here")

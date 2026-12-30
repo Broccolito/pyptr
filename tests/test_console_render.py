@@ -515,6 +515,8 @@ def test_errors(show):
     assert "1 / 0 · failed" in term.text and "\n    ZeroDivisionError: division by zero\n" in term.text
     assert "SyntaxError" in term.text and "none.csv · failed" in term.text
     assert "Traceback" not in term.text and "ZeroDivisionError" in term.ui.whole(3)
+    term = show([python("print('be' + 'fore')\nraise ValueError('x has no rows\\nsee the manual')"), "ok"])
+    assert "\n    ValueError: x has no rows\n    see the manual\n" in term.text and "before" not in term.text
 
 
 def test_a_model_that_fails(show):

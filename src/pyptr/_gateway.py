@@ -154,6 +154,9 @@ class Peter:
     def aio(self, /, prompt: Any, *data: Any, **options: Any) -> Coroutine[Any, Any, Any]:
         """Like `peter()`, for `await`. The event loop goes on meanwhile, and the model's code can await on it.
 
+        The prompt is queued by the call itself: when the await is cancelled before it begins, it goes with the next
+        prompt of the session.
+
         Examples:
             >>> session = await peter.aio("Summarize the data", df)
         """
@@ -277,7 +280,6 @@ class Call:
         if self.is_question():
             raise ConfigError("A System 1 question has no events to stream.", hint="Use peter(...) or peter.aio(...).")
         session, back = self.build()
-        runs = session.runs
         try:
             steps = session.events()
         except BaseException:
@@ -287,9 +289,8 @@ class Call:
         def events() -> Iterator[Event]:
             try:
                 yield from steps
-            finally:
-                if session.runs == runs:  # refused at the start, which is at the first event
-                    back()
+            finally:  # it may be refused at the start, which is at the first event
+                back()
 
         return events()
 
@@ -551,7 +552,8 @@ class Call:
         return found
 
     def build(self) -> tuple[Session, Callable[[], None]]:
-        """The session with the prompt queued and the options set, and a function that takes all of it back."""
+        """The session with the prompt queued and the options set, and a function that takes all of it back, unless the
+        session has run since."""
         from . import _lane, _loop
         from ._session import Input, new_session
         from ._workspace import globals_of
@@ -576,7 +578,7 @@ class Call:
         else:
             session.check_free()
             back = session.configure(options)
-        before = session.ns, session.layer, deque(session._queue), dict(session.state)
+        before, runs = (session.ns, session.layer, deque(session._queue), dict(session.state)), session.runs
         if ns is not None:
             session.ns, session.layer = ns, None
         bound = bind(session.ns, objects)
@@ -586,6 +588,8 @@ class Call:
             session.put(Input("prompt", self.prompt, images))
 
         def undo() -> None:
+            if session.runs != runs:
+                return
             back()
             for name in new:
                 session.ns.pop(name, None)

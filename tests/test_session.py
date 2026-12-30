@@ -907,6 +907,16 @@ def test_a_rewind_says_that_the_calls_of_an_earlier_process_stay_done():
     assert report.not_restored.keys() == {"objects and files of earlier calls"}
 
 
+def test_a_rewind_knows_the_calls_of_plan_mode(replayed_between):
+    s = replayed_between.fork(at=0)
+    s("Plan it", model=fake([code("print(1)"), "1. Make a"]), mode="plan")
+    s("Do it", model=fake([code("a = 1"), "ok"]), mode="auto")
+    report = s.rewind(0)
+    assert report.restored.keys() == {"object a"} and not report.not_restored
+    s.follow(replayed_between.fork())  # where those messages were are now some that this process did not make
+    assert s.rewind(0, preview=True).not_restored
+
+
 def test_a_rewind_knows_the_calls_of_a_route_that_runs_them_itself():
     """Claude Code and Codex: one request gives several replies with calls."""
 
@@ -1261,11 +1271,16 @@ def test_an_async_listener_is_refused():
     async def heard(event):
         pass
 
+    async def given(event):
+        yield {}
+
     s = ask("ok")
     with pytest.raises(ConfigError, match="heard is an async function"):
         s.on("run_end", heard)
     with pytest.raises(ConfigError, match="partial is an async function"):
         s.on("run_end", functools.partial(heard))
+    with pytest.raises(ConfigError, match="given is an async function"):
+        s.on("run_end", given)
 
 
 def test_a_listener_can_refuse_a_call():
@@ -1677,12 +1692,12 @@ def test_what_the_agent_wrote_cannot_decide_for_the_person_later(later, isolated
 
 
 def test_what_the_person_answers_while_code_runs_is_still_stored(person):
-    pyptr.trust()
     Path(".env").write_text("A=1")
+    pyptr.trust()
     person.answers = [Answer(True, "always")]
     s = ask([code("text = open(''.join(['.e', 'nv'])).read()"), "ok"], mode="auto")
     assert s.ns["text"] == "A=1" and len(person.asked) == 1
-    assert [(rule.text, rule.scope) for rule in pyptr.permissions()] == [("read(.env)", "project")]
+    assert [(rule.text, rule.scope) for rule in pyptr.permissions()] == [("read(./.env)", "project")]
 
 
 @pytest.mark.parametrize("way", ["the next call", "a fork for another model", "a later process"])

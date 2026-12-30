@@ -1102,6 +1102,36 @@ def test_a_call_refused_at_the_start_leaves_nothing_behind(monkeypatch, how, new
     assert "Next" in sent and "Refused" not in sent and not attached(model)
 
 
+def test_a_stream_of_agent_code_that_fails_after_its_start_is_not_taken_back():
+    text = """
+mine = peter("First", model=sub, run=False)
+try:
+    mine.stream("Second", table=[1], max_turns=1)
+except Exception as error:
+    told = type(error).__name__
+"""
+    sub = fake([code("y = 1"), "ok"])
+    ns = peter("Go", ns={"sub": sub}, model=fake([code(text), "ok"])).ns
+    assert ns["told"] == "MaxTurns" and ns["mine"].ns["table"] == [1] and not ns["mine"].has_work()
+
+
+def test_a_refused_call_does_not_disturb_the_run_of_another_one():
+    refused = threading.Event()
+    model = fake([lambda request: "Both." if refused.wait(60) else "", "Again."])
+    s = new_session(ns={}, model=model)
+
+    async def main():
+        first, second = (asyncio.ensure_future(s.aio(text)) for text in ("One", "Two"))
+        with pytest.raises(ConfigError, match="is running"):
+            await second
+        refused.set()
+        await first
+
+    asyncio.run(main())
+    assert s.text == "Both." and len(model.requests) == 1  # which had both prompts
+    assert [m.text for m in s.messages if m.role == "user"][-1] == "Two"
+
+
 def test_aio_whose_loop_ends_before_its_code():
     """Code that catches the first stops gets another one, though the loop is closed by then."""
     ns = {"started": threading.Event()}

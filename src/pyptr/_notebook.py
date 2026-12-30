@@ -621,6 +621,7 @@ class _Recorder:
         self.again: dict[str, str] = {}  # a turn that was replayed once more: its first cell, and the recorded one
         self.cost: float | None = 0.0  # of the turn
         self.agents: dict[str, dict[str, Any]] = {}  # sub-agents at work
+        self.ran: set[tuple[str, str]] = set()  # their calls that a replay does again: the session and the call
         self.value: dict[str, Any] | None = None  # what the code that runs gave to `peter.ret()`
         self.done = ""  # the last entry that was taken: after a Ctrl-C it may come again
         self.lost = ""  # why the file of `record()` is no longer written, until that is told
@@ -809,6 +810,7 @@ class _Recorder:
 
     def _changed(self, entry: dict[str, Any], by_code: bool) -> Cell:
         """A note about a file. Code that changed it does so again in a replay; a file tool does not."""
+        by_code &= "session" not in entry or (entry["session"], entry["call"]) in self.ran
         near = _near(entry["path"])
         path = " ".join(near.split())  # a line of its own could start a block, and end it in the diff
         head = defang(f"{_CHANGED[by_code]} `{path}`{'.' if by_code else ', which a replay does not do.'}")
@@ -839,6 +841,7 @@ class _Recorder:
             value = {"value": work.pop("value")} if "value" in work else {}
             more = {"failed": entry["status"] == "error", "output": _short(entry["output"], 40)}
             work["code"].append({"source": entry["code"], **more, **value})
+            self.ran.add((id, entry["call"]))
         elif kind == "file":
             self.after.append((entry, None))
         elif kind == "settle" and work["prompt"]:

@@ -458,10 +458,11 @@ def test_a_damaged_file():
         damaged.append(f'"message","turn":1,"message":{message}')
     damaged += ['"settle"', '"rewind"', '"compact","message":"x"']
     with open(path, "a") as file:
-        file.writelines(f'{{"id":"{n}","type":{entry}}}\n' for n, entry in enumerate(damaged))
+        file.writelines(f'{{"type":{entry}}}\n' for entry in damaged)  # without an id too: none repeats the last one
     with pytest.warns(UserWarning, match=f"{len(damaged)} entries of"):
         back = _store.resume(path, ns={})
     assert back.text == "A" and len(back.messages) == len(s.messages)
+    assert back("Go on", model=fake("B")).text == "B"
 
 
 def rewrite(path, change):

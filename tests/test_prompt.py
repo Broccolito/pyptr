@@ -373,12 +373,12 @@ def test_a_session_that_nobody_holds_is_gone_at_once(isolated):
 
 @pytest.mark.parametrize(("detail", "expected"), [("names", ["workspace", "mode", "attached"]), ("none", ["mode"])])
 def test_less_context_about_objects(detail, expected):
-    session = Session({"xs": [111, 222]}, context=detail)
+    session = Session({"xs": ["quagga"]}, context=detail)
     session.state["attached"] = {"xs": session.ns["xs"]}
     run = make_run(session)
     texts = say(run, "a")
     assert kinds(texts)[1:] == expected
-    assert "111" not in "".join(texts) and "list" not in "".join(texts[1:])
+    assert "quagga" not in "".join(texts) and "list" not in "".join(texts[1:])
     session.ns["y"] = 1
     assert say(run, "b") == ([] if detail == "none" else ["<workspace_changes>\n+ y\n</workspace_changes>"])
 

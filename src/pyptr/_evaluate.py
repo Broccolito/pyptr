@@ -610,8 +610,8 @@ class _Evaluation:
 
 
 _raise_in = ctypes.pythonapi.PyThreadState_SetAsyncExc  # at the next step of Python code in a thread
-# The import system at work itself. Interrupted there, it can keep a lock, and then every import hangs.
-_IMPORTING = vars(importlib._bootstrap)
+# The file name of the import system itself. Interrupted there, it can keep a lock, and then every import hangs.
+_IMPORTING = "<frozen importlib._bootstrap>"
 
 
 def _stop_in(thread: int) -> bool:
@@ -621,14 +621,14 @@ def _stop_in(thread: int) -> bool:
     """
     ended = [sys._getframe()]  # stands for the frame of a thread that ended, where a stop does nothing
     frames = map(dict.get, iter(sys._current_frames, None), [thread], ended)
-    free = map(operator.is_not, map(operator.attrgetter("f_globals"), frames), [_IMPORTING])
+    free = map(operator.ne, map(operator.attrgetter("f_code.co_filename"), frames), [_IMPORTING])
     return any(map(_raise_in, itertools.compress([ctypes.c_ulong(thread)], free), [ctypes.py_object(_Stop)]))
 
 
 def _on_stop(signum: int, frame: Any) -> None:
     here = [run for run in _running if run.thread == threading.main_thread().ident]
     if any(run._why and not run._over.is_set() for run in here):  # else the code ended meanwhile
-        if here[-1].open and frame.f_globals is not _IMPORTING:
+        if here[-1].open and frame.f_code.co_filename != _IMPORTING:
             raise _Stop
         for run in here:
             run._sent = float("-inf")  # sent again by the watcher, or after on_output

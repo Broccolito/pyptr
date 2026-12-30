@@ -253,9 +253,10 @@ pyarrow.ChunkedArray pyptr.Peter
 # of the parts of a figure: what matplotlib computes when it draws, and counters
 _DRAWN_NAMES = """
 M _affine _bbox _cid_gen _contour_generator _counter _edge_is_mapped _edgecolors _face_is_mapped _facecolors _format
-_imcache _invalid _invalidx _invalidy _inverted _loc _locs _mapped_colors _minpos _mtx _offset _parents
-_patch_transform _path _points _position _renderer _stale _subslice _tick_position _transformed_path _transforms
-_view_u _view_v _view_w _xy canvas invM majorTicks minorTicks offset orderOfMagnitude
+_imcache _invalid _invalidx _invalidy _inverted _loc _locs _mapped_colors _minpos _mtx _offset _orderOfMagnitude
+_parents _patch_transform _path _points _position _renderer _stale _sublabels _subslice _tick_position
+_transformed_path _transforms _view_u _view_v _view_w _xy canvas invM majorTicks minorTicks ndivs offset
+orderOfMagnitude
 """
 _DRAWN = frozenset(_DRAWN_NAMES.split())
 _PLACED = {"_height", "_mutation_scale", "_width", "_x", "_y", "clipbox"}  # the same, but not of what a person placed
@@ -313,6 +314,8 @@ def _copy_drawn(x: Any) -> dict[Any, Any]:
 
 
 def _put_drawn(x: Any, old: dict[Any, Any]) -> None:
+    if transform := _is_a(x, "matplotlib.transforms", "TransformNode"):
+        x.invalidate()  # as it is now: a linear scale alone would not take back what a log scale computed
     _put_fields(x, {n: y for n, y in old.items() if not isinstance(n, tuple) and n != _JOINED})
     for group, plots in zip(_groups(x), old.get(_JOINED, ()), strict=True):
         group.remove(x)
@@ -321,7 +324,7 @@ def _put_drawn(x: Any, old: dict[Any, Any]) -> None:
     for part in {n[0] for n in old if isinstance(n, tuple)}:
         _put_fields(part, {n[1]: y for n, y in old.items() if isinstance(n, tuple) and n[0] is part})
     vars(x).update({n: y for n, y in _copy_drawn(x).items() if n in _IN_PLACE})
-    if _is_a(x, "matplotlib.transforms", "TransformNode"):
+    if transform:
         x._invalid = 0
         x.invalidate()  # what others computed from it, also those that the call did not change
 
@@ -1058,14 +1061,15 @@ class Checkpoints:
         copied = {id(image.x) for image in point.images}
         if (plots := _plots(point.images)) and any(image.changed() for image in point.images):
             _settle(plots)
-        changed = {id(image.x) for image in point.images if image.changed()}
+        changed = {image for image in point.images if image.changed()}
+        parts = {id(image.x) for image in changed if image.way is _FIGURE}
         for image in point.images if plots else ():
-            if id(image.x) in changed and _plots([image]) and any(image.content["_stale_viewlims"].values()):
+            if id(image.x) in parts and _plots([image]) and any(image.content["_stale_viewlims"].values()):
                 # limits that were not computed yet before the call: a rewind computes them, a redo puts these back
-                changed.add(id(image.content["_viewLim"]))
-            elif _is_a(image.x, "matplotlib.axis", "Axis") and changed.intersection(map(id, _ticks(image.content))):
-                changed.add(id(image.x))  # drawing makes more ticks like the first
-        point.images = [image for image in point.images if id(image.x) in changed]
+                parts.add(id(image.content["_viewLim"]))
+            elif _is_a(image.x, "matplotlib.axis", "Axis") and parts.intersection(map(id, _ticks(image.content))):
+                parts.add(id(image.x))  # drawing makes more ticks like the first
+        point.images = [image for image in point.images if image in changed or id(image.x) in parts]
         for image in point.images:
             image.finish()
             point.held += image.size
@@ -1350,26 +1354,33 @@ class Checkpoints:
             report.add("working directory", "would be restored" if way.preview else "restored", why=why)
         images, names, entries = back.rest
         entries += [e for e in point.files.entries if e.path in lost]
-        put: set[int] = set()  # the objects put back here: that is no change by the person
+        # everything is compared, and copied for a redo, before anything is put back: objects can share their content
+        as_left = {
+            n for n, (_, new, mark) in point.names.items() if (x := ns.get(n, MISSING)) is new() and _mark(x) == mark
+        }
+        ready: builtins.list[tuple[_Image, _Image]] = []
         for image in point.images:
             try:
                 again_too = id(image.x) in way.left
                 if not (way.force or again_too or image.current()):
                     failed[image.label] = way.conflict
                     images.append(image)
-                    continue
-                if way.preview:
+                elif way.preview:
                     kept = again_too and image.way is not _CUSTOM  # that one is put back whatever happened to it
                     done[image.label] = "would be restored" + UNLESS_TEXT * kept
                     way.left[id(image.x)] = None
-                    continue
-                again = _Image(image.x, image.way, image.label, image.size)
-                image()
+                else:
+                    ready.append((image, _Image(image.x, image.way, image.label, image.size)))
             except Exception as error:  # one item that fails never stops the rest
                 failed[image.label] = f"{type(error).__name__}: {error}"
                 images.append(image)
+        for image, again in ready:
+            try:
+                image()
+            except Exception as error:
+                failed[image.label] = f"{type(error).__name__}: {error}"
+                images.append(image)
                 continue
-            put.add(id(image.x))
             if again.content is not None:
                 back.images.append(again)
             done[image.label] = "restored"
@@ -1386,7 +1397,7 @@ class Checkpoints:
         for name, (old, new, mark) in point.names.items():
             now = way.left.get(name, ns.get(name, MISSING))
             # in a preview, the object still has what the later calls left in it
-            same = now is new() and (name in way.left or id(now) in way.left or id(now) in put or _mark(now) == mark)
+            same = name in as_left or (now is new() and (name in way.left or id(now) in way.left))
             if not (way.force or now is old or same):
                 failed[name], names[name] = way.conflict, (old, new, mark)
                 continue
