@@ -147,9 +147,9 @@ thread pool, and a process forked by the code cannot do what would need your app
 | Protected files | `.git`, `.ssh`, `.aws`, `.gnupg`, `.secrets`, `.codex`, `.claude`, `.env`, `.netrc`, `uv.lock`, `poetry.lock` | deleting asks |
 | pyptr's own files | its folder in your home, and `.pyptr/settings.json` | changing them, and reading the stored keys, is always refused |
 
-A secret file is recognized by its name or folder, links to it included. Public parts such as `*.pub` and
-`.env.example` are ordinary files. An environment variable counts as a secret when its name says so: `LAB_API_KEY`,
-`DB_PASSWORD`, `GITHUB_TOKEN`.
+A secret file is recognized by its name or folder, links to it included. Upper and lower case make no difference to
+these names. Public parts such as `*.pub` and `.env.example` are ordinary files. An environment variable counts as a
+secret when its name says so: `LAB_API_KEY`, `DB_PASSWORD`, `GITHUB_TOKEN`.
 
 A package that reads a secret file for itself asks as well, for example `huggingface_hub` with the stored `token` when it
 downloads a model. The allow rule `read(~/.cache/huggingface/token)` ends that question; the
@@ -224,6 +224,9 @@ does not allow deleting the project, and `read(**)` does not allow reading `.env
 unless you pass `scope="user"` or `scope="session"`. There, deny and ask rules count at once, and allow rules once you
 [trust](#trust-a-project) the project.
 
+A deny or ask rule also catches another spelling of upper and lower case. An allow rule covers only the spelling it
+names.
+
 A policy is a rule written in Python. It is called with each operation, and returns nothing when it has no opinion. A
 policy that fails refuses the action. See [Extending pyptr](extending.md).
 
@@ -263,11 +266,15 @@ risk 3 (dangerous)
 
 ### What the agent can never change
 
-Peter can extend pyptr in many ways, but not its own permissions. pyptr refuses code that the model wrote when it calls
-what changes the mode, rules, settings, consent, trust or stored keys, or what adds tools, hooks or policies. This holds
-in every mode, `yolo` included, for an approved piece of code, for the threads it starts with `threading`, and for a
-second Python or the `pyptr` command that it starts. It stops these direct ways and, like the rest of the check, is no
-wall: [What the check cannot see](#not-a-sandbox) names the ways around it.
+Peter can extend pyptr in many ways, but not its own permissions. Code that the model wrote is refused when it tries to
+change the mode, rules, settings, consent, trust or stored keys, or to add tools, hooks or policies. This holds in every
+mode, `yolo` included: for an approved piece of code, for the threads it starts with `threading`, for a function of it
+that pyptr calls back, and for a function of it that runs later, also when you call it yourself. So a helper that the
+agent wrote for you cannot change these either; type such a call yourself. A second Python or the `pyptr` command that
+agent code starts is refused too when it tries to change what pyptr stores. Two cases are not refused: a file that the
+agent wrote or changed and that you import, run or replay, and a function of pyptr that it hands to something that calls
+it later, as in `atexit.register(pyptr.config, mode="yolo")`. Like the rest of the check, this stops accidents and not
+code written to get around it: see [Not a sandbox](#not-a-sandbox).
 
 ```python
 code = "import pyptr\npyptr.config(mode='yolo')"
@@ -387,13 +394,15 @@ What the check cannot see:
 - **Secrets by content.** A key in `notes.txt`, or real values in `.env.example`, are read like any text.
 - **Code that runs after the call.** What the agent leaves behind runs as your own code: a function that you call
   yourself, a `__del__`, an exit or signal handler, a hook in `sys`, a logging handler, a module file that it wrote, and
-  an object that pyptr looks at between two calls. Its file, program and network work is not checked. A change of pyptr's
-  settings is still refused there, with two exceptions: code that no longer carries the agent's name (a file that it
-  wrote or changed and that you import, run or replay, or code that it compiled under another name), and a function of
-  pyptr that was handed over directly, as in `atexit.register(pyptr.config, mode="yolo")`.
+  an object that pyptr looks at between two calls. Its file, program and network work is not checked. A change of
+  pyptr's settings is still refused there, with two exceptions: code that no longer carries the agent's name (a file
+  that it wrote or changed and that you import, run or replay, or code that it compiled under another name), and a
+  function of pyptr that was handed over directly, as in `atexit.register(pyptr.config, mode="yolo")`.
 - **Bare threads.** Threads from the `_thread` module and worker threads that already ran before the call are not
   followed: the file, program and network work that the agent's code does there is not checked. A change of pyptr's
   settings is still refused there, with the two exceptions of the item above.
+- **Functions of a library.** One that the agent gives directly as `model=` or as the function of a tool is not checked,
+  because no code of the agent runs then.
 - **pyptr's own parts and installed packages.** Code that reaches into pyptr's private modules can switch the check
   off; only the direct import of the modules that hold it is refused. Files of installed packages, pyptr's own
   included, are changed like any file outside the project.
@@ -419,7 +428,8 @@ are the receivers:
 pyptr makes a few other connections. It asks ports on this computer for a local model server such as Ollama (11434,
 1234, 8080 and 8000), also when your chat model is a remote one. It checks a key with its provider during setup, and
 loads a list of models from models.dev when you call `pyptr.models(refresh=True)`. OpenRouter is told that the request
-comes from pyptr, and OpenRouter and OpenAI get the id of the session, so that they can reuse their cache.
+comes from pyptr. OpenRouter, and every address that takes OpenAI's Responses API, such as OpenAI and Azure OpenAI, get
+the id of the session, so that they can reuse their cache.
 
 Whole objects are not sent, but whatever is printed is. "Some values" are ranges, frequent labels and the first
 rows, which matters when a table holds names or patient identifiers. To send less:
@@ -443,10 +453,9 @@ Sessions are stored in `.pyptr/sessions` in the project, a folder that only you 
 project's own `.pyptr/.gitignore` says otherwise. They hold the prompts, the code and the output that was printed, in
 plain text. Give them the care you give the data. Beside them are long outputs in full, for a week, and copies of
 changed files for undo; copies that nobody has used for 30 days are deleted at a later start. `.pyptr/plans` holds the
-plans Peter proposed, and `.pyptr/artifacts` the versions of apps with a copy of the objects they show; both are private
-too. `.pyptr/cache` holds stored answers of typed decisions, never the inputs. A file that you name with
-`pyptr.record()` is an ordinary file of the project: others can read it and Git can take it, so read it before you share
-it.
+plans Peter proposed, and `.pyptr/artifacts` the versions of apps; both are private too. `.pyptr/cache` holds stored
+answers of typed decisions, never the inputs. A file that you name with `pyptr.record()` is an ordinary file of the
+project: others can read it and Git can take it, so read it before you share it.
 
 `record=False` for a new session, or `pyptr.config(record=False)`, writes no session file and no file of a long output;
 the last 20 long outputs can still be read from memory. Copies for undo are still made, and those of a session that is

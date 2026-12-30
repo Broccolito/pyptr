@@ -11,7 +11,7 @@ at work.
 
 Every decorator returns your function unchanged and registers it for this Python process, or for as long as the
 [plugin](../guide/skills-plugins.md#package-a-plugin) that contains it is loaded. Code that the model writes cannot
-use them.
+use them, except `describer` and `preimage`.
 
 ## Tools, hooks and commands
 

@@ -507,7 +507,7 @@ class Call:
         return played
 
     def _chat(self) -> Any:
-        from . import _config, _lane
+        from . import _config, _lane, _plugins, _skills
         from ._session import attempt
 
         if _lane.in_agent() or not _config.can_ask():
@@ -519,7 +519,11 @@ class Call:
             from ._jupyter import chat as run
         else:
             from ._console import run
-        return run(self.build()[0])
+        session = self.build()[0]
+        if _lane.by_agent():  # refuse its plugins now: the first prompt is the person's and would load them
+            _plugins.load(_skills.names(session.settings.get("plugins")))
+        with _lane.person():  # what is typed is the person's, also when a function that the agent wrote opened the chat
+            return run(session)
 
     def namespace(self) -> dict[str, Any]:
         from ._workspace import of_frame

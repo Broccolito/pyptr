@@ -508,9 +508,9 @@ protects data, as here, make sure that the default is a model that may see them.
 Each change of model within a session gives up the [prompt cache](tokens.md#three-caches), so few switches are cheaper
 than many.
 
-`local=True` in `ModelInfo` says that this model sends nothing off the computer; without it pyptr asks for consent, which
-a script gives with `pyptr.setup("ward", ack=True)`. The `local=True` of the provider itself says that it runs on this
-computer and needs no key.
+`local=True` in `ModelInfo` says that this model sends nothing off the computer; without it pyptr asks for consent. The
+`local=True` of the provider itself says that it runs on this computer and needs no key. For a provider with neither, a
+script gives consent with `pyptr.setup("NAME", ack=True)`.
 
 ## See and remove what was added
 
@@ -543,8 +543,10 @@ and make it a [plugin](skills-plugins.md#package-a-plugin); the code stays the s
 
 - Extensions are your code with your rights. They run in your process, without the permission check and without a time
   limit, and a slow hook or policy slows every step.
-- Code that the model writes cannot add, change or remove extensions. It is told to ask you.
+- Code that the model writes cannot add, change or remove a tool, hook, command, policy, prompt block, provider or router.
+  It is told to ask you. A describer or an undo copier is not refused.
 - `readonly=True` is your word. pyptr does not check it.
+- Tools, hooks, policies, commands and prompt blocks are plain functions. An `async def` is refused.
 - A command cannot have the name of one of the chat's own, and a tool with `model_facing=False` not that of a
   `peter.<name>` that is there already. In a plugin such an entry is left out, and pyptr says so.
 - [Coaching](harnesses.md) runs in processes of its own. An addition that holds an open connection or a lock cannot be sent there and

@@ -193,6 +193,7 @@ def _spellings(value: str) -> set[str]:
         quote(raw),
         quote(raw, safe=""),
         json.dumps(value)[1:-1],
+        json.dumps(value, ensure_ascii=False)[1:-1],
         repr(value)[1:-1],
     }
     if len(raw) >= 12:

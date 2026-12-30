@@ -315,8 +315,8 @@ peter> /plan How should I estimate the IC50 of @cells?
   2. Store the IC50 as ic50 and the residuals as res.
   3. Check that the residuals show no trend with dose.
 
-  The plan is kept in /home/ada/dose-response/.pyptr/plans/2026-12-29-1-fit-a-
-two-parameter-logistic-curve-to.md.
+  The plan is kept in
+  .pyptr/plans/2026-12-29-1-fit-a-two-parameter-logistic-curve-to.md.
 
   done · fake/scripted · 2 requests · 5.2k tokens · 98% context left
 

@@ -224,12 +224,14 @@ def test_temporary_sessions_are_removed_at_exit(tmp_path):
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
 def test_a_forked_child_that_exits_leaves_the_temporary_sessions(tmp_path):
     code = (
-        "import os, sys; from pyptr._config import sessions_dir\n"
+        "import os, signal, sys\n"
+        "os.register_at_fork(after_in_child=lambda: signal.alarm(60))  # before pyptr\n"
+        "from pyptr._config import sessions_dir\n"
         "folder = sessions_dir()\n"
         "child = os.fork()\n"
         "if not child:\n"
         "    sys.exit(0)\n"
-        "os.waitpid(child, 0)\n"
+        "assert os.waitpid(child, 0)[1] == 0\n"
         "print(folder.is_dir(), sessions_dir() == folder, folder)"
     )
     done = subprocess.run(
@@ -574,11 +576,13 @@ def test_session_changes_from_threads_lose_nothing():
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
 def test_a_forked_process_can_change_settings_while_a_thread_held_the_lock():
     code = (
-        "import os, signal; from pyptr import _config\n"
+        "import os, signal\n"
+        "os.register_at_fork(after_in_child=lambda: signal.alarm(60))  # before pyptr\n"
+        "from pyptr import _config\n"
         "with _config._session_lock:\n"
         "    child = os.fork()\n"
         "    if not child:\n"
-        "        signal.alarm(10); _config.config(max_turns=7); os._exit(_config.get('max_turns'))\n"
+        "        _config.config(max_turns=7); os._exit(_config.get('max_turns'))\n"
         "    print(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]))"
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
@@ -629,7 +633,9 @@ def test_settings_are_stored_on_a_file_system_without_locks(monkeypatch):
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
 def test_a_process_forked_under_a_file_lock_does_not_keep_it(tmp_path):
     code = (
-        "import os; from pathlib import Path; from pyptr._config import locked\n"
+        "import os, signal\n"
+        "os.register_at_fork(after_in_child=lambda: signal.alarm(60))  # before pyptr\n"
+        "from pathlib import Path; from pyptr._config import locked\n"
         "wait, end = os.pipe()\n"
         "with locked(Path('x')):\n"
         "    if not os.fork():\n"
@@ -639,6 +645,13 @@ def test_a_process_forked_under_a_file_lock_does_not_keep_it(tmp_path):
     )
     done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True)
     assert (done.stdout, done.stderr) == ("free\n", "")
+
+
+def test_a_file_that_is_not_json_is_told_in_one_traceback(tmp_path):
+    (tmp_path / "x.json").write_text("{oops")
+    with pytest.raises(ConfigError, match=r"Cannot read .*x\.json: ") as error:
+        _config.read_object(tmp_path / "x.json")
+    assert (error.value.__cause__, error.value.__suppress_context__) == (None, True)
 
 
 def test_lock_times_out(tmp_path):

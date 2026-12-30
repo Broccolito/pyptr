@@ -180,7 +180,8 @@ print(model.requests[1].messages[-1].text.splitlines()[0])
   the description.
 - A result is the structured value if the server sends one, and otherwise its text. Pictures that come with it are in `.images`, and pictures alone
   are a list. Audio and other binary data comes as bytes in `.files`, and the text names its place, such as
-  `[audio audio/wav: .files[0]]`. The text beside a structured value is then in `.text`. A failure raises `pyptr.McpError`.
+  `[audio audio/wav: .files[0]]`. The text beside a structured value is then in `.text`. A list or a number that comes with
+  pictures or files is the `"result"` of a dict that has them. A failure raises `pyptr.McpError`.
 - A table, an array, a date or a path as an argument is sent as JSON.
 - What a server says about its tools, and what it returns, is data from outside. Peter is told so, but a model can still be
   misled by it. Connect servers that you would also install software from.
@@ -200,7 +201,8 @@ model sees:
 With `"direct"`, alternatives at the top of a tool's schema (`anyOf`, `oneOf`, `allOf`) are not sent to the model, because providers refuse
 them; the server still checks the arguments.
 
-In `mcp.json`, `"toolExposure": {"delete-*": "hidden"}` beside the command chooses for single tools. Until a server has been used or listed once, the model
+In `mcp.json`, `"toolExposure": {"delete-*": "hidden"}` beside the command chooses for single tools. A later
+`pyptr.mcp_add()` for the same server keeps it. Until a server has been used or listed once, the model
 sees only its name, so list its tools after you add it.
 
 Servers from the files of other agents can be called, but the model is not told about them until you add them with `pyptr.mcp_add()`.
@@ -375,7 +377,8 @@ by you and disappears with the server. Treat it like a password: whoever can rea
 
 `pyptr mcp` works in the Python session that is served from the same project. If there are several, the agent gets the list and has to ask you which one; labels help. If
 there is none, it says how you can serve one, and works in a Python process of its own until then. It never moves
-to another Python session unasked.
+to another Python session unasked. If the session runs a newer pyptr that this `pyptr mcp` cannot reach, the agent is told
+so: update the plugin.
 
 If the agent is started outside your project, as desktop apps are, set the variable `PYPTR_PROJECT_ROOT` in its configuration to the project folder, or serve only one
 Python session.

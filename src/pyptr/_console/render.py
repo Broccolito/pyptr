@@ -104,19 +104,20 @@ def call_rows(call: Call, width: int, *, whole: bool = False, how: str = CTRL_O)
     result = call.result or ToolResult()
     value = result.value if isinstance(result.value, EvalResult) else None
     diff = redact(_FILES.sub("", str(result.details.get("diff", ""))))
-    stopped = value is not None and value.status == "interrupt"
+    stopped = (value.status if value else result.details.get("status")) == "interrupt"
     failed = result.is_error and not stopped
     if call.refused:
         outcome, style = "not run · you denied it" if call.declined else "refused", DIM
     else:
-        outcome, style = ("failed", RED) if failed else (_outcome(value, diff, result.details), DIM)
+        done = "stopped" if stopped else _outcome(value, diff, result.details)
+        outcome, style = ("failed", RED) if failed else (done, DIM)
     tail = Text(" · ".join(["", *filter(None, [outcome, elapsed(call.seconds)])]), style)
     rows = [render(head(call, width, 2 + tail.cell_len).append_text(tail), width)]
     if whole:
         rows += [render(part, width, 4) for part in _whole(call, value, diff)]
-    elif call.refused or failed:
+    elif call.refused or failed or (stopped and not value):
         if not call.declined:
-            rows.append(render(Text(_error(result, value), DIM if call.refused else RED), width, 4))
+            rows.append(render(Text(_error(result, value), style), width, 4))
     elif diff:
         rows += _folded(diff_text(diff), DIFF_ROWS, width, how)
     elif value:
@@ -127,8 +128,6 @@ def call_rows(call: Call, width: int, *, whole: bool = False, how: str = CTRL_O)
 
 def _outcome(value: EvalResult | None, diff: str, details: dict[str, Any]) -> str:
     """What a call changed, in a few words."""
-    if value and value.status == "interrupt":
-        return "stopped"
     if value:
         kinds = (("+", value.changes.added), ("~", value.changes.modified), ("-", value.changes.removed))
         return safe("  ".join(f"{mark} {some(names)}" for mark, names in kinds if names))

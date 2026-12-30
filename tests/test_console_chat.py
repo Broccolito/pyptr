@@ -13,11 +13,11 @@ from prompt_toolkit.data_structures import Size
 from prompt_toolkit.input import create_pipe_input
 
 from ptyterm import CTRL_C, CTRL_D, CTRL_U, CTRL_Z, ENTER, ESC, TAB, UP, Term, paste
-from pyptr import _config, _console, peter
+from pyptr import _config, _console, _lane, peter
 from pyptr._console import composer
 from pyptr._console.chat import Chat
 from pyptr._console.composer import Composer, FrameOutput
-from pyptr._errors import ConfigError
+from pyptr._errors import ConfigError, PermissionDenied
 from pyptr._providers.fake import fake
 from pyptr._session import new_session
 
@@ -127,6 +127,33 @@ def test_only_one_chat(monkeypatch):
     monkeypatch.setattr(_console, "_open", object())
     with pytest.raises(ConfigError, match="already open"):
         _console.run()
+
+
+def test_a_function_that_the_agent_wrote_opens_the_chat_for_the_person(talk, monkeypatch, tmp_path):
+    ns = {"__name__": "__main__", "peter": peter}
+    helpers = "def chat(**options): return peter(**options)\ndef helper(): pyptr.config(mode='edits')"
+    exec(compile(helpers, "<peter-1>", "exec"), ns)
+    run = _console.run
+
+    def once(session):
+        monkeypatch.setattr(_console, "run", run)
+        return ns["chat"](session=session)
+
+    monkeypatch.setattr(_config, "can_ask", lambda: True)
+    monkeypatch.setattr(_console, "run", once)
+    screen = talk(
+        "x",
+        ("peter>", "/mode yolo" + ENTER),
+        ("Mode yolo", "!import pyptr; pyptr.config(mode='manual'); print('se' + 't')" + ENTER),
+        ("    set", "!helper()" + ENTER),
+        ("the model wrote cannot use pyptr.config", ""),
+        ns=ns,
+    )
+    assert screen.session.mode == "yolo" and _config.get("mode") == "manual"
+    with pytest.raises(PermissionDenied, match="cannot load the plugin"):
+        ns["chat"](model=fake(["x"]), plugins=[str(tmp_path)])
+    with _lane.agent_code(), pytest.raises(PermissionDenied, match="cannot add a prompt"):
+        _console.run(screen.session)
 
 
 def test_enter_steers_and_tab_queues(talk):

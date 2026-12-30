@@ -425,6 +425,16 @@ def test_a_call_is_one_row_with_its_outcome_and_time():
     assert "    fit\n" in whole and "    line 8\n" in whole and "ctrl-o" not in whole
 
 
+def test_a_stopped_call_is_not_shown_as_failed():
+    stopped = ToolResult.of("The call was not executed.", is_error=True, status="interrupt")
+    rows = plain(call_rows(Call("slow", preview="1", result=stopped, seconds=1), 80))
+    assert rows == "  ▎ slow  1 · stopped · 1.0 s\n    The call was not executed.\n"
+    code = ToolResult(is_error=True, value=EvalResult("interrupt"), details={"status": "interrupt"})
+    assert "· stopped ·" in plain(call_rows(Call("python", {"code": "f()"}, result=code), 80))
+    failed = ToolResult.of("ValueError: x", is_error=True)
+    assert "· failed ·" in plain(call_rows(Call("slow", preview="1", result=failed), 80))
+
+
 def test_the_number_of_lines_left_out_is_whole_or_not_there():
     code = "x = np.log10(cells.dose)\ny = 1\nz = 2"
     call = Call("python", {"code": code}, result=ToolResult(value=EvalResult("ok", "")))

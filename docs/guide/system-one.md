@@ -91,6 +91,8 @@ What you pass decides how many answers you get.
 | a pandas or polars Series | one per element, as a Series |
 | a pandas or polars DataFrame | one per row, as a Series |
 
+`answers.to_pandas()` and `answers.to_polars()` make a Series of the answers of a list.
+
 A pandas result has the index of its input, so it filters the table it came from and joins it as a column. Inside
 `assign()`, a whole classification is one line of a method chain:
 
@@ -662,8 +664,8 @@ peter("Does this slide show necrosis?", slides, model="ollama/clef-flash")
 
 ## Limits
 
-- The inputs are sent, not described. Everything in a row or a text goes to the provider, apart from keys and other
-  secrets that pyptr recognizes, which are replaced. Labels and column names are sent as they are. Remove what
+- The inputs are sent, not described. Everything in a row or a text goes to the provider, with its labels, column names
+  and dict keys. API keys and other secrets that pyptr recognizes are replaced, in names as in values. Remove what
   identifies a person, or use Clef.
 - A probability is not a measured accuracy. pyptr reports what the model states and never says it is calibrated.
 - Confidence for choices and scores follows the formula of each engine. The probabilities 0.90, 0.05 and 0.05 are 0.85
@@ -677,7 +679,8 @@ peter("Does this slide show necrosis?", slides, model="ollama/clef-flash")
 - Each input is judged alone. The model cannot compare rows, rank them against each other or use the previous answer.
 - A batch ends early when the key is refused, which raises the error, or after 20 failures in a row that are not about
   an input, which leaves the rest without an answer. The same call then asks only for the inputs that have none.
-- After Ctrl-C the requests in flight have an unknown cost, and the total of the session shows as unknown.
+- After Ctrl-C the requests in flight have an unknown cost: the total of the session is `None`, and the closing row shows
+  the known part as `at least`.
 
 [Results and inspection](../reference/results.md) lists every attribute of an answer. The other pages build on these
 values: [Teams and background work](teams.md), [Token efficiency](tokens.md) and [Models](models.md).

@@ -39,3 +39,6 @@ def use(models: list[ModelInfo]) -> None:
     weigh(3)  # type: ignore[arg-type]
     peter("x", mode="atuo")  # type: ignore[arg-type]
     print(wrong, count("mouse") + 1)
+    pyptr.describe(3, budgt=3)  # type: ignore[call-arg]
+    pyptr.describer(3)  # type: ignore[arg-type]
+    pyptr.preimage(3, 4)  # type: ignore[call-arg]

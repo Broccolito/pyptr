@@ -38,7 +38,8 @@ settings["max_turns"], settings.sources["max_turns"], settings.sources["mode"]
 ```
 
 `pyptr.config()` alone prints every setting with its value and the layer it came from. Start there when
-pyptr does something you did not expect.
+pyptr does something you did not expect. After a change, only the settings you changed are printed; the returned value
+still holds all of them.
 
 | `scope=` | Kept in | For |
 |---|---|---|
@@ -80,8 +81,9 @@ A file that cannot be read, or that holds a value pyptr refuses for a setting it
 `ConfigError` that names the file, because a rule in it would otherwise be lost. A name that pyptr does not know only
 gives a warning.
 
-Only you change settings. If code that the model runs calls `pyptr.config()`, `pyptr.trust()`,
+Only you change settings. If code that the model wrote calls `pyptr.config()`, `pyptr.trust()`,
 `pyptr.login()` or `pyptr.load_env()`, it gets a `PermissionDenied`, in every mode.
+[Security](security.md#what-the-agent-can-never-change) names the two cases that are not refused.
 
 ### Trust a project
 
@@ -113,9 +115,9 @@ changed or deleted, for example by `git pull`; pyptr then names the file and ask
 are `settings.json`, `mcp.json`, `SYSTEM.md`, `.env`, `agents/` and `plugins/`, and in the project its `.env`
 and the MCP files of other agents, such as `.mcp.json`. A plugin that the project's settings name in another
 folder of the project ends trust when its code (`extensions/*.py` or the one file), `plugin.json`,
-`.mcp.json` or another file that `mcpServers` in `plugin.json` names changes. A change to `AGENTS.md`, `PETER.md`, a skill or a prompt template does not end trust, so
-look at those after you pull. What you change through pyptr, as with `pyptr.config()` or
-`pyptr.permissions()`, keeps it. `pyptr.trust(check=True)` tells the state without changing it, and
+`.mcp.json` or another file that `mcpServers` in `plugin.json` names changes. A change to `AGENTS.md`,
+`PETER.md`, a skill or a prompt template does not end trust, so look at those after you pull. What you change
+through pyptr, as with `pyptr.config()` or `pyptr.permissions()`, keeps it. `pyptr.trust(check=True)` tells the state without changing it, and
 `pyptr.trust(revoke=True)` ends it.
 
 Even a trusted project cannot do three things: set the mode `yolo`, allow Ollama's remote models, or send

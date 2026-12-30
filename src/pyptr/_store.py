@@ -154,6 +154,7 @@ class Stored:
     starts: list[int] = field(default_factory=list)  # where each turn starts in `messages`
     names: set[str] = field(default_factory=set)
     rows: list[Usage] = field(default_factory=list)
+    billed: int = 0  # rows of runs that settled
     model: str = ""
     thinking: str | None = None
     mode: str = ""
@@ -202,6 +203,7 @@ def read(path: Path) -> Stored:
                 except (AttributeError, KeyError, TypeError, ValueError):
                     found.unread += 1
         found.torn = not line.endswith(b"\n")
+    found.billed = len(found.rows)
     found.rows += pending
     return found
 

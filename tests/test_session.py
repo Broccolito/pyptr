@@ -985,6 +985,22 @@ def test_a_ctrl_c_while_a_redo_is_recorded_does_not_write_the_usage_twice(monkey
     assert _store.read(s.file).rows == s.usage.rows and len(s.usage) == 3
 
 
+@pytest.mark.parametrize("then", ["prompt", "redo"])
+def test_the_file_keeps_the_usage_of_a_run_that_did_not_settle(then):
+    s = ask(["one", "two"])
+    s("b")
+    lines = s.file.read_text(encoding="utf-8").splitlines(keepends=True)
+    s.file.write_text("".join(x for x in lines if json.loads(x)["type"] != "settle"), encoding="utf-8")  # it crashed
+    del _store.live[s.id]
+    s = _store.resume(s.file, ns={})
+    if then == "prompt":
+        s("c", model=fake("three"))
+    else:
+        s.rewind(-1)
+        s.redo()
+    assert _store.read(s.file).rows == s.usage.rows and len(s.usage) == (3 if then == "prompt" else 2)
+
+
 def test_a_redo_in_a_sub_agent_does_not_tell_of_it_again():
     s = ask([code("sub = peter('sub', model=model)"), "ok"], ns={"model": fake("sub done")})
     s.children[0].rewind(-1)

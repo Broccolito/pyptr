@@ -86,6 +86,12 @@ def test_known_value_and_its_spellings():
         assert redact(clean) == clean
 
 
+@pytest.mark.parametrize("ascii_only", [True, False])
+def test_a_value_inside_json_with_letters_that_are_not_ascii(ascii_only):
+    register_secret("LAB", value := 'p\u00e4ssword"9911x')
+    assert json.loads(redact(json.dumps({"a": value}, ensure_ascii=ascii_only))) == {"a": "[secret:LAB]"}
+
+
 def test_texts_inside_containers():
     register_secret("LAB", SECRET)
     pair = namedtuple("pair", "a b")

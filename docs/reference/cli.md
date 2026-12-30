@@ -98,7 +98,7 @@ ollama/clef
 ollama/clef-flash
 ```
 
-No match prints nothing.
+No match prints a line on standard error and ends with [code 1](#exit-codes).
 
 ## `pyptr providers`
 

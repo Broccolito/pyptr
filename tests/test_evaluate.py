@@ -467,7 +467,7 @@ def test_which_reads_of_environment_variables_are_judged(monkeypatch):
     read = []
     monkeypatch.setattr("pyptr._gate.read_variable", read.append)
     monkeypatch.setenv("LAB_API_KEY", "q8Vt-abcdefgh")
-    before = {name: vars(type(os.environ))[name] for name in ("__getitem__", "__iter__")}
+    before = type(os.environ)
     ns = {"n": "LAB_API_KEY", "p": "LAB"}
     ev("import os, shutil", ns)
     for code in (
@@ -494,8 +494,22 @@ def test_which_reads_of_environment_variables_are_judged(monkeypatch):
     ):
         read.clear()
         assert ev(code, ns).status == "ok" and "LAB_API_KEY" not in read, code
-    assert before == {name: vars(type(os.environ))[name] for name in before}
+    assert type(os.environ) is type(os.environb) is before
     assert os.environ["LAB_API_KEY"] == "other" and "LAB_API_KEY" not in read
+
+
+def test_reads_of_environment_variables_are_judged_after_many_calls(monkeypatch):
+    read = []
+    monkeypatch.setattr("pyptr._gate.read_variable", read.append)
+    monkeypatch.setenv("LAB_API_KEY", "q8Vt-abcdefgh")
+    ns = {"n": "LAB_API_KEY"}
+    for _ in range(600):
+        ev("import os; os.environ.get('HOME')", ns)
+    for _ in range(200_000):
+        os.environ.get("HOME")
+    read.clear()
+    ev("os.environ.get(n)", ns)
+    assert read == ["LAB_API_KEY"]
 
 
 @pytest.mark.parametrize("guard, told", [("if True:", "Use threads"), ("if __name__ == '__main__':", "[1, 2]")])

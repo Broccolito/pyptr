@@ -294,7 +294,7 @@ def read_object(path: Path) -> dict[str, Any]:
     except FileNotFoundError:
         return {}
     except (OSError, ValueError, RecursionError) as exc:
-        raise ConfigError(f"Cannot read {path}: {exc}.") from exc
+        raise ConfigError(f"Cannot read {path}: {exc}.") from None
     if not isinstance(value, dict):
         raise ConfigError(f"{path} does not hold a JSON object.")
     return value

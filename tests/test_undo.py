@@ -811,7 +811,7 @@ def test_a_forked_child_that_ends_leaves_the_kept_files(box):
             calls.undo = None  # it is freed, as at the end of the process
         finally:
             os._exit(0)
-    os.waitpid(child, 0)
+    assert os.waitpid(child, 0)[1] == 0
     assert not calls.rewind().not_restored and (box / "a.txt").read_text() == "old"
 
 

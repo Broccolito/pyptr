@@ -199,9 +199,11 @@ objects.
 
 ### Sizes and samples
 
-A description never changes an object, runs no query and does not scan all of a large one. A range that
-comes from a sample says "about", and so does a size that was estimated. A view is reported with the size of
-what it shows and not of the memory behind it:
+A description never changes an object and does not scan all of a large one, and pyptr sends no query for it. An object
+in a list or a table can be shown by its own `repr()`. A collection of a package that pyptr does not know, which may have
+to load its rows for that, is shown by its class name only; but pandas prints the first three rows of a `DataFrame`
+itself, such a collection included. A range that comes from a sample says "about", and so does a size that was estimated.
+A view is reported with the size of what it shows and not of the memory behind it:
 
 ```python
 import numpy as np
@@ -361,9 +363,12 @@ inside such a new object, such as in a dict within a dict, is not noticed. After
 `session.redo()` first and then `session.rewind(force=True)`. When Python was killed during a call, the resumed session
 still has the old content of its files: `session.rewind(-1, force=True)` puts it back.
 
+In a function, `rewind()` and `redo()` also change the function's variables when that function calls them. A variable
+that the agent gave its first value cannot be removed, and the report says so.
+
 Undo covers lists, dicts, sets, NumPy arrays, pandas and polars objects, torch tensors, instances of ordinary
-classes, and files up to 100 MB. It does not cover the following, and the report or the approval question names
-the ones it can see:
+classes, and files up to 100 MB. If the code changed the working folder, a rewind changes back to the old one. Undo does
+not cover the following, and the report or the approval question names the ones it can see:
 
 - an object larger than 100 MB that is changed in place, unless the setting `undo.capture_max` allows it;
 - sparse torch tensors;
@@ -375,7 +380,7 @@ the ones it can see:
   more than 5,000 files;
 - files that compiled code (Polars, PyArrow, DuckDB, HDF5) or another program writes outside the project, unless their path
   stands in the code of the call; the report does not name them;
-- the working folder, environment variables, package options and the random state;
+- environment variables, package options and the random state;
 - what happened outside: a request that was sent, a commit that was pushed, a program that runs.
 
 Undo holds a reference to the arrays that a call may change, so NumPy refuses `a.resize(n)` in agent code.

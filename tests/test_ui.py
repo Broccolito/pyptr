@@ -69,7 +69,8 @@ def test_verbose_without_a_person():
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="there a question goes to standard output")
-def test_a_person_sees_the_question_of_a_script_that_writes_to_a_file(tmp_path):
+@pytest.mark.parametrize("into, seen", [("> out.txt 2> err.txt", "needs your approval"), ("2> err.txt", "  \u203a")])
+def test_a_person_sees_the_question_of_a_script_that_writes_to_a_file(tmp_path, into, seen):
     from ptyterm import ENTER, Term
 
     script = (
@@ -78,12 +79,15 @@ def test_a_person_sees_the_question_of_a_script_that_writes_to_a_file(tmp_path):
         "d = {}\npeter('go', model=model, mode='manual')\nprint(d)\n"
     )
     (tmp_path / "job.py").write_text(script)
-    command = f"cd {shlex.quote(str(tmp_path))} && {shlex.quote(sys.executable)} job.py > out.txt 2> err.txt"
+    command = f"cd {shlex.quote(str(tmp_path))} && {shlex.quote(sys.executable)} job.py {into}"
     with Term(["/bin/sh", "-c", command]) as t:
-        t.wait("needs your approval", "Allow it?").send("y", ENTER)
+        t.wait("Allow", seen).send("y", ENTER)
         assert t.exit_status() == 0
-    assert (tmp_path / "out.txt").read_text() == "mine\n{1: 2}\n"
-    assert "Done.\n" in (tmp_path / "err.txt").read_text()
+    if into.startswith(">"):
+        assert (tmp_path / "out.txt").read_text() == "mine\n{1: 2}\n"
+        assert "Done.\n" in (tmp_path / "err.txt").read_text()
+    else:
+        assert (tmp_path / "err.txt").read_text() == ""
 
 
 def of_pyptr(caught):

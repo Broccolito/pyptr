@@ -549,7 +549,7 @@ def test_ctrl_c_while_an_entry_is_written(monkeypatch, kind, when):
     s("More", model=fake("ok"))
     stored = _store.read(s.file)
     assert [m.text for m in stored.messages] == [m.text for m in s.messages] and stored.starts == s._starts
-    assert stored.status == "done"
+    assert stored.status == "done" and stored.rows == s.usage.rows
 
 
 def test_ctrl_c_as_a_fork_is_first_written(monkeypatch):

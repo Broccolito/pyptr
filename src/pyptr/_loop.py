@@ -415,19 +415,12 @@ class Run:
         if session.layer:
             session.layer.trim()
         try:
-            self._book(status, reason)
+            if session.root._opened:  # not when that is what failed
+                session._settled()
             session.emit("run_end", status=status, reason=reason)
         finally:
             session._run, session.used = None, _store.now()
             self.guard._call = None  # they hold each other, and the session
-
-    def _book(self, status: str, reason: str | None) -> None:
-        """Record how the session stands, and what it used since the last time."""
-        session, rows = self.session, self.session.usage.rows
-        about = {"status": status, "reason": reason, "turn": session.turns, "model": session.model}
-        if session.root._opened:  # not when that is what failed
-            session.append({"type": "settle", **about, "usage": rows[session.billed :]})
-        session.billed = len(rows)
 
     def _news(self) -> Iterator[Event]:
         while self.new:
@@ -816,7 +809,7 @@ class Run:
         finally:
             session._run, session.status = None, status
             if status in ("done", "idle") and len(session.usage.rows) > session.billed:  # else the notebook tells the
-                self._book(status, session.reason)  # failure again; the next run records the cost
+                session._settled()  # failure again; the next run records the cost
 
 
 def _stop_agents(session: Session) -> None:

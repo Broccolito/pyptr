@@ -115,6 +115,9 @@ Every error says what happened and how to go on. An error that ended a run carri
 objects and the conversation up to that point, so a script can look at it or continue it. A pickled or copied
 error has no session.
 
+A reply that was cut at the model's output limit, and a refusal by the model, are no errors: the session ends with status
+`done` and a warning. Code can test `session.messages[-1].stop_reason`, which is then `"length"` or `"refusal"`.
+
 - `PyptrError`: Base of pyptr's own errors. A wrong argument can also raise `TypeError` or `ValueError`, and a missing
   file `FileNotFoundError`, as in Python.
 - `ConfigError`: A setting, argument or file is wrong.

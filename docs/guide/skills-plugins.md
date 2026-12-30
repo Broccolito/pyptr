@@ -210,8 +210,9 @@ Answer in German.
 | another agent altogether | `SYSTEM.md` |
 
 pyptr's own text tells the model how to use its helpers, so a `SYSTEM.md` has to say what it needs of that. In the file,
-`{modes}` becomes the text about permissions and `{more}` the lines about decision models, apps and your own helpers.
-Tools, project instructions and the permission check stay as they are. A project's file counts while you trust the
+`{modes}` becomes the text about permissions and `{more}` the lines about sub-agents, decision models, apps and your own
+helpers. `{names}` becomes what holds for the names in the namespace, and `{reader}` who reads the last message: both
+differ for a sub-agent. Tools, project instructions and the permission check stay as they are. A project's file counts while you trust the
 project, and a change to it ends that trust.
 
 ## Prompt templates

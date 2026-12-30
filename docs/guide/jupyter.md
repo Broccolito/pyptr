@@ -265,8 +265,6 @@ notebook with `nbconvert`.
 
 ## Limits
 
-- **A team shows its progress, not its answers.** The cell names each member and says when it is done. Show the session in the
-  next cell, `pyptr.last()`, to read what they wrote.
 - **There is no plan menu.** With `mode="plan"` the plan appears in the cell, and `pyptr.last().plan` holds it. To carry it out, go on with
   `%%peter mode="auto"` and a prompt such as `Go ahead.`
 - **Long runs share their last output.** After about 40 blocks, the rest of a cell's output is drawn in one block, whose start is

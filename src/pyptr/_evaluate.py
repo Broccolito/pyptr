@@ -847,8 +847,7 @@ class _Installed:
             _redirect(threading.Thread, "start", _start)
             _redirect(subprocess.Popen, "__init__", _popen)
             _redirect(os, "system", _system)
-            _redirect(type(os.environ), "__iter__", _listed)
-            _redirect(type(os.environ), "__getitem__", _variable)
+            _reclass(os._Environ, _Environ)
             _redirect(logging.StreamHandler, "emit", _emit)
             if shell := _workspace.shell():
                 _redirect(shell.display_pub, "publish", _publish)
@@ -876,6 +875,7 @@ class _Installed:
                     else:
                         delattr(owner, name)
                 _patches.clear()
+                _reclass(_Environ, os._Environ)
                 for name in ("stdout", "stderr", "stdin"):  # patched twice when a nested call ran inside a redirect
                     setattr(sys, name, _real(name))
 
@@ -947,21 +947,32 @@ def _system(run: _Evaluation, original: Any, command: Any) -> int:
 _names = threading.local()
 
 
-def _listed(run: _Evaluation, original: Any, environ: Any) -> Iterator[Any]:
-    """The names of the environment. Kept for the thread: who reads by them copies it whole, and the gate judges a copy
-    before the code runs."""
-    kept = _names.kept = {}
-    for name in original(environ):
-        kept[id(name)] = name
-        yield name
+class _Environ(os._Environ):
+    """The class of `os.environ` while agent code runs. Python 3.13 goes on calling the old `__getitem__` of a class
+    that changed about a thousand times, so the class is another one and not a changed one."""
+
+    def __iter__(self) -> Iterator[Any]:
+        """The names. Kept for the thread: who reads by them copies the environment whole, and the gate judges a copy
+        before the code runs."""
+        kept: dict[int, Any] = {}
+        if _active():
+            _names.kept = kept
+        for name in super().__iter__():
+            kept[id(name)] = name
+            yield name
+
+    def __getitem__(self, name: Any) -> Any:
+        """A read of one variable. Python has no audit event for it."""
+        value = super().__getitem__(name)
+        if _active() and getattr(_names, "kept", {}).get(id(name)) is not name:
+            _gate.read_variable(os.fsdecode(name))
+        return value
 
 
-def _variable(run: _Evaluation, original: Any, environ: Any, name: Any) -> Any:
-    """A read of one environment variable. Python has no audit event for it."""
-    value = original(environ, name)
-    if getattr(_names, "kept", {}).get(id(name)) is not name:
-        _gate.read_variable(os.fsdecode(name))
-    return value
+def _reclass(old: type, new: type) -> None:
+    for environ in (os.environ, getattr(os, "environb", None)):  # Windows has no second one
+        if type(environ) is old:
+            environ.__class__ = new
 
 
 def _emit(run: _Evaluation, original: Any, handler: Any, record: logging.LogRecord) -> None:

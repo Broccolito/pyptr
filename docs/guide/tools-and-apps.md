@@ -305,10 +305,11 @@ pyptr.artifacts("counts", version=1)     # serve an earlier version
 pyptr.artifacts("counts", stop=True)     # stop it
 ```
 
-A version keeps copies of the objects that the app uses, up to 200 MB. An app from last month therefore shows last
-month's data in a new Python process, not whatever `counts` means today. An object that is too large, or in which
-pyptr finds a key, is not kept, and the result says so. The folder is outside your code, so copy `app.py` to your
-project when the app is to stay.
+A version keeps the file of the app, not the objects. The app runs on the live objects, so an earlier version shows what
+`counts` holds now. In a new Python process, bring the objects back first, for example by replaying the notebook.
+Otherwise the app fails with `name 'counts' is not defined`; the checks show it when the name is missing at the start or,
+with Playwright, when the page is loaded. The folder is outside your code, so copy `app.py` to your project when the app
+is to stay.
 
 `pyptr.artifacts(open=True)` reopens only versions of apps that pyptr made on this computer and that are unchanged. An
 app that came with a clone is refused until you run its `app.py` yourself with `peter.app()`.
@@ -329,6 +330,4 @@ app that came with a clone is refused until you run its `app.py` yourself with `
   `app.py` with a hosting service and load the data in the file.
 - **The browser check loads the page once.** It does not press buttons, so an error behind an input shows only when
   you use it.
-- **Data of old versions is kept** until you delete the folder in `.pyptr/artifacts/`. The search for keys in it does
-  not look into table columns.
 - `os.chdir()`, `exit()` and starting a server in `app.py` are refused, because the app runs inside your process.

@@ -481,8 +481,9 @@ improve(calibration.py): the condition holds; r2 = 0.9963.
 
 Six points and four coefficients show the mechanics, not a good calibration: with real data, compute the
 score on a validation set. The loop also stops after two undone rounds in a row, or when a round leaves
-the file unchanged. pyptr remembers how a loop ended, so running the call again on the unchanged file
-asks no model; `replay="live"` goes on.
+the file unchanged. pyptr remembers how a loop ended. Running the call again on the unchanged file runs the
+file and asks no model, unless a comparison that held no longer does, as with new data; `replay="live"` goes
+on in any case.
 
 The document can be a `.py`, `.ipynb` or `.qmd` file, but not the one that makes the call. Statements
 that use `peter` or `pyptr` are left out when it runs. So is the exit at the end of a script:

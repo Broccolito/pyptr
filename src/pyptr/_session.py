@@ -217,7 +217,7 @@ class Session:
         self._opened = False
         self._unwritten: deque[dict[str, Any]] = deque()  # entries on their way to the file
         self._writing = False
-        self.billed = 0  # rows of `usage` that the file has
+        self.billed = 0  # rows of `usage` that a settle entry of the file has
         self._source: str | None = None  # the session this one was forked from
         _store.live[self.id] = self
 
@@ -243,7 +243,7 @@ class Session:
         session.messages, session._starts, session._names = stored.messages, stored.starts, stored.names
         session.status, session.reason = stored.status, stored.reason
         session.usage.rows += stored.rows
-        session.billed = len(stored.rows)
+        session.billed = stored.billed
         if stored.thinking:
             session.settings["thinking"] = stored.thinking
         if ours and header.get("system"):

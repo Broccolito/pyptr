@@ -22,6 +22,9 @@ from typing import Any
 
 import pytest
 
+if hasattr(os, "register_at_fork"):  # a forked child that waits forever ends; before pyptr, whose own hook may wait
+    os.register_at_fork(after_in_child=lambda: signal.alarm(60))
+
 import pyptr
 from pyptr._providers.fake import Fake
 

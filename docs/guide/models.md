@@ -176,6 +176,9 @@ keep deployment names out of it, set `AZURE_OPENAI_DEPLOYMENT_NAME_MAP` to
 `gpt-6.2-sol=my-gpt-deployment`, with commas between pairs. Name the deployment after its model, or map
 it, and pyptr knows its limits and prices.
 
+pyptr uses the Responses API, which OpenAI's newer models need for tools. Not every model that Azure offers supports it.
+For a deployment that only takes chat completions, run `pyptr.config(providers={"azure": {"api": "openai-chat"}})`.
+
 **Amazon Bedrock.** pyptr speaks the Converse API. Give the region as `url`, and the model by its
 Bedrock ID, with the prefix of an inference profile where the model needs one:
 
@@ -356,6 +359,7 @@ routine steps.
 ### Images
 
 `images=` shows a figure, an image file (PNG, JPEG, GIF or WebP) or its bytes to a model that takes images.
+A BMP image or one that is too large is converted, which needs Pillow. Any other kind raises `ConfigError`.
 A gel photo, a scanned table or a plot from a paper goes in this way:
 
 ```python

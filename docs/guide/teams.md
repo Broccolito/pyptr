@@ -173,6 +173,9 @@ slopes.value
 The members are named by the keys of a dictionary or the index of a table when these are texts, else by position
 from `"1"`. A DataFrame is split into rows, and each `item` is a table of one row.
 
+`parallel=` starts one paid agent for each element or row, so give a large table a `budget=`. Once it is used up, the
+elements that wait are not started.
+
 ### What each member sees
 
 - **Its own conversation.** A member gets the prompt, its instructions and a description of the objects. It
@@ -506,7 +509,7 @@ To let several sessions work on one task and keep what helped, use [coaching](ha
 - **Your own code does not wait for a background job.** Only agent code takes turns, so do not change an object
   that a running job works on.
 - **A background job whose code stops halfway for an approval holds up other agent code.** Answer it with
-  `job.wait()` before you start another run.
+  `job.wait()` before you start another run. If you have started one already, Ctrl-C gives the prompt back.
 - **A message sent just as a run ends** may arrive too late. It then waits for your next call.
 - **`peter.aio()` shows nothing while it works.** Use `peter.stream()`, or listen with `run=False` and `session.on()`.
 - **The report of a member to a continuing team is cut** at 2,000 tokens, and all reports together at 20,000. Keep long

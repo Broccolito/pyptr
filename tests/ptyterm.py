@@ -46,6 +46,7 @@ class Term:
         self.each_frame = each_frame
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
+            signal.alarm(0)  # what conftest.py sets for a forked child would end the program too
             keep = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "TMUX", "COLORTERM")}
             os.execvpe(argv[0], list(argv), {**keep, "TERM": "xterm-256color", **(env or {})})
         self.screen.write_process_input = self.send  # type: ignore[method-assign, assignment]  # cursor reports
