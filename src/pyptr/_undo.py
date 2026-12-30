@@ -220,8 +220,8 @@ def _tensor(x: Any) -> How | str:
             x.grad = grad
 
     def values(x: Any) -> Any:
-        flat = x.detach().resolve_conj().resolve_neg().cpu().contiguous().reshape(-1)
-        return x.shape, x.dtype, zlib.crc32(flat.view(torch.uint8).numpy())
+        plain = x.detach().resolve_conj().resolve_neg().cpu().contiguous()
+        return x.shape, x.dtype, zlib.crc32(plain.unsqueeze(-1).view(torch.uint8).numpy())
 
     def same(x: Any, old: Any) -> bool:
         return values(x) == values(old[0]) and _same_items(state(x), old[1:])

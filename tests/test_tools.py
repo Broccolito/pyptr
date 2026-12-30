@@ -429,6 +429,15 @@ def test_the_preview_of_a_large_argument_reads_only_its_start(monkeypatch):
     for large in ("word " * 100_000, ["word"] * 100_000):
         assert len(_tools._preview({"data": large})) <= 100
     assert max(seen) <= 10_000
+    looked = []
+
+    class Item:
+        def __repr__(self):
+            looked.append(1)
+            return "item"
+
+    assert _tools._preview({"data": [Item()] * 100_000}).startswith('["item", "item"')
+    assert len(looked) <= 1000
 
 
 def test_secrets_are_removed_before_a_preview_is_cut(make_run, monkeypatch):

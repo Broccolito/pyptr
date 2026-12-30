@@ -724,7 +724,7 @@ def program_of(words: Sequence[str]) -> str:
 def _joined(cwd: str, word: str) -> str:
     """The path a word of a command names. A final `*` stands for the folder's content, so for the folder."""
     path = os.path.expandvars(os.path.expanduser(word.removeprefix("file://")))
-    whole = path == "*" or path.endswith(("/*", "/**"))
+    whole = path.rpartition("/")[2] in ("*", "**")
     return os.path.join(cwd, path.rstrip("*") if whole else path)
 
 
@@ -1154,6 +1154,7 @@ _REFUSED_NAMES = {
     **dict.fromkeys(("input", "breakpoint", "sys.stdin", "sys.__stdin__", "sys.breakpointhook"), "stdin"),
     **dict.fromkeys(("getpass.getpass", "code.interact", "IPython.embed"), "stdin"),
 }
+_PUBLIC_MODULES = {"posix": "os", "nt": "os", "_signal": "signal"}  # `os.remove` says that it is of `posix`
 _INTERNALS = ("pyptr._auth", "pyptr._redact", "pyptr._gate", "pyptr._config", "pyptr._lane")
 # the hook sees most others
 _READERS = re.compile(r"open|(read|scan)_\w+|load\w*|copy\w*|dotenv_values|sql|query|execute")
@@ -1344,11 +1345,14 @@ class Reading(ast.NodeVisitor):
         if name not in self.ns:
             return name, not hasattr(builtins, name)
         x = _resolved(self.ns[name])
+        if x is os.environ:  # after `from os import environ` in an earlier call
+            return "os.environ", False
         if isinstance(x, types.ModuleType):
             return x.__name__, False
         kind = x if isinstance(_attribute(x, "__qualname__"), str) else type(x)
         module, full = _attribute(kind, "__module__"), kind.__qualname__
         module = module if isinstance(module, str) else ""
+        module = _PUBLIC_MODULES.get(module, module)
         top = module.partition(".")[0]
         if top != module and _attribute(sys.modules.get(top), full) is kind:  # pandas.DataFrame, wherever it is made
             module = top

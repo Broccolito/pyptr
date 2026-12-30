@@ -14,7 +14,6 @@ import sys
 import tempfile
 import textwrap
 import threading
-import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -486,18 +485,13 @@ def test_a_version_whose_objects_are_not_in_the_session_says_to_load_them(no_bro
         assert LOAD_FIRST not in app("demo").notes
 
 
-def test_the_hint_comes_with_an_error_that_is_raised_after_the_answer(no_browser):
+def test_an_error_that_is_raised_after_the_answer_is_told_with_its_hint(no_browser):
     """As Starlette does, and so Shiny and FastAPI: it answers HTTP 500 first."""
-    source = FILE.replace("200", "500").replace("BODY", "b''") + "    await asyncio.sleep(0.3)\n    len(survey)\n"
+    source = FILE.replace("200", "500").replace("BODY", "b''") + "    await asyncio.sleep(0.2)\n    len(survey)\n"
     write("demo", "import asyncio\n" + source)
     app("demo", launch=False)
-    found = artifacts("demo", version=1)
-    until = time.monotonic() + 30
-    while len(found.errors) < 2 and time.monotonic() < until:
-        time.sleep(0.02)
-    assert "NameError: name 'survey' is not defined" in found.errors[1]
-    found.stop()  # the request has ended
-    assert found.notes == [LOAD_FIRST]
+    text = str(artifacts("demo", version=1))
+    assert "NameError: name 'survey' is not defined" in text and LOAD_FIRST in text
 
 
 NOT_MADE_HERE = r'^Version {} of the app "demo" was not made by pyptr on this computer, or was changed since\.'

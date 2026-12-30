@@ -32,7 +32,7 @@ from pyptr._gateway import peter
 from pyptr._providers.fake import fake
 from pyptr._redact import register_secret
 from pyptr._session import Input, Session, new_session, wait
-from pyptr._types import Answer, Message, Text, Tool, ToolCall
+from pyptr._types import Answer, Message, Text, Tool, ToolCall, Usage
 
 LONG = 60  # seconds: only a test that hangs gets there
 NO_ARGUMENTS = {"type": "object", "properties": {}}
@@ -953,6 +953,38 @@ def test_the_file_tells_how_a_session_stands_after_a_rewind_and_a_redo(most):
     assert s.notebook.read_text(encoding="utf-8").count("The run ended") == (1 if most else 0)
 
 
+def test_the_file_has_what_was_used_since_the_last_run_after_a_redo():
+    s = ask(["word " * 60_000, "two", code("a = 1"), "the summary"])
+    s("b")
+    with suppress(MaxTurns):
+        s("c", max_turns=1)
+    s.compact()  # after a run that ended badly its cost waits for the next entry
+    s.rewind(-1)
+    s.redo()
+    assert _store.read(s.file).rows == s.usage.rows and len(s.usage) == 4
+    s("d", model=fake("four"))
+    assert _store.read(s.file).rows == s.usage.rows  # none twice
+
+
+def test_a_ctrl_c_while_a_redo_is_recorded_does_not_write_the_usage_twice(monkeypatch):
+    s, presses = ask("one"), [KeyboardInterrupt]
+    s.rewind(-1)
+    s.usage.add(Usage(input=1))  # it waits for the next entry
+    append = s._store.append
+
+    def pressed(entry):
+        written = append(entry)
+        if entry["type"] == "settle" and presses:
+            raise presses.pop()
+        return written
+
+    monkeypatch.setattr(s._store, "append", pressed)
+    with pytest.raises(KeyboardInterrupt):
+        s.redo()
+    s("b", model=fake("two"))
+    assert _store.read(s.file).rows == s.usage.rows and len(s.usage) == 3
+
+
 def test_a_redo_in_a_sub_agent_does_not_tell_of_it_again():
     s = ask([code("sub = peter('sub', model=model)"), "ok"], ns={"model": fake("sub done")})
     s.children[0].rewind(-1)
@@ -1109,8 +1141,9 @@ def test_the_agent_does_not_rewind_a_session_of_the_person():
 def test_rewind_of_a_resumed_session(isolated):
     (isolated / "a.txt").write_text("before")
     s = ask([code("_ = open('a.txt', 'w').write('after')"), "ok"])
+    del _store.live[s.id]
     again = _store.resume(s.file, ns={})
-    again.rewind(-1)
+    assert not again.rewind(-1).not_restored
     assert again.turns == 0 and (isolated / "a.txt").read_text() == "before"
 
 
@@ -1119,6 +1152,7 @@ def test_calls_whose_words_were_undone_stand_at_the_cut_in_a_later_process(isola
     s("b")
     s.rewind(1, workspace=False)
     s("c")
+    del _store.live[s.id]
     again = _store.resume(s.file, ns={})
     assert again.checkpoints.places == s.checkpoints.places
     again.rewind(-1)

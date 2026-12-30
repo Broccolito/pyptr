@@ -12,6 +12,7 @@ Not captured, but shown in the person's terminal: what C code prints, `os.write(
 from __future__ import annotations
 import __future__
 
+import _imp
 import _thread
 import ast
 import base64
@@ -597,6 +598,10 @@ class _Evaluation:
         with self._lock:
             if threading.get_ident() == self.thread:
                 _raise_in(ctypes.c_ulong(self.thread), None)  # takes back a stop that is waiting
+                if self._why:
+                    with contextlib.suppress(RuntimeError):  # it is not held
+                        while True:  # a stop at the start of the function that gives it back keeps this lock
+                            _imp.release_lock()
             self._over.set()
 
     def _watch(self, timeout: float | None) -> None:
@@ -712,8 +717,10 @@ _RICH = {
 
 def _mimebundle(value: Any) -> dict[str, Any]:
     """{"text/plain": ..., "text/html": ...}, from the methods Jupyter uses."""
-    if isinstance(value, Image):  # of a tool
-        return _bounded({"text/plain": repr(value), value.media_type: value.data})
+    if isinstance(value, Image):  # of a tool, which may give it a wrong type
+        from ._tools import files
+
+        return _bounded({"text/plain": repr(value), files.sniff(value.data[:4096]) or value.media_type: value.data})
     data: dict[str, Any] = {"text/plain": _repr(value)}
     cls = type(value)  # looked up on the class: some objects answer to any attribute
     if hasattr(cls, "_repr_mimebundle_"):

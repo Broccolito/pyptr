@@ -1326,14 +1326,23 @@ def test_a_tensor_with_its_gradient():
     assert y.requires_grad and calls.rewind().restored and not y.requires_grad
 
 
-@pytest.mark.parametrize("flagged", [lambda x: x.conj(), lambda x: x.conj().imag])  # conjugate, negative
-def test_a_conjugate_view_of_a_tensor(flagged):
+@pytest.mark.parametrize("view", [lambda x: x.conj(), lambda x: x[:1].conj().imag, lambda x: x[:1].real])
+def test_a_view_of_a_complex_tensor(view):
     torch = pytest.importorskip("torch")
-    x = flagged(torch.ones(3, dtype=torch.complex64))
+    x = view(torch.ones(3, dtype=torch.complex64))
     before = x.tolist()
     calls = Calls(x=x)
     calls("x.add_(1)")
     assert calls.rewind().restored == {"object x": "restored"} and x.tolist() == before
+
+
+def test_a_tensor_that_was_resized():
+    torch = pytest.importorskip("torch")
+    x = torch.ones(3)
+    calls = Calls(x=x)
+    calls("x.resize_(5); x.fill_(9)")
+    assert calls.rewind().restored == {"object x": "restored"} and x.tolist() == [1, 1, 1]
+    assert calls.redo().restored and x.tolist() == [9] * 5
 
 
 def test_a_sparse_tensor_is_named():

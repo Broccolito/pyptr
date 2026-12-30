@@ -238,16 +238,20 @@ def _fit_object(x: dict[str, Any], schema: Mapping[str, Any], properties: Mappin
     return fitted
 
 
-def _json(x: Any, indent: int | None = None) -> str:
-    """As JSON, or as Python shows it when agent code gave something that JSON cannot hold."""
+def _json(x: Any, indent: int | None = None, most: int | None = None) -> str:
+    """As JSON, or as Python shows it when agent code gave something that JSON cannot hold.
+
+    `most`: how many pieces, such as numbers and commas, are made of data that can be large.
+    """
     try:
-        return json.dumps(x, ensure_ascii=False, indent=indent, default=repr)
+        pieces = json.JSONEncoder(ensure_ascii=False, indent=indent, default=repr).iterencode(x)
+        return "".join(itertools.islice(pieces, most))
     except Exception:
         return reprlib.repr(x)
 
 
 def _short(x: Any) -> str:
-    text = _redact.redact(_json(x)[:_START])
+    text = _redact.redact(_json(x, most=1000)[:_START])
     return text if len(text) <= 60 else text[:57] + "..."
 
 

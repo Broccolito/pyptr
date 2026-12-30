@@ -10,6 +10,7 @@ import io
 import json
 import linecache
 import os
+import signal
 import subprocess
 import sys
 import sysconfig
@@ -171,6 +172,7 @@ def test_plan_runs_only_reading_and_new_names():
         "x = df.head()": True,
         "x = [len(str(v)) for v in range(3)]\nx.append(1)": True,
         "def f(a): return a + 1\nf(2)": True,
+        "import os; x = os.environ.get('LANG')": True,
         "df = df.head()": False,
         "df['a'] = 1": False,
         "del df": False,
@@ -248,6 +250,16 @@ def test_reads_outside_ask_in_manual_mode_only():
 def test_refused_in_every_mode_without_a_question(code, mode):
     result = run(code, mode, YES)
     assert result.refused.startswith("Permission denied: ") and not result.asked
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_name_imported_by_an_earlier_call_is_refused_too(mode):
+    ns = {"env": os.environ, "leave": os._exit, "tell": signal.raise_signal, "remove": os.remove}
+    for code in ("print(env)", "for name in env: pass", "env['PYPTR_HOME'] = 'x'", "leave(0)", "tell(2)"):
+        verdict = check_code(code, guard(mode), ns)
+        assert verdict.action == "deny" and verdict.level == 4, code
+    assert check_code("copy = {**env, 'A': '1'}", guard(mode), ns).action == "allow"
+    assert [row.kind for row in G.risk("remove('a.txt')", ns=ns).rows] == ["delete"]
 
 
 @pytest.mark.parametrize(
@@ -3462,7 +3474,10 @@ def test_no_code_takes_hold_of_what_guards_it(name):
 @posix
 @pytest.mark.parametrize(
     "command",
-    ["rm -rf *", "rm -rf ./*", "rm -rf ~/*", "sh -c 'echo x' > .git/config", "bash -c 'echo x' > ~/.zshrc"],
+    [
+        *("rm -rf *", "rm -rf **", "rm -rf ./*", "rm -rf ~/*"),
+        *("sh -c 'echo x' > .git/config", "bash -c 'echo x' > ~/.zshrc"),
+    ],
 )
 def test_commands_that_take_all_or_write_behind_a_shell_ask(command):
     assert check_command(command, guard()).action == "ask"

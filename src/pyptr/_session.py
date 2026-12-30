@@ -854,9 +854,11 @@ class Session:
         root._write(entry if root is self else {**entry, "session": self.id})
 
     def _settled(self, **more: Any) -> None:
-        """Record how the session stands after a change of the conversation that was no run."""
+        """Record how the session stands, and what it used since the last time."""
+        rows = self.usage.rows[self.billed :]
+        self.billed += len(rows)  # first: a Ctrl-C while it is written does not lose the entry
         about = {"status": self.status, "reason": self.reason, "turn": self.turns, "model": self.model}
-        self.append({"type": "settle", **about, "usage": [], **more})
+        self.append({"type": "settle", **about, "usage": rows, **more})
 
     def _write(self, entry: dict[str, Any]) -> None:
         self._unwritten.append({"id": secrets.token_hex(4), **entry})
@@ -1135,7 +1137,7 @@ def _check(options: Mapping[str, Any]) -> None:
 
 
 class _Background:
-    """The front end of a background session: it shows warnings and that a question is open, which it leaves to `wait()`."""
+    """The front end of a background session: it shows warnings, and that a question waits for `wait()`."""
 
     def __init__(self, session: Session) -> None:
         from . import _ui

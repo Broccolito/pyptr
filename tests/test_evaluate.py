@@ -1019,7 +1019,7 @@ def test_a_timeout_that_limits_nothing_is_refused(timeout):
     reason="without the GIL the thread moves on between the look at it and the stop",
 )
 def test_a_stop_leaves_no_import_locked():
-    """It never lands in the import system, except at the start of a function there, which holds no lock yet."""
+    """It never lands in the import system, except at the start of a function there: see the next test."""
     done = python(  # apart, as a lock that is kept hangs every later import
         """
 import os, threading
@@ -1044,6 +1044,14 @@ os._exit(0)
 """
     )
     assert done == "[] 0\n"
+
+
+def test_the_lock_of_all_imports_is_given_back_after_a_stop():
+    """A stop that was sent while a finder ran can land at the start of the function that gives the lock back."""
+    code = "import _imp\n_imp.acquire_lock()\nwhile True: pass"
+    assert python(f"import _imp\nprint(evaluate({code!r}, {{}}, timeout=.05).status, _imp.lock_held())") == (
+        "timeout False\n"
+    )
 
 
 def test_a_script_whose_code_awaited_ends_without_a_traceback():
@@ -1206,8 +1214,13 @@ def test_the_model_gets_an_image_with_its_real_type_or_a_line_that_says_it_was_l
     from pyptr._types import Image
 
     gif = b"GIF89a\1\0\1\0" + b"\0;"
-    for data, claimed, real in (png(1), "IMAGE/PNG", "image/png"), (gif, "image/png", "image/gif"):
-        assert ev("x", {"x": Image(data, claimed)}).images == [Image(data, real)]
+    for data, claimed, real in (
+        (png(1), "IMAGE/PNG", "image/png"),
+        (png(1), "png", "image/png"),
+        (gif, "image/png", "image/gif"),
+    ):
+        run = ev("x", {"x": Image(data, claimed)})
+        assert run.images == [Image(data, real)] and real in run.outputs[0]["data"]  # there for the notebook
     for data, claimed in (b"<html>error", "image/png"), (b"", "image/png"), (b"<svg/>", "image/svg+xml"):
         run = ev("x", {"x": Image(data, claimed)})
         assert not run.images and f"[Image left out ({claimed}): " in run.output

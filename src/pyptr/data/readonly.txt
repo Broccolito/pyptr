@@ -13,8 +13,8 @@ RuntimeError TypeError ValueError
 collections.* copy.copy copy.deepcopy dataclasses.* datetime.* decimal.* enum.* fnmatch.* fractions.* functools.*
 glob.* inspect.getdoc inspect.getsource inspect.signature itertools.* json.dumps json.load json.loads math.* operator.attrgetter
 operator.itemgetter
-os.getcwd os.getenv os.listdir os.path.* os.stat os.walk pathlib.Path pathlib.PurePath platform.* pprint.pprint re.*
-statistics.* string.* sys.getsizeof textwrap.* time.perf_counter time.sleep time.time typing.*
+os.environ.get os.getcwd os.getenv os.listdir os.path.* os.stat os.walk pathlib.Path pathlib.PurePath platform.* pprint.pprint
+re.* statistics.* string.* sys.getsizeof textwrap.* time.perf_counter time.sleep time.time typing.*
 
 numpy.abs numpy.allclose numpy.arange numpy.argmax numpy.argmin numpy.argsort numpy.array numpy.asarray
 numpy.array_equal numpy.concatenate numpy.corrcoef numpy.cumsum numpy.diff numpy.dot numpy.empty numpy.exp numpy.eye

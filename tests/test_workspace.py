@@ -248,7 +248,7 @@ def test_diff():
 
 
 def test_changes_in_place_that_no_signature_shows():
-    pytest.importorskip("pandas")
+    np, _ = pytest.importorskip("numpy"), pytest.importorskip("pandas")
     before = "import numpy as np, pandas as pd\na = np.zeros(5)\ndf = pd.DataFrame({'k': [2, 1, 3]})\nb = df"
     assert changes(before, "a[0] = 1") == ([], ["a"], [])
     assert changes(before, "a += 1") == ([], ["a"], [])
@@ -258,6 +258,12 @@ def test_changes_in_place_that_no_signature_shows():
     assert changes(before + "\ndef bump(d): d['k'] += 1", "bump(df)\na.sort()\na[:] = 3") == ([], ["a", "b", "df"], [])
     assert changes(before, "def f():\n    a[0] = 1\ng = [a for a in range(3)]") == (["f", "g"], [], [])
     assert changes(before, "1/0\na[0] = 1") == ([], [], [])  # that line did not run
+    large = "import numpy as np\na = np.zeros(200_000); m = a.copy(); m[1001] = 1"
+    before = snapshot(ns := {"a": np.zeros(200_000)})
+    ns["a"][1001] = 1
+    assert not diff(before, snapshot(ns))  # the signature does not read this value
+    assert changes(large, "a += m") == ([], ["a"], [])
+    assert changes("import xml.etree.ElementTree as E\ne = E.Element('a')", "e.text = 'b'") == ([], ["e"], [])
 
 
 def edited(x, edit):

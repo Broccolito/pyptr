@@ -776,6 +776,9 @@ def _look(artifact: Artifact, done: threading.Event) -> None:
         why = _request(url)
         artifact.checks["http"] = not why
         if why:
+            until = time.monotonic() + 1
+            while not artifact.errors and time.monotonic() < until:  # Starlette raises after it has answered HTTP 500
+                time.sleep(0.02)
             artifact.errors.insert(0, f"{artifact._name} failed at stage http: {why}.")
         else:
             _browse(artifact, url, done)
