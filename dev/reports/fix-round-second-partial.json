@@ -1,0 +1,1070 @@
+{
+ "run": "wf_95641044-726",
+ "stopped": "17:31 PST, 29 Dec 2026, on the maintainer's word",
+ "engineers_finished_untested": [
+  "F1b",
+  "F2b",
+  "F3a",
+  "F3d",
+  "F4a",
+  "F4b",
+  "F4c",
+  "F6a",
+  "F6b",
+  "F7",
+  "F9b"
+ ],
+ "engineers_cut_off": [
+  "F10a",
+  "F10b",
+  "F10c",
+  "F11",
+  "F13",
+  "F1a",
+  "F2a",
+  "F3b",
+  "F3c",
+  "F5",
+  "F8a",
+  "F8b",
+  "F9a"
+ ],
+ "never_started": [
+  "documents",
+  "contract",
+  "integrate",
+  "verify",
+  "sweeps"
+ ],
+ "files_changed_since_first_pass": {
+  "F10a": [
+   "src/pyptr/_mcp/client.py",
+   "src/pyptr/_mcp/config.py",
+   "src/pyptr/_mcp/namespace.py",
+   "tests/test_mcp_client.py",
+   "tests/test_mcp_config.py"
+  ],
+  "F10b": [
+   "src/pyptr/_app.py",
+   "tests/test_app.py"
+  ],
+  "F10c": [
+   "src/pyptr/_mcp/bridge.py",
+   "src/pyptr/_mcp/server.py",
+   "tests/test_mcp_bridge.py",
+   "tests/test_mcp_server.py"
+  ],
+  "F1a": [
+   "src/pyptr/_evaluate.py",
+   "src/pyptr/_workspace.py",
+   "tests/test_evaluate.py",
+   "tests/test_workspace.py"
+  ],
+  "F1b": [
+   "src/pyptr/_describe.py",
+   "src/pyptr/_typed.py",
+   "tests/test_describe.py"
+  ],
+  "F2a": [
+   "src/pyptr/_gate.py",
+   "tests/test_gate.py"
+  ],
+  "F2b": [
+   "src/pyptr/_undo.py",
+   "tests/test_undo.py"
+  ],
+  "F3a": [
+   "src/pyptr/_loop.py",
+   "tests/test_loop.py"
+  ],
+  "F3b": [
+   "src/pyptr/_session.py",
+   "tests/test_session.py"
+  ],
+  "F3c": [
+   "src/pyptr/_errors.py",
+   "src/pyptr/_gateway.py",
+   "src/pyptr/_types.py",
+   "tests/test_gateway.py"
+  ],
+  "F3d": [
+   "src/pyptr/__init__.py",
+   "src/pyptr/_lane.py",
+   "src/pyptr/_store.py",
+   "tests/test_lane.py",
+   "tests/test_store.py"
+  ],
+  "F4a": [
+   "src/pyptr/_config.py",
+   "tests/test_config.py"
+  ],
+  "F4b": [
+   "src/pyptr/_prompt.py",
+   "src/pyptr/_redact.py",
+   "tests/test_prompt.py",
+   "tests/test_redact.py"
+  ],
+  "F4c": [
+   "src/pyptr/_auth.py",
+   "src/pyptr/_setup.py",
+   "tests/test_auth.py",
+   "tests/test_setup.py"
+  ],
+  "F5": [
+   "src/pyptr/_tools/__init__.py",
+   "src/pyptr/_tools/files.py",
+   "src/pyptr/_tools/members.py",
+   "tests/test_members.py",
+   "tests/test_tools.py",
+   "tests/test_tools_files.py",
+   "tests/test_tools_output.py"
+  ],
+  "F6a": [
+   "src/pyptr/_providers/anthropic.py",
+   "src/pyptr/_providers/bedrock.py",
+   "src/pyptr/_providers/google.py",
+   "tests/test_anthropic.py",
+   "tests/test_bedrock.py",
+   "tests/test_google.py"
+  ],
+  "F6b": [
+   "src/pyptr/_providers/__init__.py",
+   "src/pyptr/_providers/_http.py",
+   "tests/test_http.py",
+   "tests/test_providers.py"
+  ],
+  "F7": [
+   "src/pyptr/_providers/claude_code.py",
+   "src/pyptr/_providers/codex.py",
+   "src/pyptr/_system1.py",
+   "tests/fixtures/fake_codex.py",
+   "tests/test_claude_code.py",
+   "tests/test_system1.py"
+  ],
+  "F8a": [
+   "src/pyptr/_notebook.py",
+   "src/pyptr/_replaying.py",
+   "tests/test_notebook.py",
+   "tests/test_replaying.py"
+  ],
+  "F8b": [
+   "src/pyptr/_child.py",
+   "src/pyptr/_coach.py",
+   "src/pyptr/_harness.py",
+   "tests/test_coach.py",
+   "tests/test_harness.py"
+  ],
+  "F9a": [
+   "src/pyptr/_console/chat.py",
+   "src/pyptr/_console/plain.py",
+   "src/pyptr/_console/render.py",
+   "tests/test_console_chat.py",
+   "tests/test_console_render.py"
+  ],
+  "F9b": [
+   "src/pyptr/_jupyter.py",
+   "tests/test_jupyter.py"
+  ]
+ },
+ "reports": {
+  "fix:F6b": {
+   "items": [
+    {
+     "id": "new: an error with a cause still shows pyptr's own frames (tester of F3c.2)",
+     "status": "fixed",
+     "what": "Both raises in _providers/__init__.py _unlisted() now use `from None`: the message already holds everything a person can act on. Repeated with peter('x', model='ollama/x') against a closed port: one SetupError, no 'direct cause' block. The same pattern in _setup.py and _config.py belongs to other lanes (see needs_from_others).",
+     "tests": [
+      "tests/test_providers.py::test_a_local_server_that_runs_but_cannot_be_used_says_why",
+      "tests/test_providers.py::test_a_local_server_that_does_not_run"
+     ]
+    },
+    {
+     "id": "new: the reason of a refused certificate is printed as a Python tuple (tester of F6b.1)",
+     "status": "fixed",
+     "what": "The macOS check raises an SSLCertVerificationError with one argument, whose str() is the repr of a tuple. _http._unreachable() takes the text out of that form in its certificate branch (one line). Repeated against a self-signed https server on 127.0.0.1, on 3.13 and 3.12: '... does not trust: “127.0.0.1” certificate is not trusted'. OpenSSL reasons are unchanged.",
+     "tests": [
+      "tests/test_http.py::test_the_reason_the_system_gives_for_a_refused_certificate_is_plain_text",
+      "tests/test_http.py::test_a_refused_certificate_is_final_and_says_what_to_do"
+     ]
+    },
+    {
+     "id": "new: a provider setting with an unknown api ends peter() in a bare KeyError (tester of F12.1)",
+     "status": "fixed",
+     "what": "_provider(), the one place that looks an adapter up, now raises SetupError with the text status() already had, so resolve(ready=False), which peter() uses first, and models('lab') say 'providers.lab.api is ... Use one of ...'. In status() the api check moved before the check for a program, so a wrong api on codex or claude-code gets the same text and the two functions cannot call each other in a circle. The check is not in record(), because one wrong provider would then stop the search among all the others; the test asserts that they still resolve.",
+     "tests": [
+      "tests/test_providers.py::test_an_unknown_wire_format_is_named_wherever_the_provider_is_used (replaces test_an_unknown_wire_format)"
+     ]
+    }
+   ],
+   "tests_run": {
+    "py313": "tests/test_http.py tests/test_providers.py: 211 passed",
+    "py312": "tests/test_http.py tests/test_providers.py: 211 passed",
+    "ruff": "check and format clean on the 3 source and 2 test files of the lane",
+    "mypy": "no issues in the 3 source files"
+   },
+   "needs_from_others": [
+    {
+     "file": "src/pyptr/_setup.py",
+     "item": "new: an error with a cause still shows pyptr's own frames",
+     "what": "In _installed(), end the three `raise SetupError(...) from error` (now lines 644, 646 and 647) with `from None`.",
+     "why": "Each new message already holds the text of the ProviderError, so the first traceback only shows pyptr's own frames."
+    },
+    {
+     "file": "src/pyptr/_config.py",
+     "item": "new: an error with a cause still shows pyptr's own frames",
+     "what": "In read_object() (now line 297), `raise ConfigError(f\"Cannot read {path}: {exc}.\") from exc` becomes `... from None`.",
+     "why": "The message already quotes the cause."
+    }
+   ],
+   "docs_requests": [],
+   "contract_changes": [],
+   "notes": "The three new or changed tests on the unknown api and the certificate reason were seen to fail before the change. The two `__suppress_context__` assertions were added in the same step, but that first run used the option summary only and did not list them as failing: `__suppress_context__` is also True after `raise ... from error`, so these assertions do NOT tell `from error` from `from None`. The tester should check `error.value.__cause__ is None` instead; I am reporting this rather than claiming the tests guard it. The behaviour itself was confirmed by running peter() before and after.\n\nOutside the lane I ran test_openai, test_codex, test_claude_code, test_setup and test_gateway once on 3.13: 8 failed, 476 passed. The failures I could see by name (7 of 8: one in test_setup.py, six in test_gateway.py) passed when I ran them again a few minutes later; the name of the eighth was cut off in my output. In that later run 6 cases of tests/test_gateway.py::test_a_call_refused_at_the_start_leaves_nothing_behind failed, on a session's truth value and on names left in the session (_session.py, _gateway.py). They do not touch my files and look like another lane's work in progress, but I did not trace them: run test_gateway.py again when the lanes are done.\n\n_catalog.py, models.json.gz and providers.json were not changed in this pass."
+  },
+  "fix:F1b": {
+   "items": [
+    {
+     "id": "new 1 (F1b.1): pydantic models in a container shown as <U>",
+     "status": "fixed",
+     "what": "Inside a container, instances of pydantic.BaseModel, sklearn.BaseEstimator and sqlalchemy.Row (with subclasses) show their own text again. The ruled test for all other classes is unchanged. A small dispatch function, _in_memory in _describe.py, holds the ruled 'known to be in memory' test plus these three names. The 'require __len__ only' rule was not taken: it contradicts the ruling's text ('__iter__ or __len__'). scikit-learn and sqlalchemy are not installed here, so those two names are tested with stand-in classes only; pydantic is tested with the real package.",
+     "tests": [
+      "tests/test_describe.py::test_records_and_models_inside_a_list_show_their_fields_though_they_can_be_iterated",
+      "tests/test_describe.py::test_a_lazy_collection_inside_a_container_is_not_asked_for_its_text"
+     ]
+    },
+    {
+     "id": "new 2 (F1b.2): list of pydantic models described as [<User>, <User>]",
+     "status": "fixed",
+     "what": "Same change as the entry above. The tester's proposal, registering pydantic in shape_of, was not used as given: _workspace._signature uses shape_of(x) alone as the change signature of every class registered there, so user.name = 'Bea' would no longer have been reported as a change. The test covers this.",
+     "tests": [
+      "tests/test_describe.py::test_records_and_models_inside_a_list_show_their_fields_though_they_can_be_iterated"
+     ]
+    },
+    {
+     "id": "new 3 (F1b.2): DataFrame object column calls __repr__ of lazy collections",
+     "status": "left",
+     "what": "Left. At most 3 rows are affected and it is rare. The fix, a formatter for object columns in to_string(), would change how ordinary cells look (Decimal('1.5') in place of 1.5, dates as repr) or need another special case."
+    },
+    {
+     "id": "new 4 (F9a.3): '... 1 more lines'",
+     "status": "fixed",
+     "what": "_fit says '... 1 more line' for one line left out, and '... N more lines' otherwise.",
+     "tests": [
+      "tests/test_describe.py::test_the_lines_left_out_are_counted"
+     ]
+    },
+    {
+     "id": "new 5 (F13.1): describe, describer and preimage are Any for a type checker",
+     "status": "fixed",
+     "what": "typed() now returns Typed[P, R], a Protocol that keeps the parameters and result of the function and types register and find. _registered in _describe.py is now the public-named function describer, generic, so a decorated function keeps its type; help(pyptr.describer) now shows that name. describe.register is still the same object. With mypy --strict, describe and preimage show their signatures, and describe(x, budgt=3) is an error. pyptr.describer stays Any until src/pyptr/__init__.py is changed (see needs_from_others); I checked that change in a scratch copy, where describer(3) is an error too. UNTIL THE INTEGRATOR MAKES THE CHANGES in __init__.py and _undo.py, mypy over the whole project reports 7 errors caused by this change. No runtime behaviour changed. There is no new test in my files: tests/typed_use.py is the place for it, and I ask for the lines there."
+    },
+    {
+     "id": "CI-2 (need of F1a)",
+     "status": "fixed",
+     "what": "test_connections_say_how_to_list_the_tables keeps its sqlite3 connection in a variable and closes it, right after describe() and before the assertions, so it is closed even when they fail.",
+     "tests": [
+      "tests/test_describe.py::test_connections_say_how_to_list_the_tables"
+     ]
+    }
+   ],
+   "tests_run": {
+    "py313": "test_describe, test_text, test_typed and test_public: 105 passed. An earlier run had 2 failures in test_describe (_config had no attribute in_agent), from another lane's edit in progress; both tests pass in the final run.",
+    "py312": "the same four files: 105 passed",
+    "ruff": "check and format clean on the 6 files of the lane",
+    "mypy": "My 3 source files: no issues. Whole project: 8 errors at the last run. 7 come from the new types and wait for the changes in __init__.py and _undo.py; the 8th, _gateway.py:494 (Session.model is read-only), is not from this lane. In a scratch copy with the __init__.py change, the only error left from this lane was the one in _undo.py. The annotation asked for there passes mypy in a separate one-line file; the two changes were not run together."
+   },
+   "needs_from_others": [
+    {
+     "item": "new 5 (F13.1)",
+     "file": "src/pyptr/__init__.py",
+     "what": "In the TYPE_CHECKING block: delete the line `from ._describe import describe as _describe`; after `from ._describe import describe as describe` add `from ._describe import describer as describer`; delete the line `describer = _describe.register`. Optional: in _PUBLIC, delete the entry \"describer\": \"_describe:describe.register\" and write \"_describe\": \"describe describer\" (the same object); check the order of __all__ if a test or document depends on it.",
+     "why": "The alias _describe hides the module of that name from mypy. Now that describe is no longer Any, this gives 6 errors (__init__.py:155, _app.py:419 and 426, _mcp/server.py:396, _tools/members.py:175 and 271), and describer stays untyped. Checked in a scratch copy: all 6 disappear."
+    },
+    {
+     "item": "new 5 (F13.1)",
+     "file": "src/pyptr/_undo.py",
+     "what": "Annotate the constant: `_FIXED: frozenset[type] = frozenset({int, float, ...})`.",
+     "why": "mypy infers frozenset[object], which _how.register(*_FIXED, ...) no longer accepts now that register is typed."
+    },
+    {
+     "item": "new 5 (F13.1)",
+     "file": "tests/typed_use.py",
+     "what": "After the changes above, add to use(): `pyptr.describe(3, budgt=3)  # type: ignore[call-arg]`, `pyptr.describer(3)  # type: ignore[arg-type]` and `pyptr.preimage(3, 4)  # type: ignore[call-arg]`.",
+     "why": "This is the check that these three names do not fall back to Any. In a scratch copy with the __init__.py change, mypy accepted all three lines, with none of the ignores unused."
+    }
+   ],
+   "docs_requests": [],
+   "contract_changes": [],
+   "notes": "Files changed: src/pyptr/_describe.py, src/pyptr/_typed.py, tests/test_describe.py. The two new tests in test_describe.py were seen to fail in a scratch copy with the old behaviour put back.\n\nSeen while working, not changed: PIL.Image is registered in shape_of and I saw no _signature describer for it (I did not search the whole file), so an image changed in place with the same size and mode is probably not reported as a change. This follows from reading _workspace._signature; I did not run it."
+  },
+  "fix:F6a": {
+   "items": [
+    {
+     "id": "new: a paid reply asked for again inside with_retries() leaves no usage row",
+     "status": "left",
+     "what": "Nice; I found no change in my files that is both small and safe. Adding the counts of a discarded attempt to the final Message would inflate last.usage.total, which the loop reads as the size of the context, so it could start a needless compaction. Handing the retry to the loop would take it away from the callers that ask once and have no retry of their own (the emulated decision in _system1.py, the summary in _compact.py, the judge in _loops.py). A malformed or schema_enforcement_failed reply would then fail for the person there. The clean fix gives the counts to `on_retry`, whose signature is in dev/CONTRACT.md and whose users are in other lanes. Known limit that stays: cost and budget miss the counts of at most two discarded attempts for each request (max_attempts 3).",
+     "tests": []
+    },
+    {
+     "id": "new: W2-11, the comment '# supports_tool_choice' in tests/test_openai.py",
+     "status": "already",
+     "what": "The comment is in HEAD but no longer in the working tree. `grep -rn supports_tool_choice tests src` finds nothing in text files.",
+     "tests": []
+    },
+    {
+     "id": "X1-2",
+     "status": "fixed",
+     "what": "As ruled. In anthropic.py _content() and bedrock.py _content() the error mark is set only when every part of the result is text. A failed result with a figure keeps its image and has no mark. For a model that takes no images the note stands in for the image and the mark stays. The rule of the API itself was not tested live.",
+     "tests": [
+      "tests/test_anthropic.py::test_a_failed_result_with_a_figure_has_no_error_mark",
+      "tests/test_bedrock.py::test_a_failed_result_with_a_figure_has_no_error_mark"
+     ]
+    },
+    {
+     "id": "X1-5",
+     "status": "fixed",
+     "what": "As ruled: _vouch(contents) in google.py, called at the end of Google.body() when the model takes thinking levels, after the schema text is appended. I changed one older assertion, in test_values_of_the_wrong_type: a call of the same Gemini model whose signature was unusable (the number 5) is sent without one, so in the current turn it now also gets 'skip_thought_signature_validator'. That follows from the ruling's 'only when it has no signature'. Google's acceptance of the value was not tested live.",
+     "tests": [
+      "tests/test_google.py::test_a_call_of_another_model_is_vouched_for_in_the_current_turn_only",
+      "tests/test_google.py::test_values_of_the_wrong_type"
+     ]
+    }
+   ],
+   "tests_run": {
+    "py313": "5 test files of the lane: 401 passed, 2 warnings, 60 s",
+    "py312": "5 test files of the lane: 401 passed, 2 warnings, 51 s",
+    "ruff": "check: all passed; format: 10 files already formatted",
+    "mypy": "no issues in the 5 source files"
+   },
+   "needs_from_others": [],
+   "docs_requests": [],
+   "contract_changes": [],
+   "notes": "The three new tests failed for the right reason before the change. Files changed in this pass: src/pyptr/_providers/anthropic.py, src/pyptr/_providers/bedrock.py, src/pyptr/_providers/google.py, tests/test_anthropic.py, tests/test_bedrock.py, tests/test_google.py. If a live rerun happens, two requests would confirm the open server rules: an Anthropic tool_result with is_error and an image, and a Gemini 3 functionCall with the value skip_thought_signature_validator. I removed no first-pass code: I read only the parts of my files that the entries touch and did not search the rest for duplicates."
+  },
+  "fix:F4c": {
+   "items": [
+    {
+     "id": "new: Terminal.secret() changes the warning filters without the lock (tester of F2a.2)",
+     "status": "fixed",
+     "what": "Terminal.secret() in src/pyptr/_setup.py now opens and closes catch_warnings while holding _gate._filters. The lock is not held while the person types.",
+     "tests": [
+      "tests/test_setup.py::test_a_hidden_question_leaves_the_warning_filters_alone",
+      "tests/test_setup.py::test_a_terminal_that_cannot_hide_typing_reads_nothing"
+     ]
+    },
+    {
+     "id": "new: the list of setup() does not take provider ids (tester of F4c.2)",
+     "status": "fixed",
+     "what": "When grammar.choices() finds no row, Terminal.choose() asks the new _named(). It takes the one row with the same letters and digits (claude-code, lmstudio, llamacpp, jev also when 'Jev (ready)'), else the one row that has all the words of the answer (bedrock, openrouter-jev, vercel-jev). Notes such as '(ready)' do not count, and an ambiguous answer is asked again. One id is still not taken: 'typesafe', whose row reads 'Jev'. There 'jev' and the number work. Taking it would need its id in the row text.",
+     "tests": [
+      "tests/test_setup.py::test_a_provider_is_chosen_by_its_id_too"
+     ]
+    },
+    {
+     "id": "STATE-7",
+     "status": "fixed",
+     "what": "This is the same change as the first entry, done as F2a asked, with catch_warnings(action='error', category=GetPassWarning) in place of a separate simplefilter call.",
+     "tests": [
+      "tests/test_setup.py::test_a_hidden_question_leaves_the_warning_filters_alone"
+     ]
+    },
+    {
+     "id": "L-35",
+     "status": "fixed",
+     "what": "load_env() uses os.path.isfile(file). A file in a closed folder now gives the ConfigError 'There is no file ...' and not a PermissionError.",
+     "tests": [
+      "tests/test_auth.py::test_an_env_file_in_a_closed_folder_is_a_config_error"
+     ]
+    },
+    {
+     "id": "X4-0",
+     "status": "fixed",
+     "what": "This lane's part: setup() uses _lane.by_agent(), and its message is unchanged. login(), logout(), load_env() and the store follow through _config.refuse_agent(), which the other lane has changed; only the docstring of _auth.refuse_agent() changed here. A function of the agent that the person calls after the run is refused. So is an inner setup() from __ne__ of a str subclass, while pyptr acts for the person. Neither writes a file. peter.setup() from agent code still asks the person and stores the key.",
+     "tests": [
+      "tests/test_setup.py::test_a_function_that_the_agent_wrote_may_not_give_the_key_or_the_consent",
+      "tests/test_setup.py::test_model_code_may_only_name_what_to_set_up"
+     ]
+    },
+    {
+     "id": "X5-6",
+     "status": "fixed",
+     "what": "Items 1 to 4 and 6 of the ruling, with its names and texts: _auth.PLAIN_TEXT and _auth.unencrypted(); the refusal in discover() after the None return; the last line of the text of _save_provider(); the line after 'Destination:' in _ask_credential(). The setup test for a server without a key used an http address on another computer, so its expected text now holds the line.",
+     "tests": [
+      "tests/test_setup.py::test_an_address_that_is_not_encrypted_is_said",
+      "tests/test_setup.py::test_a_token_for_a_server_that_is_not_encrypted",
+      "tests/test_auth.py::test_no_sign_in_for_a_server_that_is_not_encrypted"
+     ]
+    },
+    {
+     "id": "X3-4",
+     "status": "fixed",
+     "what": "This lane's part: _setup._project() raises '<root> has a .pyptr folder that another user made.' with the hint of the ruling when there is a project but project_dir() is None. The home directory keeps its text. _planted() and the rest in _config.py were done by the other lane.",
+     "tests": [
+      "tests/test_setup.py::test_a_project_folder_that_somebody_else_planted"
+     ]
+    }
+   ],
+   "tests_run": {
+    "py313": "tests/test_setup.py and tests/test_auth.py: 173 passed, in 4 runs in a row on the final code. An earlier run had 1 failure, see notes.",
+    "py312": "tests/test_setup.py and tests/test_auth.py: 173 passed",
+    "ruff": "check and format clean on the 4 files",
+    "mypy": "no issues in src/pyptr/_auth.py and src/pyptr/_setup.py"
+   },
+   "needs_from_others": [],
+   "docs_requests": [
+    {
+     "item": "X5-6",
+     "file": "docs/guide/models.md",
+     "what": "Section 'A server of your own', after the first code block, add: \"An address that starts with `http://` and is not on this computer is not encrypted: the key and your prompts can be read on the way. `setup()` says so and goes on.\""
+    },
+    {
+     "item": "X5-6",
+     "file": "docs/guide/mcp.md",
+     "what": "Section 'Authenticate', after the sentence \"It opens the server's page in your browser, or asks for a key if the server has no such page.\", add: \"The browser sign-in needs an `https` address. For a server on `http` in your own network use `pyptr.login(\"mcp:catalog\", method=\"key\")`; the question says that the address is not encrypted.\""
+    }
+   ],
+   "contract_changes": [
+    {
+     "item": "X5-6",
+     "where": "dev/CONTRACT.md, C5, block `# _auth`",
+     "text": "PLAIN_TEXT = 'This address is not encrypted: what is sent to it, a key included, can be read on the way.'\ndef unencrypted(url: str | None) -> bool  # Whether an address is http to another computer"
+    },
+    {
+     "item": "SEC2-1 (first pass; the line does not match the code)",
+     "where": "dev/CONTRACT.md, C5, block `# _auth`, the line of known()",
+     "text": "def known(*, keyring: bool = False) -> None  # Let redaction know every stored credential, also those that this process has not used; those in the system's keyring only when asked"
+    }
+   ],
+   "notes": "Each new test was seen failing before its change. For X5-6 some of those first failures came from the missing PLAIN_TEXT name, and the 127.0.0.1 case of test_an_address_that_is_not_encrypted_is_said also needed a correction of the test itself.\n\nOne failure is not explained. tests/test_auth.py::test_a_project_folder_of_someone_else_does_not_stop_a_call (an older test: peter() with a closed .pyptr folder) failed once on 3.13. It passed alone right after and in the 4 later full runs on 3.13, and in both runs on 3.12. I did not capture its error. Other lanes were editing _config.py and _lane.py at that time, which is the likely cause but is not shown. The tester should watch it.\n\nThe first-pass work in these two source files was read for code that could go; nothing was removed."
+  },
+  "fix:F3a": {
+   "items": [
+    {
+     "id": "C1-14",
+     "status": "left",
+     "what": "Nothing to change in my files. The code still behaves as the finding says: Run._act() yields the events of a tool call only after _call() has returned. I read this in the code and did not repeat the timing probe. The docstring of Peter.stream() in _gateway.py already states it. What is still open is one sentence in docs/guide/teams.md, given under docs_requests."
+    },
+    {
+     "id": "L-14 (new, found by the tester of F9a.3)",
+     "status": "fixed",
+     "what": "_Run._keep now gives the plan's path relative to the project folder: PLAN_TEXT.format(path.relative_to(folder.parent)). The notice reads 'The plan is kept in .pyptr/plans/2026-12-29-fit.md.' The new test failed before the change, because the notice had the absolute path, and passes after it. When the person works in a subfolder of the project, the path is still counted from the project folder, not from the working directory.",
+     "tests": [
+      "tests/test_loop.py::test_the_notice_about_a_kept_plan_names_it_from_the_project_folder"
+     ]
+    },
+    {
+     "id": "L-14 (need of F9a)",
+     "status": "fixed",
+     "what": "This is the same change as the entry above, exactly as F9a asked. No other test looks for the absolute path: test_console_chat.py::test_a_plan_is_kept checks only the mode and the turns. The plan tests of test_console_chat.py and test_session.py pass (8, Python 3.13).",
+     "tests": [
+      "tests/test_loop.py::test_the_notice_about_a_kept_plan_names_it_from_the_project_folder"
+     ]
+    }
+   ],
+   "tests_run": {
+    "py313": "tests/test_loop.py: 142 passed. The plan tests of tests/test_console_chat.py and tests/test_session.py: 8 passed.",
+    "py312": "tests/test_loop.py: 142 passed on the last run. Two earlier runs gave 140 failures with AttributeError: module 'pyptr._config' has no attribute 'in_agent'. _prompt.py still read it from _config.py while other lanes were editing both files. It passed once those files agreed again.",
+    "ruff": "check: all passed; format: 2 files unchanged",
+    "mypy": "src/pyptr/_loop.py: no issues"
+   },
+   "needs_from_others": [
+    {
+     "file": "src/pyptr/_config.py",
+     "item": "leftover seen while testing",
+     "what": "Line 29 imports in_agent with '# noqa: F401  (_prompt.py reads in_agent from here)'. _prompt.py now calls _lane.in_agent() (line 380), and a grep of src/ finds no other use of _config.in_agent. Make the line 'from ._lane import by_agent, fork_safe' and drop the noqa. First check that no test uses _config.in_agent; I searched only src/.",
+     "why": "The import and its comment have no purpose any more."
+    }
+   ],
+   "docs_requests": [
+    {
+     "file": "docs/guide/teams.md",
+     "item": "C1-14",
+     "what": "Section 'Follow a run event by event'. As it is: 'Leaving the loop early stops the run, and `pyptr.last()` is its session.' As it must be: 'The events of a tool call come together when the call has ended; `session.on(\"tool_start\", fn)` and `session.on(\"tool_output\", fn)` are called at once. Leaving the loop early stops the run, and `pyptr.last()` is its session.'"
+    },
+    {
+     "file": "docs/guide/console.md",
+     "item": "L-14",
+     "what": "Transcript in section 'Plan first' (lines 314-315). As it is: 'The plan is kept in /home/ada/dose-response/.pyptr/plans/2026-12-29-1-fit-a-' and, on the next line, 'two-parameter-logistic-curve-to.md.' As it must be: 'The plan is kept in .pyptr/plans/2026-12-29-1-fit-a-two-parameter-logistic-curve-to.md.' It is about 90 characters, so in a narrower terminal it still breaks: make the transcript again at the width the page uses."
+    }
+   ],
+   "contract_changes": [],
+   "notes": "The source change is one expression in src/pyptr/_loop.py and adds no lines; tests/test_loop.py has one new test. I read _loop.py for first-pass code that does one thing twice or guards against what cannot happen, and found nothing I could remove safely."
+  },
+  "fix:F4a": {
+   "items": [
+    {
+     "id": "new: a process forked under a file lock keeps it (F3d.1)",
+     "status": "fixed",
+     "what": "locked() releases the lock with flock(LOCK_UN) in a finally before the file closes. Nothing changes on Windows, which has no fork. A file system without locks is still accepted.",
+     "tests": [
+      "tests/test_config.py::test_a_process_forked_under_a_file_lock_does_not_keep_it"
+     ]
+    },
+    {
+     "id": "new: project_dir() truncates .pyptr/.gitignore (F7.2)",
+     "status": "fixed",
+     "what": "Done with X6-7: the file is replaced in one step by write_file().",
+     "tests": [
+      "tests/test_config.py::test_a_write_of_the_gitignore_that_is_cut_off_leaves_the_old_one"
+     ]
+    },
+    {
+     "id": "L-19 (need of F7)",
+     "status": "fixed",
+     "what": "project_dir() calls write_file(ignored, new). write_file() did not get errors='surrogateescape': the ruling of X6-7 leaves a file that is not UTF-8 alone instead.",
+     "tests": [
+      "tests/test_config.py::test_a_write_of_the_gitignore_that_is_cut_off_leaves_the_old_one",
+      "tests/test_config.py::test_a_gitignore_that_a_person_wrote_stays"
+     ]
+    },
+    {
+     "id": "X4-0",
+     "status": "fixed",
+     "what": "My part of the ruling: refuse_agent() uses _lane.by_agent() (which its own lane has added) and says 'wrote' for code of the model and 'runs' for a program that agent code started. I tested the _config functions only. The cases across sessions, setup and the registry are the parts of the other lanes and were not repeated here.",
+     "tests": [
+      "tests/test_config.py::test_a_function_that_the_model_wrote_cannot_change_the_configuration_later",
+      "tests/test_config.py::test_a_program_that_agent_code_started_changes_nothing_that_is_stored",
+      "tests/test_config.py::test_agent_code_cannot_change_the_configuration"
+     ]
+    },
+    {
+     "id": "X3-4",
+     "status": "fixed",
+     "what": "_planted(), project_root(), project_dir() and the warning of sessions_dir() are as ruled. One addition: config(scope=\"project\") in such a folder raises the same ConfigError as the ruling gives for setup, because it would otherwise write into the other user's folder. Tested with os.getuid patched, not with two real users.",
+     "tests": [
+      "tests/test_config.py::test_what_another_user_put_into_a_folder_for_everybody_is_no_project"
+     ]
+    },
+    {
+     "id": "X6-7",
+     "status": "fixed",
+     "what": "As ruled: a missing or blank .gitignore gets '*' back (with the cache rules when set), one that is not UTF-8 is left alone, and the write is one step without a lock. A probe with 8 processes in 60 fresh projects with cache_commit set gave 0 files without '*' and no stray temporary file. The old test that an empty file stays empty was changed, because the ruling reverses it.",
+     "tests": [
+      "tests/test_config.py::test_an_empty_gitignore_hides_the_sessions_again",
+      "tests/test_config.py::test_a_gitignore_that_a_person_wrote_stays",
+      "tests/test_config.py::test_a_write_of_the_gitignore_that_is_cut_off_leaves_the_old_one"
+     ]
+    },
+    {
+     "id": "X8-7",
+     "status": "fixed",
+     "what": "Only the test was missing; the source was right. It covers the six names. All six cases fail on a scratch copy with these names taken out of _GATED and _GATED_FOLDERS, and pass on the source.",
+     "tests": [
+      "tests/test_config.py::test_trust_ends_with_a_new_file_that_can_start_a_program"
+     ]
+    },
+    {
+     "id": "X2-8",
+     "status": "fixed",
+     "what": "My part of the ruling: temporary() is split out of sessions_dir() and never warns. The warning stays in sessions_dir() and is said once, by the flag _warned. save_images() in _console/render.py is the part of its own lane; when I last looked it did not use temporary() yet.",
+     "tests": [
+      "tests/test_config.py::test_sessions_dir_of_a_read_only_project",
+      "tests/test_config.py::test_sessions_dir"
+     ]
+    }
+   ],
+   "tests_run": {
+    "py313": "tests/test_config.py: 158 passed",
+    "py312": "tests/test_config.py: 158 passed",
+    "ruff": "check and format clean on src/pyptr/_config.py and tests/test_config.py",
+    "mypy": "no issues in src/pyptr/_config.py"
+   },
+   "needs_from_others": [
+    {
+     "item": "X3-4",
+     "file": "src/pyptr/_mcp/config.py",
+     "what": "In the function that saves a server entry, in the block `if not private: with _config.writing(path): _config.project_dir(create=True)`: when project_dir(create=True) returns None, raise ConfigError(f\"{root} has a .pyptr folder that another user made.\", hint=\"Start Python in a folder of your own.\"), as _config._save_project() does.",
+     "why": "project_dir() is now None when another user made .pyptr in a folder that everybody may write. mcp_add(scope=\"project\") ignores that and would write into that user's folder."
+    },
+    {
+     "item": "X2-8",
+     "file": "src/pyptr/_console/render.py",
+     "what": "If its lane has not done it: save_images() uses `_config.sessions_dir() / session.file.stem if session.file else _config.temporary() / session.root.id`. The test of the setting record and tempfile.gettempdir() go.",
+     "why": "_config.temporary() exists now."
+    },
+    {
+     "item": "X3-4",
+     "file": "src/pyptr/_setup.py",
+     "what": "If its lane has not done it: _project() raises the ruled ConfigError when project_dir() is None and project_root() is not.",
+     "why": "Otherwise it says 'The home directory is not a project.', which is not true there."
+    }
+   ],
+   "docs_requests": [
+    {
+     "item": "X3-4",
+     "file": "docs/guide/security.md",
+     "what": "In the detail 'The project is the nearest folder upwards ...' add: \"A marker that another user put into a folder everybody may write, such as `/tmp`, does not count.\""
+    },
+    {
+     "item": "X3-4",
+     "file": "docs/guide/configuration.md",
+     "what": "After \"else the working directory.\" add: \"A marker that another user put into a folder everybody may write, such as `/tmp`, does not count.\""
+    },
+    {
+     "item": "X6-7",
+     "file": "docs/guide/skills-plugins.md",
+     "what": "In 'Share through Git', after the first sentence, add: \"pyptr writes it again when it is missing or empty, and leaves your own lines alone.\""
+    },
+    {
+     "item": "X2-8",
+     "file": "docs/guide/security.md",
+     "what": "In 'What stays on disk', after the sentence on copies for undo, add: \"In the terminal, the figures of such a session are files in a temporary folder that is deleted when Python ends.\""
+    },
+    {
+     "item": "X4-0",
+     "file": "docs/guide/security.md",
+     "what": "Under 'What the agent can never change', the paragraph before the example becomes the text in item 6 of the ruling."
+    },
+    {
+     "item": "X4-0",
+     "file": "docs/guide/configuration.md",
+     "what": "\"If code that the model runs calls\" becomes \"If code that the model wrote calls\", and after that sentence: \"[Security](security.md#what-the-agent-can-never-change) names the two cases that are not refused.\""
+    }
+   ],
+   "contract_changes": [
+    {
+     "item": "X3-4",
+     "where": "dev/CONTRACT.md, project_root (line 86)",
+     "text": "def project_root(start: Path | None = None) -> Path | None  # The project a folder belongs to; a marker that another user put into a folder everybody may write does not count"
+    },
+    {
+     "item": "X3-4",
+     "where": "dev/CONTRACT.md, project_dir (line 87)",
+     "text": "def project_dir(*, create: bool = False) -> Path | None  # `<project>/.pyptr`, which may not exist yet, or None without a project or when another user put it into a folder everybody may write"
+    },
+    {
+     "item": "X2-8",
+     "where": "dev/CONTRACT.md A1, new line after sessions_dir",
+     "text": "def temporary() -> Path  # A folder of this process, removed when Python ends"
+    },
+    {
+     "item": "X4-0",
+     "where": "dev/CONTRACT.md, _lane block, person(), evaluate and the paragraph on config(), trust(), ...",
+     "text": "As item 5 of the ruling gives them."
+    }
+   ],
+   "notes": "I also ran the tests of setup, lane, plugins, notebook, mcp_config, auth, members, system1, cli and prompt on Python 3.13 while other lanes were editing. Three tests failed. None of them touches a function that I changed, but I did not trace the two in test_members.py to their cause:\n- tests/test_members.py::test_help_and_search_know_the_methods_of_a_session failed in both runs. The list of session methods it finds has one more item ('on') than it expects.\n- tests/test_members.py::test_an_image_of_a_tool_is_shown_to_the_model failed only in the second run ('Image left out ... damaged').\n- tests/test_notebook.py::test_a_recording_that_is_only_replayed_need_not_be_writable failed once ('model' of Session has no setter) and passed when run again.\n\nFor some minutes _config had no in_agent, which _prompt.py read from there. I put the import back until its lane used _lane.in_agent, then removed it. A short failure of another lane with \"module 'pyptr._config' has no attribute 'in_agent'\" comes from that.\n\nI found no first-pass code in _config.py to remove. Files: src/pyptr/_config.py and tests/test_config.py."
+  },
+  "fix:F4b": {
+   "items": [
+    {
+     "id": "X2-0",
+     "status": "fixed",
+     "what": "My part: `for_child()` and `from_parent()` in src/pyptr/_redact.py, with the names, signatures and bodies of the ruling. _coach.py and _child.py already call them (the other lanes did that during this pass). I did not run coach() end to end; the ruling's test belongs in tests/test_coach.py. My test starts a real child process, gives it the bytes on standard input, and checks that the child redacts three values (quotes and backslash, spaces, non-ASCII) and then finds standard input at its end.",
+     "tests": [
+      "tests/test_redact.py::test_a_child_that_reads_the_known_values_hides_them_too"
+     ]
+    },
+    {
+     "id": "X2-4",
+     "status": "fixed",
+     "what": "As ruled: `known_count()` in _redact.py; `_late(session)` in _prompt.py, called first in `sendable()`, which covers `request()` and both calls in _compact.py (both pass session.messages). It cleans texts and tool arguments, drops a thinking block that held the value, and seals the earlier reasoning. `LATE_TEXT` has the new wording. One addition: `system_prompt()` redacts its kept text on each call instead of once, because a value given in `system=`, or in the header of a resumed session, was otherwise still sent (0.4 ms for 4,500 characters). One path stays open and needs a line in _session.py: a recorded turn that is replayed into a session (see needs_from_others). The resume test clears the live sessions in one process instead of starting a second one. The tests fail when the `_late()` call, the count comparison, the sealing, the dropping of the thinking block or the redaction of the system prompt is broken by hand.",
+     "tests": [
+      "tests/test_prompt.py::test_a_value_that_becomes_known_is_taken_out_of_the_conversation_once",
+      "tests/test_prompt.py::test_a_value_that_became_known_is_not_sent_in_a_fork_or_after_a_resume"
+     ]
+    },
+    {
+     "id": "X2-5",
+     "status": "fixed",
+     "what": "`scrub()` without a path also searches `_notebook.bound()`, the file of `record()` in use. scrub() already imports _notebook, so the lookup through sys.modules in the ruling was not needed. `LATE_TEXT` and the docstring have the ruling's texts; the docstring keeps the clause 'files inside a folder that cannot be read' from the first pass, because it is still true. The test shows that the recording is reported and cleaned, that a later turn does not bring the value back, and that `history` in the home folder is not touched.",
+     "tests": [
+      "tests/test_redact.py::test_scrub_cleans_the_file_of_record_that_is_in_use"
+     ]
+    },
+    {
+     "id": "X8-14",
+     "status": "fixed",
+     "what": "Tests for gho_, ghu_, ghs_, ghr_, github_pat_, xapp-, xoxa-, xoxe-, xoxp-, ASIA and sk-svcacct- with - and _ in the body. Keys are built at run time. No defect in the source. I broke the patterns for gh[pousr]_, github_pat_, xapp-, xox[abpers]- and ASIA by hand and tests failed each time; I did not break the sk- pattern. xoxr- and xoxs- are in the same character class but have no case of their own.",
+     "tests": [
+      "tests/test_redact.py::test_the_other_tokens_of_github_and_slack",
+      "tests/test_redact.py::test_a_temporary_aws_key_and_a_key_with_marks_in_it"
+     ]
+    },
+    {
+     "id": "X8-15",
+     "status": "fixed",
+     "what": "One test for `Redactor.feed()` and one for `scrub()` with a value that was put into the environment just before. Each fails when its `_scan_environment()` call is removed. No defect in the source.",
+     "tests": [
+      "tests/test_redact.py::test_stream_hides_a_value_that_the_running_code_has_just_put_into_the_environment",
+      "tests/test_redact.py::test_scrub_knows_a_value_that_was_just_put_into_the_environment"
+     ]
+    }
+   ],
+   "tests_run": {
+    "py313": "tests/test_compact.py, tests/test_prompt.py, tests/test_redact.py: 206 passed, 1 warning (a UserWarning in test_scrub_leaves_the_undo_copies_of_a_temporary_folder_alone, a test I did not change)",
+    "py312": "the same files: 206 passed, the same warning",
+    "ruff": "check and format clean on _redact.py, _prompt.py, _compact.py and the three test files",
+    "mypy": "no issues in _redact.py, _prompt.py, _compact.py"
+   },
+   "needs_from_others": [
+    {
+     "file": "src/pyptr/_session.py",
+     "item": "X2-4",
+     "what": "In `Session._take_over()`, as the first statement after the docstring: `self.state.get(\"prompt\", {}).pop(\"known\", None)  # they are cleaned before the next request`. Add a test in tests/test_session.py: record a turn whose tool output holds a value, register the value, send one prompt in another session, let that session replay the recorded turn, prompt it again; the last request must not hold the value.",
+     "why": "Reproduced on today's tree: a turn replayed from a recording made before the value was known enters session.messages in clear. The session was already cleaned for the current number of known values, so the next request sends the value. With this line in a copy of the source the same probe was clean."
+    }
+   ],
+   "docs_requests": [
+    {
+     "file": "docs/guide/configuration.md",
+     "item": "X2-5",
+     "what": "Section 'Find a key that reached a file'. As it is: \"`pyptr.scrub()` searches what pyptr keeps for the project, or a file or folder you name, and reports the names and counts:\". As it must be: \"`pyptr.scrub()` searches what pyptr keeps for the project, or a file or folder you name, and reports the names and counts. The file of `pyptr.record()` that is in use is searched too. Name earlier recordings and exported scripts yourself: `pyptr.scrub(\"analysis.ipynb\")`. For example:\""
+    }
+   ],
+   "contract_changes": [
+    {
+     "where": "dev/CONTRACT.md, A1, `# _redact`, after register_secret",
+     "item": "X2-0, X2-4",
+     "text": "def known_count() -> int  # How many values are known; it grows when one is added\ndef for_child() -> bytes  # The known values, for the standard input of a child process that must redact them too\ndef from_parent(data: bytes) -> None  # Register what the parent process wrote with for_child()"
+    },
+    {
+     "where": "dev/CONTRACT.md, the sentence under `_coach` (line 778)",
+     "item": "X2-0",
+     "text": "Coaching runs are child processes with `child_env()` and `child_keys()` of their provider; they get the known secret values on standard input (`_redact.for_child()`, `from_parent()`) and redact as this process does."
+    },
+    {
+     "where": "dev/CONTRACT.md, convention 7, last sentence",
+     "item": "X2-0",
+     "text": "Child processes get `child_env()`; one that calls a model or records a session also gets `for_child()`."
+    },
+    {
+     "where": "dev/CONTRACT.md, B2, the bullet 'The system prompt is built once, stored in the header and sent byte for byte. The history is append-only: ...'",
+     "item": "X2-4",
+     "text": "Add at the end of the bullet: A secret value that becomes known later is taken out of the system prompt and of the messages once, before the next request; the reasoning written until then is left out where the service checks its signature."
+    }
+   ],
+   "notes": "While I worked, another lane removed the name `in_agent` from `_config`. `settle_trust()` in src/pyptr/_prompt.py used it as `_config.in_agent()` and every real call failed; it now calls `_lane.in_agent()`, where the function lives. I removed no first-pass code. src/pyptr/_compact.py and the prompt texts under data/prompts needed no change in this pass. Scratch copies and probes were removed."
+  },
+  "fix:F3d": {
+   "items": [
+    {
+     "id": "secret in Thinking.data (new, found by F6a.2)",
+     "status": "fixed",
+     "what": "_store.clean(): `signature` stays opaque, and so does `data`, except when `data` of a thinking block is JSON (starts with { or [). That text is now redacted like any other. This differs from the proposal, which was to leave `data` out when the block's text changes. The change here is smaller: redact() already knows the JSON spellings of known values, and _providers/openai.py history() already leaves out `data` that holds a [secret:...] marker. Both the Responses and the chat adapter go through history(), so a resumed session sends no spoiled item. Sealed base64 `data` (Anthropic, Bedrock) is written as it is.",
+     "tests": [
+      "tests/test_store.py::test_the_words_that_opaque_thinking_repeats_are_cleaned",
+      "tests/test_store.py::test_thinking_that_was_cleaned_is_not_sent_after_a_resume[openai]",
+      "tests/test_store.py::test_thinking_that_was_cleaned_is_not_sent_after_a_resume[openrouter]",
+      "tests/test_store.py::test_opaque_values_are_written_as_they_are"
+     ]
+    },
+    {
+     "id": "API-18 (new, found by F6b.1)",
+     "status": "already",
+     "what": "In my files, sessions() and jobs() already return _text.Listing. The other parts are in the tree too: registry() returns a Listing, _replaying.turns() builds one, and _mcp/namespace.py imports the one table class from _text.py.",
+     "tests": [
+      "tests/test_store.py::test_listings_print_as_a_table"
+     ]
+    },
+    {
+     "id": "X4-0",
+     "status": "fixed",
+     "what": "The part for _lane.py is done as ruled: CODE_PREFIX, PERSON_PREFIX, by_agent(), in_agent() as `is True`, person() marking the frame that entered it, and _Call._unmarked() entering person(). _ui.as_person needed no change, because it is a plain function that enters person(). I ran a probe in auto with nobody to ask, using the versions of _config, _session and _setup that were in the tree. config(mode='yolo', scope='user') was refused in every case tried: a direct call, a model function with parallel=2, a listener of a background session, __getattr__ in the static check, and a function called after the run. setup() with a str subclass whose __ne__ calls config() was refused too. The settings file was not written, and the person could still set the mode. The cases with __del__, a gc callback and a replaced json.dumps were not probed. The other places that the ruling names belong to other lanes: see needs_from_others.",
+     "tests": [
+      "tests/test_lane.py::test_who_asks",
+      "tests/test_lane.py::test_the_agent_asks_again_inside_a_function_that_acts_for_the_person",
+      "tests/test_lane.py::test_a_call_of_another_thread_is_not_the_agents_while_the_owner_waits_in_agent_code"
+     ]
+    },
+    {
+     "id": "X6-4",
+     "status": "fixed",
+     "what": "The part for _store.py is done as ruled. read() raises ConfigError for a header with a format above 1, and a file without the number counts as format 1. Stored.unread counts entries that could not be read. Usage rows of a settle entry go through _types.build(). A file of a newer format is still listed by sessions(). The header number, the warning in Session.restored() and build() came from the other lanes and are in the tree; the tests cover all of it together.",
+     "tests": [
+      "tests/test_store.py::test_a_file_of_a_newer_format_is_refused_and_listed",
+      "tests/test_store.py::test_the_format_is_written_and_a_file_without_it_loads",
+      "tests/test_store.py::test_a_field_that_a_later_version_added_changes_nothing",
+      "tests/test_store.py::test_what_could_not_be_read_is_told"
+     ]
+    },
+    {
+     "id": "describer in __init__.py (met on the way)",
+     "status": "fixed",
+     "what": "With the typed `describe` that another lane wrote in this pass, mypy failed on `describer = _describe.register` in __init__.py ('Cannot determine type of \"describe\"'). `pyptr.describer` now comes from _describe.describer, which is the same object as describe.register. The special entry in _PUBLIC, the alias for the type checker and the attrgetter import are gone.",
+     "tests": [
+      "tests/test_public.py"
+     ]
+    }
+   ],
+   "tests_run": {
+    "py313": "tests/test_cli.py, test_lane.py, test_store.py, test_ui.py, with test_public.py and test_isolation.py: 153 passed (the four files of the lane alone: 132 passed, before the last edit to __init__.py)",
+    "py312": "tests/test_cli.py, test_lane.py, test_store.py, test_ui.py, with test_public.py: 142 passed",
+    "ruff": "check: all passed; format: nothing left to change (six source files and four test files)",
+    "mypy": "no issues in the six source files of the lane. An earlier run over all of src/pyptr showed errors in files of other lanes that were being edited at that time (_undo, _app, _evaluate, _mcp/server, _tools/members)."
+   },
+   "needs_from_others": [
+    {
+     "file": "src/pyptr/_registry.py, src/pyptr/_notebook.py, src/pyptr/_mcp/server.py, src/pyptr/_plugins.py, src/pyptr/_evaluate.py, src/pyptr/_console/chat.py, src/pyptr/_replaying.py",
+     "item": "X4-0",
+     "what": "Check after this pass that items 2 and 3 of the ruling are in. by_agent() in _registry._add_public() and registry(remove=), _notebook.record(), serve() and Handle.stop() in _mcp/server.py, and load(), _choose() and prepare() in _plugins.py. evaluate(prefix=) in _evaluate.py, with PERSON_PREFIX used by Chat.execute() and _replaying._run().",
+     "why": "When I reported, only _config, _session and _setup called by_agent(), and nothing used PERSON_PREFIX yet. The lanes of these files hold the same entry and were still at work. Until it is done, a function of the agent that pyptr calls back can still register hooks and policies, record or serve."
+    }
+   ],
+   "docs_requests": [],
+   "contract_changes": [
+    {
+     "item": "X4-0",
+     "where": "dev/CONTRACT.md, _lane block, after the line of in_agent()",
+     "text": "def by_agent() -> bool  # True when code that the agent wrote asks: while agent code runs, and when a frame of agent code is nearer on the stack than the frame that entered person()"
+    },
+    {
+     "item": "X4-0",
+     "where": "dev/CONTRACT.md, _lane block, the line of person(); it is no longer a generator-based context manager",
+     "text": "def person() -> AbstractContextManager[None]  # Mark this thread as acting for the person, from the calling function inwards, e.g. to store the answer to a question asked during agent code"
+    },
+    {
+     "item": "X6-4",
+     "where": "dev/CONTRACT.md, _store block, the line of read()",
+     "text": "def read(path: Path) -> Stored  # Rebuild a session. Raises ConfigError for a file whose header has a format greater than 1. Unknown fields of a message or of usage are ignored."
+    }
+   ],
+   "notes": "I broke each new promise by hand in a scratch copy, seven ways in all, and each time at least one test failed: a code object as the mark instead of the frame, marked(False) in _Call._unmarked, in_agent() true for a frame, the format check, Usage(**row), `data` kept opaque, and entries not counted. The other parts of the two contract rulings (the paragraph on config(), evaluate(prefix=), <cell-N>, and R10 with format: 1) stand in the rulings and are not repeated here."
+  },
+  "fix:F7": {
+   "items": [
+    {
+     "id": "W2-9",
+     "status": "fixed",
+     "what": "The comment above OFF in src/pyptr/_providers/codex.py now has the requested text, on one line."
+    },
+    {
+     "id": "X2-3",
+     "status": "fixed",
+     "what": "In src/pyptr/_system1.py, _plain() replaces secrets in dict keys. Table rows are dicts and pass through the same place, so column names are covered too. When two keys become one text, the dict goes out as its description, so both values are still sent. _states() redacts the label of a named input before it cleans the characters. One deviation from the ruling's wording: names come from [_replace(str(name)) for name in x], not redact([...]). The first pass made _states() search the environment once per call, and redact() per dict would search it again for each row; an existing test holds that to one search. The replaced text is the same. One measurement: 1000 rows of 20 columns took 92 ms in _states().",
+     "tests": [
+      "tests/test_system1.py::test_names_and_values_are_redacted_at_any_depth",
+      "tests/test_system1.py::test_two_keys_with_one_redacted_name_lose_no_value",
+      "tests/test_system1.py::test_the_environment_is_searched_once_for_all_cells_of_a_table"
+     ]
+    },
+    {
+     "id": "X2-9",
+     "status": "fixed",
+     "what": "src/pyptr/_providers/claude_code.py has _NAMED and _bare() as ruled, and --json-schema gets the schema without its descriptions. A property that is named description stays. The message on standard input still holds the whole schema with the question and the criteria. Both new tests failed before the change, the first because 'Ann Lee' was in the argv.",
+     "tests": [
+      "tests/test_claude_code.py::test_the_question_of_a_decision_is_not_on_the_command_line",
+      "tests/test_claude_code.py::test_a_property_named_description_stays_in_the_schema"
+     ]
+    },
+    {
+     "id": "X8-24",
+     "status": "fixed",
+     "what": "tests/fixtures/fake_codex.py now says 'failed' when a call has no result or its result has isError, else 'completed'. The ids stay and there is no default run for the resource lists, as better_fix says. No test of its own, because codex.py does not read this status. A scratch probe showed 'completed' for a good call and 'failed' for a call that the server refused with 401; the isError case was not probed."
+    }
+   ],
+   "tests_run": {
+    "py313": "tests/test_claude_code.py tests/test_codex.py tests/test_system1.py: 273 passed",
+    "py312": "the same three files: 273 passed",
+    "ruff": "check: all passed; format: nothing left to change (4 source files, 3 test files, fake_codex.py)",
+    "mypy": "no issues in the 4 source files"
+   },
+   "needs_from_others": [],
+   "docs_requests": [
+    {
+     "item": "X2-3",
+     "file": "docs/guide/system-one.md",
+     "what": "Limits, first item. When I looked it still read: \"The inputs are sent, not described. Everything in a row or a text goes to the provider, apart from keys and other secrets that pyptr recognizes, which are replaced. Labels and column names are sent as they are. Remove what identifies a person, or use Clef.\" It must read, as ruled: \"The inputs are sent, not described. Everything in a row or a text goes to the provider, with its labels, column names and dict keys. API keys and other secrets that pyptr recognizes are replaced, in names as in values. Remove what identifies a person, or use Clef.\""
+    }
+   ],
+   "contract_changes": [],
+   "notes": "I read the first pass's changes in my source files and found no duplicate code or needless guard to remove (the _system1.py diff was read almost to its end).\n\nLimits of X2-9: an enum or const value in a person's own schema that is itself an object with a 'description' key would lose that key on the command line. I followed the ruling and added no case for it. The names of choices stay on the command line, as ruled.\n\nOne scratch probe of mine imported tests/test_codex.py from outside the repository. Its name filter matched every test, so the codex tests ran once without the isolation of tests/conftest.py. Three failed there, at least one because it read the real ~/.codex/config.toml; in place all pass. That run used only the stand-in command. The real ~/.pyptr/cache/recording gets empty .lock files throughout the day (since 13:51 at least, the last at 17:28:43). I could not tell which process made the last three. The codex tests do not mention recording, so another lane's run is the likelier source, and I left the files alone. My scratch folder is removed."
+  },
+  "fix:F9b": {
+   "items": [
+    {
+     "id": "new (F2a.3): test_the_stop_button_in_the_console[positron] fails",
+     "status": "fixed",
+     "what": "The source was right and the test held the old text. It now expects 'stopped · pyptr.last() has the session'. The run stops and no question is asked.",
+     "tests": [
+      "test_the_stop_button_in_the_console"
+     ]
+    },
+    {
+     "id": "new (F9a.3): a test expects the old text of a stopped single call",
+     "status": "fixed",
+     "what": "Same change as the entry above.",
+     "tests": [
+      "test_the_stop_button_in_the_console"
+     ]
+    },
+    {
+     "id": "H3-3",
+     "status": "already",
+     "what": "Session.follow() (lane F3b) now hands over state['jupyter'], so a replayed follow-up is shown once. The test that failed before passes on both Pythons. No change in my files.",
+     "tests": [
+      "test_a_replayed_cell_shows_what_the_first_run_showed"
+     ]
+    },
+    {
+     "id": "H3-4",
+     "status": "already",
+     "what": "Session.follow() now begins with _store.remember(self). I repeated the reproduction with the fake kernel of the tests: after the replay, pyptr.last() is s, and both have 2 turns. No change in my files."
+    },
+    {
+     "id": "H3-6",
+     "status": "already",
+     "what": "Session._ipython_display_() now uses _jupyter.priced(). I repeated the reproduction with a fake kernel: both dollars of '$5 and $6' come in spans in text/markdown, and text/plain is unchanged. No change in my files.",
+     "tests": [
+      "test_prices_are_no_formula"
+     ]
+    },
+    {
+     "id": "new (F13.2): the stop button test expects the old text",
+     "status": "fixed",
+     "what": "Same change as the first entry.",
+     "tests": [
+      "test_the_stop_button_in_the_console"
+     ]
+    },
+    {
+     "id": "H3-friction7 (need of F2a)",
+     "status": "fixed",
+     "what": "In a notebook the question no longer prints the row 'python: <summary>': NotebookUI._read() leaves out the first row of an approval, so _ui.py needs no change. The title of the fold was cut at 60 characters and a summary can list five things, so dropping the row alone would have hidden part of what is approved. The title of an approval therefore now holds the whole summary, and keeps it afterwards when the approval is a block of its own. The '[2 object]' prefix is gone from the older test.",
+     "tests": [
+      "test_an_approval_says_once_and_in_full_what_it_is_about",
+      "test_plain_text_has_no_html",
+      "test_approvals"
+     ]
+    },
+    {
+     "id": "H2-friction12 (need of F9a)",
+     "status": "fixed",
+     "what": "Same test change as the first entry. ConsoleUI needed no change.",
+     "tests": [
+      "test_the_stop_button_in_the_console"
+     ]
+    }
+   ],
+   "tests_run": {
+    "py313": "tests/test_jupyter.py: 105 passed",
+    "py312": "tests/test_jupyter.py: 105 passed",
+    "ruff": "check and format clean on src/pyptr/_jupyter.py and tests/test_jupyter.py",
+    "mypy": "no issues in src/pyptr/_jupyter.py"
+   },
+   "needs_from_others": [],
+   "docs_requests": [],
+   "contract_changes": [],
+   "notes": "The new approval test was seen to fail before the change, because the title was cut. The source grew by 2 lines in this pass. I found no first-pass code in _jupyter.py that was plainly redundant, though I did not search for it line by line.\n\nThe example in docs/guide/jupyter.md, 'Approve changes', already shows no 'python: <summary>' row. Its '[2 object]' in line 143 is already requested from F12.\n\nA first run of my scratch probe for H3-4 and H3-6 used the repository as its working directory. It left kept.ipynb there and two session files in the ignored .pyptr/sessions (id sc62db8aa84). I identified them as mine by the caller name and time and removed those three only. The probe is scratch/fixround/F9b/h3.py and now runs in a temporary folder."
+  },
+  "fix:F2b": {
+   "items": [
+    {
+     "id": "STATE-6",
+     "status": "already",
+     "what": "src/pyptr/_session.py now passes report= to rewind() and redo() and records what was undone (lane F3b). I repeated the reproduction in a project folder: after the Ctrl-C g is [1] and ff is gone, and redo() brings back [1, 2] and ff. Nothing was left to do in _undo.py. Run it in a project folder: in the system's temporary folder ff is a scratch file that undo does not cover.",
+     "tests": [
+      "tests/test_session.py::test_a_ctrl_c_during_a_rewind_leaves_a_session_that_can_redo",
+      "tests/test_session.py::test_a_ctrl_c_between_two_calls_of_a_rewind_or_a_redo"
+     ]
+    },
+    {
+     "id": "new: tensor with the conjugate flag",
+     "status": "fixed",
+     "what": "_tensor.values() resolves the conjugate and the negative flag before it reads the bytes. Run with torch 2.16 from the uv cache on Python 3.13; skipped where torch is not installed. I did not run the test against the old code.",
+     "tests": [
+      "tests/test_undo.py::test_a_conjugate_view_of_a_tensor"
+     ]
+    },
+    {
+     "id": "new: a person's move of a title",
+     "status": "fixed",
+     "what": "Drawing moves a title only up and down, so in _only_drawn a changed _x of the three titles of a plot now counts as the person's: the title stays and is named as a conflict. A height the person set is still not seen: once the plot was drawn before, matplotlib itself sets it back at the next drawing.",
+     "tests": [
+      "tests/test_undo.py::test_a_title_that_a_person_moved_since_is_kept"
+     ]
+    },
+    {
+     "id": "new: only the first tick of a plot never drawn",
+     "status": "fixed",
+     "what": "Checkpoints.after() keeps the copy of an axis also when only one of its ticks changed. The rewind then restores the list with one tick, and drawing copies the others from the restored one. The set of limits to keep was merged into the same loop.",
+     "tests": [
+      "tests/test_undo.py::test_ticks_and_offsets_that_drawing_makes_after_the_call_are_no_change"
+     ]
+    },
+    {
+     "id": "new: redo() of clear() with an offset such as 1e7",
+     "status": "fixed",
+     "what": "In a 2D plot the offset text does not know its plot, so its fields are now copied with its axis, as those of a tick's label are with the tick. What drawing writes there (text, position) is no conflict; a colour that a person sets there still is (by reading, not run). The special case for the 3D offset text is gone from _drawn_3d.",
+     "tests": [
+      "tests/test_undo.py::test_ticks_and_offsets_that_drawing_makes_after_the_call_are_no_change"
+     ]
+    },
+    {
+     "id": "new: conflict for a name whose new object a sub-agent changed",
+     "status": "already",
+     "what": "The `put` set in Checkpoints._swap() was already in the working tree when I began. Both cases of the session test pass.",
+     "tests": [
+      "tests/test_session.py::test_rewind_takes_back_a_name_whose_new_object_a_sub_agent_changed"
+     ]
+    },
+    {
+     "id": "new: the same false conflict in a single call",
+     "status": "already",
+     "what": "The same `put` set cures it. An existing test covers it: without `or id(now) in put` that test fails.",
+     "tests": [
+      "tests/test_undo.py::test_a_new_name_goes_also_when_its_object_changed_in_the_call_that_made_it"
+     ]
+    },
+    {
+     "id": "X8-18",
+     "status": "fixed",
+     "what": "Test added. It fails without `st.st_nlink == 1` and passes on the source.",
+     "tests": [
+      "tests/test_undo.py::test_a_deleted_file_that_has_a_second_name_keeps_its_old_content"
+     ]
+    },
+    {
+     "id": "X8-19",
+     "status": "fixed",
+     "what": "Test added, skipped where there is no fork. The child frees its session instead of calling weakref.finalize._exitfunc(), which would also run the clean-up of every other object of the test process. It fails when the process id check in _leave is always true.",
+     "tests": [
+      "tests/test_undo.py::test_a_forked_child_that_ends_leaves_the_kept_files"
+     ]
+    },
+    {
+     "id": "X6-13",
+     "status": "fixed",
+     "what": "Part (1) of the ruling: _earlier() accepts longer rows, with `*_` after `owner`, which the row holds since the first pass. The test fails without it. The part in _app.py belongs to the lane of that file.",
+     "tests": [
+      "tests/test_undo.py::test_the_notes_of_a_later_version_with_more_in_a_row_are_read"
+     ]
+    },
+    {
+     "id": "X8-20",
+     "status": "fixed",
+     "what": "Test added for the half with a partial list: 12 files in a subfolder, SCAN_MAX 10, and another program makes a new file in the project's own folder, which is always read first. The note names the file with APPEARED_TEXT. It fails when the branch is reduced to `elif complete`.",
+     "tests": [
+      "tests/test_undo.py::test_a_new_file_that_a_partial_list_sees_is_named"
+     ]
+    },
+    {
+     "id": "X8-21",
+     "status": "fixed",
+     "what": "(b) Test for the resized array added; it fails without the a.resize() line. (a) The three tensor tests pass with torch 2.16. CI does not install torch yet: see needs_from_others.",
+     "tests": [
+      "tests/test_undo.py::test_an_array_that_the_call_made_larger_gets_its_shape_back",
+      "tests/test_undo.py::test_a_tensor_with_its_gradient",
+      "tests/test_undo.py::test_a_sparse_tensor_is_named"
+     ]
+    }
+   ],
+   "tests_run": {
+    "py313": "tests/test_undo.py: 251 passed, 3 skipped (no torch in .venv). With torch 2.16 on the path, -k tensor: 3 passed. tests/test_session.py -k 'rewind or undo or redo': 35 passed. After these runs I added only a type annotation (_FIXED) and repeated 89 tests on objects and files: passed.",
+    "py312": "tests/test_undo.py: 251 passed, 3 skipped (no torch); run before the annotation",
+    "ruff": "check and format clean on both files",
+    "mypy": "no issues in src/pyptr/_undo.py. It first reported *_FIXED in _how.register(), so _FIXED is now annotated frozenset[type]."
+   },
+   "needs_from_others": [
+    {
+     "item": "X8-21",
+     "file": ".github/workflows/ci.yml",
+     "what": "In one job of the test matrix (ubuntu, Python 3.13), after `uv run pytest -rs`, add two steps: `uv pip install torch --index-url https://download.pytorch.org/whl/cpu` and `uv run --no-sync pytest tests/test_undo.py -k tensor -rs`. I have not run these commands.",
+     "why": "docs/guide/execution.md promises that torch tensors are restored, but torch is not in the development group, so the three tensor tests are always skipped in CI."
+    }
+   ],
+   "docs_requests": [],
+   "contract_changes": [],
+   "notes": "Changed files: src/pyptr/_undo.py and tests/test_undo.py. For X8-18, X8-19, X8-20, X8-21 (b), X6-13, the title, the ticks, the offset and the `put` set I broke the source by hand in a copy, and the named test failed each time. The probes fig2.py, p5.py and p6.py of the first pass's tester show no wrong picture and no false conflict any more. An early run of the sub-agent tests in tests/test_session.py failed with an AttributeError at src/pyptr/_prompt.py:380, which is not my file; later runs passed."
+  }
+ }
+}
