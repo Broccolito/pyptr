@@ -618,6 +618,9 @@ def test_a_condition_may_use_objects_that_are_there(document, until):
 def test_names_that_a_document_gives_a_value():
     used, bound = _loops._globals(["import a.b as c\ndef f():\n    global g\n    g = h = i", "j += 1; await k.l"])
     assert bound == {"c", "f", "g", "j"} and used == {"c", "f", "g", "i", "j", "k"}
+    cell = "async with a as b:\n    c = await(d) + -await e.f\n    g = [i async for i in h]\nasync for i in j: 'await'"
+    used, bound = _loops._globals([cell])
+    assert bound == {"b", "c", "g", "i"} and used == bound | {"a", "d", "e", "h", "j"}
 
 
 def test_names_under_a_magic(monkeypatch):

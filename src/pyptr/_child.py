@@ -64,7 +64,10 @@ _PARTS: dict[type, Any] = {  # what pickle does not take, and what it is made of
     ForwardRef: lambda x: (x.__forward_arg__,),
 }
 _FUNCTION = ("__defaults__", "__kwdefaults__", "__name__", "__qualname__", "__module__", "__doc__")
-_NOT_COPIED = ("__dict__", "__weakref__", "__module__", "__slots__", "_abc_impl", "__annotate_func__")  # of a class
+_NOT_COPIED = (  # of a class
+    *("__dict__", "__weakref__", "__module__", "__slots__", "_abc_impl", "__annotate_func__"),
+    "__classdictcell__",  # Python 3.14 and later leave it in a typing.NamedTuple
+)
 _ENUM_OWN = re.compile(r"__new__|(?!_missing_)_[^_].*_")  # what Python itself puts into an Enum class
 
 

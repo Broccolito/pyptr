@@ -633,7 +633,9 @@ def _globals(codes: Iterable[str]) -> tuple[set[str], set[str]]:
     used, bound, codes = set(), set(), list(codes)
     for code in codes:
         with suppress(SyntaxError, ValueError, RecursionError):
-            tables = [symtable.symtable(code, "document", "exec")]
+            # From Python 3.14 on, symtable refuses `await` at the top of a cell. The names are the same without it.
+            plain = re.sub(r"\basync\s+(?=(for|with)\b)", "", re.sub(r"\bawait\b", "-", code))
+            tables = [symtable.symtable(plain, "document", "exec")]
             for table in tables:
                 tables += table.get_children()
                 own = [x for x in table.get_symbols() if table is tables[0] or x.is_global()]
