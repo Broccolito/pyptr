@@ -17,7 +17,8 @@ Status: draft 1 (decisions D1-D26). `dev/briefs/` holds what each part of gptr d
 ## Rules
 
 - Simplicity first. The smallest design that gives the feature. One general rule over many special cases.
-  No redundant code, options, wrappers, comments or text. Target: at most 15,000 code lines for everything.
+  No redundant code, options, wrappers, comments or text.
+  Target: at most 30,000 code lines for everything. This is guidance, and the maintainer may adjust it.
 - Every gptr feature a user can see has a counterpart, or a line in `dev/PARITY.md` saying why not.
 - Python 3.12 or later (3.11 has no audit event for a new thread, so the gate could not follow threads there; prototype 17). Typed (`py.typed`), `ruff` clean, `mypy` clean on the public API.
 - Runtime dependencies: `httpx2`, `prompt_toolkit`, `rich`, `pyyaml`, `markdown-it-py` (which `rich` installs anyway; used to make model text safe in notebooks). Nothing else without a recorded reason.
@@ -34,7 +35,7 @@ Status: draft 1 (decisions D1-D26). `dev/briefs/` holds what each part of gptr d
 | D1 | Entry point | `from pyptr import peter`. `peter("task", df, model=...)` runs and returns a `Session`. `peter()` opens the chat. `pyptr` on the command line opens the chat with a fresh namespace. |
 | D2 | Pipe | `peter("a") \| "b" \| "c"` adds turns to the same session (`Session.__or__`). `session("b", model=...)` is the same with options. Forking is explicit: `session.fork()`. |
 | D3 | Namespace | The caller's globals (module, REPL, IPython `user_ns`). Called inside a function: one merged dict of globals and locals; changed locals are written back through PEP 667 `f_locals` on 3.13+, and are always in `session.objects`. `ns=` overrides. |
-| D4 | Loop | Synchronous generator of events on the calling thread, so agent code runs where the user's code runs and Ctrl-C works. `peter.stream()` yields the events; `await peter.aio(...)` and `async for` wrap it for async callers. |
+| D4 | Loop | Synchronous generator of events on the calling thread, so agent code runs where the user's code runs and Ctrl-C works. `peter.stream()` yields the events; `await peter.aio(...)` runs it for async callers; events are not iterated asynchronously. |
 | D5 | Model-facing tools | `python`, `read`, `edit`, `write`, and `ask` when a person can answer. Everything else is a method of the `peter` object used inside `python`: `peter.sh`, `bg`, `jobs`, `grep`, `find`, `ls`, `describe`, `sql`, `r`, `mcp.<server>.<tool>`, `app`, `ret`, `compact`, `help`, and `peter("...")` for sub-agents. |
 | D6 | Evaluator | Own evaluator: `ast` parse, statements run in order, last expression shown (Jupyter's rule), stdout, stderr, warnings, figures and rich reprs captured, traceback cut to the agent's frames, source registered with `linecache`. IPython input transforms (`%`, `!`) when IPython is loaded. Top-level `await` works. |
 | D7 | Gate | Runtime first: one `sys.addaudithook` hook, active only while agent code runs, sees the real operation (open for writing, remove, rename, rmtree, Popen, chdir, connect, input) with its real path or argv, however the code spelled it. It allows, asks or refuses at that moment. A small static `ast` pass gives the approval preview, the manual-mode read-only list and the few things audit events miss. |
@@ -46,7 +47,7 @@ Status: draft 1 (decisions D1-D26). `dev/briefs/` holds what each part of gptr d
 | D13 | Replay | `pyptr.replay("x.ipynb")` runs the recorded code in the current namespace with no model call. A script or notebook that contains `peter()` calls can be replayed too: calls are answered from the recording by prompt and order. `live=True` asks the model again. `pyptr.export()` writes a plain `.py`. `pyptr.record("analysis.ipynb")` picks the file (`.ipynb`, `.py` percent format, `.qmd`). |
 | D14 | Compaction | At 60% of the window or 200,000 tokens, whichever is first (`compact_at`). The recording is never shortened; the prompt names the file and the agent searches it. The agent can call `peter.compact()`. |
 | D15 | Limits | No default token or dollar limit. `budget=` sets one. |
-| D16 | Sub-agents | Threads in the same process, sharing objects by reference: a child sees the parent's names and writes to its own layer; results come back as objects, not text. `pyptr.parallel([...])`, `peter(..., background=True)`, `session.wait()`, `await session`. Free-threaded Python runs their code in parallel. |
+| D16 | Sub-agents | Threads in the same process, sharing objects by reference: a child sees the parent's names and writes to its own layer; results come back as objects, not text. `pyptr.parallel([...])`, `peter(..., background=True)`, `session.wait()`, `await session`. |
 | D17 | Self-improvement | `pyptr.tailor(peter, mode=, rules=, note=, skills=, review=)` returns a `Harness` called like `peter`. `pyptr.coach(task, data, harness=, check=)` runs the task in separate processes, revises the coaching, keeps a revision only when it passes. Harnesses save to one readable file and can be coached again. |
 | D18 | Providers | Own adapters over `httpx2` with streaming, tools, images, thinking, caching, usage and cost: Anthropic, OpenAI Responses, OpenAI-compatible chat, Google, Bedrock, Azure, Ollama, and every gateway gptr lists. Claude Code and Codex subscription routes. |
 | D19 | MCP client | stdio and streamable HTTP, OAuth, configuration found in the usual files of other agents. Tools are Python functions: `peter.mcp.github.search_issues(query=...)`. |

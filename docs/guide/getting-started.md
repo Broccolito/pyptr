@@ -19,13 +19,15 @@ notebook that anyone can run again. It works without a key: a scripted model sta
 
 ## Install
 
-pyptr needs Python 3.12 or later:
+pyptr needs Python 3.12 or later.
+
+--8<-- "README.md:status"
+
+The released version installs from PyPI:
 
 ```bash
 pip install pyptr
 ```
-
---8<-- "README.md:status"
 
 The [home page](../index.md#installation) lists the optional extras.
 
@@ -49,7 +51,7 @@ descriptions of your data leave the computer, and the key, which stays hidden wh
 answer was 1, for Anthropic:
 
 ```text
-Number (blank cancels): 1
+Name or number (blank cancels): 1
 Prompts and session context will go to Anthropic. Allow this from now on? [y/N] y
 Anthropic API key (or the path of a file that holds it):
 Anthropic is ready. The key is in auth.json on this computer.
@@ -263,7 +265,7 @@ tells the agent what to do instead:
 
 ```text
   ▎ python  assay['g_per_l'] = assay.conc / 1000
-    [2 object] changes assay['g_per_l']
+    changes assay['g_per_l']
     manual mode asks before code that is not known to be read-only · mutating
   ? Allow python?
     y yes · n no, or n and what to do instead

@@ -506,7 +506,9 @@ errors: {}
 
 `meta["model"]` is the version that answered, such as `jev-1.14.0` when you asked for `jev`. `calibrated` is `None`,
 unknown, for a decision model, and `False` for [emulation](#choose-a-decision-model). `meta["usage"]` has the tokens
-and the cost. On a pandas result, `answers.attrs["pyptr"]` holds the model, question, date and errors.
+and the cost. On a pandas result, `answers.attrs["pyptr"]` holds the model, question, date and errors. The date is
+the day on which the model answered, also for an answer from the cache; when the answers are of different days it is the
+first and the last, as in `2026-03-01 to 2026-12-29`.
 
 Answers are cached by input, because the same question about the same record should not be paid for twice, or answered
 differently in a rerun. Adding rows asks only about the new ones, and equal inputs in one call are asked once:
@@ -527,9 +529,9 @@ part of the key. `threshold`, `min_confidence` and `uncertain` are not: change t
 scripted model is not cached.
 
 - `replay="live"` asks again; `"off"` does not. `replay="replay"` never asks: an answer that is not in the cache raises `ReplayError`.
-- Cached answers need no key, no consent and no network. With `pyptr.config(cache_commit=True, scope="user")`, set
-  before the first question, Git takes the answers with the project, and a colleague who clones it runs the same
-  script to the same labels without a model. Stored answers of a cloned project are used as they are, like the outputs of
+- Cached answers need no key, no consent and no network. With `pyptr.config(cache_commit=True, scope="user")` Git
+  takes the answers with the project, and a colleague who clones it runs the same script to the same labels without a
+  model. Stored answers of a cloned project are used as they are, like the outputs of
   a notebook. Use `replay="live"` to ask again when you do not know who made them.
 - `jev` names the latest version, so old answers stay valid when a new version appears. Name a version, such as
   `typesafe/jev-1.14.0`, when all the answers must come from one.
@@ -673,8 +675,8 @@ peter("Does this slide show necrosis?", slides, model="ollama/clef-flash")
 - An emulated answer can change from one run to the next. In a test, a text that told the model how to answer got 0.90
   in one run and 0.05 in another.
 - Each input is judged alone. The model cannot compare rows, rank them against each other or use the previous answer.
-- A batch ends early when the key is refused, or after 20 failures in a row that are not about an input. The answers
-  so far stay in the cache, so the same call goes on from there.
+- A batch ends early when the key is refused, which raises the error, or after 20 failures in a row that are not about
+  an input, which leaves the rest without an answer. The same call then asks only for the inputs that have none.
 - After Ctrl-C the requests in flight have an unknown cost, and the total of the session shows as unknown.
 
 [Results and inspection](../reference/results.md) lists every attribute of an answer. The other pages build on these

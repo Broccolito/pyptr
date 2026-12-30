@@ -160,7 +160,7 @@ first names and a count of the rest. Large objects are sampled, never scanned: a
 from 1,000 evenly spaced values. This keeps the call fast on any object, and it means that a rare value or a single
 missing cell can be absent from the description. The agent is expected to check with code.
 
-pandas, polars, NumPy, PyArrow, SciPy sparse, xarray, AnnData, PyTorch, DuckDB, statsmodels and matplotlib objects
+pandas, polars, NumPy, PyArrow, SciPy sparse, xarray, AnnData, PyTorch, h5py, DuckDB, statsmodels and matplotlib objects
 have descriptions of their own. For a class of yours, the fields are listed; `pyptr.describer` registers a better
 text, as in [Extending pyptr](extending.md).
 
@@ -221,7 +221,9 @@ print(used["requests"], list(used))
 | `cost` | US dollars at the prices in pyptr's [model list](models.md#the-model-list) |
 | `models` | the same numbers for each model |
 
-An unknown number is `None`, never 0: a total with one unknown part is unknown. A model on your own computer costs 0. A
+An unknown number is `None`, never 0: a total with one unknown part is unknown. Where the numbers are shown as text, in
+the closing row and in `/usage`, the known part is given as `at least 13.8k tokens`, with the number of requests that are
+not counted. A model on your own computer costs 0. A
 Codex login and a remote server of your own have no price, so their cost is `None`. For a Claude Code login the cost is
 the program's estimate at API prices, not what your plan charges. `session.cost` is the cost alone, the printed session
 shows tokens and cost, and `/usage` shows them in the chat. To find what makes a session expensive, compare `cache_read`

@@ -86,9 +86,10 @@ Only you change settings. If code that the model runs calls `pyptr.config()`, `p
 ### Trust a project
 
 The project is the nearest folder upwards that has `.pyptr`, `.git` or `pyproject.toml`, else the
-working directory. Your home folder is never a project. Its files can instruct the model, start programs
-as MCP servers and change settings. That is what you want in your own repository, and a risk in one you
-have just cloned. So pyptr reads them only after you trust the project:
+working directory. A marker that another user put into a folder everybody may write, such as `/tmp`, does not count. Your
+home folder is never a project. The files of a project can instruct the model, start programs as MCP servers and change
+settings. That is what you want in your own repository, and a risk in one you have just cloned. So pyptr reads them only
+after you trust the project:
 
 ```python
 pyptr.config(max_turns=10, mode="manual", scope="project")  # with a warning
@@ -111,8 +112,8 @@ MCP servers and `.env`. It ends when a file that can change settings, start a pr
 changed or deleted, for example by `git pull`; pyptr then names the file and asks again. In `.pyptr/` these
 are `settings.json`, `mcp.json`, `SYSTEM.md`, `.env`, `agents/` and `plugins/`, and in the project its `.env`
 and the MCP files of other agents, such as `.mcp.json`. A plugin that the project's settings name in another
-folder of the project ends trust when its code (`extensions/*.py` or the one file), `plugin.json` or
-`.mcp.json` changes. A change to `AGENTS.md`, `PETER.md`, a skill or a prompt template does not end trust, so
+folder of the project ends trust when its code (`extensions/*.py` or the one file), `plugin.json`,
+`.mcp.json` or another file that `mcpServers` in `plugin.json` names changes. A change to `AGENTS.md`, `PETER.md`, a skill or a prompt template does not end trust, so
 look at those after you pull. What you change through pyptr, as with `pyptr.config()` or
 `pyptr.permissions()`, keeps it. `pyptr.trust(check=True)` tells the state without changing it, and
 `pyptr.trust(revoke=True)` ends it.
@@ -227,7 +228,7 @@ Names with a dot belong to a group: `pyptr.config(undo={"turns": 50})`.
 | `first_byte_timeout` | `600` | Seconds until a reply starts. |
 | `idle_timeout` | `300` | Seconds of silence within a reply. |
 | `max_attempts` | `4` | Tries of a request that fails for a passing reason before its reply begins. A reply that breaks off later is asked for again up to two times. |
-| `max_retry_delay` | `60` | Longest wait that a server may ask for, in seconds. A request that would need a longer one fails at once. |
+| `max_retry_delay` | `60` | Longest wait between two tries, in seconds. A server that asks for more ends the call. |
 | `s1_max_active` | `8` | Typed decisions asked at one time. |
 | `s1_max_elements` | `10000` | Most inputs of one typed decision. |
 | `wire_log` | `false` | Write requests and replies to `~/.pyptr/cache/wire.jsonl`, with known secrets replaced. For debugging: it holds your prompts. |
@@ -290,7 +291,8 @@ curl -H 'X-Token: [secret:DEMO_SERVICE_TOKEN]' example.org
 pyptr can only replace a secret it knows: one in the environment, one that `setup()` stored, one that this
 Python process has loaded or used, or a text in the form of a common key. A log or a session written before the key was loaded may still
 hold it. `pyptr.scrub()` searches what pyptr keeps for the project, or a file or folder you name, and reports
-the names and counts:
+the names and counts. The file of `pyptr.record()` that is in use is searched too. Name earlier recordings and exported
+scripts yourself: `pyptr.scrub("analysis.ipynb")`.
 
 ```python
 log = Path("notes.log")
@@ -314,8 +316,9 @@ print(log.read_text())
 connected with [secret:DEMO_SERVICE_TOKEN]
 ```
 
-Run it before you share a folder of sessions. If a key did leave your computer, replacing the text is not enough:
-revoke the key with its provider. [Security and privacy](security.md#secrets-and-redaction) says how pyptr keeps keys
+Run it before you share a folder of sessions. The copies for undo in `.pyptr/sessions/undo` are your own files: they
+are reported and stay as they are. Remove that folder, and with it the undo, before you share the sessions. If a key did
+leave your computer, replacing the text is not enough: revoke the key with its provider. [Security and privacy](security.md#secrets-and-redaction) says how pyptr keeps keys
 out of prompts and files, and what it cannot recognize.
 
 ## Modes
@@ -384,7 +387,11 @@ privacy](security.md#your-own-rules) lists every kind of rule and shows how to a
   starts are judged by what the call says, not by what they do. For code you do not trust, use a container.
 - Secrets are recognized by the names of environment variables and files and by typical forms of keys. A password in
   `config.yml`, in a file with a harmless name or in a Python variable is not noticed.
-- `pyptr.scrub()` reads UTF-8 text and passes over other files, and over `.env` files, where keys belong.
+- `pyptr.scrub()` reads UTF-8 text. It passes over other files, over files inside a folder that it cannot read, and over
+  `.env` files, where keys belong. In JSON files it looks at texts, not at numbers.
 - `login()` stores a key without testing it; `setup()` has the provider check it first.
 - pyptr makes the folder `.pyptr/` wherever you first record a session, also in a folder that has no
-  project files. In your home folder, sessions go to a temporary folder that is removed when Python ends.
+  project files. In your home folder, and in a project that cannot be written (with a warning), sessions go to a
+  temporary folder that is removed when Python ends.
+- On a file system without file locks, as some clusters have, two processes that change the same settings file at the
+  same moment can lose one of the two changes.

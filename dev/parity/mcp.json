@@ -144,7 +144,7 @@
   {
    "feature": "Model code cannot change the MCP configuration",
    "gptr": "needs a person's approval except in yolo (ext_control_guard)",
-   "pyptr": "always refused with 'Ask the user to run it' (_mcp/config.py _refuse_agent)",
+   "pyptr": "always refused with 'Ask the user to run it' (_mcp/config.py, _config.refuse_agent)",
    "status": "adapted",
    "note": "pyptr is stricter: gptr's agent can add a server after a yes, pyptr's agent can only tell the user the line to run."
   },

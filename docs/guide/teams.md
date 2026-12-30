@@ -326,6 +326,9 @@ done
 [Extending pyptr](extending.md#a-hook) lists the events. Leaving the loop early stops the run, and `pyptr.last()` is its
 session. A team, `parallel=`, `until=` and `background=True` cannot be streamed.
 
+The events of a tool call come together when the call has ended. To hear them at once, build the session with
+`run=False` and listen with `session.on("tool_start", fn)` and `session.on("tool_output", fn)`.
+
 While an answer streams, a stretch of more than 4,096 letters, digits and ASCII signs without a space or line break is
 shown as `[...]`, because a key could be in it. `session.text` has the whole answer, with secrets replaced.
 
@@ -429,6 +432,7 @@ of turn 1, and `share=True` lets the fork assign your names.
 
 To go back instead of sideways, use `rewind(-1)`. It restores the objects and files that the last turn changed and
 takes the turn out of the conversation; `rewind()` without a number undoes only the last call that changed something.
+A rewind also restores the objects that sub-agents changed in place during the call.
 `preview=True` just tells what would happen, and `redo()` takes the rewind back.
 
 ```python
@@ -497,6 +501,8 @@ To let several sessions work on one task and keep what helped, use [coaching](ha
   can pass its budget by the requests that were under way.
 - **`cancel()` cannot interrupt a call that blocks**, such as `time.sleep()` or a long computation in compiled code,
   in a background session. The run ends when that call returns.
+- **`cancel()` acts only on a session that runs.** A member of a team that still waits for its turn starts all the
+  same; cancel the team instead.
 - **Your own code does not wait for a background job.** Only agent code takes turns, so do not change an object
   that a running job works on.
 - **A background job whose code stops halfway for an approval holds up other agent code.** Answer it with

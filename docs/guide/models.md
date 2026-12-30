@@ -78,14 +78,15 @@ pyptr setup openai --key ~/keys/openai.txt --ack
 | Fireworks | `fireworks/<model>` | `FIREWORKS_API_KEY` | |
 | OpenRouter | `openrouter/<maker>/<model>` | `OPENROUTER_API_KEY` | |
 
-For a provider without a default model, name one: `pyptr.setup("groq/<model>")`. For OpenRouter,
-`setup()` also offers a sign-in through the browser. The routes of typed decision models, such as
-`pyptr.setup("jev")`, are under [Choose a decision model](system-one.md#choose-a-decision-model).
+For a provider without a default model, name one: `pyptr.setup("groq/<model>")`; `pyptr.models("groq")`
+lists them. For OpenRouter, `setup()` also offers a sign-in through the browser. The routes of typed decision
+models, such as `pyptr.setup("jev")`, are under [Choose a decision model](system-one.md#choose-a-decision-model).
 
 **How a key is found.** An environment variable from the table comes first, so what a cluster or CI
 sets always counts. Then come the key you stored with `setup()` or `login()`, keys loaded with
 `pyptr.load_env(set_env=False)`, and the `.env` file of a project you [trust](configuration.md#trust-a-project).
-A key goes only to the server it was first used with; pyptr refuses to send it to another address.
+A key goes only to the server it was first used with; pyptr refuses to send it to another address. A Bedrock
+key serves the Bedrock addresses of every AWS region.
 
 `pyptr.providers()` says what is ready and what is missing, without a request to any provider:
 
@@ -212,13 +213,15 @@ Five things differ from an API provider:
   billing, and stops a turn that would be billed to a key. Codex uses the login it has, which can be an API
   key.
 - **Costs and budgets.** The cost shown for Claude Code is the command's own estimate at API prices, not what
-  your plan charges, and Codex reports none. A budget is checked only when the command has finished its whole
-  answer. To stop a long one midway, give the call `max_turns=`, which counts model requests.
+  your plan charges, and Codex reports none. A cost budget is checked only when the command has finished its whole
+  answer, because the cost comes last. To stop a long one midway, give the call `max_turns=`, which counts model
+  requests.
 - **What is sent.** The commands add to each request what `pyptr.prompt()` cannot show: Claude Code the email
   address of your account, Codex your global `AGENTS.md` and several thousand tokens of its own instructions.
   Both also keep the conversation in their own folders.
 - **What is shown.** Newer Codex models call pyptr's tools from small JavaScript programs that Codex runs in its own
-  sandbox. pyptr sees and records the tool calls, not that code.
+  sandbox. pyptr sees and records the tool calls, not that code. Codex shortens results above about 10,000 tokens
+  itself; read long files in parts.
 - **Pace.** Each turn starts the command anew, and the answers of Codex arrive in whole pieces rather than
   word by word.
 
@@ -269,6 +272,9 @@ its address; the name then works like any provider:
 pyptr.setup("lab/llama-70b", url="https://models.example.org/v1")
 ```
 
+An address that starts with `http://` and is not on this computer is not encrypted: the key and your prompts can be read
+on the way. `setup()` says so and goes on.
+
 The same can be written as a setting, with facts that the server does not report. pyptr needs the context window to
 know when to [compact](tokens.md) a long session, and the prices to estimate costs:
 
@@ -295,14 +301,16 @@ pyptr.config(providers={"lab": {
 Add `scope="user"` to keep it. A model takes the fields of [`ModelInfo`](../reference/extension.md#models), so
 say `"images": True` when it accepts images. `env` names the variable that holds the key; never put a key itself
 into settings. `headers` adds fixed request headers, and `api` names another protocol when the server speaks one:
-`anthropic`, `openai-responses`, `google` or `bedrock`.
+`anthropic`, `openai-responses`, `google` or `bedrock`. OpenAI's models from GPT-5.6 on need the Responses API to
+reason and use tools, so give an address that serves them `"api": "openai-responses"`.
 
 ### Proxies and certificates
 
 pyptr follows the variables `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`; requests to this computer use no proxy. It
 trusts the certificates that your system trusts. If the one of your institution is not among them, name in `SSL_CERT_FILE`
 a file with all certificates to trust, which takes the place of the system's. Set these variables before Python starts,
-because pyptr reads them once. It follows no redirect, so give the final address in `url=`.
+because pyptr reads them once. A SOCKS proxy needs `pip install "httpx2[socks]"`. pyptr follows no redirect, so give the
+final address in `url=`.
 
 ### A provider in code
 
@@ -428,6 +436,9 @@ that must give the same result tomorrow, [replay the recorded code](replay.md) a
 
 - Costs are estimates from public list prices. Your invoice, discounts and plan limits may differ, and
   a request that you interrupt may still be billed.
+- Google does not report how many tokens it writes to its cache. From 12 January 2027, when it bills these for Gemini 4
+  models, pyptr counts all new input of a prompt of 4,096 tokens or more as written, so the cost shown is an upper
+  bound.
 - The model list for Azure and Bedrock cannot be refreshed from your account. On Bedrock, thinking levels
   work only for Anthropic's models.
 - Ollama may run a model with a smaller context than the model was trained for, and then cuts long

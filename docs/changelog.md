@@ -60,6 +60,8 @@ It contains:
 ### Where you work
 
 - A chat in the terminal, with `peter()` or the `pyptr` command, and `%peter` and `%%peter` in Jupyter.
+- When standard output is not a terminal (`> file`, `| tee log`), the lines of a run go to standard error and questions
+  go to the terminal, so the file holds only what the script prints.
 - MCP in both directions: Peter calls the tools of MCP servers as Python functions, and `pyptr.serve()` lets
   Claude Code, Codex and Biorouter work on your live objects through `pyptr mcp`.
 - Skills, agent files and plugins, and decorators for tools, hooks, commands, providers and describers.

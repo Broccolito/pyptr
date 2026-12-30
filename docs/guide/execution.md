@@ -253,8 +253,12 @@ corrects itself. `peter()` raises when the run itself cannot go on, such as when
 [budget](tokens.md#budgets) is spent.
 
 Figures are drawn off screen and closed when the call ends. Your own open figures and your matplotlib
-backend are left alone. `session.value` carries an object back to you: the agent calls `peter.ret(x)`,
-and you get `x` itself, not a description of it. With [`returns=`](#ask-for-a-type) you can ask for a type.
+backend are left alone. An image larger than providers accept (2,000 pixels a side, about 3.5 MB) is made
+smaller for the model with Pillow, and left out with a note when Pillow is not installed. The recording keeps
+the original.
+
+`session.value` carries an object back to you: the agent calls `peter.ret(x)`, and you get `x` itself, not a
+description of it. With [`returns=`](#ask-for-a-type) you can ask for a type.
 
 ```python
 code = "peter.ret(np.polyfit(cars.wt, cars.mpg, 1))"
@@ -322,8 +326,10 @@ its notebook](replay.md#come-back-after-a-restart), or save what was expensive t
 ## Interruption and time limits
 
 Ctrl-C stops the model or the code, whichever is running. The stop button of a notebook [pauses the run
-first](jupyter.md#pause-steer-or-stop) and lets you continue, steer or stop. After a stop the session is `aborted` and `KeyboardInterrupt` reaches your code. Names that were already assigned stay, the call can
-be undone, and `pyptr.last()` returns the session, which you can call again to go on.
+first](jupyter.md#pause-steer-or-stop) and lets you continue, steer or stop. A stop waits until a hook or the
+display has finished with a piece of output; a second Ctrl-C does not wait. After a stop the session is `aborted`
+and `KeyboardInterrupt` reaches your code. Names that were already assigned stay, the call can be undone, and
+`pyptr.last()` returns the session, which you can call again to go on.
 
 `timeout=60` limits each piece of agent code to 60 seconds. Without it there is no limit while you are there
 to press Ctrl-C, and one hour when nobody is. Code that takes longer belongs in a program of its own, which
@@ -350,8 +356,10 @@ object done: would be removed
 ```
 
 `session.redo()` takes the rewind back. A change you made after the call is a conflict: the report names it
-and your version stays, unless you pass `force=True`. After a rewind that left something, call `session.redo()` first
-and then `session.rewind(force=True)`.
+and your version stays, unless you pass `force=True`. This holds for objects that the call made, too. A change deep
+inside such a new object, such as in a dict within a dict, is not noticed. After a rewind that left something, call
+`session.redo()` first and then `session.rewind(force=True)`. When Python was killed during a call, the resumed session
+still has the old content of its files: `session.rewind(-1, force=True)` puts it back.
 
 Undo covers lists, dicts, sets, NumPy arrays, pandas and polars objects, torch tensors, instances of ordinary
 classes, and files up to 100 MB. It does not cover the following, and the report or the approval question names
@@ -361,6 +369,8 @@ the ones it can see:
 - sparse torch tensors;
 - iterators, open files, connections and other objects whose state is in compiled code: an iterator that was used up or
   a file that was read stays moved on, and the report may not name it;
+- new files that appeared in the project while a command or compiled code ran, unless the command names them or they are
+  in a folder that the call made: they are named and not removed, because another program may have made them;
 - rows changed in an existing database, files that may hold secrets, and files changed by a command in a project of
   more than 5,000 files;
 - files that compiled code (Polars, PyArrow, DuckDB, HDF5) or another program writes outside the project, unless their path
@@ -383,10 +393,14 @@ table at the same moment would leave it in a state that neither intended. What t
 models, and that does run at once: sessions started with `parallel=`, `agents=` or `background=True` overlap
 their requests and take turns with their code. For heavy computation, let the code use threads, processes with
 functions from a `.py` file, or programs started with `peter.bg()`. Unless Python forks, another process cannot
-run a function that was defined in the session, and a `multiprocessing.Pool` given one never returns.
+run a function that was defined in the session, and a `multiprocessing.Pool` given one never returns. Each worker
+process then also imports your script, so a script needs `if __name__ == "__main__":`; without it the code gets an
+error that says so.
 
 - **Threads that the code starts** print into the same result and pass the same permission check.
-- **`await` at the top level** of agent code works, as in a notebook.
+- **`await` at the top level** of agent code works, as in a notebook. Where an event loop runs already, as in Jupyter,
+  such code runs on another thread, so an object bound to its thread, such as a `sqlite3` connection, needs a call
+  without `await`.
 - **`await peter.aio(...)`** calls Peter from async code and leaves your event loop free.
 - **`background=True`** returns at once. When the run needs an approval, its status is `waiting` until
   `session.wait()` shows you the question.
@@ -415,7 +429,8 @@ A sub-agent has at most the permissions of its parent, and its questions come to
 
 In Jupyter the namespace is that of the kernel, so every cell sees what the agent made. The answer appears
 while it is written, questions appear in the cell's input box, and the stop button pauses the run. A cell
-that a kernel runs without a person, as `nbconvert` does, has nobody to ask. See [Jupyter](jupyter.md).
+that a kernel runs without a person, as `nbconvert` does, has nobody to ask. `clear_output()` in agent code does
+nothing, and an update of a display handle replaces the earlier output. See [Jupyter](jupyter.md).
 
 ## Limits
 

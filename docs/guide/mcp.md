@@ -180,7 +180,7 @@ print(model.requests[1].messages[-1].text.splitlines()[0])
   the description.
 - A result is the structured value if the server sends one, and otherwise its text. Pictures that come with it are in `.images`, and pictures alone
   are a list. Audio and other binary data comes as bytes in `.files`, and the text names its place, such as
-  `[audio audio/wav: .files[0]]`. A failure raises `pyptr.McpError`.
+  `[audio audio/wav: .files[0]]`. The text beside a structured value is then in `.text`. A failure raises `pyptr.McpError`.
 - A table, an array, a date or a path as an argument is sent as JSON.
 - What a server says about its tools, and what it returns, is data from outside. Peter is told so, but a model can still be
   misled by it. Connect servers that you would also install software from.
@@ -196,6 +196,9 @@ model sees:
 | `"direct"` | each tool with its schema, next to `python` and `read` | a few tools with small results, or models that write poor code |
 | `"deferred"` | the name of the server; `peter.search()` finds the tools | servers with very many tools |
 | `"hidden"` | nothing, and nobody can call them | a server or a tool that is not to be used |
+
+With `"direct"`, alternatives at the top of a tool's schema (`anyOf`, `oneOf`, `allOf`) are not sent to the model, because providers refuse
+them; the server still checks the arguments.
 
 In `mcp.json`, `"toolExposure": {"delete-*": "hidden"}` beside the command chooses for single tools. Until a server has been used or listed once, the model
 sees only its name, so list its tools after you add it.
@@ -218,9 +221,9 @@ deny  mcp(panel.delete*)  [session]
 ask   mcp(panel.submit*)  [session]
 ```
 
-Many servers mark tools as read-only. pyptr believes this only with `"trusted": true` for the server in your own `~/.pyptr/mcp.json`. A trusted read-only tool
-with the exposure `"direct"` then runs in `plan` and `manual` too. Inside Python code these modes still ask or refuse, since they judge
-the code as a whole.
+Many servers mark tools as read-only. pyptr believes this only with `"trusted": true` for the server in your own `~/.pyptr/mcp.json`. Once its
+tools have been listed, a trusted read-only tool runs in `plan` and `manual` too, also in Python code that otherwise only reads. When you are asked
+about another tool, it is shown as dangerous, or as mutating if a trusted server says that it destroys nothing.
 
 [Hooks](extending.md#a-hook) see every call under the name `mcp__panel__find-genes`.
 
@@ -234,15 +237,18 @@ For a remote server, sign in once:
 pyptr.login("mcp:catalog")
 ```
 
-It opens the server's page in your browser, or asks for a key if the server has no such page. The token is kept in
+It opens the server's page in your browser, or asks for a key if the server has no such page. The browser sign-in needs an
+`https` address. For a server on `http` in your own network use `pyptr.login("mcp:catalog", method="key")`; the question says
+that the address is not encrypted. The token is kept in
 `~/.pyptr/auth.json`, readable only by you, or with `scope="keyring"` in the credential store of your system, and is renewed when it expires. `pyptr.logout("mcp:catalog")`
 removes it. Signing in needs a person, so do it before you start a script on a cluster.
 
 A local server usually reads its key from an environment variable. It gets none of your keys unless you name them in the configuration, `env={"NCBI_KEY": "${NCBI_KEY}"}`. Set the variable in the
-shell, or load it from a file with [`pyptr.load_env()`](configuration.md#environment-and-credentials).
+shell, or load it from a file with [`pyptr.load_env()`](configuration.md#environment-and-credentials). A variable that is not set becomes an empty text; if the
+server then stops, does not start or refuses the sign-in (401), the error names the variable.
 `pyptr.login("mcp:entrez", slot="NCBI_KEY")` stores it for you instead.
 
-If a server does not start, the error says why. Once it runs, `pyptr.mcp("catalog")` also shows the end of its log.
+If a server does not start or does not answer in time, the error shows the last it wrote. Once it runs, `pyptr.mcp("catalog")` also shows the end of its log.
 
 ## Serve your session
 
@@ -387,6 +393,8 @@ Python session.
   never run later.
 - As a client, pyptr uses the tools of a server. It has no resources, prompts, sampling or questions of the server to you, and does not
   connect to servers that offer only the old HTTP+SSE transport; the list calls them `unsupported (sse)`.
+- A server may end its reply to a call early and expect the client to ask for the rest. pyptr does not do that: the call
+  fails, and the error says that the tool may have run.
 - A key written as an argument of a server's command, as in `--token ...`, is not known to redaction. Put it into `env`.
 - After you change the entry of a server, a key that you stored for it has to be stored again.
 - Signing in is tested against a simulated server. Services differ, so try it before you depend on it.

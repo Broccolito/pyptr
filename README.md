@@ -20,15 +20,13 @@ can inspect, reuse or modify.
   task; pyptr keeps only revisions that pass its checks and any of yours, round after round.
 <!-- --8<-- [end:points] -->
 
+The documentation is at <https://broccolito.github.io/pyptr/>.
+
 <!-- --8<-- [start:body] -->
 ## Installation
 
 pyptr requires Python 3.12 or later and has no compiled code. It is tested on Linux and macOS; Windows has not been
 tested.
-
-```bash
-pip install pyptr
-```
 
 <!-- --8<-- [start:status] -->
 pyptr 0.1.0 is not on PyPI yet. Until its first release, install it from the repository, with an extra in
@@ -42,6 +40,12 @@ pip install "pyptr[jupyter] @ git+https://github.com/Broccolito/pyptr"
 The plugins for Claude Code and Codex and the Biorouter extension come with the release. Until then,
 register the command `pyptr mcp` in the agent, for example with `claude mcp add --scope user pyptr -- pyptr mcp`.
 <!-- --8<-- [end:status] -->
+
+The released version installs from PyPI:
+
+```bash
+pip install pyptr
+```
 
 Optional extras: `pyptr[jupyter]` for work in notebooks, `pyptr[app]` for apps on your live objects,
 `pyptr[images]` for large images, and `pyptr[keyring]` to keep keys in the system's credential store.

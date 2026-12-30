@@ -11,6 +11,8 @@ Report it privately through GitHub: open the
 [Security tab](https://github.com/Broccolito/pyptr/security) of this repository and choose
 **Report a vulnerability**. Please do not open a public issue, and leave real keys and data out of the report.
 
+Or write to the maintainer, Wanjun Gu, at <wanjun.gu@ucsf.edu>.
+
 Useful details are the pyptr and Python versions, the operating system, the permission mode, a short script that
 shows the problem, and what an attacker would gain. `pyptr.fake()` lets a script reproduce the actions of a model
 without a key.

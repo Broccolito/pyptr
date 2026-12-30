@@ -28,13 +28,16 @@ def cell(text: str) -> str:
 
 
 def closed() -> dict[str, str]:
-    """Gap title -> what a fix report says about it (`done | how`, `left | reason`, `needs ...`)."""
+    """Gap title -> what a fix report says about it (`done | how`, `left | reason`, `needs ...`).
+
+    `reports/parity.json` comes last and has the last word.
+    """
     found = {}
-    for path in sorted(HERE.glob("reports/*.json")):
+    for path in sorted(HERE.glob("reports/*.json"), key=lambda path: (path.stem == "parity", path)):
         report = json.loads(path.read_text())
         for line in report.get("parity_lines", []) if isinstance(report, dict) else []:
             title, _, rest = line.partition(" | ")
-            if rest and not found.get(title.strip(), "").startswith("done"):
+            if rest and (path.stem == "parity" or not found.get(title.strip(), "").startswith("done")):
                 found[title.strip()] = rest.strip()
     return found
 

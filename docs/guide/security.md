@@ -79,7 +79,7 @@ Some details that the table leaves out:
   project. Where that matters, say so once: `pyptr.permissions(ask="sh(git push*)")`.
 - A file outside the project that this run made itself can be deleted without a question.
 - The project is the nearest folder upwards that holds `pyproject.toml`, `.git` or `.pyptr`, or else the working
-  folder.
+  folder. A marker that another user put into a folder everybody may write, such as `/tmp`, does not count.
 
 ```python
 readings = pd.DataFrame({"channel": [1, 2, 3], "mv": [0.4, -0.2, 0.7]})
@@ -134,13 +134,15 @@ done
 
 The model reads the refusal and the reason, and goes on without the action. Code that catches exceptions
 broadly does not hide it. The second look also follows threads that the code starts with `threading` or a new
-thread pool, and a process forked by the code cannot do what would need your approval.
+thread pool, and a process forked by the code cannot do what would need your approval. In a forked
+`multiprocessing` worker the refusal is a `PermissionDenied`, which the pool hands on to the code. There
+`except Exception` can catch it; the refused action still does not happen.
 
 ### Protected places and secret files
 
 | Kind | What belongs to it | Effect |
 |---|---|---|
-| Secret files | `.env`, `.netrc`, `.pgpass`, `.pypirc`, `auth.json`, `credentials.json`, `.git-credentials`, `.npmrc`, `.envrc`, `.my.cnf`, `.databrickscfg`, `.boto`, `.s3cfg`, `kaggle.json`, `rclone.conf`, `secrets.toml`, `kubeconfig`, the GitHub CLI's `hosts.yml` and the Hugging Face `token`, private keys (`id_ed25519`, `*.pem`, `*.key`, `*.p12`), and all of `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker` and `.secrets` | reading asks |
+| Secret files | `.env`, `.netrc`, `.pgpass`, `.pypirc`, `auth.json`, `credentials.json`, `.git-credentials`, `.npmrc`, `.envrc`, `.my.cnf`, `.databrickscfg`, `.boto`, `.s3cfg`, `kaggle.json`, `rclone.conf`, `secrets.toml`, `kubeconfig`, the GitHub CLI's `hosts.yml` and the Hugging Face `token`, private keys (`id_ed25519`, `*.pem`, `*.key`, `*.p12`), and all of `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker` and `.secrets`, a container's `/run/secrets`, and `/etc/shadow` | reading asks |
 | Files that configure | `.git/config` and hooks, also of submodules, `.gitconfig`, `.config/git`, `.ssh`, `sitecustomize.py`, `*.pth`, the startup and logout files of bash, zsh and fish, IPython startup files; in `.pyptr` the plugins, agents, skills, prompts, `mcp.json`, `SYSTEM.md` and `.env` | changing asks |
 | Protected files | `.git`, `.ssh`, `.aws`, `.gnupg`, `.secrets`, `.codex`, `.claude`, `.env`, `.netrc`, `uv.lock`, `poetry.lock` | deleting asks |
 | pyptr's own files | its folder in your home, and `.pyptr/settings.json` | changing them, and reading the stored keys, is always refused |
@@ -148,6 +150,10 @@ thread pool, and a process forked by the code cannot do what would need your app
 A secret file is recognized by its name or folder, links to it included. Public parts such as `*.pub` and
 `.env.example` are ordinary files. An environment variable counts as a secret when its name says so: `LAB_API_KEY`,
 `DB_PASSWORD`, `GITHUB_TOKEN`.
+
+A package that reads a secret file for itself asks as well, for example `huggingface_hub` with the stored `token` when it
+downloads a model. The allow rule `read(~/.cache/huggingface/token)` ends that question; the
+[connection](#programs-and-connections) after it still asks.
 
 ### Programs and connections
 
@@ -362,9 +368,13 @@ What the check cannot see:
   changes) can change something. A change of one of your objects is reported after the call. A rule for a git command
   also covers it with git's own options before the command.
 - **Wrappers and folders.** `env -C` and `env -S` are not opened. A rule for a file does not reach a program that takes
-  a folder above it (`grep -r x data`, `cp -r data bak`), nor a file that was moved first.
-- **Names that a shell passes on.** `F=.env; cat $F` and a list piped to `xargs` are not followed, nor is code in
-  quotation marks for `python -c`, `awk` or `ssh`.
+  a folder above it (`grep -r x data`, `cp -r data bak`, `chmod -R 700 data`), nor a file that was moved first.
+- **Hosts of git.** In a command, a `net()` rule sees the host of an address with `://` and the hosts given to a network
+  program such as `curl` or `ssh`. It does not see `git clone git@example.org:x.git`, or a remote given by its name, as
+  in `git push origin`.
+- **Names that a shell passes on.** A rule for files sees a command only when the command itself names the file.
+  `F=.env; cat $F`, the variable of a `for` loop, a list piped to `xargs` and a file given as `@file`, as in
+  `curl -d @data.csv`, are not followed, nor is code in quotation marks for `python -c`, `awk` or `ssh`.
 - **Files opened by compiled code.** Polars, PyArrow, DuckDB, HDF5, and pandas when it reads or writes Parquet through
   PyArrow, open files without telling Python. Their paths are checked when they are written in the call, and not when
   they are computed.
@@ -375,11 +385,15 @@ What the check cannot see:
   (`env = os.environ.copy()`, then `env[n]`), `posix.environ`, compiled code and a child process read it without a
   question.
 - **Secrets by content.** A key in `notes.txt`, or real values in `.env.example`, are read like any text.
-- **Code that is kept and runs later.** A function handed to `atexit`, `signal` or `weakref.finalize`, a `__del__`
-  method, a callback, a function that you call later, or a module file that you import later runs without the check, and
-  as you. So it can also change pyptr's settings.
+- **Code that runs after the call.** What the agent leaves behind runs as your own code: a function that you call
+  yourself, a `__del__`, an exit or signal handler, a hook in `sys`, a logging handler, a module file that it wrote, and
+  an object that pyptr looks at between two calls. Its file, program and network work is not checked. A change of pyptr's
+  settings is still refused there, with two exceptions: code that no longer carries the agent's name (a file that it
+  wrote or changed and that you import, run or replay, or code that it compiled under another name), and a function of
+  pyptr that was handed over directly, as in `atexit.register(pyptr.config, mode="yolo")`.
 - **Bare threads.** Threads from the `_thread` module and worker threads that already ran before the call are not
-  followed and do not count as the agent, so they can also change pyptr's settings.
+  followed: the file, program and network work that the agent's code does there is not checked. A change of pyptr's
+  settings is still refused there, with the two exceptions of the item above.
 - **pyptr's own parts and installed packages.** Code that reaches into pyptr's private modules can switch the check
   off; only the direct import of the modules that hold it is refused. Files of installed packages, pyptr's own
   included, are changed like any file outside the project.
@@ -436,7 +450,8 @@ it.
 
 `record=False` for a new session, or `pyptr.config(record=False)`, writes no session file and no file of a long output;
 the last 20 long outputs can still be read from memory. Copies for undo are still made, and those of a session that is
-not recorded are removed when it ends. With the `claude-code` and `codex` logins, those programs keep the conversation
+not recorded are removed when it ends. In the terminal, the figures of such a session are files in a temporary folder
+that is deleted when Python ends. With the `claude-code` and `codex` logins, those programs keep the conversation
 in their own folders all the same. In the home folder, which is never a project, sessions go to a temporary folder that
 is deleted when Python ends.
 
