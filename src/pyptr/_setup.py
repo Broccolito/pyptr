@@ -237,7 +237,7 @@ def setup(
     Raises:
         SetupError: The key is missing or was refused, the provider is unknown, a local server does not answer, or
             nobody can answer a question.
-        PermissionDenied: Code run by the model passed more than `what`.
+        PermissionDenied: Code that the model wrote passed more than `what`.
 
     Examples:
         >>> pyptr.setup("openai", key="~/keys/openai.txt", ack=True)
@@ -643,10 +643,10 @@ def _installed(rec: ProviderRecord, model: str, ask: Ask) -> tuple[str, str]:
         offered = [info for info in _providers.models(rec.name) if info.local]
     except ProviderError as error:
         if error.status is not None:
-            raise SetupError(f"{rec.label} did not list its models.", hint=error.message) from error
+            raise SetupError(f"{rec.label} did not list its models.", hint=error.message) from None
         if _providers._listening(rec.base_url or ""):
-            raise SetupError(error.message, hint=error.hint) from error
-        raise SetupError(f"{rec.label} does not answer at {shown(rec.base_url)}. Start it first.") from error
+            raise SetupError(error.message, hint=error.hint) from None
+        raise SetupError(f"{rec.label} does not answer at {shown(rec.base_url)}. Start it first.") from None
     ids = [info.id for info in offered]
     get = f"Run: ollama pull {model or '<model>'}" if rec.name == "ollama" else "Load a model there first."
     if model:
@@ -703,7 +703,7 @@ def login(
         SetupError: The provider is unknown, or the sign-in was refused.
         McpError: The MCP server is unknown or cannot be used.
         NobodyToAsk: No person can answer here.
-        PermissionDenied: Code run by the model called it.
+        PermissionDenied: Code that the model wrote called it.
 
     Examples:
         >>> pyptr.login("mcp:github")
@@ -820,7 +820,7 @@ def logout(provider: str) -> bool:
 
     Raises:
         ConfigError: `auth.json` cannot be read.
-        PermissionDenied: Code run by the model called it.
+        PermissionDenied: Code that the model wrote called it.
 
     Examples:
         >>> pyptr.logout("openrouter")
@@ -880,7 +880,7 @@ def load_env(
 
     Raises:
         ConfigError: There is no such file, it is no text file, or its project is not trusted.
-        PermissionDenied: Code run by the model called it.
+        PermissionDenied: Code that the model wrote called it.
 
     Examples:
         >>> pyptr.load_env("~/keys/lab.env")

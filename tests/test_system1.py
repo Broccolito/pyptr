@@ -26,7 +26,7 @@ import polars as pl
 import pytest
 
 import pyptr
-from pyptr import _config, _describe, _gate, _lane, _providers
+from pyptr import _config, _describe, _gate, _lane, _providers, _redact
 from pyptr import _system1 as s1
 from pyptr._errors import (
     BudgetExceeded,
@@ -400,8 +400,6 @@ def test_plain_values():
 
 
 def test_inputs_and_question_are_redacted(monkeypatch):
-    from pyptr import _redact
-
     _redact.register_secret("LAB_KEY", "s3cret-value-9")
     model = fake(0.9, kind="decision")
     ask("Is s3cret-value-9 in it?", {"note": "s3cret-value-9"}, model=model)
@@ -409,8 +407,6 @@ def test_inputs_and_question_are_redacted(monkeypatch):
 
 
 def test_names_and_values_are_redacted_at_any_depth():
-    from pyptr import _redact
-
     _redact.register_secret("LAB_KEY", "s3cret-value-9")
     assert sent(["s3cret-value-9"]) == sent(["s3cret-value-9", "s3cret-value-9"]) == [{"input": "[secret:LAB_KEY]"}]
     assert {"input": "[secret:LAB_KEY]"} in sent(["s3cret-value-9", 1])
@@ -431,8 +427,6 @@ def test_two_keys_with_one_redacted_name_lose_no_value(monkeypatch):
 
 
 def test_the_environment_is_searched_once_for_all_cells_of_a_table(monkeypatch):
-    from pyptr import _redact
-
     searches, scan = [], _redact._scan_environment
     monkeypatch.setattr(_redact, "_scan_environment", lambda: (searches.append(1), scan()))
     monkeypatch.setattr(s1, "_scan_environment", _redact._scan_environment)
@@ -443,8 +437,6 @@ def test_the_environment_is_searched_once_for_all_cells_of_a_table(monkeypatch):
 
 
 def test_descriptions_are_redacted():
-    from pyptr import _redact
-
     _redact.register_secret("LAB_KEY", "s3cret-value-9")
     model = fake(kind="decision")
     ask("Which?", "x", model=model, choices={"a": "has s3cret-value-9", "b": None})
@@ -467,6 +459,20 @@ def test_a_session_is_judged_by_its_status_and_answer(monkeypatch):
     monkeypatch.setitem(sys.modules, "pyptr._session", SimpleNamespace(Session=Session))
     text = s1._plain(Session())
     assert text.startswith("Status: error (HTTP 500)\nValue: list\nAnswer: xxx") and len(text) == 2000
+    _redact.register_secret("LAB", value := "plainpassphrase0123456789zzzyyyxxxwwwvvv")
+    Session.text = "w " * 975 + value + " end"
+    assert "plain" not in s1._plain(Session())  # a secret goes before the text is cut
+
+
+def test_a_label_that_holds_a_secret_is_refused():
+    """The answer names a label, so none can be replaced on its way to the model."""
+    _redact.register_secret("LAB", value := "tok-3f9a77c2e1b04d58")
+    model = fake(kind="decision")
+    for choices in ([value, "b"], {"b": "one", f"x {value}": "two"}):
+        with pytest.raises(ConfigError, match="holds a secret") as error:
+            ask("Which?", "x", choices=choices, model=model)
+        assert value not in str(error.value)
+    assert not model.requests
 
 
 def test_too_many_inputs():

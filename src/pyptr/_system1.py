@@ -319,6 +319,11 @@ def _question(
                 f"A choice cannot be called {', '.join(taken)}: every label counts as true in an if.",
                 hint='Use words such as "yes" and "no", or ask without choices=.',
             )
+        if any(redact(label) != label for label in members):  # the answer names one, so none can be replaced
+            raise ConfigError(
+                "A label in choices= holds a secret, and labels go to the model as they are.",
+                hint="Use other labels, and look up what each stands for.",
+            )
         wire |= {"type": "choice", "criteria": notes}
         return _Question(wire, options=list(members), members=members)
     if levels is not None:
@@ -432,8 +437,8 @@ def _plain(x: Any, depth: int = 0) -> Any:
     if session is not None and isinstance(x, session.Session):
         why = f" ({x.reason})" if x.reason else ""
         value = "" if x.value is None else f"\nValue: {type(x.value).__name__}"
-        text = f"Status: {x.status}{why}{value}\nAnswer: {x.text or '(no answer yet)'}"
-        return _replace(text if len(text) <= 2000 else text[:1997] + "...")
+        text = _replace(f"Status: {x.status}{why}{value}\nAnswer: {x.text or '(no answer yet)'}")
+        return text if len(text) <= 2000 else text[:1997] + "..."  # after it: half a key is no longer recognized
     axes, found, most = getattr(x, "ndim", None), _library(x), 100 if depth else 1000
     if axes == 0 and hasattr(x, "item"):  # a NumPy scalar, or a tensor of one number
         if getattr(x.dtype, "kind", None) in ("m", "M"):  # item() would give nanoseconds

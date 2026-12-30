@@ -400,11 +400,15 @@ def test_system1_models(web):
 
 def test_local_servers_offer_what_is_installed(monkeypatch):
     monkeypatch.setattr(_providers, "_listening", lambda url: True)
-    with pytest.raises(SetupError, match="Cannot reach it"):  # it runs, so the reason is another one
+    with pytest.raises(SetupError, match="Cannot reach it") as error:  # it runs, so the reason is another one
         _setup.setup("ollama", ask=Person())
+    assert (error.value.__cause__, error.value.__suppress_context__) == (None, True)  # no second traceback
     monkeypatch.setattr(_providers, "_listening", lambda url: False)
-    with pytest.raises(SetupError, match=r"Ollama does not answer at http://127.0.0.1:11434/v1. Start it first"):
+    with pytest.raises(
+        SetupError, match=r"Ollama does not answer at http://127.0.0.1:11434/v1. Start it first"
+    ) as error:
         _setup.setup("ollama", ask=Person())
+    assert (error.value.__cause__, error.value.__suppress_context__) == (None, True)
     Adapter.installed["ollama"] = []
     with pytest.raises(SetupError, match=r"Ollama has no models.\nRun: ollama pull <model>"):
         _setup.setup("ollama", ask=Person())
@@ -859,8 +863,9 @@ def test_a_local_server_that_refuses_is_not_called_stopped(web, monkeypatch):
         raise ProviderError("HTTP 401: a key is needed", status=401)
 
     monkeypatch.setattr(Adapter, "models", refuse)
-    with pytest.raises(SetupError, match=r"vLLM did not list its models\.\nHTTP 401"):
+    with pytest.raises(SetupError, match=r"vLLM did not list its models\.\nHTTP 401") as error:
         _setup.setup("vllm", ask=NOBODY)
+    assert (error.value.__cause__, error.value.__suppress_context__) == (None, True)
 
 
 @pytest.mark.skipif(os.name != "posix" or not os.getuid(), reason="needs file modes")

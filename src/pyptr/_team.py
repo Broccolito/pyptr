@@ -804,6 +804,7 @@ def parallel(
     _plugins.load(_skills.names(options.get("plugins")))
     ns = options.pop("ns", None)
     ns = of_frame(caller_frame()) if ns is None else ns
+    options |= _gateway._model_of_replay()
     if isinstance(items, Mapping):
         named = {str(name): item for name, item in items.items()}
     else:
@@ -839,7 +840,7 @@ def _prepared(
     kind: str = "",
     tasks: int = 1,
 ) -> tuple[Session, Callable[[], None]]:
-    """A session with its prompt and objects, and a function that takes back what it put into the namespace.
+    """A session with its prompt and objects, and a function that takes them back, also out of the namespace.
 
     It is a child of the session whose code makes the call, if any, and `tasks` sub-agents count for that code.
     """
@@ -857,6 +858,8 @@ def _prepared(
         for name, new in bound.items():
             if new:
                 session.ns.pop(name, None)
+        session._queue.clear()
+        session.state.pop("attached", None)
 
     return session, back
 
@@ -957,7 +960,7 @@ def _alone(
 
 def _merged(options: Mapping[str, Any], made: Agent) -> dict[str, Any]:
     """The options of a call with those of an agent, which count more. Instructions and skills add up."""
-    both = {**options, **made.options()}
+    both = {**options, **made.options(), **_gateway._model_of_replay()}
     if options.get("system") and made.system:
         both["system"] = f"{options['system']}\n\n{made.system}"
     if skills := [*_skills.names(options.get("skills")), *_skills.names(made.skills)]:

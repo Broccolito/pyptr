@@ -618,12 +618,15 @@ def test_errors_in_a_stream_that_pass_by_themselves():
         assert not _http.retryable(text), text
 
 
-@pytest.mark.parametrize("url", ["http://", "nonsense", "http://127.0.0.1:99999/", "ftp://127.0.0.1/x", "http://[::1"])
+@pytest.mark.parametrize(
+    "url", ["http://", "nonsense", "http://127.0.0.1:99999/", "ftp://127.0.0.1/x", "http://[::1", "http://[b?t=1"]
+)
 def test_an_unusable_address(url):
     with pytest.raises(ProviderError):
         _http.send("GET", url)
-    with pytest.raises(ProviderError):
+    with pytest.raises(ProviderError) as error:
         list(_http.stream_sse("POST", url, headers={}, json={}, cancel=threading.Event()))
+    assert "[" not in url or error.value.message.startswith("The address is not usable: ")
 
 
 def test_cancelling_one_stream_leaves_the_others(server):

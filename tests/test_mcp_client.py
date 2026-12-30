@@ -18,11 +18,10 @@ from types import SimpleNamespace
 import pytest
 
 from fixtures.mcp_server import MODERN, PNG, serve
-from pyptr import _auth, _config, _lane, _mcp, _text
+from pyptr import _auth, _config, _lane, _mcp, _redact, _text
 from pyptr._errors import McpError, PermissionDenied, SetupError
 from pyptr._mcp import client
 from pyptr._mcp.config import load
-from pyptr._types import Image, Text
 
 NAMES = sys.modules["pyptr._mcp.namespace"]
 SERVER = str(Path(__file__).parent / "fixtures" / "mcp_server.py")
@@ -760,6 +759,16 @@ def test_a_change_that_needs_no_new_process(add):
     assert _mcp.mcp()[0]["status"] == "configured"
 
 
+def test_the_title_of_a_call_has_no_part_of_a_secret(answered, rest_of_pyptr):
+    """It is cut, and half a key is no longer recognized."""
+    _redact.register_secret("LAB", value := "plainpassphrase0123456789zzzyyyxxxwwwvvv")
+    listed("s", {"name": "say", "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}}})
+    _mcp.namespace().s.say(text=f"{'x' * 160} {value}")
+    (call,) = rest_of_pyptr
+    assert value in call.args["text"]  # the server gets it
+    assert "plain" not in call.summary and call.summary.endswith('[secret:LAB]"}')
+
+
 def test_threads_share_a_connection(add):
     add()
     _ = _mcp.namespace().s.say
@@ -1124,16 +1133,6 @@ def test_the_schema_of_a_direct_tool_is_one_that_providers_take(answered):
     }
     sent = json.loads(tool.fn(None, **{first: "a", second: 3, third: 1}).text.removeprefix("s/t "))
     assert sent == {"filter[name]": "a", "max-results": 3, long: 1}
-
-
-def test_a_direct_tool_sends_only_images_that_providers_take(monkeypatch):
-    listed("s", "plot", exposure="direct")
-    result = client.Result(images=[Image(b"<svg/>", "image/svg+xml"), Image(base64.b64decode(PNG), "image/jpeg")])
-    monkeypatch.setattr(NAMES, "connection", lambda spec: SimpleNamespace(call=lambda *_: result))
-    [tool] = _mcp.direct_tools()
-    done = tool.fn(None)
-    assert done.content == [Text("[image/svg+xml, 6 bytes, not shown]"), Image(base64.b64decode(PNG), "image/png")]
-    assert done.value == result.images  # what code gets is what the server sent
 
 
 def test_listing_tools(add):

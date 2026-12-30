@@ -291,7 +291,7 @@ class NotebookUI(PlainUI):
         self.session.state["jupyter"] = self._cell, self.session.turns
 
     def _end(self, status: str) -> None:
-        from ._console.grammar import counted, spent
+        from ._console.grammar import status_row
 
         self._over()
         if self._call:
@@ -301,10 +301,7 @@ class NotebookUI(PlainUI):
             return self._say()
         if not self.session._run:
             status += ", replayed from a recording"
-        parts, rows = [status, self.session.model], self.session.usage.rows[self._since :]
-        if rows:
-            parts += [counted(len(rows), "request"), spent(rows)]
-        self._say(" · ".join(parts))
+        self._say(status_row(status, self.session.model, self.session.usage.rows[self._since :], single=True))
         if self._dead and _owned == self._cell:  # else this would also clear what the person's code printed
             self._context.copy().run(self._shell.display_pub.clear_output)
             blocks = dict(self._blocks)

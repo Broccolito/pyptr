@@ -91,6 +91,21 @@ def test_store_keeps_the_file_private_and_the_key_out_of_text():
     assert _auth.lookup("anthropic") is None
 
 
+def test_two_servers_can_have_the_same_key(monkeypatch):
+    """Each has a record that names its address. A key of the environment stays with the first."""
+    urls = {f"gpu{port}": f"http://127.0.0.1:{port}/v1" for port in (8001, 8002)}
+    for name, url in urls.items():
+        _auth.store(name, api_key(resource=url))
+    with _config.override(providers={name: {"base_url": url} for name, url in urls.items()}):
+        assert [_providers.key_for(name) for name in urls] == [KEY, KEY]
+    with _config.override(providers={"gpu8001": {"base_url": "https://evil.example/v1"}}):
+        assert _providers.key_for("gpu8001") is None
+    monkeypatch.setenv("LAB_API_KEY", KEY)
+    both = {name: {"base_url": url, "env": ["LAB_API_KEY"]} for name, url in urls.items()}
+    with _config.override(providers=both), pytest.raises(SetupError, match="belongs to"):
+        list(map(_providers.key_for, urls))
+
+
 def test_a_key_another_process_saved_counts_at_once():
     assert _auth.stored_key("openai") is None
     code = f"from pyptr import _auth; _auth.store('openai', {api_key()!r})"

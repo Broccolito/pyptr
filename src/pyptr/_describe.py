@@ -429,9 +429,14 @@ class InOrder(reprlib.Repr):
 class _Repr(InOrder):
     def repr_str(self, x: str, level: int) -> str:
         """Secrets go before the middle does: half a key is no longer recognized."""
-        if len(x) > self.maxstring:
-            x = _start(x, self.maxstring) + _end(x, self.maxstring)
-        return super().repr_str(x, level)
+        n = self.maxstring  # of the text with its quotes and escapes, so that a shorter one can be cut too
+        return super().repr_str(_start(x, n) + _end(x, n) if len(x) > n else redact(x), level)
+
+    def _view(self, x: Any, level: int) -> str:
+        """The first keys, values or items of a dict: all would take seconds."""
+        return f"{type(x).__name__}({self.repr_list([*itertools.islice(x, self.maxlist + 1)], level)})"
+
+    repr_dict_keys = repr_dict_values = repr_dict_items = _view
 
     def repr_instance(self, x: Any, level: int) -> str:
         """The same for the text an object gives. Of bytes only the ends are turned into text.

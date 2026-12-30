@@ -355,7 +355,7 @@ def permissions(
 
     Raises:
         ConfigError: A rule or the scope is not valid. Nothing is changed then.
-        PermissionDenied: Code run by the model tried to change a rule.
+        PermissionDenied: Code that the model wrote tried to change a rule.
 
     Examples:
         >>> pyptr.permissions(allow="write(results/**)", scope="session")

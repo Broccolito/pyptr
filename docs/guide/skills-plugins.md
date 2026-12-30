@@ -399,10 +399,12 @@ pyptr.trust()
 ['project']
 ```
 
-A changed agent file or plugin in `.pyptr/` ends trust, also when you changed it yourself. A changed skill, template or `AGENTS.md` does not,
-nor does an agent file in another folder. A plugin that the project's settings name in another folder of the project ends trust when its code
-(`extensions/*.py` or the one file), `plugin.json`, `.mcp.json` or another file that `mcpServers` in `plugin.json` names changes. pyptr names the file at the next call and uses nothing from the project until you have
-called `pyptr.trust()` again. [Configuration](configuration.md#trust-a-project) has the full list.
+A changed agent file or plugin in `.pyptr/` ends trust, also when you changed it yourself. A changed skill, template or
+`AGENTS.md` does not, nor does an agent file in another folder. A plugin that the project's settings name in another
+folder of the project ends trust when its code (`extensions/*.py` or the one file), `plugin.json`, `.mcp.json` or
+another file that `mcpServers` in `plugin.json` names changes. pyptr names the file at the next call and uses nothing
+from the project until you have called `pyptr.trust()` again. [Configuration](configuration.md#trust-a-project) has the
+full list.
 
 Where names collide, the nearer one wins: the project before your home folder, that before plugins, and those before what
 comes with pyptr. A plugin never replaces something that you have registered yourself.

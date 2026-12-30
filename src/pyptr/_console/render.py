@@ -19,9 +19,9 @@ from rich.text import Text
 from .. import _config, _gate, _loop, _store, _text
 from .._redact import redact
 from .._tools.output import clean as printed
-from .._types import Answer, Approval, EvalResult, Event, Image, Question, ToolResult, Usage
+from .._types import Answer, Approval, EvalResult, Event, Image, Question, ToolResult
 from .._ui import as_person, safe
-from .grammar import approval, choices, counted, elapsed, spent
+from .grammar import approval, choices, counted, elapsed, spent, status_row
 from .markdown import BLUE, DIM, GOLD, RED, WIDTH, MarkdownStream, code, render
 
 if TYPE_CHECKING:
@@ -185,19 +185,6 @@ def _whole(call: Call, value: EvalResult | None, diff: str) -> Iterable[Text]:
     elif text := _output(value.output if value else call.result.text if call.result else call.output):
         yield Text("─" * 3, DIM)
         yield Text(text)
-
-
-def status_row(
-    status: str, model: str, rows: Sequence[Usage], left: float | None = None, *, single: bool = False
-) -> str:
-    """The end of a run: how it ended, the model, the requests, the tokens and the cost. `single`: not in a chat."""
-    says = status.replace("_", " ")
-    if status == "aborted":
-        says = f"stopped · {'pyptr.last() has the session' if single else 'the session is kept'}"
-    parts = [says, model, counted(len(rows), "request") if rows else "", spent(rows)]
-    if left is not None:
-        parts.append(f"{left:.0%} context left")
-    return safe(" · ".join(filter(None, parts)))
 
 
 def context_left(session: Session) -> float | None:

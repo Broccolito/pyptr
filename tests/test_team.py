@@ -517,6 +517,20 @@ def test_a_refused_team_leaves_a_waiting_session_as_it_was(why):
     assert waiting().status == "done" and ns["found"] == 1
 
 
+@pytest.mark.parametrize("agents", [None, "explorer"])
+def test_a_call_that_was_refused_at_the_start_leaves_no_prompt(tmp_path, monkeypatch, agents):
+    model, gone = fake(["ok"] * 4), tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    with pytest.raises(ConfigError) as error:
+        peter("one", ns={}, model=model, rows=[1], **({"agents": agents} if agents else {}))
+    monkeypatch.chdir(tmp_path)
+    error.value.session("two")
+    (said,) = [m.text for m in error.value.session.messages if m.role == "user"]
+    assert said.endswith("two") and "rows" not in said
+
+
 def test_a_team_knows_its_members():
     team = parallel({"plan": "a", "stats": "b"}, ns={}, model=fake("ok"))
     assert "stats" in team and team["plan"] in team and "nobody" not in team

@@ -684,7 +684,7 @@ def config(*, scope: str = "session", **changes: Any) -> Mapping[str, Any]:
 
     Raises:
         ConfigError: A name or a value is wrong. Nothing is changed then.
-        PermissionDenied: Code run by the model tried to change a setting.
+        PermissionDenied: Code that the model wrote tried to change a setting.
 
     Examples:
         >>> pyptr.config(model="sonnet", budget={"cost": 2})["model"]
@@ -940,7 +940,7 @@ def trust(path: str | Path | None = None, *, revoke: bool = False, check: bool =
 
     Raises:
         ConfigError: The folder is the home directory or does not exist.
-        PermissionDenied: Code run by the model called it.
+        PermissionDenied: Code that the model wrote called it.
 
     Examples:
         >>> pyptr.trust()

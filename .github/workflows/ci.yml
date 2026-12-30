@@ -28,6 +28,11 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: uv run pytest -rs
+      - name: Undo restores torch tensors
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        run: |
+          uv pip install torch --index-url https://download.pytorch.org/whl/cpu
+          uv run --no-sync pytest tests/test_undo.py -k tensor -rs
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 import pyptr
-from pyptr import _config, _gate, _lane, _providers
+from pyptr import _config, _gate, _lane, _providers, _redact
 from pyptr._errors import ProviderError, SetupError
 from pyptr._providers import _cli
 from pyptr._providers.claude_code import CLAUDE
@@ -271,7 +271,7 @@ def test_a_tool_may_end_the_run(claude):
 
 
 def test_a_kernel_that_stops_at_a_message_stops_its_calls(claude):
-    claude.plays([{"tools": [{"name": "python", "id": f"t{i}"}]} for i in range(3)])
+    claude.plays([{"tools": [{"name": "python", "id": f"t{i}"}], "early": False} for i in range(3)])
     stream = claude.route.stream(claude.request())
     for item in stream:  # as the kernel does at its limit of model requests: where the next message begins
         if claude.calls and isinstance(item, Delta):
@@ -486,6 +486,16 @@ def test_an_undone_turn_is_forgotten(claude):
     assert "--resume" not in claude.log("argv")[2]
     text = told(claude)[2][0]["text"]
     assert "User: keep\n\nAssistant: one" in text and "undo me" not in text
+
+
+def test_a_conversation_with_a_value_that_became_known_is_told_again(claude):
+    """The CLI may hold it, and only the messages of the session lose it."""
+    claude.plays(*[[{"write": text}, {"result": {}}] for text in ("one", "two", "three")])
+    claude.turn("first")
+    _redact.register_secret("LATE_TOKEN", "zebra-quartz-late-77410")
+    claude.turn("second")
+    claude.turn("third")
+    assert ["--resume" in argv for argv in claude.log("argv")] == [False, False, True]
 
 
 def test_a_conversation_the_cli_lost_is_told_again(claude):

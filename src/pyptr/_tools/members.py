@@ -506,9 +506,12 @@ class AskThrough:
     def choose(self, title: str, options: Sequence[str]) -> int | None:
         from .._auth import typed
         from .._console.grammar import choices
+        from .._setup import _named
 
         answer = self.text(title, options)
         while (answer := choices(typed(answer or ""), list(options))) and answer not in options:
+            if (at := _named(answer, options)) is not None:
+                return at
             # a long list would push this line off the screen
             answer = self.text(
                 f"{answer!r} is none of these. A name, or a number from 1 to {len(options)}; blank cancels:"

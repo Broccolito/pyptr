@@ -26,6 +26,7 @@ from pyptr._errors import (
 from pyptr._gateway import peter
 from pyptr._providers.fake import fake
 from pyptr._session import Input, new_session
+from pyptr._tools.members import AskThrough
 from pyptr._types import Answer, Delta, Image, Message, ModelInfo, Text, Thinking, ToolCall, ToolResult, Usage
 
 NO_ARGUMENTS = {"type": "object", "properties": {}}
@@ -1093,6 +1094,14 @@ def test_a_setup_that_is_not_finished_says_so(monkeypatch, person):
         play(new_session(ns={}))
     again = person.asked[1]  # without the list, which would push it off the screen
     assert "'antropic' is none of these" in again.question and not again.options
+
+
+def test_a_choice_takes_the_names_that_the_list_in_the_terminal_takes(person):
+    ask = AskThrough(person)
+    person.answers = ["claude-code", "", "nosuch", "2"]
+    options = ["Anthropic (Claude)", "Claude Code", "Codex"]
+    assert [ask.choose("Which?", options) for _ in range(3)] == [1, None, 1]
+    assert [bool(question.options) for question in person.asked] == [True, True, True, False]
 
 
 def test_approval_goes_to_the_person(person):

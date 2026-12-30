@@ -675,11 +675,17 @@ def test_the_model_of_a_replay_is_there_for_the_calls_of_a_script():
     ns = {"seen": _replaying.model_of_replay}
     replay("job.py", ns, live=True, model="opus")
     assert ns["found"] == "opus" and _replaying.model_of_replay() is None
-    path, named, other = _config.project_root() / "job.py", fake(["Named."]), fake(["Other."])
-    path.write_text("from pyptr._gateway import peter\nsaid = peter('Go', model=NAMED).text\n")
-    ns = {"NAMED": named}
-    replay(path, ns, live=True, model=other)
-    assert ns["said"] == "Other." and named.requests == []
+    path, named = _config.project_root() / "job.py", fake(["Named."])
+    for call in (
+        "peter('Go', model=NAMED)",
+        "parallel(['Go'], model=NAMED)['1']",
+        "peter('Go', model=NAMED, agents=Agent(model=NAMED))",
+        "peter('Go', model=NAMED, agents=[Agent(model=NAMED), Agent()])['1']",
+    ):
+        path.write_text(f"from pyptr import parallel, peter\nfrom pyptr._team import Agent\nsaid = {call}.text\n")
+        ns = {"NAMED": named}
+        replay(path, ns, live=True, model=fake(lambda request: "Other."))
+        assert ns["said"] == "Other." and named.requests == [], call
 
 
 def test_a_fork_is_replayed_from_its_own_notebook():

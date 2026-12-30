@@ -312,8 +312,7 @@ A reader needs the recording, the input files and the package versions. To make 
 1. Load every input in a recorded prompt or in a cell that you add at the top, with relative paths.
 2. Ask for a seed wherever random numbers are drawn. The code runs again, so unseeded draws differ.
 3. Replay it once in an empty namespace, as above, and compare the objects.
-4. Read it before you share it. Outputs hold values from your data; tracebacks and notes about files hold
-   full paths.
+4. Read it before you share it. Outputs hold values from your data, and a traceback may hold full paths.
 5. Commit it with the lock file or `requirements.txt` of the project.
 
 The reader runs all cells in Jupyter, or calls `pyptr.replay()`. If you also share the script that made

@@ -80,6 +80,7 @@ def store(monkeypatch):
     kept: dict[str, str] = {}
     module = types.ModuleType("pyptr._auth")
     module.stored_key = kept.get
+    module.lookup = lambda key: None
     module.unreadable = str
     module.key_pair = lambda rec: {}
     module.shown = lambda url: url or ""
@@ -636,10 +637,10 @@ def test_an_azure_endpoint_without_its_scheme(monkeypatch):
         resolve("azure/x")
 
 
-@pytest.mark.parametrize("api", ["nope", "custom"])  # custom: what a provider that code registers has
-@pytest.mark.parametrize("name", ["lab", "codex"])
+@pytest.mark.parametrize("name, api", [("lab", "nope"), ("lab", "custom"), ("codex", "nope"), ("codex", "openai-chat")])
 def test_an_unknown_wire_format_is_named_wherever_the_provider_is_used(keys, name, api):
-    says = f"providers.{name}.api is {api!r}. Use one of anthropic"
+    """`custom` is what a provider that code registers has. A program on this computer has only its own format."""
+    says = f"providers.{name}.api is {api!r}. Use {'one of anthropic' if name == 'lab' else 'codex.'}"
     with _config.override(providers={name: {"base_url": "http://127.0.0.1:9/v1", "api": api}}):
         for use in (lambda: resolve(f"{name}/x"), lambda: resolve(f"{name}/x", ready=False), lambda: models(name)):
             with pytest.raises(SetupError) as error:

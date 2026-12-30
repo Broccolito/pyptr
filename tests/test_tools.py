@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import contextvars
 import json
 import os
@@ -15,12 +16,14 @@ from types import SimpleNamespace
 import pytest
 
 import pyptr
+from fixtures.mcp_server import PNG as CODED
 from pyptr import _config, _gate, _lane, _registry, _tools
 from pyptr._errors import Cancelled, ConfigError, PermissionDenied
 from pyptr._tools import dispatch, for_run, gated
-from pyptr._types import Answer, Event, Image, Message, ModelInfo, Tool, ToolCall, ToolResult, Usage
+from pyptr._types import Answer, Event, Image, Message, ModelInfo, Text, Tool, ToolCall, ToolResult, Usage
 from pyptr._undo import Checkpoints
 
+PNG = base64.b64decode(CODED)
 os.environ["MPLCONFIGDIR"] = os.path.join(tempfile.gettempdir(), "pyptr-tests-matplotlib")  # its font cache is slow
 
 
@@ -699,14 +702,29 @@ def test_secrets_are_removed_before_the_text_is_cut(make_run, monkeypatch):
 
 
 def test_values_of_any_type_become_text(make_run):
-    values = iter([{"a": 1}, None, "text", Image(b"\x89PNG", "image/png"), ToolResult.of("no", is_error=True)])
+    values = iter([{"a": 1}, None, "text", Image(PNG, "image/png"), ToolResult.of("no", is_error=True)])
     _registry.add_tool(Tool("t", "", {"type": "object"}, lambda ctx: next(values), readonly=True, source="user"))
     run = make_run()
     assert call(run, "t").text == "{'a': 1}"
     assert call(run, "t").text == "[no output]"
     assert call(run, "t").text == "text"
-    assert [type(block) for block in call(run, "t").content] == [Image]
+    assert call(run, "t").content == [Image(PNG, "image/png")]
     assert call(run, "t").is_error
+
+
+def test_a_result_has_only_images_that_providers_take(make_run):
+    """Checked here, as a route that runs the calls itself sends the content as it comes."""
+    given = [Image(b"<svg/>", "image/svg+xml"), Image(PNG, "image/jpeg"), Image(PNG[:20], "image/png")]
+    tool = Tool("t", "", {"type": "object"}, lambda ctx: ToolResult(given, value=given), readonly=True, source="user")
+    _registry.add_tool(tool)
+    result = call(make_run(), "t")
+    whole = Image(PNG, "image/png")
+    assert result.content == [
+        Text("[image/svg+xml, 6 bytes, not shown]"),
+        whole,
+        Text("[image/png, 20 bytes, not shown]"),
+    ]
+    assert result.value == given  # what code gets is what the tool gave
 
 
 @pytest.mark.parametrize("error", [ValueError("bad"), SystemExit(2), Cancelled()])

@@ -333,7 +333,9 @@ def _dispatch(run: Run, tool: Tool, call: ToolCall) -> ToolResult:
     if (patched := _end(run, call.id, name, result, begun, refused)) is not result:
         result = _redacted(patched)
     most = (files.MAX_TOKENS if name == "read" else _config.get("result.tokens")) + _ROOM
-    result.content = [Text(output.cap(b.text, most)) if isinstance(b, Text) else b for b in result.content]
+    result.content = [
+        Text(output.cap(b.text, most)) if isinstance(b, Text) else files.accepted_image(b) for b in result.content
+    ]
     result.terminate |= bool(run.guard.blocked)
     if tool.fn is python.run and refused and not ran:
         python.append(run, args.get("code", ""), EvalResult("blocked", result.text))

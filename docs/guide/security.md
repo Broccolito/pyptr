@@ -389,8 +389,8 @@ What the check cannot see:
   path by file number (`/.vol/...` on macOS) is not resolved.
 - **Environment variables read in other ways.** A read of a secret variable by the code is judged when it happens,
   however the name is written. A copy of the environment that is then read by a computed name
-  (`env = os.environ.copy()`, then `env[n]`), `posix.environ`, compiled code and a child process read it without a
-  question.
+  (`env = os.environ.copy()`, then `env[n]`) or that a later call uses, `posix.environ`, compiled code and a child
+  process read it without a question. A later call can also print such a copy whole.
 - **Secrets by content.** A key in `notes.txt`, or real values in `.env.example`, are read like any text.
 - **Code that runs after the call.** What the agent leaves behind runs as your own code: a function that you call
   yourself, a `__del__`, an exit or signal handler, a hook in `sys`, a logging handler, a module file that it wrote, and
@@ -479,6 +479,7 @@ whatever their value: private key blocks; keys that start with `sk-`, as those o
 Google, GitHub, Slack, Hugging Face, Groq, xAI, Cerebras, Fireworks, Together and the Vercel gateway; AWS access key ids;
 web tokens (JWT); `Bearer` and `Basic` headers; passwords in addresses; and values after an upper-case name such as
 `API_KEY=`. A key of another service is known only by its value, so keep it in the environment or store it with pyptr.
+Of a known value longer than 4,000 characters, the start and the end can be seen in the description of an object.
 
 ```python
 pyptr.redact("Authorization: Bearer abcdef0123456789abcdef")

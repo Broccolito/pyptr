@@ -1247,6 +1247,10 @@ def new_session(
         model = parent.route if model is None else model
         inherited = ["tools", "timeout", "context", *(["thinking"] if model is parent.route else [])]
         settings = {key: parent.settings[key] for key in inherited if key in parent.settings} | settings
+    elif mode and _lane.by_agent() and _looser(mode, _config.get("mode")):
+        raise PermissionDenied(
+            f"Code that the model wrote cannot start a session in the mode {mode}: it is less strict."
+        )
     name = settings.pop("name", None)
     session = Session(
         layer.ns if layer else ns,

@@ -11,6 +11,7 @@ from typing import Any, NamedTuple
 
 from .. import _gate, _text
 from .._types import Answer, Usage
+from .._ui import safe
 
 _FENCE = re.compile(r"(`{3,})[ \t]*(\S*)[ \t]*(?:\n|\Z)")
 _COMMAND = re.compile(r"/([\w:.-]+)(?:\s+(.*))?", re.DOTALL)
@@ -122,6 +123,19 @@ def spent(rows: Sequence[Usage]) -> str:
     return " · ".join(
         filter(None, [f"{known([row.total for row in rows], _text.count)} tokens", cost, uncounted(rows)])
     )
+
+
+def status_row(
+    status: str, model: str, rows: Sequence[Usage], left: float | None = None, *, single: bool = False
+) -> str:
+    """The end of a run: how it ended, the model, the requests, the tokens and the cost. `single`: not in a chat."""
+    says = status.replace("_", " ")
+    if status == "aborted":
+        says = f"stopped · {'pyptr.last() has the session' if single else 'the session is kept'}"
+    parts = [says, model, counted(len(rows), "request") if rows else "", spent(rows)]
+    if left is not None:
+        parts.append(f"{left:.0%} context left")
+    return safe(" · ".join(filter(None, parts)))
 
 
 def known(values: Sequence[float | None], write: Callable[[Any], str]) -> str:

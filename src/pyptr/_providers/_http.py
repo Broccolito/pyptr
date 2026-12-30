@@ -470,9 +470,12 @@ def _unreachable(error: Exception, url: str, headers: Mapping[str, str]) -> Prov
 
     import httpx2
 
+    try:
+        parts = urlsplit(url)
+    except ValueError as wrong:  # a bracket that is not closed
+        error = httpx2.InvalidURL(str(wrong))
     if isinstance(error, httpx2.InvalidURL):
         return ProviderError(f"The address is not usable: {_redacted(str(error), headers)}")
-    parts = urlsplit(url)
     where, reason = parts.netloc.rpartition("@")[2], _redacted(str(error) or type(error).__name__, headers)
     refused = getattr(error.__cause__, "__context__", None)  # what the network library met
     if isinstance(refused, ssl.SSLCertVerificationError):  # not by its text, which is in the language of the system

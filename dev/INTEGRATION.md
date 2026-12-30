@@ -59,9 +59,9 @@ Decisions and loose ends for the integration steps (M1 after wave B, final after
   GNU patch reads as an anchor to the start or end of the file. Fixed in `_tools/files.py::_diff`.
 - [ ] Windows: not tested anywhere yet. The console prototype cannot work there as written (`Vt100Input`, `os.killpg`,
   SIGTSTP), so the chat uses the plain mode. Add a Windows job after integration, find what fails (signals, hard links,
-  process groups, paths), then either fix or state the limits in the docs. Until then the classifier says OS Independent:
-  correct it if Windows is not supported.
-  M3: open: there was no Windows machine. The guides state it; the classifier is for the maintainer.
+  process groups, paths), then either fix or state the limits in the docs.
+  M3: open: there was no Windows machine. The guides state it. The classifiers name the two tested systems, macOS and
+  Linux; when a Windows job is green, `OS Independent` and the sentence of the README go back.
 - [ ] Docs job (`.github/workflows/docs.yml`, unit D1) deploys only when started by hand until the guides are written.
   M3: open: started by hand by the maintainer.
 

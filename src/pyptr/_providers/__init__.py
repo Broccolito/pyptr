@@ -154,6 +154,8 @@ def key_for(provider: str) -> str | None:
     Raises:
         SetupError: The provider's address changed after its key was used.
     """
+    from .._auth import lookup
+
     rec = record(provider)
     key, source = _credential(rec)
     if key is None:
@@ -162,6 +164,9 @@ def key_for(provider: str) -> str | None:
     if not origin_of(rec.base_url)[1]:  # no address yet, so nothing to bind it to
         return key
     origin = key_origin(rec, rec.base_url)
+    kept = lookup(provider) if source not in rec.env else None
+    if kept and kept.get("key") == key and key_origin(rec, kept.get("resource")) == origin:
+        return key  # its own record names this address, so that two servers can have the same key
     known = _origins.setdefault(hash(key), origin)
     if known != origin:
         raise SetupError(
@@ -199,8 +204,11 @@ def status(rec: ProviderRecord) -> tuple[bool, str]:
     setup = f'pyptr.setup("{rec.extra.get("setup", rec.name)}")'
     if rec.extra.get("enabled") is False:
         return False, f"{rec.label} is turned off in the settings (providers.{rec.name}.enabled)."
-    if rec.api not in ADAPTERS and rec.name not in registered:
-        return False, f"providers.{rec.name}.api is {rec.api!r}. Use one of {', '.join(ADAPTERS)}."
+    if rec.api not in (usable := _formats(rec)) and rec.name not in registered:
+        return (
+            False,
+            f"providers.{rec.name}.api is {rec.api!r}. Use {'one of ' * (len(usable) > 1)}{', '.join(usable)}.",
+        )
     if "command" in rec.extra:
         try:
             cli_command(rec)
@@ -224,6 +232,11 @@ def status(rec: ProviderRecord) -> tuple[bool, str]:
     if rec.env and not rec.extra.get("key_optional"):
         return False, why or f"No key for {rec.label}. Run {setup}."
     return True, shown(rec.base_url) or "no key needed"
+
+
+def _formats(rec: ProviderRecord) -> list[str]:
+    """The wire formats that a provider can have: for a program on this computer its own."""
+    return [rec.name] if "command" in rec.extra else list(ADAPTERS)
 
 
 def cli_command(rec: ProviderRecord) -> list[str]:
@@ -416,7 +429,7 @@ def _provider(rec: ProviderRecord, model: ModelInfo | str) -> Provider:
             if entry.provider is None:
                 entry.provider = entry.factory()
         return entry.provider
-    if rec.api not in ADAPTERS:
+    if rec.api not in _formats(rec):
         raise SetupError(status(rec)[1])
     module, _, name = ADAPTERS["system-one" if decides else rec.api].partition(":")
     return getattr(importlib.import_module(module), name)(rec)

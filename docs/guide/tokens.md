@@ -391,8 +391,8 @@ still go to the provider.
 - When the older part of a conversation is one message too long to summarize, the summary holds only your messages,
   the files and the objects.
 - A budget is a stopping rule, not a reservation: the requests under way when it is reached are paid for.
-- When a reply fails before any text, thinking or tool call of it has arrived and pyptr asks for it again, the failed one
-  has no row in `pyptr.usage()` and does not count toward a budget, even if the provider bills it.
+- When a reply fails before its first word (of text, of thinking or of the input of a tool call) and pyptr asks for it
+  again, the failed one has no row in `pyptr.usage()` and does not count toward a budget, even if the provider bills it.
 
 [Configuration](configuration.md) lists the settings named here, and [Results and inspection](../reference/results.md)
 the functions.

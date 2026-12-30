@@ -736,7 +736,9 @@ def test_stop_ends_the_run(notebook, answer):
         run_of(notebook, [CODE, "never"])
     session = _jupyter._current
     assert session.status == "aborted" and session.ns["seen"] == []
-    assert "· stopped · " in notebook.pub.shown[0] and notebook.pub.shown[-1].startswith("<div><small>aborted")
+    assert "· stopped · " in notebook.pub.shown[0] and notebook.pub.shown[-1].startswith(
+        "<div><small>stopped · pyptr.last() has the"
+    )
 
 
 def test_stop_while_the_model_answers(notebook):
@@ -784,7 +786,7 @@ def test_a_stopped_question_in_a_cell_of_the_magic_is_removed(notebook, monkeypa
         with pytest.raises(Stopped):
             run_of(notebook, ["Text.", CODE][::-1])
         assert ("box" in notebook.pub.outputs) is not bool(owned)
-        assert notebook.pub.shown[-1].startswith("<div><small>aborted")
+        assert notebook.pub.shown[-1].startswith("<div><small>stopped · pyptr.last() has the")
 
 
 def test_a_stop_keeps_what_the_cell_showed_before(notebook, monkeypatch):
@@ -1346,7 +1348,7 @@ m = fake([
             cell = "peter('Go', model=fake([slow, 'never']))\n1"
             outputs, asked = kernel.run(cell, *answers, stdin=stdin, press_at=isolated / "busy", error="Stopped")
             assert outputs[-1]["traceback"] == ["stopped"]
-            assert len(asked) == len(answers) and "aborted" in str(outputs)
+            assert len(asked) == len(answers) and "pyptr.last() has the session" in str(outputs)
         kernel.run("left", error="NameError")
 
         # a team: a display for each member, and one press ends them all

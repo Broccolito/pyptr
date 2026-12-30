@@ -76,14 +76,14 @@
    "gptr": "structuredContent as R data, else text; an MCP error becomes an R error",
    "pyptr": "dicts and lists, else text; McpError",
    "status": "adapted",
-   "note": "JSON stays dicts and lists instead of becoming data frames; images are in .images of the text."
+   "note": "JSON stays dicts and lists instead of becoming data frames; images are in .images of the text or the dict."
   },
   {
    "feature": "Images returned by a tool called in code",
    "gptr": "text with [image image/png] in it (mcp_result_parse, mcp_value)",
-   "pyptr": "TextResult with .images (_mcp/client.py)",
+   "pyptr": "TextResult or DictResult with .images (_mcp/client.py)",
    "status": "adapted",
-   "note": "gptr's function call keeps only a marker while pyptr keeps the image, except when the result also has structured content."
+   "note": "gptr's function call keeps only a marker while pyptr keeps the image, also beside structured content."
   },
   {
    "feature": "Exposure modes for the model",

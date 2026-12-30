@@ -16,7 +16,7 @@ import types
 
 import pytest
 
-from pyptr import _describe, _workspace, peter
+from pyptr import _describe, _redact, _workspace, peter
 from pyptr import fake as provider
 from pyptr._describe import describe, named, nbytes, shape_of, size_text
 from pyptr._text import tokens
@@ -400,12 +400,35 @@ def test_nested_dicts_keep_their_order_and_a_large_set_is_not_sorted():
     assert len(compared) < 40_000
 
 
+def test_the_views_of_a_large_dict_are_not_scanned():
+    asked = []
+
+    class Item:
+        def __repr__(self):
+            asked.append(1)
+            return "item"
+
+    given = dict.fromkeys(range(20_000), Item())
+    for view, some in ((given.keys(), "0, 1"), (given.values(), "item, item"), (given.items(), "(0, item), (1, item)")):
+        assert describe(view).startswith(f"{type(view).__name__}([{some}, ") and describe([view]).endswith(", ...])]")
+    assert len(asked) < 100
+
+
 def test_a_text_under_a_secret_name_is_not_described():
     for name in ("api_key", "db_password", "token"):
         for value in ("dilution", b"dilution"):
             assert named(name, value, budget=150) == f"{name}: [a secret]"
     assert named("tokens", [1, 2], budget=150) == f"tokens: {describe([1, 2])}"
     assert named("api_key", 5, budget=150) == "api_key: int: 5" and named("city", "Bern", budget=150).endswith("'Bern'")
+
+
+@pytest.mark.parametrize("size", range(56, 64))
+def test_a_secret_about_as_long_as_the_cut_is_not_shown(size):
+    _redact.register_secret("LAB", value := ("i0VpEBOWfbZAVaBSo63bbH6xnAbnBEoonCrb" * 2)[:size])
+    for text in (value, f"\\\\\n{value}", f"{value}\\\n"):
+        for x in ([text], {"conf": text}, {text: 1}):
+            shown = describe(x)
+            assert value[:12] not in shown and value[-12:] not in shown, shown
 
 
 def test_figures():

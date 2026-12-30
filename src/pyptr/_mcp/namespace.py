@@ -15,6 +15,7 @@ from typing import Any
 
 from .. import _text
 from .._errors import McpError, warn
+from .._redact import redact
 from .._text import Listing, _printable
 from .._types import Image, Text, Tool, ToolResult
 from .client import Result, connection, forget, known_tools, opened, read_cache
@@ -158,13 +159,14 @@ def make_tool(spec: ServerSpec, tool: Mapping[str, Any], label: str) -> Callable
         except (TypeError, ValueError) as error:
             raise type(error)(f"{label}(): the arguments cannot be sent as JSON: {error}") from None
         arguments = json.loads(shown)
+        told = redact(shown)  # before it is cut: half a key is no longer recognized
         spec = current(server)
         return gated(
             wire_name(server, wire),
             arguments,
             lambda: _run(spec, wire, arguments).value,
             level=_level(spec, tool),
-            summary=f"MCP tool {server}/{wire} {shown if len(shown) <= 200 else shown[:197] + '...'}",
+            summary=f"MCP tool {server}/{wire} {told if len(told) <= 200 else told[:197] + '...'}",
         )
 
     call.__name__, call.__qualname__, call.__module__ = label.rpartition(".")[2], label, "pyptr"
@@ -484,7 +486,6 @@ def _direct(spec: ServerSpec, tool: Mapping[str, Any], wire: str) -> Tool:
     schema, names = _accepted_schema(tool["schema"])
 
     def fn(ctx: Any, /, **arguments: Any) -> ToolResult:
-        from .._tools.files import accepted_image
         from .._tools.output import cap
 
         try:
@@ -493,8 +494,7 @@ def _direct(spec: ServerSpec, tool: Mapping[str, Any], wire: str) -> Tool:
             return ToolResult.of(str(error), is_error=True)
         text = result.text or ("" if result.structured is None else json.dumps(result.structured, ensure_ascii=False))
         content: list[Text | Image] = [Text(cap(text, RESULT_TOKENS))] if text else []
-        # checked here too, as a route that runs the calls itself sends the images as they come
-        return ToolResult([*content, *map(accepted_image, result.images)], value=result.value)
+        return ToolResult([*content, *result.images], value=result.value)
 
     return Tool(
         name=wire,

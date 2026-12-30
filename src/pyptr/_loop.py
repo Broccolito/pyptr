@@ -51,7 +51,6 @@ from ._types import (
     Block,
     Delta,
     Event,
-    Image,
     Message,
     ModelInfo,
     Provider,
@@ -792,8 +791,9 @@ class Run:
         return result
 
     def _answer_call(self, call: ToolCall, result: ToolResult) -> None:
-        content: list[Block] = [_tools.files.accepted_image(x) if isinstance(x, Image) else x for x in result.content]
-        self._add(Message("tool", content, tool_call_id=call.id, tool_name=call.name, is_error=result.is_error))
+        self._add(
+            Message("tool", list(result.content), tool_call_id=call.id, tool_name=call.name, is_error=result.is_error)
+        )
 
     # ---- without a prompt
 

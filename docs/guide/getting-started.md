@@ -424,6 +424,7 @@ Recording and replay work as in the terminal, `pyptr.replay(pyptr.last().noteboo
 - In your home folder, sessions are kept in a temporary folder that is removed when Python ends. Start
   Python in the folder of your project, or name a file with `pyptr.record()`.
 - pyptr's tests run on Linux with Python 3.12 to 3.15 and on macOS with Python 3.13. Windows has not been tested.
+  Free-threaded builds of Python are not supported: a stopped call can block later imports.
 
 ## Where to go next
 

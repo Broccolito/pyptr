@@ -397,7 +397,7 @@ def mcp_add(
 
     Raises:
         ConfigError: An argument is wrong or holds a secret, or the file is not usable. Nothing is changed then.
-        PermissionDenied: Code run by the model called it.
+        PermissionDenied: Code that the model wrote called it.
 
     Examples:
         >>> pyptr.mcp_add("files", "npx", ["-y", "@modelcontextprotocol/server-filesystem", "."])
@@ -434,7 +434,7 @@ def mcp_remove(name: str, *, scope: str = "user") -> bool:
         Whether it was there. Servers of other agents are removed in those agents.
 
     Raises:
-        PermissionDenied: Code run by the model called it.
+        PermissionDenied: Code that the model wrote called it.
 
     Examples:
         >>> pyptr.mcp_remove("files")

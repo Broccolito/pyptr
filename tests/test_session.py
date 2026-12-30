@@ -1741,6 +1741,14 @@ def test_what_the_agent_wrote_cannot_decide_for_the_person_later(later, isolated
     assert not (_config.home() / "settings.json").exists() and not (_config.home() / "auth.json").exists()
 
 
+def test_a_function_that_the_agent_wrote_starts_no_session_in_a_looser_mode():
+    helper = "def helper(mode):\n    return peter('x', ns={}, model=model, mode=mode).mode"
+    ns = ask([code(helper), "ok"], ns={"model": fake(lambda request: "ok")}, mode="auto").ns
+    assert [ns["helper"](mode) for mode in ("plan", "auto", None)] == ["plan", "auto", "auto"]
+    with pytest.raises(PermissionDenied, match="cannot start a session in the mode yolo"):
+        ns["helper"]("yolo")
+
+
 def test_what_the_person_answers_while_code_runs_is_still_stored(person):
     Path(".env").write_text("A=1")
     pyptr.trust()
