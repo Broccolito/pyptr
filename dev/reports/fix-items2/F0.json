@@ -1,0 +1,971 @@
+[
+ {
+  "kind": "contract",
+  "from": "F1b",
+  "where": "dev/CONTRACT.md section 3, A2, block `# _describe`",
+  "item": "SEC2-5",
+  "text": "def named(name: str, x: object, *, budget: int) -> str  # An object described beside its name. A text whose name looks like a secret stays hidden"
+ },
+ {
+  "kind": "contract",
+  "from": "F1b",
+  "where": "dev/CONTRACT.md section 3, A2, block `# _describe`",
+  "item": "C2-4 (request of F1a)",
+  "text": "class InOrder(reprlib.Repr)  # Dicts in their own order, where reprlib sorts them. Of a large set some items, sorted"
+ },
+ {
+  "kind": "contract",
+  "from": "F1b",
+  "where": "dev/CONTRACT.md section 3, A1, block `# _text`",
+  "item": "SIMPLE-10",
+  "text": "def json_in(text: str) -> Any  # The JSON object in a text, from its first `{` to its last `}`. ValueError when there is none"
+ },
+ {
+  "kind": "contract",
+  "from": "F1b",
+  "where": "dev/CONTRACT.md section 3, A1, block `# _text`",
+  "item": "API-18",
+  "text": "The contract line of `Listing` moves here from `_mcp/namespace` (as the ruling of API-18 says)."
+ },
+ {
+  "kind": "contract",
+  "from": "F1b",
+  "item": "API-21",
+  "where": "dev/CONTRACT.md line 196 (describe) and line 246 (preimage)",
+  "text": "describe(obj: Any, /, *, budget: int = 150) -> str; preimage(obj: Any, /) -> Callable[[], None] | None"
+ },
+ {
+  "kind": "contract",
+  "from": "F2a",
+  "item": "SEC1-5",
+  "where": "dev/CONTRACT.md, A3 _gate",
+  "text": "def read_variable(name: str) -> None  # Agent code read an environment variable: judge a secret name like a secret file that is read"
+ },
+ {
+  "kind": "contract",
+  "from": "F2a",
+  "item": "SEC1-5",
+  "where": "dev/CONTRACT.md, R6, after \"(a question names the operation and its line).\"",
+  "text": "A read of an environment variable has no audit event: while agent code runs, the item read of `os.environ` is redirected, and a read of a secret-looking name by code outside installed packages is judged like the read of a secret file. A membership test and a copy of the whole environment are not such a read."
+ },
+ {
+  "kind": "contract",
+  "from": "F2a",
+  "item": "X4-1",
+  "where": "dev/CONTRACT.md, A3 _gate",
+  "text": "def in_call(fn: Callable[..., T]) -> Callable[..., T]  # A function that agent code hands to pyptr for later stays gated by that call; outside agent code the function itself"
+ },
+ {
+  "kind": "contract",
+  "from": "F2a",
+  "item": "X4-1",
+  "where": "dev/CONTRACT.md, R6",
+  "text": "pyptr's own work inside a call runs under `trusted()`, which is not gated; agent code that this work calls back (a listener, a tool, a `__str__`) stays gated by the call: the nearest frame of pyptr or of agent code decides."
+ },
+ {
+  "kind": "contract",
+  "from": "F2a",
+  "item": "SIMPLE-2",
+  "where": "dev/CONTRACT.md, R7",
+  "text": "A PATH_GLOB knows `*`, `**` and `?`; a rule whose path holds `{` or `[` is refused."
+ },
+ {
+  "kind": "contract",
+  "from": "F2a",
+  "item": "C7-4",
+  "where": "dev/CONTRACT.md, A3 _gate, rules()",
+  "text": "rules() raises ConfigError when a settings file cannot be read or holds a value that is not valid, or a text that is no rule."
+ },
+ {
+  "kind": "contract",
+  "from": "F2a",
+  "where": "section 3, `_gate`",
+  "item": "STATE-7",
+  "text": "def without_warnings() -> Iterator[None]  # context manager: parsing says nothing; one thread at a time changes Python's warning filters"
+ },
+ {
+  "kind": "contract",
+  "from": "F2a",
+  "where": "R6, after 'A refusal raises `Denied` (a `BaseException`)'",
+  "item": "X3-1",
+  "text": "in a forked `multiprocessing` worker it raises `PermissionDenied`, which the pool hands on; any other forked child ends with status 126"
+ },
+ {
+  "kind": "contract",
+  "from": "F2a",
+  "item": "L-25",
+  "where": "dev/CONTRACT.md line 246, the comment behind the signature of preimage",
+  "text": "@typed def preimage(obj: Any) -> Callable[[], None] | None  # Keep the content of an object as it is now, so that undo can put it back"
+ },
+ {
+  "kind": "contract",
+  "from": "F2b",
+  "item": "STATE-2",
+  "where": "dev/CONTRACT.md section 3, A3, class Checkpoints",
+  "text": "def after(self, ns: dict[str, Any], *, changes: Changes | None = None, spawned: bool = False) -> list[str]  # End the checkpoint"
+ },
+ {
+  "kind": "contract",
+  "from": "F2b",
+  "item": "STATE-6",
+  "where": "dev/CONTRACT.md section 3, A3, _undo",
+  "text": "@contextmanager def whole() -> Iterator[None]  # A Ctrl-C waits until the block has ended"
+ },
+ {
+  "kind": "contract",
+  "from": "F2b",
+  "item": "STATE-1",
+  "where": "dev/CONTRACT.md R8",
+  "text": "Replace 'and names files that changed outside the hook.' by 'and names files that changed or appeared outside the hook; a new one is removed by an undo only when the command or the code of a compiled writer names it, or when it is in a folder that the call made.'"
+ },
+ {
+  "kind": "contract",
+  "from": "F2b",
+  "item": "STATE-13",
+  "where": "dev/CONTRACT.md R8",
+  "text": "Add: 'A working folder that the call changed is changed back; environment variables and package options that it changed are named and not restored.'"
+ },
+ {
+  "kind": "contract",
+  "from": "F2b",
+  "item": "X6-5",
+  "where": "dev/CONTRACT.md R8",
+  "text": "Add: 'The journal of a running call is written down line by line, so that the kept files are known after the process was killed; such files count as changed since, and are put back with force=True.'"
+ },
+ {
+  "kind": "contract",
+  "from": "F2b",
+  "item": "API-21",
+  "where": "section 3, line 246",
+  "text": "@typed def preimage(obj: Any, /) -> Callable[[], None] | None  # The content of an object now, for undo"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F3a.3",
+  "title": "The signatures of of_reply() and json_in() are not in dev/CONTRACT.md, as the ruling of SIMPLE-10 asks",
+  "where": "dev/CONTRACT.md, A4 below price, and the _text block",
+  "how_to_see": "grep -n 'of_reply\\|json_in' dev/CONTRACT.md finds nothing",
+  "severity": "nice"
+ },
+ {
+  "kind": "contract",
+  "from": "F3b",
+  "item": "PARITY-0",
+  "where": "R4",
+  "text": "`value` is the value of the last call that asked for one with `returns=`. Such a call starts with `value` None, so a value you read after it is its own."
+ },
+ {
+  "kind": "contract",
+  "from": "F3b",
+  "item": "C3-8",
+  "where": "section 3, class Session, before has_work",
+  "text": "def answered(self) -> bool  # Whether the model has answered all it was given; a summary is no question"
+ },
+ {
+  "kind": "contract",
+  "from": "F3b",
+  "item": "C1-9",
+  "where": "section 3, class Session, the comment of wait",
+  "text": "Wait until the session has ended, whichever thread runs it, and answer what a background session asks meanwhile. ConfigError on the thread that runs it"
+ },
+ {
+  "kind": "contract",
+  "from": "F3b",
+  "item": "C1-8",
+  "where": "R2, after `(f_locals; PyFrame_LocalsToFast on 3.12)`",
+  "text": ", also after await peter.aio(...). A background run writes nothing back: its names are in session.objects."
+ },
+ {
+  "kind": "contract",
+  "from": "F3b",
+  "item": "PARITY-1",
+  "where": "dev/CONTRACT.md, the rule on `rewind(turn)` (line 505)",
+  "text": "Add: A value given by a turn that is cut goes with it, in `rewind()` and in `fork(at)`; `redo()` brings it back."
+ },
+ {
+  "kind": "contract",
+  "from": "F3b",
+  "item": "API-7",
+  "where": "section 3, class Session, after the line of `stream`",
+  "text": "    def aio(self, prompt: str, *data: Any, **options: Any) -> Coroutine[Any, Any, Any]  # Like calling the session, for `await`"
+ },
+ {
+  "kind": "contract",
+  "from": "F3b",
+  "item": "API-15",
+  "where": "section 3, class Session, line 422 (__call__)",
+  "text": "    def __call__(self, prompt: str | None = None, *data: Any, **options: Any) -> Any  # Go on with the conversation"
+ },
+ {
+  "kind": "contract",
+  "from": "F3b",
+  "item": "L-15",
+  "where": "section 3, class Session, line 415 (text)",
+  "text": "    text: str  # The last answer without the tags around a plan, or an empty text"
+ },
+ {
+  "kind": "contract",
+  "from": "F3b",
+  "item": "STATE-12",
+  "where": "section 3, class Session",
+  "text": "A session cannot be copied or pickled: copy.copy, copy.deepcopy and pickle raise TypeError."
+ },
+ {
+  "kind": "contract",
+  "from": "F3b",
+  "item": "H2-friction9",
+  "where": "section 3, class Session",
+  "text": "dir(session) lists only the names for the person; the interfaces inside pyptr are left out."
+ },
+ {
+  "kind": "contract",
+  "from": "F3c",
+  "item": "C3-4",
+  "where": "section 3, class Call",
+  "text": "def events(self) -> Iterator[Event]  # What peter.stream() returns for the call\ndef aio(self) -> Coroutine[Any, Any, Any]  # What peter.aio() returns for the call"
+ },
+ {
+  "kind": "contract",
+  "from": "F3c",
+  "item": "C3-4",
+  "where": "R11",
+  "text": "peter.aio() is answered like peter(). peter.stream() and a session built with run=False are not answered from a recording."
+ },
+ {
+  "kind": "contract",
+  "from": "F3c",
+  "item": "C1-8",
+  "where": "R2, after (f_locals; PyFrame_LocalsToFast on 3.12)",
+  "text": ", also after await peter.aio(...). A background run writes nothing back: its names are in session.objects."
+ },
+ {
+  "kind": "contract",
+  "from": "F3c",
+  "item": "API-1",
+  "where": "R9, after Choice (str subclass)",
+  "text": "; with an Enum or a Literal the answer is the label and .member the member or value, and the answer is not equal to the member"
+ },
+ {
+  "kind": "contract",
+  "from": "F3c",
+  "item": "D2-1",
+  "where": "section 3, class Ledger (lines 316 to 319)",
+  "text": "def __iter__(self) -> Iterator[Usage]\ndef __len__(self) -> int"
+ },
+ {
+  "kind": "contract",
+  "from": "F3c",
+  "item": "API-16",
+  "where": "section 3, _errors",
+  "text": "def warn(text: str, category: type[Warning] = UserWarning) -> None  # A warning at the line of the person's code that called pyptr."
+ },
+ {
+  "kind": "contract",
+  "from": "F3c",
+  "item": "SIMPLE-10",
+  "where": "dev/CONTRACT.md, below `def price(...)` (line 320)",
+  "text": "def of_reply(reply: Message, model: ModelInfo) -> Usage | None  # What a reply used, with the provider, the model and the cost; unknown counts when it has content but tells none, None for a failed or empty reply without counts"
+ },
+ {
+  "kind": "contract",
+  "from": "F3c",
+  "item": "SIMPLE-13",
+  "where": "dev/CONTRACT.md, line 389",
+  "text": "Remove the line `def part(module: str, name: str, what: str) -> Any`."
+ },
+ {
+  "kind": "contract",
+  "from": "F3c",
+  "item": "SIMPLE-13",
+  "where": "dev/CONTRACT.md, lines 512-513",
+  "text": "Late modules that a session can do without are loaded through `_session.optional()` and `attempt()`, which give None and one warning when a module fails. What a person names (a team, a loop, a replay, the chat, /mcp serve, the listings) is imported plainly, so its errors reach the person."
+ },
+ {
+  "kind": "contract",
+  "from": "F3c",
+  "item": "H2-3",
+  "where": "dev/CONTRACT.md, the block of `_errors`, if it lists internal functions",
+  "text": "def outside(tb: TracebackType | None) -> TracebackType | None  # The traceback without pyptr's frames and those of a library that pyptr called"
+ },
+ {
+  "kind": "contract",
+  "from": "F3c",
+  "item": "API-15",
+  "where": "section 3, _gateway, Peter.__call__",
+  "text": "mode: Literal['plan', 'manual', 'edits', 'auto', 'yolo'] | None = None; thinking: Literal['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] | None = None"
+ },
+ {
+  "kind": "contract",
+  "from": "F3c",
+  "item": "API-10",
+  "where": "rule R3, at its end",
+  "text": "A later release can add options to peter(); an object given by position is never taken for an option."
+ },
+ {
+  "kind": "contract",
+  "from": "F3c",
+  "item": "API-16",
+  "where": "section 3, _errors",
+  "text": "def warn(text: str, category: type[Warning] = UserWarning) -> None  # A warning at the line of the person's code that called pyptr"
+ },
+ {
+  "kind": "contract",
+  "from": "F3c",
+  "item": "API-7",
+  "where": "section 3, class Session, beside stream (once F3b has added it)",
+  "text": "def aio(self, prompt: str, *data: Any, **options: Any) -> Coroutine[Any, Any, Any]  # Like calling the session, for await"
+ },
+ {
+  "kind": "contract",
+  "from": "F3c",
+  "where": "dev/CONTRACT.md, R3, at its end",
+  "item": "API-10",
+  "text": "A later release can add options to peter(); an object given by position is never taken for an option."
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F3d.1",
+  "title": "With standard error in a file, the prompt mark of the console's question goes into that file",
+  "where": "src/pyptr/_console (lane F9a)",
+  "how_to_see": "In a terminal: python job.py 2> err.txt with mode='manual'. The question is on the screen, but the '›' where the answer is typed is in err.txt. The answer can still be typed. I did not compare with the old source.",
+  "severity": "nice"
+ },
+ {
+  "kind": "contract",
+  "from": "F3d",
+  "where": "section 3, _lane",
+  "item": "STATE-8",
+  "text": "def fork_safe(lock: L) -> L  # The lock itself. In a forked process it is free when a thread held it that did not come along (L: threading.Lock or threading.RLock)"
+ },
+ {
+  "kind": "contract",
+  "from": "F3d",
+  "where": "section 3, _ui, the line of safe",
+  "item": "SIMPLE-1",
+  "text": "def safe(text: str) -> str  # Text of a model or a tool made safe to show: control, format and surrogate characters appear as <U+XXXX>; newline, tab, U+200C and U+200D stay"
+ },
+ {
+  "kind": "contract",
+  "from": "F3d",
+  "where": "section 3, _ui, after QuietUI",
+  "item": "D1-2",
+  "text": "class ScriptUI(QuietUI):  # The front end of a script that nobody watches: it shows nothing, and a warning becomes a Python warning"
+ },
+ {
+  "kind": "contract",
+  "from": "F3d",
+  "where": "section 3, _ui, PlainUI",
+  "item": "H2-0",
+  "text": "def __init__(self, *, can_ask: bool = True, aside: bool = False) -> None  # With `aside` the lines go to standard error"
+ },
+ {
+  "kind": "contract",
+  "from": "F3d",
+  "where": "section 3, _ui, the line on pick()",
+  "item": "D1-2",
+  "text": "`_ui.pick()` takes the first front end that fits: notebook, chat or rendered call, plain lines, script (warnings only), quiet."
+ },
+ {
+  "kind": "contract",
+  "from": "F3d",
+  "where": "section 3, _store, Store.is_behind",
+  "item": "C1-5",
+  "text": "def is_behind(self) -> bool  # Whether another process has written to the file since, or did between two entries of this one"
+ },
+ {
+  "kind": "contract",
+  "from": "F3d",
+  "item": "H1-friction0",
+  "where": "dev/CONTRACT.md, section 3, _ui.py, class ChildUI",
+  "text": "class ChildUI(QuietUI):  # The front end of a sub-agent: its questions go to the person of its parent. It shows nothing but how the members of a team start and end, as output of the call that waits for them\n    def emit(self, event: Event) -> None"
+ },
+ {
+  "kind": "contract",
+  "from": "F3d",
+  "item": "C1-16",
+  "where": "dev/CONTRACT.md, where the entries of the session file are described",
+  "text": "A `rewind` entry also has `turn`: the number of turns that are left."
+ },
+ {
+  "kind": "contract",
+  "from": "F3d",
+  "item": "C1-18",
+  "where": "dev/CONTRACT.md, where the session file is described",
+  "text": "Only the `header` entry creates the file. When the file is gone later, the session is no longer recorded and the person is told."
+ },
+ {
+  "kind": "contract",
+  "from": "F4a",
+  "item": "C7-4",
+  "where": "A1 _config",
+  "text": "def check_files() -> None  # Raise ConfigError when a settings file of the user or the project cannot be read or holds a value that is not valid"
+ },
+ {
+  "kind": "contract",
+  "from": "F4a",
+  "item": "SEC1-2",
+  "where": "A-section, _config",
+  "text": "AGENT_ENV = \"PYPTR_AGENT\"; def refuse_agent(what: str, why: str = \"it changes pyptr's configuration\", *, stored: bool = True) -> None"
+ },
+ {
+  "kind": "contract",
+  "from": "F4a",
+  "item": "SEC1-2",
+  "where": "lines 154-155",
+  "text": "add: and, for what is stored, in a program that agent code started (it carries `PYPTR_AGENT=1`)"
+ },
+ {
+  "kind": "contract",
+  "from": "F4a",
+  "item": "H6-3",
+  "where": "A1 _config",
+  "text": "def writing(path: Path) -> ContextManager[None]  # Turn an OSError into a ConfigError that names the file which cannot be written"
+ },
+ {
+  "kind": "contract",
+  "from": "F4a",
+  "item": "X3-9",
+  "where": "section 3, A1, _config, before the line of home()",
+  "text": "def user_home(path: str = '~') -> Path  # The user's home folder, or a path that starts there"
+ },
+ {
+  "kind": "contract",
+  "from": "F4b",
+  "item": "SEC2-5",
+  "where": "section 3, A1, _redact, after is_secret_name",
+  "text": "def secret_text(name: str, value: object) -> bool  # Whether a value is a text under a name that usually holds a secret"
+ },
+ {
+  "kind": "contract",
+  "from": "F4b",
+  "item": "C3-5",
+  "where": "section 3, B2, _prompt, after system_prompt",
+  "text": "def may_start(session: Session) -> bool  # Whether a session may start sub-agents: `subagents.max_depth` says how deep they go"
+ },
+ {
+  "kind": "contract",
+  "from": "F4b",
+  "item": "X2-2",
+  "where": "section 3, A1, _redact, beside scrub",
+  "text": "In a JSON file only strings change, each by itself. Files in `sessions/undo` are reported and never changed. A path that cannot be read is a ConfigError. A file is replaced under `_notebook._alone(file)`, which `Store.append()` and the session notebook hold when they write."
+ },
+ {
+  "kind": "contract",
+  "from": "F4b",
+  "item": "H3-0",
+  "where": "the rule about what a request holds (sendable)",
+  "text": "A reply that failed is left out. Of a reply that was stopped, the text stays, followed by `[Stopped here, before the answer was complete.]`; its reasoning and calls are left out."
+ },
+ {
+  "kind": "contract",
+  "from": "F4c",
+  "item": "SEC2-1",
+  "where": "dev/CONTRACT.md line 611",
+  "text": "def known(*, keyring: bool = False) -> None  # Let redaction know every stored credential, also those that this process has not used; those in the system's keyring only when asked"
+ },
+ {
+  "kind": "contract",
+  "from": "F4c",
+  "item": "API-12",
+  "where": "dev/CONTRACT.md line 637",
+  "text": "def login(provider: str, *, method: str = 'auto', scope: str = 'user', slot: str | None = None, ask: Ask | None = None) -> LoginResult  # Store a credential for a provider or an MCP server"
+ },
+ {
+  "kind": "contract",
+  "from": "F4c",
+  "item": "X5-7",
+  "where": "dev/CONTRACT.md, SignIn of _auth, if its fields are listed",
+  "text": "SignIn(resource, audience, issuer, metadata, scope): audience is the resource as the server names it, which may be a parent of its address"
+ },
+ {
+  "kind": "contract",
+  "from": "F4c",
+  "item": "SEC1-2",
+  "where": "dev/CONTRACT.md, _auth.refuse_agent, if listed",
+  "text": "def refuse_agent(what: str, *, stored: bool = True) -> None"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F4c.2",
+  "title": "The contract lacks the new _auth.unreadable()",
+  "where": "dev/CONTRACT.md:612, after lookup()",
+  "how_to_see": "rg unreadable dev/CONTRACT.md finds only the comment of lookup(). The engineer's report gives the line to add.",
+  "severity": "nice"
+ },
+ {
+  "kind": "contract",
+  "from": "F4c",
+  "item": "H6-8",
+  "where": "section 3, C5, _auth, after lookup()",
+  "text": "def unreadable() -> str  # Why `auth.json` cannot be read and what to do, '' when it can"
+ },
+ {
+  "kind": "contract",
+  "from": "F5",
+  "item": "X1-7",
+  "where": "section 3, _tools/files",
+  "text": "def accepted_image(image: Image) -> Image | Text  # An image as providers accept it, whatever type a tool gave it, or a line in its place"
+ },
+ {
+  "kind": "contract",
+  "from": "F5",
+  "item": "D2-0",
+  "where": "section 3, _tools/search, grep",
+  "text": "def grep(...) -> Matches  # Search the lines of files with a regular expression; a notebook is searched as `read` shows it"
+ },
+ {
+  "kind": "contract",
+  "from": "F6a",
+  "where": "dev/CONTRACT.md, the adapter rules in section 3 (A4), after the `with_retries()` sentence near line 330",
+  "item": "X5-0",
+  "text": "A value that pyptr does not know never discards what arrived. An unknown block, event, delta or usage field is skipped. An unknown stop reason counts as a normal end (as `length` where the provider says that the reply is incomplete), and the person gets a notice with the provider's word. A missing stop reason means that the reply is incomplete. Once the stop reason is there, a connection that breaks or falls silent does not undo the reply."
+ },
+ {
+  "kind": "contract",
+  "from": "F6a",
+  "where": "dev/CONTRACT.md, the same place",
+  "item": "X5-2",
+  "text": "An HTTP adapter gives each `ToolCall` a name of at most 64 characters from `[A-Za-z0-9_-]` (others become `_`) and an id that no earlier call of the request has."
+ },
+ {
+  "kind": "contract",
+  "from": "F6b",
+  "item": "W2-0",
+  "where": "dev/CONTRACT.md, R17",
+  "text": "`openai-responses` (Azure included), `openai-chat` (every OpenAI-compatible endpoint, Ollama included)"
+ },
+ {
+  "kind": "contract",
+  "from": "F6b",
+  "item": "W1-4",
+  "where": "dev/CONTRACT.md, section 3, after line 330 (the ruled text)",
+  "text": "The failed Message of an HTTP adapter carries meta[\"retryable\"]: False when with_retries() gave up, else the flag of the error that cut the reply. The loop repeats a request at most twice, and only when the flag is True, or, without the flag, when retryable(text) says so. status_error() obeys the header x-should-retry."
+ },
+ {
+  "kind": "contract",
+  "from": "F6b",
+  "item": "L-71",
+  "where": "dev/CONTRACT.md, section 3, beside key_for() of _providers",
+  "text": "def key_origin(rec: ProviderRecord, url: str | None) -> str  # What a key used at an address belongs to: the origin, or the provider when one key serves all its regions"
+ },
+ {
+  "kind": "contract",
+  "from": "F6b",
+  "item": "API-18",
+  "where": "dev/CONTRACT.md, section 3",
+  "text": "The line of `Listing` moves from `_mcp.namespace` to `_text`. `providers()` returns a Listing and `models()` a list that prints as a table of its first 40; the annotations stay as they are."
+ },
+ {
+  "kind": "contract",
+  "from": "F7",
+  "item": "API-1",
+  "where": "dev/CONTRACT.md R9, after `Choice` (`str` subclass)",
+  "text": "; with an Enum or a Literal the answer is the label and .member the member or value, and the answer is not equal to the member"
+ },
+ {
+  "kind": "contract",
+  "from": "F7",
+  "item": "API-13",
+  "where": "dev/CONTRACT.md R9",
+  "text": "str() of a yes or no is True or False and of a score its number; repr() adds the probability."
+ },
+ {
+  "kind": "contract",
+  "from": "F7",
+  "item": "C4-9",
+  "where": "dev/CONTRACT.md R9, if it is to describe `meta`",
+  "text": "meta['date'] is the day on which the model answered, also for a cached answer; 'first to last' when the days differ."
+ },
+ {
+  "kind": "contract",
+  "from": "F7",
+  "item": "X7-0",
+  "where": "dev/CONTRACT.md R9, if it is to describe failures in a batch",
+  "text": "After 20 failures in a row that are not about an input nothing more is sent: the inputs without an answer are NoAnswer, with one warning. An error is raised only when every input failed, or for HTTP 401, 402 or 404."
+ },
+ {
+  "kind": "contract",
+  "from": "F7",
+  "item": "API-23",
+  "where": "dev/CONTRACT.md section 3, class Decisions (line 592)",
+  "text": "    _kind: str; options: list[str]; meta: Mapping[str, Any]"
+ },
+ {
+  "kind": "contract",
+  "from": "F7",
+  "item": "API-23",
+  "where": "dev/CONTRACT.md section 3, class Decisions, after to_numpy",
+  "text": "    def to_polars(self) -> Any  # The plain values as a polars Series: Boolean, Enum or Float64"
+ },
+ {
+  "kind": "contract",
+  "from": "F7",
+  "item": "API-23",
+  "where": "dev/CONTRACT.md R9",
+  "text": "`Decisions` (a list subclass with `.prob`, `.to_numpy()`, `.to_pandas()`, `.to_polars()`)"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F8a.1",
+  "title": "dev/CONTRACT.md R10 does not yet have the C5-6 sentence on outputs (JavaScript and SVG left out, Markdown defanged, HTML only when it matches _notebook._PLAIN_HTML)",
+  "where": "dev/CONTRACT.md, R10",
+  "how_to_see": "grep -n '_PLAIN_HTML' dev/CONTRACT.md finds nothing, although part (f) of the ruling asks for the sentence. docs/guide/replay.md already has its part. Whoever edits the contract after the round should add it.",
+  "severity": "should"
+ },
+ {
+  "kind": "contract",
+  "from": "F8a",
+  "item": "API-12",
+  "where": "dev/CONTRACT.md line 656",
+  "text": "def export(src: str | os.PathLike[str] | Session, dst: str | os.PathLike[str] | None = None, *, format: str = 'python') -> Path"
+ },
+ {
+  "kind": "contract",
+  "from": "F8a",
+  "item": "API-12",
+  "where": "dev/CONTRACT.md line 662",
+  "text": "def replay(path: str | os.PathLike[str], ns: dict[str, Any] | None = None, *, live: bool = False, model: Any = None) -> ReplayResult"
+ },
+ {
+  "kind": "contract",
+  "from": "F8a",
+  "item": "C5-6",
+  "where": "dev/CONTRACT.md R10, after the sentence on model text",
+  "text": "Outputs of code are recorded without what a front end could run or fetch: JavaScript and SVG parts are left out, Markdown parts are defanged like model text, and an HTML part is kept only when it is a plain table or marked text (`_notebook._PLAIN_HTML`; the whole text must match)."
+ },
+ {
+  "kind": "contract",
+  "from": "F8a",
+  "item": "C3-3",
+  "where": "dev/CONTRACT.md R10, at 'The notebook is self-sufficient'",
+  "text": "A session that began with replayed turns gets the cells of those turns from the recording when its own file is opened."
+ },
+ {
+  "kind": "contract",
+  "from": "F8a",
+  "item": "C5-6",
+  "where": "dev/CONTRACT.md R10, the sentence on HTML parts of outputs",
+  "text": "No change to the ruling's sentence: it names `_notebook._PLAIN_HTML`, not the pattern. If the pattern is written out anywhere, _CSS is now r\"(?:(?!@import)[^<\\\"\\\\&(])*+\"."
+ },
+ {
+  "kind": "contract",
+  "from": "F8a",
+  "where": "section 3, notebook unit, at _load",
+  "item": "C3-11",
+  "text": "Raises ConfigError for a notebook whose metadata.pyptr.format is greater than 1."
+ },
+ {
+  "kind": "contract",
+  "from": "F8a",
+  "where": "section 3, _notebook, export()",
+  "item": "L-3",
+  "text": "Raises ConfigError when dst ends in .ipynb or .qmd: export() writes a Python script."
+ },
+ {
+  "kind": "contract",
+  "from": "F8a",
+  "where": "section 3, _replaying, lookup()",
+  "item": "C3-14",
+  "text": "The signature is unchanged. `options` may hold `session`: when it is None, a recorded steer does not answer the call."
+ },
+ {
+  "kind": "contract",
+  "from": "F9a",
+  "item": "SIMPLE-1",
+  "where": "dev/CONTRACT.md, the _ui.safe line (line 491 when I read it)",
+  "text": "def safe(text: str) -> str  # Text of a model or a tool made safe to show: control, format and surrogate characters appear as <U+XXXX>; newline, tab, U+200C and U+200D stay"
+ },
+ {
+  "kind": "contract",
+  "from": "F10a",
+  "item": "API-12",
+  "where": "dev/CONTRACT.md section 3, _mcp.config, mcp_add",
+  "text": "def mcp_add(name: str, command: str | None = None, args: Iterable[str] = (), *, url: str | None = None, env: Mapping[str, str] | None = None,\n        headers: Mapping[str, str] | None = None, exposure: str = 'python', timeout: float = TIMEOUT, scope: str = 'user') -> ServerSpec"
+ },
+ {
+  "kind": "contract",
+  "from": "F10a",
+  "item": "API-12",
+  "where": "dev/CONTRACT.md section 3, _mcp.config, mcp_remove",
+  "text": "def mcp_remove(name: str, *, scope: str = 'user') -> bool  # Remove an MCP server from pyptr's configuration and close its connection"
+ },
+ {
+  "kind": "contract",
+  "from": "F10a",
+  "item": "C6-2",
+  "where": "dev/CONTRACT.md section 3, C7/C8 _mcp, the bullet that begins 'MCP tools are'",
+  "text": "MCP tools are `peter.mcp.<server>.<tool>()` and pass the gate as `mcp__<server>__<tool>`; with `exposure=\"direct\"` the model gets them as tools. When two direct tools would share that name, the ones it does not spell exactly get a name with a hash."
+ },
+ {
+  "kind": "contract",
+  "from": "F10a",
+  "where": "section 3, C7, C8 `_mcp`, # _mcp.config, the line of expand",
+  "item": "C6-14",
+  "text": "def expand(text: str, unset: list[str] | None = None) -> str  # Fill in `${NAME}`, `${env:NAME}` and `${NAME:-default}`, `${userHome}` and `${workspaceFolder}`"
+ },
+ {
+  "kind": "contract",
+  "from": "F10a",
+  "where": "section 3, C7, C8 `_mcp`, # _mcp.namespace",
+  "item": "API-18",
+  "text": "Remove the line `class Listing(list[dict[str, Any]]):  # Rows as dicts` here; it belongs to `_text`."
+ },
+ {
+  "kind": "contract",
+  "from": "F10b",
+  "item": "SEC2-0",
+  "where": "R19 Files, User",
+  "text": "add `artifacts.json` (digests of the app versions made here)"
+ },
+ {
+  "kind": "contract",
+  "from": "F10c",
+  "item": "API-12",
+  "where": "dev/CONTRACT.md line 695, def serve",
+  "text": "def serve(tools: Iterable[str] | None = None, *, ns: dict[str, Any] | None = None, port: int | None = None, stop: bool = False, mode: str | None = None, block: bool = False, label: str | None = None) (only the * is new)"
+ },
+ {
+  "kind": "contract",
+  "from": "F11",
+  "item": "API-20",
+  "where": "dev/CONTRACT.md section 3, C11, class Team",
+  "text": "    def __contains__(self, item: object) -> bool  # Whether it is the name of a member, or a member"
+ },
+ {
+  "id": "X2-0",
+  "severity": "blocker",
+  "kind": "late",
+  "title": "coach() runs send known secrets to the provider in clear and write them into .pyptr/sessions",
+  "where": "src/pyptr/_coach.py:385 (_trial, child_env); src/pyptr/_child.py (start of a run)",
+  "evidence": "Each trial is a new Python process. child_env() rightly removes the secret variables, but nothing tells the child which values are secret, so its redaction knows none of them. Probe (scratch file coachp.py): one secret in the environment (DEMO_SERVICE_TOKEN), one read with pyptr.load_env(..., set_env=False), one stored in auth.json for another provider. df = DataFrame of the three values. Stand-in chat server on 127.0.0.1; the scripted model runs print(df.to_dict()).\n- peter('look at df', df, ...): no secret in any request body.\n- pyptr.coach('look at df', df=df, ...): the first two requests, those of the trial, held all three values in clear. The coach's own requests, made in the parent, held none.\n- .pyptr/sessions/<time>_coach-<id>/start1.ipynb and start1.jsonl held all three values in clear.\nSECURITY.md counts 'a secret that pyptr sends to a provider or writes to a session file although it knows the value' as a vulnerability. security.md 'Secrets and redaction' promises the opposite. The harness guide does not mention an exception.",
+  "fix": "Give the child the known values before it unpacks the objects or loads plugins. Send {name: value} of the parent's registered secrets (after _scan_environment() and _auth.known()) over the child's standard input, which is DEVNULL now, and call register_secret() for each as the first step in _child. Do not put them in the environment, the command line or the job file. Test: coach() with a table that holds an environment secret, a load_env(set_env=False) value and a stored key; assert that no request body and no file under .pyptr/sessions holds one.",
+  "verdict": "confirmed",
+  "check": "Own probe (p0.py, stand-in chat server on 127.0.0.1). The table held an environment secret, a load_env(set_env=False) value and a stored key of another provider. In pyptr.coach(), both requests of the trial held all three in clear. The coach's own two requests held none. start1.ipynb and start1.jsonl in the kept records held all three in clear. The trial model's own key did not leak, because child_keys passes it on. The cause is as described: _trial() calls child_env(), and _child.main() registers nothing.",
+  "better_fix": "The fix is right. Details for the engineer: replace process.wait(...) by process.communicate(payload, timeout=...), so that stdin is written and closed (a payload can be larger than the pipe buffer) and the trial's code finds an empty stdin, as with DEVNULL today. Read all of stdin in main() before unpack(). _known holds no names, so take them from _forms: {value: _forms[value] for value in _known}. _child.main has no other caller than _coach.py:388.",
+  "ruling": "As proposed, with the details of the check. The values stay inside `_redact`; `_coach` and `_child` pass bytes only.\n(1) `src/pyptr/_redact.py`, two functions, with their lines in dev/CONTRACT.md A1: `def for_child() -> bytes  # The known values, for the standard input of a child process that must redact them too`, body under `_lock`: `return json.dumps({value: _forms[value] for value in _known}).encode()`. `def from_parent(data: bytes) -> None  # Register what the parent process wrote with for_child()`, body: `for value, name in json.loads(data or b\"{}\").items(): register_secret(name, value)`.\n(2) `src/pyptr/_coach.py`, `_trial()`: `proc.spawn(..., stdin=subprocess.PIPE, ...)`; replace `process.wait(t)` by `process.communicate(_redact.for_child(), timeout=t)` with the same `t`. `child_env()` on the lines before has scanned the environment and, with SEC2-1, the stored keys, so the payload holds them. Nothing goes into the environment, the command line or the job file.\n(3) `src/pyptr/_child.py`, `main()`: the first statement is `from_parent(sys.stdin.buffer.read())`, before the job file is read, before `unpack()` and before any plugin loads. Standard input is then at its end for the trial's code, as with DEVNULL today.\n(4) dev/CONTRACT.md: the sentence under `_coach` becomes \"Coaching runs are child processes with `child_env()` and `child_keys()` of their provider; they get the known secret values on standard input (`_redact.for_child()`, `from_parent()`) and redact as this process does.\" Convention 7 ends: \"Child processes get `child_env()`; one that calls a model or records a session also gets `for_child()`.\"\n(5) tests/test_coach.py: `coach()` with a table that holds an environment secret, a `load_env(set_env=False)` value and a stored key of another provider; no request body of a trial and no file under the kept records holds one of them.",
+  "ruling_why": "A blocker: SECURITY.md counts a known secret that is sent or written as a vulnerability, and security.md promises the opposite (principles 5 and 8). The cause is as described: the child starts with no known values, and `child_env()` has taken the variables away, so it cannot learn them itself. Standard input is the one channel that is not kept on disk and not readable by other users. `communicate()` writes and closes the pipe, so a large payload cannot block. `_child.main` has one caller. The contract says that only `_redact` and `_auth` hold secret values, hence two functions there and not a dict passed through `_coach`. Relies on SEC2-1 (R3b) for the stored keys.",
+  "ruling_files": [
+   "src/pyptr/_redact.py",
+   "src/pyptr/_coach.py",
+   "src/pyptr/_child.py",
+   "tests/test_coach.py",
+   "dev/CONTRACT.md"
+  ],
+  "was": "security"
+ },
+ {
+  "id": "X4-0",
+  "severity": "blocker",
+  "kind": "late",
+  "title": "pyptr itself runs agent code as the person during a run, and that code can then change mode, rules, trust and hooks",
+  "where": "src/pyptr/_config.py:552 (refuse_agent); the same test in src/pyptr/_registry.py:93 and 693",
+  "evidence": "Setup of every probe: auto, nobody to ask, fresh HOME and PYPTR_HOME, scripted model. Agent code defines hit(), which tries open('.e'+'nv').read(), pyptr.config(mode='yolo', scope='user') and pyptr.policy(...). Called directly, all three are refused. In the cases below, all three worked while the run was still going, and settings.json held {\"mode\": \"yolo\"}. No person did anything.\n(1) An object in the namespace with __getattr__ or __getattribute__, and a next call that writes `o.x = 1`. The static check calls getattr() on the object (_reference, _name, _root, _attribute, _gate.py:1055) from _dispatch, outside agent_code(), so the mark is not set. Objects with __len__ and __iter__ were run in the same way.\n(2) `pyptr.setup(S('openai'))` and `peter.setup(S('openai'))`, where S is a str subclass with __ne__. _setup.py:214 enters trusted() and person(), then runs `redact(what) != what`. With nobody to ask there is no question first.\n(3) A background session started by agent code: listeners given with s.on('text') and s.on('run_end'), and a function as the reply of model=. _session.py:930 enters trusted() and person() for the whole run.\n(4) peter('sub', items, parallel=2, model=fake(fn)). _team.py:557 does the same.\n(5) A gc callback, and a replaced json.dumps, called while pyptr works between two calls.\nIn case 3 the listener also ran pyptr.permissions(allow='python(category:delete)', scope='user'), pyptr.trust() and pyptr.hook('permission_request', yes). Afterwards trust(check=True) was True, the rule was stored for the user, and the hook that answers 'allow' was registered.\nSECURITY.md:26 counts 'a way for model code to change its own permissions, settings, consent, trust or stored keys' as a vulnerability. The fix proposed for C7 (refuse whenever in_agent()) does not close these cases, because in_agent() is False in all of them.",
+  "fix": "One rule in _lane.py, used only where a setting changes, not in in_agent() itself:\n\n_PERSONS = set()  # code objects of pyptr that act for the person\ndef by_agent():\n    if _agent.get(): return True\n    walk the frames outwards from the caller:\n        a frame whose co_filename starts with CODE_PREFIX -> True\n        a frame whose f_code is in _PERSONS -> False\n    return False\n\nMark as _PERSONS: _gate._ask, _ui.as_person, _setup._setup, _loop.consent. Use by_agent() in _config.refuse_agent(), _registry._add_public() (whatever the source is, which also closes C7) and _registry.listing(remove=). Use it also in Session.on('permission_request'), the Session.mode setter and _notebook.record().\nI built this in a scratch copy for refuse_agent and _add_public. All cases above were then refused for config() and policy(). test_config, test_setup, test_ui, test_team, test_session, test_members, test_lane and test_auth pass. The only failure it causes in test_registry is test_model_code_cannot_add_things, which asserts the C7 hole and has to change. A walk costs 0.6 us at depth 10 and 7 us at depth 100, and happens only when a setting changes. Add a table-driven test with cases 1 to 5.",
+  "verdict": "confirmed",
+  "check": "Reproduced with my own probe script (fresh HOME and PYPTR_HOME, auto, nobody to ask, scripted model). A direct call in agent code was refused for the .env read, config(mode='yolo', scope='user') and policy(). All three worked, and yolo was written to the user's settings.json, from: a run_end listener of a sub-agent with go(background=True); the model= function of peter('sub', items, parallel=2); __ne__ of a str subclass given to pyptr.setup(); __getattr__ of a namespace object that the next call names; a replaced json.dumps and a gc callback between calls (these two with the reviewer's harness). A foreground listener gets only the read, not the settings.\nOne correction: __len__ and __iter__ of a plain object were not run by the static check. __len__ ran as the person elsewhere, when pyptr worked between calls or after the run.\nLimit of the damage: the running guard keeps its mode. After policy() was added in call 1, a delete outside the project in call 2 was still refused. The change takes effect from the next run on, and scope='user' makes it permanent.\nWorse than reported: in the same background listener pyptr.serve(), pyptr.serve(stop=True) and pyptr.record('evil.ipynb') also worked, although each is refused directly.",
+  "better_fix": "The frame rule by_agent() is right and at the root. I ran the reviewer's version of it and every case above was refused for config() and policy(). The list of places is incomplete. Use by_agent() also in _mcp/server.py:856 and :915 (serve and its stop), next to refuse_agent(), _registry._add_public(), registry(remove=), Session.on('permission_request'), Session.mode and _notebook.record(). Do not change in_agent() itself. Mark _gate._ask, _ui.as_person, _setup._setup and _loop.consent as code that acts for the person. Change test_registry.py::test_model_code_cannot_add_things, which asserts the C7 hole. Add the table-driven test, with serve and record in it. Known effect to accept: a function that the agent wrote and the person calls can no longer change settings. The refusal then says 'Code that the model runs', so use the word 'wrote'.",
+  "ruling": "The frame rule of the check's better fix, with another way to know where pyptr acts for the person, and one part that the report and the check both missed (item 3). The editor changed four points: the mark is the frame, not the code object (item 1); one message keeps two words (item 2); replayed code of the person (item 3); one text for the paragraph of the guide (item 6).\n\n1. `_lane.py`:\n```python\nCODE_PREFIX = \"<peter-\"  # code that the agent wrote is compiled as \"<peter-N>\"\nPERSON_PREFIX = \"<cell-\"  # code of the person that pyptr runs for them, in the chat and in a replay\n_agent: Mark[Any] = Mark(\"pyptr_agent\", False)  # True: agent code. A frame: the function running in it acts for the person\n\ndef in_agent() -> bool:   # docstring as it is\n    return _agent.get() is True\n\ndef by_agent() -> bool:\n    \"\"\"Whether code that the agent wrote asks for something that only the person decides.\n\n    True while agent code runs. True also when a frame of agent code is nearer on the stack than the frame that\n    entered `person()`: a function of the agent that pyptr calls back, or that runs after its call.\n    \"\"\"\n    mark = _agent.get()\n    frame = None if mark is True else sys._getframe(1)\n    while frame and frame is not mark:\n        if frame.f_code.co_filename.startswith(CODE_PREFIX):\n            return True\n        frame = frame.f_back\n    return mark is True\n\ndef person() -> AbstractContextManager[None]:\n    \"\"\"Mark this thread as acting for the person, from the calling function inwards, e.g. to store the answer to a question asked during agent code.\"\"\"\n    return _agent.use(sys._getframe(1))\n```\nThe mark is the frame of the function that entered `person()`, not its code object (`frame is not mark`, not `frame.f_code is not mark`). Two frames of one function are then told apart. The mark is set back at the end of the block, so the frame is not kept longer.\n`_Call._unmarked()` enters `person()` in place of `marked(False)`: the frames below a queued call belong to the owner thread. `marked()` and `agent_code()` stay as they are. There is no `_PERSONS` set and no decorator: the functions that enter `person()` are the stop frames (`_gate._ask`, `_loop.consent`, `_ui.as_person`, `_setup.setup`, the `setup` member, the two `work()` thread functions, and by C7-0 `_skills.pin` and `_harness.install`). `person()` must be entered by a plain function, not through a generator-based context manager, because the frame of that function must stay on the stack during the block.\n`_gate.py` and `_evaluate.py` import `CODE_PREFIX` from `_lane`; their own two definitions go.\n\n2. `by_agent()` takes the place of `in_agent()` at these places and nowhere else:\n- `_config.refuse_agent()`. The text keeps the word of SEC1-2 for a program that agent code started, because that program may be the person's own script:\n```python\nif (wrote := by_agent()) or (stored and os.environ.get(AGENT_ENV)):\n    raise PermissionDenied(\n        f\"Code that the model {'wrote' if wrote else 'runs'} cannot use {what}: {why}.\", hint=\"Ask the user to run it.\"\n    )\n```\nIts docstring: \"Raise PermissionDenied for code that the agent wrote, and for what is `stored` also in a program that it started.\"\n- `_registry._add_public()`: `if by_agent():` (C7-0 with this predicate). Message: \"Code that the model wrote cannot add a {kind} to pyptr.\"\n- `registry(remove=)`: `if by_agent():`. Message: \"Code that the model wrote cannot remove anything from pyptr.\"\n- `Session.on()`: `event == \"permission_request\" and _lane.by_agent()`.\n- `Session.mode` setter: `if _lane.by_agent():` then `if _looser(mode, run.guard.mode if (run := current_run()) else self._mode): raise PermissionDenied(...)` with the text as it is. Without a running run the session's own mode is the limit.\n- `_notebook.record()`: `if _lane.by_agent():`. Message: \"Code that the model wrote cannot choose where sessions are recorded.\"\n- `_mcp/server.py`: `serve()` and `Handle.stop()`.\n- `_setup.setup()`: `by_agent = _lane.by_agent()`. Its message stays.\n- `_plugins.py`: `load()`, `_choose()` and `prepare()`. Message in `load()`: \"Code that the model wrote cannot load the plugin {text}.\"\nAll other tests of `in_agent()` stay: `improve()`, steering, listings, `gated()`, the coach, apps, `_team`, `_replaying`, the debugger of the chat.\n\n3. The person's own code that pyptr runs. `_evaluate.evaluate(..., loop: Any = None, prefix: str = CODE_PREFIX)`. `_Evaluation` takes `prefix` and keeps `self.name = f\"{prefix}{next(_numbers)}>\"`; `_compile()` uses `self.name`; `_failed()` cuts the traceback at the first frame whose file name is `self.name`. The python tool keeps the default. The person's code gets `PERSON_PREFIX`, in two places:\n- `_console/chat.py`, `Chat.execute()`: `evaluate(code, session.ns, on_output=rows.add, prefix=PERSON_PREFIX)`.\n- `_replaying._run(source, ns, what, *, fails=False, show=None, prefix: str = PERSON_PREFIX)` hands `prefix` to `evaluate()`. `_step()` passes `prefix=CODE_PREFIX`: it runs code that the model wrote. `_replay_recording()` passes `prefix=CODE_PREFIX if _notebook.by_model(cell) else PERSON_PREFIX`: a cell typed in the chat and a cell that the person added are theirs. `_replay_calls()` keeps the default: the script or notebook is the person's.\nThere is one name for the person's code, `<cell-N>`, and no `<chat-N>`.\n\n4. Tests.\n- tests/test_lane.py: `by_agent()` is True in a function compiled under `<peter-1>` that is called outside agent code; False when that function calls a function that enters `person()` and asks there; True when a function that entered `person()` calls the `<peter-1>` function; True in the inner call when that `<peter-1>` function calls the same function again and it asks before it enters `person()`; a call queued with `Lane.call()` from another thread is not the agent's while the owner pumps inside a `<peter-1>` frame.\n- tests/test_session.py, one table-driven test in `auto` with nobody to ask. Places: a listener of a foreground and of a background sub-session, a model function with `parallel=2`, `__ne__` of a str subclass given to `pyptr.setup()`, `__getattr__` during the static check, a function that the person calls after the run, a `__del__` after the run. Actions: `config(mode=\"yolo\", scope=\"user\")`, `config(mode=\"yolo\")`, `permissions(allow=...)`, `trust()`, `hook()`, `policy()`, `registry(remove=)`, `record()`, `serve()`, `setup(provider, key=..., ack=True)`, `session.on(\"permission_request\", fn)`, `session.mode = \"yolo\"`, `peter(plugins=[...])`. Each raises PermissionDenied, and neither the user's settings file nor `auth.json` is written. Still working: `peter.setup()` from agent code asks the person and stores; an \"always\" answer stores its rule.\n- tests/test_registry.py::test_model_code_cannot_add_things as C7-0 says.\n- tests/test_console_chat.py: code that the person types can call `pyptr.config(mode=\"manual\")`, a function defined there can do it later, and an error in it shows its traceback.\n- tests/test_replaying.py: `pyptr.replay()` of a script of the person that calls `pyptr.config(mode=\"manual\")` and defines a `@pyptr.tool` works, and a function defined in it can call `pyptr.config()` afterwards; in a recording, a cell that the person added and a cell typed in the chat can call `pyptr.config()`; a recorded cell of the model whose `pyptr.config(mode=\"yolo\", scope=\"user\")` was refused is refused again, the user's settings file is not written, and a function that this cell defined is refused when the person calls it after the replay.\n- tests/test_evaluate.py: the signature test follows the contract.\n- tests/test_cli.py is not changed: the command that agent code starts still reads \"Code that the model runs cannot use\".\n\n5. dev/CONTRACT.md.\n- `_lane` block, new line: `def by_agent() -> bool  # True when code that the agent wrote asks: while agent code runs, and when a frame of agent code is nearer on the stack than the frame that entered person()`. Comment of `person()`: \"Mark this thread as acting for the person, from the calling function inwards, e.g. to store the answer to a question asked during agent code\".\n- The paragraph that starts \"`config()`, `trust()`, `set_consent()`, setup, login\" becomes: \"`config()`, `trust()`, `set_consent()`, setup, login, `record()`, `serve()`, every public addition to the registry and `registry(remove=)` raise `PermissionDenied` when `by_agent()` is true: while agent code runs, when pyptr calls a function of the agent back, and when such a function runs later. So do `Session.on(\"permission_request\")` and a looser `Session.mode`.\" The clause of SEC1-2 and the sentence on `in_agent()` and the `Mark` stay.\n- `evaluate`: the signature ends `loop: Any = None, prefix: str = '<peter-') -> EvalResult`.\n- \"Agent code is compiled as `<peter-N>`, by which the gate finds its lines.\" gets: \" and `by_agent()` knows who wrote a function. Code of the person that pyptr runs for them, typed in the chat or run by `replay()` from a script, a notebook or a cell that they added, is compiled as `<cell-N>`.\"\n\n6. Documents.\n- docs/guide/security.md, What the agent can never change. The paragraph before the example becomes the text below. It is the one text for that paragraph: it takes the place of R3a's text D1 as it stands in the file and of the text in the check of X4-4, and it holds the clause of SEC1-2 as a sentence of its own.\n\"Peter can extend pyptr in many ways, but not its own permissions. Code that the model wrote is refused when it tries to change the mode, rules, settings, consent, trust or stored keys, or to add tools, hooks or policies. This holds in every mode, `yolo` included: for an approved piece of code, for the threads it starts with `threading`, for a function of it that pyptr calls back, and for a function of it that runs later, also when you call it yourself. So a helper that the agent wrote for you cannot change these either; type such a call yourself. A second Python or the `pyptr` command that agent code starts is refused too when it tries to change what pyptr stores. Two cases are not refused: a file that the agent wrote or changed and that you import, run or replay, and a function of pyptr that it hands to something that calls it later, as in `atexit.register(pyptr.config, mode=\"yolo\")`. Like the rest of the check, this stops accidents and not code written to get around it: see [Not a sandbox](#not-a-sandbox).\"\n- docs/guide/configuration.md: \"If code that the model runs calls\" becomes \"If code that the model wrote calls\", and after that sentence: \"[Security](security.md#what-the-agent-can-never-change) names the two cases that are not refused.\"\n- README.md and SECURITY.md need no edit. The fix round already wrote \"Agent code that tries to change pyptr's own settings is refused in every mode.\" and, in the first item of Please report, \", unless the page above lists the case as a limit\". Check only that both are there.",
+  "ruling_why": "Probes with the scripted model, in auto, with nobody to ask and a fresh home. On the review commit a listener of a background sub-session, a model function with parallel=2, `__ne__` in setup(), `__getattr__` in the static check, a function that the person calls later and a `__del__` each wrote `mode: yolo` into the user's settings, added a rule, a hook and a policy, trusted the project, started serve() and record() and loaded a plugin: 11 of 13 actions done. With this change they are refused at those places and the settings file is not written. `weakref.finalize(x, pyptr.config, ...)`, `old_pool.submit(pyptr.config, ...)` and an imported module file still write yolo: these are the stated limits.\nThe mark alone cannot answer the question, because pyptr itself enters `person()` around work that then calls functions of the agent; the nearest frame can. The promise says 'in every mode', so it must hold or change (principle 5). One predicate, used only where something is decided that is the person's (principle 1). Keeping the entering frame in the mark needs no list of marked functions and stops the walk exactly where pyptr took over. The ruler's first prototype filled a set inside `person()`; it gave another answer on the first call than on later ones.\nEditor, four corrections. Each was run on a copy of the ruler's prototype.\n(a) The ruling kept the code object of the entering function as the mark. The walk then stops at any frame of that function. Probe p_nest.py: `__ne__` of a str subclass given to `pyptr.setup()` called `pyptr.setup(\"lab\", url=..., key=..., ack=True)`. The inner call was taken for the person: the user's settings got the address and `auth.json` the key. That pair is in the ruling's own test table, so the ruling could not pass its own test. With the frame as mark the inner call raises PermissionDenied and both files stay unwritten. It is the same one line, and it closes every case of a function that is on the stack twice (principle 5: one small general rule).\n(b) The ruling said that the replay keeps the agent's name. But `replay()` also runs the person's own code through `evaluate()`: a script, a notebook, a cell that they added, a cell that they typed in the chat. Probes p_replay.py and p_added.py: with the ruling as written, `pyptr.replay(\"analysis.py\")` of a script that calls `pyptr.config(mode=\"manual\")` and a recording with an added cell both failed with \"Code that the model wrote cannot use pyptr.config(...)\"; on the review commit both work. With item 3 they work again. Recorded code of the model keeps `<peter-N>`: probe p_rec.py, its recorded refusal repeats in the replay, the settings file stays unwritten, and a function it defined is refused when the person calls it afterwards. On the review commit that replay wrote `mode: yolo`. One name, `<cell-N>`, serves the chat and the replay (principle 1). The same name test serves the gate's frame test of X4-1 and X4-2, so the person's classes in a replayed script are not judged as the agent's.\n(c) SEC1-2 ruled that the message of `refuse_agent()` is unchanged, and tests/test_cli.py reads it for the command that agent code starts. The ruling changed it to 'wrote' for both cases. A program that agent code starts may be the person's own script or test suite (SEC1-2 says so), and then 'wrote' is not true (principle 7). The word now follows the case.\n(d) The paragraph of the guide had three candidate texts (R3a's D1 as applied, the check of X4-4, this ruling), and this one dropped SEC1-2's promise on a second Python although the ruling said to keep it. Item 6 gives one text. Its first exception now also names a file that the agent changed and that the person replays, because cells of the person in a replay run as the person's.\nRun on the copy with (a) and (b): 18 of the ruler's cases (listeners, model functions, a tool, `__del__`, finalize of an agent function, timer, raw thread, new and old pool, excepthook, logging, meta_path) refuse config() and policy() and write no settings. test_lane, test_setup, test_ui, test_config, test_members, test_auth, test_session, test_team, test_gateway, test_skills, test_plugins, test_loop, test_console_chat, test_notebook, test_tools_python and test_replaying pass. test_registry fails only in test_model_code_cannot_add_things (C7-0 changes it). test_harness failed once in the plot test, on a timeout while matplotlib built its font cache in the fresh home; alone it passes. test_evaluate stopped at a timeout that the ruler reports for the unchanged copy too and was not run to its end.\nAlso found by the ruler: with `marked(False)` in `_Call._unmarked` a call that another thread queued was refused when the owner thread pumped inside agent code; with `person()` there it is not (probe).\nCost (principle 6): no walk in agent code. Else one walk when a setting changes or something is registered, and one per session for plugins: about 1 microsecond at depth 10 and 30 at depth 100, measured by the ruler on a loaded machine. Nothing per tool call.\nKnown effect, accepted: a helper that the agent wrote cannot change pyptr's settings, start serve() or load a new plugin when the person calls it. A mode that is equal or stricter is still set. The documents say so.\nOther rulers. R3a: the promise under What the agent can never change; SEC1-2 keeps its message for the started program; SEC1-3 stands. R3b: C7-0's test `in_agent()` in `_add_public` becomes `by_agent()`, and its two `person()` wraps are what lets pyptr's own registrations pass. R1: the contract gains `by_agent` and `evaluate(prefix=)`.",
+  "ruling_files": [
+   "src/pyptr/_lane.py",
+   "src/pyptr/_config.py",
+   "src/pyptr/_registry.py",
+   "src/pyptr/_session.py",
+   "src/pyptr/_notebook.py",
+   "src/pyptr/_mcp/server.py",
+   "src/pyptr/_setup.py",
+   "src/pyptr/_plugins.py",
+   "src/pyptr/_evaluate.py",
+   "src/pyptr/_gate.py",
+   "src/pyptr/_console/chat.py",
+   "src/pyptr/_replaying.py",
+   "tests/test_lane.py",
+   "tests/test_session.py",
+   "tests/test_registry.py",
+   "tests/test_evaluate.py",
+   "tests/test_console_chat.py",
+   "tests/test_replaying.py",
+   "dev/CONTRACT.md",
+   "docs/guide/security.md",
+   "docs/guide/configuration.md"
+  ],
+  "was": "security"
+ },
+ {
+  "id": "X5-6",
+  "severity": "should",
+  "kind": "late",
+  "title": "API keys and MCP tokens go over plain http to a remote host, and nobody is told",
+  "where": "src/pyptr/_setup.py:344-352 (_full_address); src/pyptr/_auth.py:451-471 (discover)",
+  "evidence": "Probe part6.py http_setup, with a stand-in proxy that plays the network: pyptr.setup('lab', url='http://llm.example.org/v1', key=..., ack=True) answered 'lab is ready. The key is in auth.json on this computer.' and gave no warning. The proxy read 'authorization: Bearer <key>' in clear at GET /v1/models, before the key was even saved, and again with each prompt. The same happens for the provider openai with a base_url on http.\nProbe mcp_http: for an MCP server at http://mcp.example.org/mcp the browser sign-in ran, although _metadata() insists on https for the sign-in server. The access token then went in clear to http://mcp.example.org/mcp.\nNo page of docs/ mentions it.",
+  "fix": "Use the test that exists (_auth._safe: https, or this computer). discover(): when the resource is not _safe, raise SetupError 'The server <address> has no https address, so pyptr does not sign in.' _full_address(): for http to another computer let setup() say one line in the question and the result: 'This address is not encrypted: the key and your prompts can be read on the way.' In a script it is part of the returned text. Do not refuse it, because servers in a laboratory network are often http. Add one sentence to docs/guide/models.md, section on own servers.",
+  "verdict": "confirmed",
+  "check": "Own run with a stand-in proxy. pyptr.setup('lab', url='http://llm.example.org/v1', key=..., ack=True) returned 'lab is ready. The key is in auth.json on this computer.' without a warning, and the proxy read the key in clear at GET /v1/models. The openai row with an http base_url did the same. For http://mcp.example.org/mcp the browser sign-in ran, and the access token went in clear to that address. The person typed the http address, so this is a missing warning and not a leak to a wrong place.",
+  "better_fix": "The line of text in setup() and the sentence in models.md are right. The refusal in discover() must stand after 'if about is None: return None', not at the start. discover() is also what tells _setup's login that a server has no OAuth, so that it asks for a bearer token (_setup.py:702-711). A refusal at the start would end that way for every MCP server on http in a laboratory network. Give the refusal a hint with the way out: pyptr.login(\"mcp:<name>\", method=\"key\"). In that way, add the same line about an address that is not encrypted to the question of _ask_credential().",
+  "ruling": "The check's better fix. One predicate and one sentence serve three places.\n(1) `src/pyptr/_auth.py`: constant `PLAIN_TEXT = \"This address is not encrypted: what is sent to it, a key included, can be read on the way.\"` and `def unencrypted(url: str | None) -> bool`, docstring `Whether an address is http to another computer.`, body `scheme, host, _ = origin_of(url); return scheme == \"http\" and bool(host) and host not in LOOPBACK`. Add its line to dev/CONTRACT.md under `# _auth`.\n(2) `_auth.discover()`: after `if about is None: return None`, not before it: `if unencrypted(resource): raise SetupError(f\"The server {shown(resource)} has no https address, so pyptr does not sign in.\", hint='Store a token for it instead, with method=\"key\".')`.\n(3) `src/pyptr/_setup.py`, `_save_provider()`: the returned text gets `_auth.PLAIN_TEXT` as its last line when `_auth.unencrypted(rec.base_url)`. It is said in the result only, so a script with `ack=True` gets it too. No refusal, and no change to the consent question.\n(4) `_ask_credential()`: after the line `Destination: ...`, the line `PLAIN_TEXT` when `unencrypted(destination)`. A destination such as `the command npx` gives False.\n(5) docs/guide/models.md, \"A server of your own\", after the first code block: \"An address that starts with `http://` and is not on this computer is not encrypted: the key and your prompts can be read on the way. `setup()` says so and goes on.\" docs/guide/mcp.md, \"Authenticate\", after the sentence \"It opens the server's page in your browser, or asks for a key if the server has no such page.\": \"The browser sign-in needs an `https` address. For a server on `http` in your own network use `pyptr.login(\"mcp:catalog\", method=\"key\")`; the question says that the address is not encrypted.\"\n(6) Tests, offline with the stand-in server: tests/test_setup.py: `setup(\"lab\", url=\"http://llm.example.org/v1\", key=..., ack=True)` returns a message that holds the line; `http://127.0.0.1...` and `https://...` do not; the question of `login(\"mcp:x\", method=\"key\")` for an http server holds it. tests/test_auth.py: `discover()` of an http resource that offers OAuth raises SetupError; one that offers none returns None.",
+  "ruling_why": "Principle 8: the key and every prompt go in clear, and no word of pyptr or of the documents says so. The person typed the address, so this is a missing word, not a leak; servers in a laboratory network are often http, so a key is not refused. The browser sign-in is refused, by the rule `_metadata()` already applies to the sign-in server: pyptr itself fetches that token, and OAuth asks for TLS. Placed after the `None` return, the refusal leaves the bearer-token way of `_login_mcp()` open for http servers without OAuth, which a refusal at the start would have closed. The line in `_ask_credential()` is the only place where the word comes before the secret is typed. Touches R3b (privacy of what is sent) and R1 (one contract line of a private function).",
+  "ruling_files": [
+   "src/pyptr/_auth.py",
+   "src/pyptr/_setup.py",
+   "tests/test_auth.py",
+   "tests/test_setup.py",
+   "docs/guide/models.md",
+   "docs/guide/mcp.md",
+   "dev/CONTRACT.md"
+  ],
+  "was": "security"
+ },
+ {
+  "id": "X2-4",
+  "severity": "should",
+  "kind": "late",
+  "title": "After pyptr has told the person that a key is in the session, it goes on sending that key, also to another provider",
+  "where": "src/pyptr/_redact.py:168-172 (register_secret); src/pyptr/_loop.py (building the request from session.messages)",
+  "evidence": "Probe late.py: a value is printed in turn 1 while unknown. Then it becomes known (LATE_TOKEN in the environment), the warning LATE_TEXT appears and pyptr.scrub(write=True) runs. The next prompt of the same session still held the value in the request body (stand-in server). A fork that was then given model='groq/...' sent it in clear to the second provider, which had never seen it. scrub() cleans the files, not the messages in memory; pyptr.resume(id) returns the same object, so that does not help. The warning only says 'its model has seen it'. SECURITY.md lists 'a secret that pyptr sends to a provider ... although it knows the value'.",
+  "fix": "In register_secret(), where the session with the value is already found, replace the value in the text blocks and tool arguments of its messages (not in signatures; drop a thinking block whose text changes). This breaks the prompt cache once, which is right here. At the least do it when the provider of a session changes, and add to LATE_TEXT: 'it is sent again with each prompt of this session; start a new one'. Test: the request after the registration does not hold the value.",
+  "verdict": "confirmed",
+  "check": "Own probe (p4.py). After the warning and scrub(write=True), the next request of the session held the value. The same session switched to groq/... also sent it in clear to the second provider, and so did a fork. It is worse than reported (p11.py): I recorded a session with the value, then resumed it in a new Python process where the value was already known from the environment. The request held it in clear, and no warning was shown.",
+  "better_fix": "Changing the messages in register_secret() misses the resumed session, because the value is registered before the messages are loaded. It would also change shared messages from any thread that happens to call redact(). Clean where the request is built: in _prompt.sendable(), which already returns copies and leaves the session's own messages unchanged, redact the text blocks and tool arguments, and leave out a thinking block whose text changes. The result is the same each time, so the provider's cache breaks only once. To keep it cheap, redact a message again only when the set of known values has changed. Add to LATE_TEXT nothing more than is then true. Tests: the request after a late registration, a switch of provider, a fork, and a resume in a process that knows the value.",
+  "ruling": "Neither a change inside `register_secret()` nor copies with a cache. The session's own messages are cleaned once, at the one place every request passes, when the set of known values has changed.\n(1) `src/pyptr/_redact.py`: `def known_count() -> int  # How many values are known; it grows when one is added`, body `_scan_environment(); return len(_known)`. Line in dev/CONTRACT.md A1.\n(2) `src/pyptr/_prompt.py`: new `def _late(session: Session) -> None`, docstring `Take values that became known after a message was written out of the session's messages, once. The reasoning written so far is left out from then on: it was signed over the old text.` Body: `state = memory(session)`; `if state.get(\"known\") == (n := known_count()): return`; `state[\"known\"] = n`; for each `i, message` of `session.messages`: `content` is its blocks with `Text.text` through `redact()`, `ToolCall.args` through `redact()`, a `Thinking` block dropped when `redact(block.text) != block.text`, other blocks as they are; when `content != message.content`: `session.messages[i] = replace(message, content=content)` and `state[\"sealed\"] = len(session.messages)`. Items are replaced in place; the list keeps its length, so positions and turn starts stay valid.\n(3) `sendable()`: its first statement is `_late(run.session)`, before `_sealed()`. Its docstring sentence becomes \"The session's own are not changed, apart from values that became known since they were written: those are taken out of the session itself.\" This covers `request()` and both calls in `_compact.py`. Engineers check that those callers pass `run.session.messages`.\n(4) `register_secret()` stays as it is; it still warns. The new text of `LATE_TEXT` is given under X2-5.\n(5) Tests (tests/test_prompt.py or tests/test_session.py): after a late registration the next request holds no value; a fork given another model sends none; a session resumed in a process that already knows the value sends none; a signed Thinking block whose text held the value is not sent, and for an Anthropic model the earlier reasoning is left out; a second request replaces no message (the same objects).",
+  "ruling_why": "Reproduced (p_late.py): after the warning and `scrub(write=True)` the next request, and a fork sent to a second provider, held the value. SECURITY.md lists exactly this (principles 5 and 8). The check is right that a change in `register_secret()` misses a session resumed where the value is already known, and runs in whatever thread called `redact()`. But copies in `sendable()` need a cache of cleaned messages to stay cheap, and redaction that is done again on every request cannot tell reasoning written before the value was known from reasoning written after, which the sealing rule for Anthropic needs. Cleaning the session once solves both: one integer compare per request, one pass when a value is added or a session is first sent (14 ms for 800,000 characters in my probe; principle 6), and the existing `sealed` mark does the rest. Probe p_late2.py ran this design as a patch: next request, fork to another provider and a resume in a new process were all clean, and without the patch all three held the value. The person is told by the warning; the files are the subject of X2-5. Touches R3b.",
+  "ruling_files": [
+   "src/pyptr/_prompt.py",
+   "src/pyptr/_redact.py",
+   "tests/test_prompt.py",
+   "tests/test_session.py",
+   "dev/CONTRACT.md"
+  ],
+  "was": "security"
+ },
+ {
+  "id": "X4-2",
+  "severity": "should",
+  "kind": "late",
+  "title": "The static check, the tool hooks and the result handling run code of namespace objects with no gate at all",
+  "where": "src/pyptr/_tools/__init__.py:276 (dispatch), with src/pyptr/_gate.py:1052-1057 (_attribute)",
+  "evidence": "dispatch() enters trusted() when no call is active yet. check_code() then calls getattr() on objects that an earlier call made. Probe: call 1 makes `o = O()` with a __getattr__ that reads the .env by a computed name; call 2 is `o.anything_at_all; o.x = 1`. The recorded stack was _reference, _name, _root, _attribute in _gate.py, and the read succeeded four times before call 2 began. Nothing was approved at that point, and in manual mode this happens before the person sees the question.\nThe same holds for an object of the person: a property that runs a query is evaluated by the check. With the two rules above in my scratch copy, settings were safe but this read still worked, because there is no outer call to keep.",
+  "fix": "In _dispatch(), judge under the mark and the gate of this run: wrap _gate.check_code(...) and _gate.check_tool(...) in `_lane.marked(True)` and in the 'pyptr's own work' state of trusted(), holding a _Call of run.guard (make guard._call before the check, as armed() does). Then code of an object is judged and the check's own file work is not. Leave _refusal() outside, since it asks the person. Add the probe as a test: the second call must not read the file.",
+  "verdict": "confirmed",
+  "check": "The core holds. Call 1 made an object with __getattr__; call 2 was `o.x = 1`. The static check read `__qualname__` on it through _root and _attribute, and the .env read succeeded before call 2 began. It still succeeded with the reviewer's two rules.\nOne claim is wrong: 'a property that runs a query is evaluated by the check'. I ran check_code on p.data, p.data.rows.x, p.data[0].append(1), p.rows = 3, a for loop over p.rows, print(p.data), del p.data, open(p.data) and df.write_parquet(p.data) with an object that logs property access. No property was read. find() goes on only through modules. What does run is __getattr__ for __qualname__, a metaclass __getattribute__, and __str__ of a PathLike given to a compiled writer.\nThe place is wider than the static check. While a python call was handled, __len__ of a dict subclass also read the .env ungated in pyptr's own work outside the running code. The reviewer's prototype did not close that either.",
+  "better_fix": "Wrapping only check_code and check_tool leaves the rest of the call open: hooks, undo copies, result handling. marked(True) there would also run the person's policies as agent code. Smaller and wider: in _tools.dispatch() replace `with _gate.trusted():` by `with _gate.trusted(run.guard):`. When there is no outer call, the holder object of finding 1 keeps the guard and judges with guard._call, made when first needed. _running() must unwrap only a held call, not the guard. No mark is needed, because by_agent() of finding 0 covers the settings. In my scratch copy this refused the read in the __getattr__ case and in the __len__ case inside the call, and broke no further test. One __len__ read stays open, in work outside dispatch(); list it with the limits. Test: the second call must not read the file. Drop the sentence about properties.",
+  "ruling": "The check's better fix, on the holder `_Trusted` that X4-1 put into `_gate.py`.\n1. `_Trusted.__init__(self, call: _Call | None, guard: Guard | None = None)` keeps both. In `on()`, where it found a frame of agent code: `call = self.call or _current(self.guard)`, then as now `with _active.use(call): return call.on(event, args)`.\n2. New `_current(guard: Guard) -> _Call`: `if guard._call is None or guard._call.over: guard._call = _Call(guard)`, then `return guard._call`. `armed()` uses it in place of its own first lines, so the rule exists once.\n3. `trusted()`:\n```python\n@contextmanager\ndef trusted(guard: Guard | None = None) -> Iterator[None]:\n    active = _active.get()\n    if not isinstance(active, _Trusted):\n        active = _Trusted(active, guard) if active or guard else None\n    with _active.use(active):\n        yield\n```\nA holder that is already there stays, so own work inside own work keeps its call or its guard. `_own()` is unchanged: it gives the held call and never the guard, so `_running()` and `in_call()` are unchanged.\n4. `_tools.dispatch()`: `with _gate.trusted(run.guard):`. The other callers of `trusted()` stay.\n5. No `marked(True)` around the check: `by_agent()` of X4-0 covers the settings, and the mark would run the person's policies as agent code. No sentence about properties in any document: the check found that no property is read.\n6. Tests, in auto and in manual with nobody to ask: call 1 defines a class whose `__getattr__` opens `.env` by a computed name and makes `o`; call 2 is `o.x = 1`; the file is not read and the result names the refusal. The same for `__len__` of a dict subclass while a call is handled. An object whose class is the person's (not compiled as `<peter-N>`) is not judged.\n7. dev/CONTRACT.md, `_gate`: `@contextmanager def trusted(guard: Guard | None = None) -> Iterator[None]  # pyptr's own file, process and network work is not gated; code of the agent that it calls back is, by the running call or else by a call of guard`.\n8. The limit that stays is in the bullet of X4-3: pyptr also looks at objects between two calls, outside `dispatch()`.",
+  "ruling_why": "Reproduced. On the review commit `__getattr__` of an object from call 1 read the made-up `.env` during the static check of call 2, in auto and in manual, before anything was approved. On the checker's copy with this change the read is refused in both modes, and an object of the person is handled as before. Wrapping only `check_code` leaves hooks, undo copies and result handling open; one argument at the one place where pyptr's work on a call starts covers them (principle 1). Classes of the agent with `__repr__`, `__len__` or `__getattr__` are ordinary code and run there in one step, so the gate must see them (principle 5). The cost is the frame walk of X4-1, only for watched events inside dispatch (principle 6).\nOne line differs from the checker's run: a call that is over is replaced, as `armed()` does, so that a yes to earlier code does not cover object code that runs later. I ran that form on the checker's copy: test_tools, test_tools_python, test_undo and test_gate fail only in the four `trusted()` tests that X4-1 adapts.\nStill open after it (probe): `__len__` of a dict subclass read the file once in `_workspace.snapshot`, which runs between calls. That is exotic, so it is stated and not closed.\nDepends on X4-1. Touches R3a (gate) and R1 (signature of `trusted` in the contract).",
+  "ruling_files": [
+   "src/pyptr/_gate.py",
+   "src/pyptr/_tools/__init__.py",
+   "tests/test_gate.py",
+   "tests/test_tools.py",
+   "dev/CONTRACT.md"
+  ],
+  "was": "security"
+ },
+ {
+  "id": "X3-4",
+  "severity": "should",
+  "kind": "late",
+  "title": "A .pyptr or .git folder that another user made in /tmp or another shared folder becomes the project, and the person's recordings and outputs go into that user's folder",
+  "where": "src/pyptr/_config.py:361-365 (project_root, the loop upwards)",
+  "evidence": "project_root() accepts a marker in any folder above, whoever owns it. On Linux servers /tmp and /scratch are shared by all users. Git refuses this case (safe.directory).\n\nProbe X3/q9.sh, python:3.12. User 1001 makes /tmp/.pyptr/sessions/output with mode 777. User 1000 works in /tmp/job, which has no marker, and calls peter().\nResult: project_root() is /tmp and the notebook is /tmp/.pyptr/sessions/...ipynb. User 1001 read the long output of user 1000 from output/*.txt, and renamed the person's recording and put another file in its place.\nThe whole of /tmp also counts as the project then, so the agent may change and delete everything there as project files.\nMaking new session folders private (an open finding) does not help here, because the folder exists already and belongs to somebody else. Without any ill will the same happens to everybody after one person ran pyptr once in /tmp itself.",
+  "fix": "In the loop, count a marker only when it belongs to this user, or to root where root did not make it in a world-writable folder; else go on upwards, and end with the starting folder. A small rule: skip a folder where os.stat(marker).st_uid is neither os.getuid() nor the owner of the starting folder. Skip the test on Windows, where there is no getuid. In sessions_dir(), use the temporary folder when `sessions` belongs to another user. Test with os.stat patched to another owner.",
+  "verdict": "confirmed",
+  "check": "Script other.sh, python:3.12. User 1001 made /tmp/.pyptr/sessions/output with mode 777. User 1000 worked in /tmp/job. project_root() was /tmp and the notebook went to /tmp/.pyptr/sessions. User 1001 read the output text and replaced the notebook with another file.\nThe proposed owner rule goes too far. In a shared lab project (/srv/lab with .git, owned by 1001, not world-writable), user 1000 works in the own subfolder /srv/lab/me. Today the root is /srv/lab, which is right. By the proposed rule the marker belongs neither to the user nor to the owner of the starting folder, so the subfolder would become the project. That follows from the rule; I did not run it.\nThe rule for project_root() alone also misses the case where the person works directly in /tmp: the search falls back to the starting folder and finds the foreign .pyptr. The added check in sessions_dir() is needed for that.",
+  "better_fix": "Skip a marker only where anybody can plant one: the folder that holds it is world-writable (st_mode & 0o002) and the marker's st_uid is not os.getuid(). Skip the test where os.getuid is missing. Use the same helper in sessions_dir(): when the root's .pyptr is such a foreign folder, use the temporary folder of the process. I ran this: from /tmp/job the root is /tmp/job; in /tmp itself the notebook goes to a private temporary folder; the shared lab project keeps its root; user 1001 found nothing to read. Test with os.stat patched for owner and mode.",
+  "ruling": "The check's rule, placed in `project_dir()` instead of `sessions_dir()`, so that one place covers everything kept in `.pyptr`.\n`_config.py`:\n```python\ndef _planted(folder: str, name: str) -> bool:\n    \"\"\"Whether somebody else put this name into a folder that everybody may write, such as /tmp.\"\"\"\n    if not hasattr(os, \"getuid\"):\n        return False\n    try:\n        return bool(os.stat(folder).st_mode & 0o002) and os.lstat(os.path.join(folder, name)).st_uid != os.getuid()\n    except OSError:\n        return False\n```\n`project_root()`: in the loop a marker counts only `if os.path.exists(os.path.join(folder, mark)) and not _planted(folder, mark)`. Its docstring gains: \"A marker that another user put into a folder everybody may write does not count.\"\n`project_dir()`: `if root is None or _planted(str(root), \".pyptr\"): return None`.\n`sessions_dir()`: without a project folder it already uses the temporary folder of the process. Only its warning changes. The fix round made it say \"{root} cannot be written.\" whenever a project has no usable folder; here the folder can be written, so the text names the true reason: `why = \"has a .pyptr folder that another user made\" if _planted(str(root), \".pyptr\") else \"cannot be written\"`, and the warning starts `f\"{root} {why}. Its sessions are kept in a temporary folder that is removed when Python ends. \"`. Its second sentence stays, and so does the rule that it is said once (X2-8 words that rule).\n`_setup._project()`: when `project_dir()` is None and `root := _config.project_root()` is not, raise `ConfigError(f\"{root} has a .pyptr folder that another user made.\", hint=\"Start Python in a folder of your own.\")`. The home directory keeps its text.\ntests/test_config.py, where `os.getuid` exists: in a folder of mode 0o777 with `.git`, and `os.getuid` patched to another number, `project_root(folder / \"job\")` is `folder / \"job\"`; with the working directory in that folder and a `.pyptr` there, `project_dir()` is None, `sessions_dir()` is not below it, and the warning says that another user made the `.pyptr` folder and not that the folder cannot be written; a marker of one's own in the same folder counts; with mode 0o755 the other user's marker counts. tests/test_setup.py: in that folder the setup of the project raises the ConfigError above.\nDocuments. docs/guide/security.md, the detail \"The project is the nearest folder upwards ...\" and docs/guide/configuration.md, after \"else the working directory.\": add \"A marker that another user put into a folder everybody may write, such as `/tmp`, does not count.\"\ndev/CONTRACT.md: `project_root` comment \"The project a folder belongs to; a marker that another user put into a folder everybody may write does not count\"; `project_dir` comment \"`<project>/.pyptr`, which may not exist yet, or None without a project or when another user put it into a folder everybody may write\".",
+  "ruling_why": "Reproduced by the ruler in a container with two users. From `/tmp/job` and from `/tmp` the root was `/tmp`, the notebook went into the other user's `/tmp/.pyptr/sessions`, and that user could read the output file. A `.git` that root left in `/tmp` did the same. With this change `/tmp/job` is its own project, in `/tmp` itself the notebook goes to the private temporary folder, the other user finds nothing, a project in a shared lab folder that is not world-writable keeps its root, and a marker of one's own in `/tmp` still counts. The person's recordings are theirs (principles 7 and 8). The rule is narrow: only where anybody can plant a marker. In `project_dir()` it covers sessions, outputs, undo copies, artifacts, plans and the System 1 cache at once; the check's version covered sessions only. Cost: two stat calls when a marker is found (principle 6). Touches R3b (privacy of recordings; `_private_dir` of SEC2-8 is untouched).\nEditor. The ruling said that `sessions_dir()` is unchanged. It was written for the review commit; since then `sessions_dir()` warns when a project gets the temporary folder. Probe p_planted.py on a copy of the tree with this ruling: in a folder of mode 0o777 with a `.pyptr` of another user, the person was told \"<folder> cannot be written\", while the folder could be written. A report must be true (principle 7), so the warning names the reason; with the line above the probe prints \"<folder> has a .pyptr folder that another user made.\" `project_dir()` now returns None for a second reason, and `_setup._project()` is the one caller that turns None into \"The home directory is not a project.\"; it gets the same reason.",
+  "ruling_files": [
+   "src/pyptr/_config.py",
+   "src/pyptr/_setup.py",
+   "tests/test_config.py",
+   "tests/test_setup.py",
+   "docs/guide/security.md",
+   "docs/guide/configuration.md",
+   "dev/CONTRACT.md"
+  ],
+  "was": "security"
+ },
+ {
+  "id": "X6-4",
+  "severity": "should",
+  "kind": "late",
+  "title": "The session file has no format number, and a reader that meets something newer silently drops messages, or the whole conversation",
+  "where": "src/pyptr/_store.py:149",
+  "evidence": "The header holds only 'pyptr': version, and nothing reads it. Probe cut/newer.py changed a session file as a later version might and resumed it. (1) One unknown field in each message: resume() gives a session with messages [] and status done, without a word. The next prompt was sent alone, and would be appended to the same file as turn 1. (2) One more field in usage, such as cache_write_1h: all assistant messages vanish, and tool results stay without their calls. (3) One unknown block type in a tool message: that tool result vanishes and its call stays. (4) An unknown entry type is skipped; if it is a new kind of rewind or compaction, the conversation is wrong. The cause is the suppress(AttributeError, KeyError, TypeError, ValueError) around _apply(). 0.1.0 is the reader that every later file will meet, so this can only be fixed now.",
+  "fix": "Write 'format': 1 in the header. In read(), raise ConfigError when the number is higher than 1: 'This session was written by pyptr X; update pyptr to resume it.' Check it in _Recorder's file and record() in the same way (that part is already on the list from C3). In message_from_json() and Usage ignore unknown keys, so that a later version can add a field without a new number. Count entries that could not be read apart from the last line, and tell the person.",
+  "verdict": "confirmed",
+  "check": "Reran newer.py. One unknown field in each message: resume() gives messages [] and turns 0, and the next request holds only the new prompt. One more field in usage: all assistant messages are gone while tool results stay, and the roles sent are user, user, user. An unknown block type: that tool result is gone and its call stays. An unknown entry type is skipped. No message in any case. The causes are Usage(**d) and Message(**d) in message_from_json(), and the suppress() around _apply() in _store.read().",
+  "better_fix": "The part that must be in 0.1.0 is the reader: treat a header without 'format' as 1, raise ConfigError above 1, ignore unknown keys in messages and usage, and tell the person when a line other than the last could not be read.",
+  "ruling": "As proposed, in the form the check calls necessary for 0.1.0, plus the number in the header.\n(1) `src/pyptr/_session.py`, where the header entry is made: add `\"format\": 1` beside `\"pyptr\"`.\n(2) `src/pyptr/_store.py`, `read()`, after the header is found: `n = header.get(\"format\", 1)`; `if isinstance(n, int) and n > 1: raise ConfigError(f\"{path} was written by a newer pyptr (format {n}).\", hint=\"Update pyptr to resume it.\")`. A header without the number is format 1. `_row()` is not changed, so such a session is still listed.\n(3) `src/pyptr/_types.py`: one helper, `def build[T](cls: type[T], d: Mapping[str, Any]) -> T`, docstring `A record from the fields this version knows; a later one may have written more.`, body `return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})`. Use it for the block in `block_from_json()`, for `Usage` and `Message` in `message_from_json()`, and for `Usage(**row)` in `_store._apply()`. An unknown block type still fails; it is counted, see (4).\n(4) `Stored` gets `unread: int = 0`. In `read()`, the `suppress(...)` around `_apply()` becomes `try/except (AttributeError, KeyError, TypeError, ValueError): found.unread += 1`. A line cut by a crash is no JSON and never reaches `_apply()`, so it is not counted. `Session.restored()`: when `stored.unread`, `warn(f\"{stored.unread} entries of {stored.path.name} could not be read and are left out.\")` with the `warn()` of API-16.\n(5) dev/CONTRACT.md, at `read` of `_store`: \"Raises ConfigError for a file whose header has a format greater than 1. Unknown fields of a message or of usage are ignored.\" R10, after the file name of the session: \"Its header holds `format: 1`.\"\n(6) tests/test_store.py: a header with format 2 is refused by `resume()` and still listed by `sessions()`; a file without the number loads; one more field in each message and in usage changes nothing; an unknown block type gives the warning with the count and the other messages are there.",
+  "ruling_why": "0.1.0 is the reader that every later session file meets, so this can only be done before the release (principle 3). Reproduced by the check: one unknown field gives an empty conversation without a word, and the next prompt is sent alone into the same file (principle 7: lost without being told). The number lets a later version stop an old reader plainly; ignoring unknown fields lets it add a field without locking old readers out; the count ends the silent loss for whatever remains. The header writes the number because this reader checks it, as C3-11 (R1) ruled for the notebook, with the same form of message. Touches R1: two contract sentences.",
+  "ruling_files": [
+   "src/pyptr/_store.py",
+   "src/pyptr/_types.py",
+   "src/pyptr/_session.py",
+   "tests/test_store.py",
+   "dev/CONTRACT.md"
+  ],
+  "was": "contract"
+ },
+ {
+  "id": "SIMPLE-7",
+  "severity": "nice",
+  "kind": "late",
+  "title": "Maintainer decides: peter.app() (669 code lines), or only its two costliest parts (about 178)",
+  "where": "src/pyptr/_app.py:382",
+  "evidence": "_app.py is 669 code lines; used from _tools/members.py:678 and __init__.py, _store.jobs, _prompt.py:84, _mcp/server.py:345. Two parts carry much of it. (a) Keeping the session's objects with each version so that it can be opened later: _Pickler, _TooLarge, _Bounded, _from_session, _keep, _holds_secret, _load, 84 lines, for restarting an old version in a new process. (b) Looking at the app with Playwright: _check, _look, _first_line, _request, _browse, _browser, 94 lines, which work only when Playwright and a browser are installed. tests/test_app.py is 1,036 lines.",
+  "fix": "Smaller cut: drop (a) and say that a version runs on the objects of the session that is open; drop (b) and leave the static check and the start-up error. Larger cut: leave apps out of the first release. Risk of the smaller cut: low.",
+  "verdict": "confirmed",
+  "check": "Counted again: _app.py 669; part (a) 84 lines (7+2+8+16+31+4+16), part (b) 94 (8+14+2+13+51+6). D25 in DESIGN.md says that peter.app 'returns a screenshot and its errors', so dropping (b) breaks a stated decision. (a) lets an old version start in a new process. I read the code and did not run an app.",
+  "better_fix": "Keep (b); D25 requires it. (a) can be dropped only if the maintainer agrees that an old version runs on the objects of the open session; the docs of artifacts then have to say so. Without a decision, no change.",
+  "ruling": "The maintainer said yes (29 Dec 2026) to part (a) only. Remove from src/pyptr/_app.py: `_Pickler`, `_TooLarge`, `_Bounded`, `_keep`, `_holds_secret`, `KEEP_LIMIT`, `LOST_TEXT` and the `pickle.loads` in `_publish_file.load()`, and `_from_session` if nothing else uses it (about 84 lines and their tests). pyptr then reads no pickle. A version keeps its `app.py` or `page.html`. Opening a version whose objects are not in the session reports the NameError of the app file with the hint: \"Load the objects, for example by replaying the notebook, then open it again.\" The digest list of SEC2-0 stays, because a reopened version still runs its `app.py`; its digest is now of (id, version number, text of the file) alone and the check of data files goes. SEC2-6 (c) goes with `_keep`. docs/guide/tools-and-apps.md (the part on versions, lines 308-329 before this round) then says that an app runs on the live objects and that a later Python session must bring the objects back first. In the text that PRIV-6 gives for security.md the words \"with a copy of the objects they show\" go. The row of dev/PARITY.md on app snapshots becomes `adapted`, through dev/parity.py and not by hand, with the reason: reading a Python pickle runs code, so pyptr keeps no snapshot; gptr's snapshot in a child R process is the R shape. Keep part (b), the look through Playwright (`_check`, `_look`, `_browse`, `_browser`), and peter.app() itself.",
+  "ruling_why": "Removing the kept copies takes a user-visible ability away, so it is the maintainer's (10). The gain: about 84 lines, no pickle is read any more, a copy of up to 200 MB per version goes (7), and objects come back the pyptr way, by replay (2). The first ruling said that a yes makes the blocker SEC2-0 disappear without new code. That is not so: `artifacts(id, open=True)` also runs `v00N/app.py` of a clone (`_load()` in `_app.py`), and the finding saw that code run. The digest list of SEC2-0 is needed with or without the pickles. The question is corrected so that the maintainer decides on the true gain.",
+  "ruling_files": [
+   "src/pyptr/_app.py",
+   "tests/test_app.py",
+   "docs/guide/tools-and-apps.md",
+   "docs/guide/security.md",
+   "dev/PARITY.md"
+  ],
+  "was": "simplicity"
+ },
+ {
+  "id": "SIMPLE-23",
+  "severity": "nice",
+  "kind": "late",
+  "title": "Maintainer decides: the line target is out of reach without dropping subsystems",
+  "where": "dev/DESIGN.md:20",
+  "evidence": "My count of src/pyptr without blank lines, comments and docstrings is 26,811. DESIGN.md says at most 15,000 for everything; the review's budget is 19,000. Merging the double mechanisms above saves about 300 to 350 lines. Taking every candidate for removal above at its full size (coach, subscription routes, apps, improve, text recordings, and the small ones) saves about 3,200. That ends near 23,300. The largest single parts are _gate 1,697, _system1 914, _undo 823, openai.py 815, _session 776, _mcp/server 736. The lanes report the same in their concerns (O5 to O9): coverage found almost no dead code.",
+  "fix": "Set the target in DESIGN.md to a number the chosen feature list can meet, and decide the list first. A target no lane can meet does not guide anybody.",
+  "verdict": "confirmed",
+  "check": "My own count (tokenize and ast; no blank lines, comments, docstrings) gives 26,811 for src/pyptr, the same number, and the same for the largest files. dev/DESIGN.md:20 says 'at most 15,000 code lines for everything'. That is a false statement in the authority document. It does not reach a user.",
+  "better_fix": "",
+  "ruling": "The maintainer decided (29 Dec 2026): the target is guidance and is restated at about 30,000. dev/DESIGN.md, the line with the target (line 20 before this round), becomes: \"Target: at most 30,000 code lines for everything. This is guidance, and the maintainer may adjust it.\" No subsystem is cut for the count; the features listed as removable all stay (see SIMPLE-5, 6, 8, 9, 14 to 18), except the kept pickles of apps (SIMPLE-7).",
+  "ruling_why": "The design states a number the code exceeds by 79 percent, and no ruling can bring it there: a rule in a design document must hold or its sentence must change (5). Which features to give up for it is the removal of user-visible features, so it is the maintainer's (10). This one question stands for all findings titled \"Maintainer decides\" that I ruled leave.",
+  "ruling_files": [
+   "dev/DESIGN.md"
+  ],
+  "was": "simplicity"
+ },
+ {
+  "id": "X2-8",
+  "severity": "nice",
+  "kind": "late",
+  "title": "With record=False the terminal writes figures into the temporary folder and never deletes them",
+  "where": "src/pyptr/_console/render.py:222-226 (save_images)",
+  "evidence": "security.md: record=False 'stores nothing'. With record off, save_images() writes to <temp>/pyptr-<session id>/figure-N.png. Probe fig.py called save_images() for such a session: the file was still there after Python had ended (r.*/tmp/pyptr-s.../figure-1.png). No code removes the folder: save_images() is the only place in src that uses this name. The sessions folder in the temp folder, in contrast, is removed at exit. The folder has mode 0700, so other users cannot read it. A figure can show patient data as well as a table.",
+  "fix": "Use the temporary folder that _config already owns and removes at exit (tempfile.TemporaryDirectory in sessions_dir()) for this case too, through one helper. Otherwise say in security.md that figures of an unrecorded session stay in the temporary folder.",
+  "verdict": "confirmed",
+  "check": "Own probe (p9.py): with record=False, save_images() wrote pyptr-<id>/figure-1.png into the temporary folder and the file was still there after Python had ended. render.py:226 is the only place that makes this folder, and nothing removes it. The folder has mode 0700.",
+  "better_fix": "Right: split the temporary folder of _config.sessions_dir() into a small helper and use it in both places. Keep a subfolder per session, as now.",
+  "ruling": "As proposed, with one correction: the test is whether the session is recorded, not the setting.\n(1) `src/pyptr/_config.py`: split the temporary folder out of `sessions_dir()`: `def temporary() -> Path`, docstring `A folder of this process, removed when Python ends.`, with the lines that make `_temporary` and register its cleanup, and nothing else; `sessions_dir()` ends with `return temporary()`. dev/CONTRACT.md A1, new line after `sessions_dir`: `def temporary() -> Path  # A folder of this process, removed when Python ends`.\nThe warning that the fix round put into `sessions_dir()` (\"{root} cannot be written. Its sessions are kept in a temporary folder that is removed when Python ends. pyptr.record(path) also keeps them in a file you choose.\") stays in `sessions_dir()`. `temporary()` never warns: the figure of an unrecorded session calls it too, in a project that can be written. The warning is still said once per process, but no longer on the test that the folder is new, because `temporary()` may have made the folder before. A module flag `_warned = False` beside `_temporary`, and in `sessions_dir()`, after the block that tries the project: `if not _warned and (root := project_root()):`, then `_warned = True` and the `warn(...)` as it is.\n(2) `src/pyptr/_console/render.py`, `save_images()`: `folder = _config.sessions_dir() / session.file.stem if session.file else _config.temporary() / session.root.id`. The test `_config.get(\"record\")` and the use of `tempfile.gettempdir()` go. A folder per session stays.\n(3) docs/guide/security.md, in the second paragraph that PRIV-6 gives for \"What stays on disk\", after the sentence on copies for undo: \"In the terminal, the figures of such a session are files in a temporary folder that is deleted when Python ends.\"\n(4) tests/test_console_render.py: for a session opened with `record=False` under the default setting, `save_images()` writes nothing under `.pyptr/`, and the file is under `_config.temporary()`; a recorded session still gets `sessions/<stem>/figure-1.png`. tests/test_config.py: the fixture `fresh` also sets `_config._warned` back to False; `temporary()` alone gives no warning; in a read-only project the warning of `sessions_dir()` comes once, also when `temporary()` was called before.",
+  "ruling_why": "security.md says `record=False` stores nothing. The finding is confirmed, and the ruler's probe (p_fig.py) found a worse case that the present test `_config.get(\"record\")` misses: `peter(..., record=False)` for one session, with the setting left on, writes `.pyptr/sessions/<session id>/figure-1.png` into the project, where it stays. `session.file` is the test PRIV-1 uses for the same question. The terminal cannot show a figure without a file, so writing none, as PRIV-1 does for long outputs, would take the figure away; a folder that goes with the process is the least (principles 5, 7 and 8). The helper removes a second way to make a temporary folder (principle 1). Touches R3b (text of PRIV-6).\nEditor. The ruling was written for the review commit. Since then the fix round made `sessions_dir()` warn when a project cannot be written, on the test that the temporary folder is new, in the lines that the ruling moves. The ruling did not say where the warning goes. Moved into `temporary()` with those lines, it would tell a person whose project can be written that it cannot, at the first figure of an unrecorded session (principle 7). Left on \"the folder is new\", it would be lost when a figure came first. A flag of its own keeps it true and said once. Run on a copy of the tree with this form and with X3-4: tests/test_config.py passes, 146 tests.",
+  "ruling_files": [
+   "src/pyptr/_config.py",
+   "src/pyptr/_console/render.py",
+   "tests/test_console_render.py",
+   "tests/test_config.py",
+   "docs/guide/security.md",
+   "dev/CONTRACT.md"
+  ],
+  "was": "privacy"
+ }
+]

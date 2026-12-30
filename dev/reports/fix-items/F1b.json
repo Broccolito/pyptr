@@ -11,7 +11,15 @@
   "check": "Ran it. api_key= and password= given by name, and a positional variable called api_key, all appear in clear in the messages. The api_key= value is also in the .jsonl; it is not in the notebook. The names stay in the caller's globals. An ordinary global db_password that is not attached is not shown (only the name), so the leak is only the <attached> block (_prompt._attached, line 311). I rank it should, not blocker: the user hands over the value himself, it goes to his own model provider, common key formats are redacted, and docs/guide/security.md (Secrets and redaction) says only known values are. It is still a leak that serve's inspect tool already prevents.",
   "better_fix": "Hide the value at the one place that prints it, and do not raise for every secret-looking name. The proposed TypeError breaks contract R3 and real data: peter('Tag it', token='dilution') and cookie='chocolate' both match is_secret_name. In _prompt._attached(), print `NAME: [a secret]` when is_secret_name(name) and the value is str or bytes: the rule of _mcp/server.py:366, moved into one helper that both use. This covers named, positional and sub-agent objects, the request and the .jsonl, and the object stays usable in code. Raise a TypeError with the pyptr.setup() line only for the exact keyword api_key, which is never data. Test named, positional and token='dilution' (accepted).",
   "ruling": "The code is that of SEC2-5, under its names: `_redact.secret_text(name, value)` and `_describe.named(name, x, *, budget)`, which `_prompt._attached()` and `_mcp/server._inspect()` both use. No function `secret_object`. `Call._check_names()` is not changed: `api_key=` stays a context object and raises no TypeError. CONTRACT R3 gains: \"A str or bytes object whose name looks like a secret (`api_key`, `password`, `token`) is described to the model as `[a secret]`; code can still use it.\" The contract line of the helper is the one SEC2-5 gives (`secret_text`, A1). docs/guide/security.md gets no sentence under this id: the paragraph that SEC2-7 (d) gives for Secrets and redaction says it. Tests in tests/test_prompt.py, beside those of SEC2-5: `api_key=`, `password=` and a positional variable called `api_key`: the value is in neither the request nor the .jsonl; `token='dilution'` is accepted and shown as `[a secret]`; `tokens=[1, 2]` is described as before.",
-  "ruling_why": "The value leaves through one line of one function. Hiding it there covers named, positional and sub-agent objects, the request and the session file. R3a and R3b ruled the same change with two function names (`secret_object`, `secret_text`) and two texts for one section of security.md; SEC2-5 holds the code and SEC2-7 the section. A TypeError for secret-looking names breaks R3 and real data: `key`, `token`, `pat` and `cookie` all pass `is_secret_name`. A TypeError for `api_key` alone is a special case that the hiding makes unnecessary (principle 1). `register_secret()` is not used: it would replace an ordinary word everywhere for the rest of the process."
+  "ruling_why": "The value leaves through one line of one function. Hiding it there covers named, positional and sub-agent objects, the request and the session file. R3a and R3b ruled the same change with two function names (`secret_object`, `secret_text`) and two texts for one section of security.md; SEC2-5 holds the code and SEC2-7 the section. A TypeError for secret-looking names breaks R3 and real data: `key`, `token`, `pat` and `cookie` all pass `is_secret_name`. A TypeError for `api_key` alone is a special case that the hiding makes unnecessary (principle 1). `register_secret()` is not used: it would replace an ordinary word everywhere for the rest of the process.",
+  "ruling_files": [
+   "src/pyptr/_prompt.py",
+   "src/pyptr/_redact.py",
+   "src/pyptr/_describe.py",
+   "src/pyptr/_mcp/server.py",
+   "dev/CONTRACT.md",
+   "tests/test_prompt.py"
+  ]
  },
  {
   "id": "SEC2-5",
@@ -25,7 +33,19 @@
   "check": "Re-ran the probe. print(DB_PASSWORD), LAB_API_KEY and print(LAB_API_KEY) gave the values to the model. peter('x', DB_PASSWORD) put \"DB_PASSWORD: str of 13: 'abcdefgh12345'\" into the first request. LAB_API_KEY was in the notebook. The served python tool in plan mode returned db_password. security.md:148 says 'A variable counts as a secret when its name says so', while _gate.py:1423 requires the name in os.environ.",
   "better_fix": "The proposed fix does harm. is_secret_name() is True for key, primary_key, join_key, group_key, token and cookie. After 'for key in df.columns', or with group_key='treatment_group', every place with that text would be replaced. I registered group_key='treatment_group', and redact() turned a table header and a sentence into [secret:group_key]. That would damage outputs and recordings for the whole process. Instead: (1) write 'environment variable' in security.md at the table row and at line 148, and add to the limits that values in Python variables are ordinary data. (2) Move the special case of _inspect() (a str or bytes whose name is_secret_name() accepts is shown as '[a secret]') to where _describe shows a named object, so that pyptr itself never puts such a value into a prompt.",
   "ruling": "Do not register Python values as secrets. One display rule instead: a text that pyptr itself shows beside a secret-looking name is written `[a secret]`. (a) New in `_redact`: `def secret_text(name: str, value: object) -> bool  # Whether a value is a text under a name that usually holds a secret`, that is `isinstance(value, str | bytes) and is_secret_name(name)`. Add the line to dev/CONTRACT.md A1. (b) New in `_describe`: `def named(name: str, x: object, *, budget: int) -> str`, which gives `f\"{name}: [a secret]\"` when `secret_text(name, x)` and `f\"{name}: {describe(x, budget=budget)}\"` otherwise. `_prompt._attached()` and `_mcp/server._inspect()` use it; the copy of the test in `_inspect()` goes. (c) `_workspace.user_ran()`, before the cut to 120 characters: in a copy of the statement's tree, each `ast.Constant` that holds `str` or `bytes` and is directly the value of an assignment (plain or annotated) to a name or attribute, or of a keyword argument, for which `is_secret_name()` holds, becomes `ast.Name(\"[a secret]\")`. When something was replaced the line is `ast.unparse()` of the copy, else the source segment as today. No column offsets. (d) Dict keys, fields of objects and tuple assignments are not hidden; the documents say so. (e) Tests: tests/test_workspace.py: `password='...'`, `db_password: str = '...'`, `cfg.api_key = '...'` and `connect(host='db', password='...')` show `[a secret]`; `df.sort_values('a', key=len)` and `cfg = {'password': '...'}` are unchanged. tests/test_prompt.py: a text passed as `api_key` is shown as `api_key: [a secret]`. (f) docs/guide/security.md: the last row of the mode table starts \"Print a secret environment variable directly, ...\"; under \"Protected places and secret files\": \"An environment variable counts as a secret when its name says so: `LAB_API_KEY`, `DB_PASSWORD`, `GITHUB_TOKEN`.\"; the limit paragraph of \"Secrets and redaction\" is given under SEC2-7.",
-  "ruling_why": "Registering would do harm: the check registered `group_key='treatment_group'` and `redact()` then replaced a table header and a sentence. But the guide promises in two places a protection that exists for environment variables only (principle 5), and pyptr's own description must not be what sends a password (principle 8). Probe (p_ran.py) of the `ast.unparse` form: the four forms are hidden; `key=len`, a dict and a tuple assignment stay as they are. `key = 'id'` is hidden too; that costs the model one look at the variable. Hiding dict keys and fields would hit `key` and `token` in ordinary data far too often. Touches R3a: one row of the table of the gate's promises."
+  "ruling_why": "Registering would do harm: the check registered `group_key='treatment_group'` and `redact()` then replaced a table header and a sentence. But the guide promises in two places a protection that exists for environment variables only (principle 5), and pyptr's own description must not be what sends a password (principle 8). Probe (p_ran.py) of the `ast.unparse` form: the four forms are hidden; `key=len`, a dict and a tuple assignment stay as they are. `key = 'id'` is hidden too; that costs the model one look at the variable. Hiding dict keys and fields would hit `key` and `token` in ordinary data far too often. Touches R3a: one row of the table of the gate's promises.",
+  "ruling_files": [
+   "src/pyptr/_redact.py",
+   "src/pyptr/_describe.py",
+   "src/pyptr/_prompt.py",
+   "src/pyptr/_workspace.py",
+   "src/pyptr/_mcp/server.py",
+   "tests/test_workspace.py",
+   "tests/test_prompt.py",
+   "tests/test_mcp_server.py",
+   "docs/guide/security.md",
+   "dev/CONTRACT.md"
+  ]
  },
  {
   "id": "C2-8",
@@ -63,7 +83,11 @@
   "check": "Own probe. print(db_password, API_TOKEN, cfg) ran in auto mode, and all three values are in the tool result sent to the model. peter(\"Look\", cfg, client, db_password) puts 'password': 'hunter2hunter2', api_key: 'kk-client-key-999' and the password string into <attached>. pyptr.describe() shows them. The <workspace> list shows only name, type and size. _gate.py:1423 requires the name to be in os.environ. _mcp/server.py:366 hides a string variable with such a name.\n\nsecurity.md:149 says only \"A variable\". The later section \"Secrets and redaction\" does say \"secret-looking environment variables\", so the page is not wrong everywhere, but the first sentence misleads.",
   "better_fix": "",
   "ruling": "See SEC2-5: the two sentences in security.md say \"environment variable\", and the limit paragraph under SEC2-7 says that a password in a Python variable, a dict or an object is ordinary data. In code, a text under a secret-looking variable name is shown as `[a secret]`; dict keys and attributes are not hidden.",
-  "ruling_why": "Same root as SEC2-5. Hiding dict keys and attributes would hit `key` and `token` in ordinary data too often; the guide states that limit instead."
+  "ruling_why": "Same root as SEC2-5. Hiding dict keys and attributes would hit `key` and `token` in ordinary data too often; the guide states that limit instead.",
+  "ruling_files": [
+   "docs/guide/security.md",
+   "src/pyptr/_describe.py"
+  ]
  },
  {
   "id": "PRIV-3",
@@ -77,7 +101,15 @@
   "check": "(1) Probe: peter(\"Look.\", db_password, api_token) sent \"db_password: str of 14: 'hunter2 hunter'\" and \"api_token: str of 19: 'abc-def-ghi-jkl-mno'\". (2) user_ran() on a stubbed prompt history returned password='swordfish99', db_password: str = 'swordfish99', API_TOKEN='abc-def-ghi-jkl' and con = connect(password='swordfish99') in clear. I did not run a kernel; _prompt._changes() passes these lines on unchanged when context is \"summary\". The MCP tool inspect gave \"api_key: [a secret]\" for the same kind of object. The plain <workspace> block shows only type and size, so it does not leak.",
   "better_fix": "The direction is right, with two corrections. No helper has to be moved: is_secret_name() is already shared in _redact.py, and _attached() only needs the same one-line test as _mcp/server.py:366. In user_ran(), an assignment of a constant is not enough: connect(password='...') and annotated assignments leak the same way. Before the line is built, replace every str or bytes constant that is the value of an assignment (plain or annotated) to a name that is_secret_name() accepts, or of a keyword argument with such a name, by [a secret]. Use the node's source positions, and do it before the cut to 120 characters. Test all four forms above.",
   "ruling": "See SEC2-5: `_prompt._attached()` and `_mcp/server._inspect()` share `_describe.named()`, and `_workspace.user_ran()` hides text constants under secret-looking names in plain and annotated assignments and in keyword arguments, by `ast.unparse()` of a changed copy and not by source positions.",
-  "ruling_why": "Same root as SEC2-5. One helper in place of two copies of the test. `ast.unparse()` needs no column offsets, which count bytes and break on text that is not ASCII."
+  "ruling_why": "Same root as SEC2-5. One helper in place of two copies of the test. `ast.unparse()` needs no column offsets, which count bytes and break on text that is not ASCII.",
+  "ruling_files": [
+   "src/pyptr/_prompt.py",
+   "src/pyptr/_workspace.py",
+   "src/pyptr/_describe.py",
+   "src/pyptr/_mcp/server.py",
+   "tests/test_workspace.py",
+   "tests/test_prompt.py"
+  ]
  },
  {
   "id": "H8-7",
@@ -139,7 +171,23 @@
   "check": "Read all five. The steps repeat, and the rules differ as stated: _loop._receive and _loops._judge count a reply without usage as unknown; _coach.py:479 and _compact.py:231 skip it. _system1._emulate only strips a fence, so a sentence before the JSON gives 'did not give the probabilities'; _loops and _coach cut from the first { to the last }. The cost effect: a compaction or coach reply without usage leaves the total looking known. I did not run it. The finding's list omits that _one() in _system1 (line 1047) prices the emulated reply already.",
   "better_fix": "The five differ on purpose in cancel, notices, events and error handling, so one complete() needs many options. Smaller: move the 'fill in names and cost, unknown when usage is missing' step of _loop._receive into one function in _usage.py and call it in the five places, and one json_in(text) in _text.py for _loops, _coach and _system1.",
   "ruling": "Two small functions, no `complete()` helper. (1) src/pyptr/_usage.py: `def of_reply(reply: Message, model: ModelInfo) -> Usage | None`. None for a failed or empty reply. Else the reply's usage with provider, model and cost (through `price()`) filled in; `Usage()` with unknown counts when the reply has content but no counts. It is the cost step of `_loop.Run._receive` moved out. Callers: `_loop._receive`, `_loops._judge`, `_coach.py` (line 479) and `_compact._reply` (line 231); each still adds the row to its ledger and emits its own events. (2) src/pyptr/_text.py: `def json_in(text: str) -> Any`: `json.loads` of the span from the first `{` to the last `}`; ValueError when there is none or it does not parse. Callers: `_loops._judge`, `_coach._revised`, `_system1._emulate` (in place of its fence pattern) and the reader at `_notebook.py:391`. (3) dev/CONTRACT.md: add both signatures, `of_reply` below `price` in A4 and `json_in` in the `_text` block. Tests: a compaction reply and a coach reply without counts make the session's total unknown instead of a known smaller sum; an emulated `prob()` accepts a sentence before the JSON.",
-  "ruling_why": "The same two steps are written five times with different rules, and a user meets the difference: a compaction or coach reply without counts is skipped, so the total looks known when it is not (7, honest reports), and an emulated decision fails on a sentence before its JSON. One function for each step removes the copies with no user loss (10). One `complete()` for all five would need a switch per caller for cancel, notices and events (1)."
+  "ruling_why": "The same two steps are written five times with different rules, and a user meets the difference: a compaction or coach reply without counts is skipped, so the total looks known when it is not (7, honest reports), and an emulated decision fails on a sentence before its JSON. One function for each step removes the copies with no user loss (10). One `complete()` for all five would need a switch per caller for cancel, notices and events (1).",
+  "ruling_files": [
+   "src/pyptr/_usage.py",
+   "src/pyptr/_text.py",
+   "src/pyptr/_loop.py",
+   "src/pyptr/_loops.py",
+   "src/pyptr/_coach.py",
+   "src/pyptr/_compact.py",
+   "src/pyptr/_system1.py",
+   "src/pyptr/_notebook.py",
+   "tests/test_usage.py",
+   "tests/test_text.py",
+   "tests/test_compact.py",
+   "tests/test_coach.py",
+   "tests/test_system1.py",
+   "dev/CONTRACT.md"
+  ]
  },
  {
   "id": "API-18",
@@ -153,7 +201,24 @@
   "check": "Ran it: agents, skills, plugins, mcp and artifacts return Listing; sessions, jobs, providers and registry return plain lists; repr(pyptr.models()) has 212,593 characters for 777 models. turns() raised without a recording, so I did not see its type; its annotation is list[dict]. Listing is a list subclass, so the change is compatible later too.",
   "better_fix": "The smaller part: move Listing to _text.py, return it from sessions, jobs, providers, registry and turns, and give models() a list subclass whose repr shows one line per model, the first 40 and the count of the rest. Leave out _repr_html_ and the slice method: nobody needs them for this defect.",
   "ruling": "The check's smaller part. (1) Move `Listing`, with `_printable`, which it uses, from `src/pyptr/_mcp/namespace.py` to `src/pyptr/_text.py`; the modules that import it (`_skills`, `_team`, `_plugins`, `_app`, `_console/commands`, `_mcp/namespace`) import it from there; the contract line of `Listing` moves to `_text`. (2) Return `Listing(rows)` from `_store.sessions()`, `_store.jobs()`, `_providers.providers()`, `_registry.listing()` (public as `pyptr.registry`) and `_replaying.turns()`. The annotations `list[dict[str, Any]]` stay true. (3) `models()` returns a private list subclass of `list[ModelInfo]` in `_providers/__init__.py` whose `__repr__` is the repr of a `Listing` of the first 40 models, one row each with `model` (`ref`), `kind`, `window` (`context_window`), `in` (`price_in`) and `out` (`price_out`), and for a longer list the footer `and <n> more: name a provider, as in pyptr.models(\"openai\")`. No `_repr_html_` and no slice method. Tests: the repr of each of the five is a table with a head row; `repr(pyptr.models())` has at most 42 lines; the result of `models()` is still a list of `ModelInfo`.",
-  "ruling_why": "Five lists of rows printed as a table and the five most used ones as a dump of dicts, and `pyptr.models()` printed 212,593 characters at one Enter: an inconsistency a person meets on the first day (principle 3). Probe: the rows of all five have one set of keys, and `Listing` prints each of them as a table as it is. A `Listing` is a list, so no caller changes. The core modules should not import a table from the MCP module, so it moves; that is the same move as the check proposed for SIMPLE-19 (R2). A display for Jupyter and slices are left out: nobody needs them for this defect (principle 1)."
+  "ruling_why": "Five lists of rows printed as a table and the five most used ones as a dump of dicts, and `pyptr.models()` printed 212,593 characters at one Enter: an inconsistency a person meets on the first day (principle 3). Probe: the rows of all five have one set of keys, and `Listing` prints each of them as a table as it is. A `Listing` is a list, so no caller changes. The core modules should not import a table from the MCP module, so it moves; that is the same move as the check proposed for SIMPLE-19 (R2). A display for Jupyter and slices are left out: nobody needs them for this defect (principle 1).",
+  "ruling_files": [
+   "src/pyptr/_text.py",
+   "src/pyptr/_mcp/namespace.py",
+   "src/pyptr/_skills.py",
+   "src/pyptr/_team.py",
+   "src/pyptr/_plugins.py",
+   "src/pyptr/_app.py",
+   "src/pyptr/_console/commands.py",
+   "src/pyptr/_store.py",
+   "src/pyptr/_providers/__init__.py",
+   "src/pyptr/_registry.py",
+   "src/pyptr/_replaying.py",
+   "dev/CONTRACT.md",
+   "tests/test_store.py",
+   "tests/test_providers.py",
+   "tests/test_text.py"
+  ]
  },
  {
   "id": "API-21",
@@ -167,7 +232,15 @@
   "check": "Ran it: describe(obj=[1]) and preimage(obj=[1]) raise `missing 1 required positional argument: 'x'`, while the signature shows obj without a slash. _typed.py: `def call(x, *args, **kwargs)` under functools.wraps.",
   "better_fix": "",
   "ruling": "As proposed. `def describe(obj: Any, /, *, budget: int = 150) -> str` in `_describe.py`, `def preimage(obj: Any, /) -> Callable[[], None] | None` in `_undo.py`, and `/` after the first parameter of the other defaults under `@typed` (`shape_of`, `_held`, `_how`, `_signature`). In `_typed.typed`: `def call(x: Any, /, *args: Any, **kwargs: Any) -> Any`. Contract lines 196 and 246 get the `/`. Test: `str(inspect.signature(pyptr.describe))` is `(obj: Any, /, *, budget: int = 150) -> str`.",
-  "ruling_why": "The signature showed `obj` as a name that could be given, but `describe(obj=[1])` raised `missing 1 required positional argument: 'x'`, because the dispatcher takes its first argument by position. The slash makes help, checkers and the behaviour agree; nothing that worked stops working (principle 5)."
+  "ruling_why": "The signature showed `obj` as a name that could be given, but `describe(obj=[1])` raised `missing 1 required positional argument: 'x'`, because the dispatcher takes its first argument by position. The slash makes help, checkers and the behaviour agree; nothing that worked stops working (principle 5).",
+  "ruling_files": [
+   "src/pyptr/_describe.py",
+   "src/pyptr/_undo.py",
+   "src/pyptr/_workspace.py",
+   "src/pyptr/_typed.py",
+   "dev/CONTRACT.md",
+   "tests/test_typed.py"
+  ]
  },
  {
   "id": "API-24",
@@ -181,7 +254,14 @@
   "check": "Checked __doc__ of every name in __all__. Exactly the seven classes named have only the generated constructor line: Text, Image, ToolCall, Message, EvalResult, Answer, Question. The properties such as Message.text, Usage.total and ModelInfo.ref have none in _types.py. Contract rule 5.1 asks for docstrings on public names.",
   "better_fix": "",
   "ruling": "As proposed. (1) One sentence and an `Attributes:` list, made from the comments that are there, for `Text`, `Image`, `ToolCall`, `Message`, `EvalResult`, `Answer` and `Question` in `src/pyptr/_types.py`. (2) One line for each public property and method without a docstring: `Message.text`, `Message.tool_calls`, `Usage.total`, `ModelInfo.ref`, `ToolResult.of`, `ToolResult.text`, `Provider.stream`, `Provider.models`, the methods of `UI`, `Harness.args`, `.rules`, `.coaching`, `.history`, `Team.value`, `Team.__getitem__`. (3) `Args:` and an example for `describer`, which is `register` inside `_typed.typed`. (4) A test in `tests/test_public.py`: every name in `pyptr.__all__` has a docstring that does not begin with its own name and an opening bracket.",
-  "ruling_why": "Contract rule 5.1 asks for a docstring on public names. `help()` of seven public classes showed only the constructor line that dataclass makes, and the meaning of the fields was in comments a person never sees. The test keeps the rule for names added later."
+  "ruling_why": "Contract rule 5.1 asks for a docstring on public names. `help()` of seven public classes showed only the constructor line that dataclass makes, and the meaning of the fields was in comments a person never sees. The test keeps the rule for names added later.",
+  "ruling_files": [
+   "src/pyptr/_types.py",
+   "src/pyptr/_harness.py",
+   "src/pyptr/_team.py",
+   "src/pyptr/_typed.py",
+   "tests/test_public.py"
+  ]
  },
  {
   "id": "STATE-14",
@@ -195,7 +275,11 @@
   "check": "Own probe f14.py with a class shaped like a QuerySet. describe(q) and describe({'a': q}) do not call its code. describe([q, q]), describe({'a': [q]}) and peter('go', [q], q) call __repr__ at _describe.py:360, and the text of the repr reached the messages. Objects that only lie in the namespace, also inside a list, were not touched. So it happens only for data the person passes or that code describes, and it is what Python does when it prints the list. Hence 'nice'.",
   "better_fix": "The proposed rule takes the repr away from every third-party class inside a list or dict (shapely, pint, sympy, fitted models), where the text is short and useful to the model. Limit it to objects that can load something when they are shown: in repr_instance, for a class outside the standard library without a registered describer that defines __iter__ or __len__ (a collection), return '<ClassName>' without calling its code, and not with shape_of if that calls len(). Keep repr() for the others. Add a test with a class that counts its calls.",
   "ruling": "`_describe._Repr.repr_instance()`: for an object whose class is outside the standard library, has no registered describer and defines `__iter__` or `__len__`, return `<ClassName>` and call no code of the object, neither `repr()` nor `len()`. All other objects keep `repr()` as today. tests/test_describe.py: with a class that counts calls of `__repr__`, `__iter__` and `__len__`, `describe([q, q])`, `describe({\"a\": [q]})` and the prompt of `peter(\"go\", [q])` call none; a list of dataclass instances still shows their fields.",
-  "ruling_why": "Probe (p_state14.py): `describe(q)` and `describe({\"a\": q})` call nothing, but `describe([q, q])` calls `__repr__` twice. The repr of a lazy collection, such as a query set or a lazy table, can run a query or send a request that the person did not ask for (principles 7 and 8), at a cost that grows with their data (6). The narrow rule keeps the short and useful reprs of scalars and dataclasses of other packages, which the reviewer's wider rule would take away."
+  "ruling_why": "Probe (p_state14.py): `describe(q)` and `describe({\"a\": q})` call nothing, but `describe([q, q])` calls `__repr__` twice. The repr of a lazy collection, such as a query set or a lazy table, can run a query or send a request that the person did not ask for (principles 7 and 8), at a cost that grows with their data (6). The narrow rule keeps the short and useful reprs of scalars and dataclasses of other packages, which the reviewer's wider rule would take away.",
+  "ruling_files": [
+   "src/pyptr/_describe.py",
+   "tests/test_describe.py"
+  ]
  },
  {
   "id": "STATE-15",

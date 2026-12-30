@@ -227,7 +227,15 @@
   "check": "A search finds the lookup in _session.py:311, _replaying.py:148, _notebook.py:802, _jupyter.py:63, _config.py:852 and _mcp/server.py:172, beside _workspace.shell() (526-528). The one in _mcp/server.py and the one in _config.py use attribute access without a default. I did not run a half-imported IPython.",
   "better_fix": "",
   "ruling": "The six lookups call `_workspace.shell()`: src/pyptr/_session.py:311, src/pyptr/_replaying.py:148, src/pyptr/_notebook.py:802, src/pyptr/_jupyter.py:62-64 (delete `_jupyter._shell`), src/pyptr/_config.py:851-852 (import `_workspace` inside the function, because `_workspace` imports `_config` at the top) and src/pyptr/_mcp/server.py:172. No behaviour changes; the existing tests cover it.",
-  "ruling_why": "One question (\"is there an IPython shell\") is answered in seven places. One function removes six copies with no user loss (1, 10), and a later change to the lookup then holds everywhere."
+  "ruling_why": "One question (\"is there an IPython shell\") is answered in seven places. One function removes six copies with no user loss (1, 10), and a later change to the lookup then holds everywhere.",
+  "ruling_files": [
+   "src/pyptr/_session.py",
+   "src/pyptr/_replaying.py",
+   "src/pyptr/_notebook.py",
+   "src/pyptr/_jupyter.py",
+   "src/pyptr/_config.py",
+   "src/pyptr/_mcp/server.py"
+  ]
  },
  {
   "id": "C5-10",

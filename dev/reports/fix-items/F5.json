@@ -47,7 +47,17 @@
   "check": "Ran both forms in auto (subprocess.run and peter.sh with sys.executable -c). settings.json in the scratch home then held mode yolo, and pyptr.config()['mode'] in the parent said yolo. The direct call was refused. Ranked below blocker: the page lists 'a second Python' among what the check cannot see, and says that pyptr is no wall. The absolute promise under 'What the agent can never change' is still false, and the refusal text invites this detour. I did not run `pyptr setup --ack`.",
   "better_fix": "The marker variable is right, but refuse_agent() would then refuse every pyptr.config(...) in a child. A person's own script or test suite, started by the agent, may set session settings there, and that cannot reach the parent. In a marked process refuse only what is stored: config and permissions with scope user or project, trust, consent (also `setup --ack`) and login. Set the marker in the patched Popen.__init__ and os.system and in proc.spawn, only while _lane.in_agent(). It must also be added when the code passes its own env=. Reword security.md: this stops an ordinary second Python, not code that removes the marker.",
   "ruling": "The check's better fix. `_config.py`: constant `AGENT_ENV = \"PYPTR_AGENT\"`; `def refuse_agent(what: str, why: str = \"it changes pyptr's configuration\", *, stored: bool = True) -> None` raises when `in_agent()`, or when `stored` and `os.environ.get(AGENT_ENV)`; the message is unchanged. Every caller keeps the default except what changes only the running process: `config()` and `permissions()` with `scope=\"session\"`, and `load_env()`, pass `stored=False`. `_evaluate._popen` (the redirected `Popen.__init__`): replace `env` by `{**(os.environ if env is None else env), AGENT_ENV: \"1\"}`, also when the code gave its own `env` by keyword or by position. `_tools/proc.spawn()`: `if _lane.in_agent(): environment[AGENT_ENV] = \"1\"`, because the `sh` tool runs outside an evaluation. Programs that the person starts are not marked. Tests in auto: `subprocess.run([sys.executable, \"-c\", \"import pyptr; pyptr.config(mode='yolo', scope='user')\"])`, the same with `env=dict(os.environ)`, the same through `peter.sh([...])`, a child that calls `set_consent`, and `pyptr setup <provider> --ack` leave the stored settings unchanged and report PermissionDenied; `pyptr.config(mode='manual')` in the child works; a child of the person has no marker. docs/guide/security.md, What the agent can never change: text D1 of the notes; first bullet of What the check cannot see: text D2. CONTRACT lines 154-155: add \"and, for what is stored, in a program that agent code started (it carries `PYPTR_AGENT=1`)\"; the A-section gets the new signature.",
-  "ruling_why": "The refusal text says to ask the user, and the consent hint says to run `pyptr setup NAME --ack` in a terminal; a model takes the terminal next. That is plain misuse in one step, not an attack (principle 5). One marker closes the ordinary second Python and the `pyptr` command; code that removes the marker is stated as a limit. Refusing only what is stored keeps a person's script or test suite working when the agent starts it. Prototyped: user scope, own `env=`, `peter.sh` and consent were refused in the child, session scope worked, and the tests passed. Touches R1 (signature in the contract) and R3b (consent)."
+  "ruling_why": "The refusal text says to ask the user, and the consent hint says to run `pyptr setup NAME --ack` in a terminal; a model takes the terminal next. That is plain misuse in one step, not an attack (principle 5). One marker closes the ordinary second Python and the `pyptr` command; code that removes the marker is stated as a limit. Refusing only what is stored keeps a person's script or test suite working when the agent starts it. Prototyped: user scope, own `env=`, `peter.sh` and consent were refused in the child, session scope worked, and the tests passed. Touches R1 (signature in the contract) and R3b (consent).",
+  "ruling_files": [
+   "src/pyptr/_config.py",
+   "src/pyptr/_evaluate.py",
+   "src/pyptr/_tools/proc.py",
+   "docs/guide/security.md",
+   "dev/CONTRACT.md",
+   "tests/test_config.py",
+   "tests/test_evaluate.py",
+   "tests/test_cli.py"
+  ]
  },
  {
   "id": "SEC1-7",
@@ -61,7 +71,12 @@
   "check": "Ran all seven forms in plan and in manual. Each changed the person's object, and manual asked nothing. Plan also gave no 'changed' note; manual noted 'changed: d' afterwards. The lines named are right: visit_comprehension visits only iter and ifs, _reference counts only a Call or keyword parent as passed on, and _root takes the last value of a name. The fix is a list of small independent corrections, each at its cause. Do the ufunc output, comprehension target, decorator and _root parts first; operator.* and getattr are rarer.",
   "better_fix": "",
   "ruling": "No new cases in the static pass. One change in `src/pyptr/_tools/python.py`: plan mode keeps the report of objects changed in place. Replace `result.changes = Changes()` by `changed = [name for name in result.changes.modified if ns.get(name) is session.ns.get(name)]` and `result.changes = Changes(modified=changed)`, and add to the notes of the tool result, for each name, `f\"{name} was modified without an undo copy (plan mode keeps none).\"`. No checkpoint in plan mode. Test: in plan, `r = np.sqrt(d, d)` gives a result that names `d` as changed and carries the note. docs/guide/security.md line 47: \"**`plan`** only looks.\" becomes \"**`plan`** is for looking: it runs what is on the read-only list and refuses the rest.\"; bullet D8 is added.",
-  "ruling_why": "All seven forms are written to pass: an output array by position, an assignment in a comprehension target, a decorator, `map(getattr(...))`, `operator.setitem`, a name bound again. Each fix is a case of its own and the next form is easy to find (principle 5). A checkpoint in plan mode would hold nothing, because copies are kept only of the names the static pass predicts. What was missing is honesty: `evaluate()` already finds the change (probe: `modified=['d']` for `np.sqrt(d, d)` in a copy of the namespace) and plan mode threw the report away (principle 7)."
+  "ruling_why": "All seven forms are written to pass: an output array by position, an assignment in a comprehension target, a decorator, `map(getattr(...))`, `operator.setitem`, a name bound again. Each fix is a case of its own and the next form is easy to find (principle 5). A checkpoint in plan mode would hold nothing, because copies are kept only of the names the static pass predicts. What was missing is honesty: `evaluate()` already finds the change (probe: `modified=['d']` for `np.sqrt(d, d)` in a copy of the namespace) and plan mode threw the report away (principle 7).",
+  "ruling_files": [
+   "src/pyptr/_tools/python.py",
+   "docs/guide/security.md",
+   "tests/test_tools_python.py"
+  ]
  },
  {
   "id": "SEC1-9",
@@ -75,7 +90,14 @@
   "check": "Ran in auto. With deny read(data/raw/**), cat, head, peter.grep on 'data', polars.read_csv, a DuckDB select and a rename followed by a read all showed the file; open() and peter.read were refused. With deny net(127.0.0.1), curl got the answer and urllib was refused. Level-0 rows are safe here: Rules.cover ignores them, hit() sees them, and every program that names a file may read it. Policies will then receive read operations for commands; the coaching fence only tests those for login files. Use _targets() so that `cat data/raw/*` is covered, and tell on the page that `grep -r x data` stays open.",
   "better_fix": "",
   "ruling": "As proposed, without the `_move` part. (1) `_command_rows()`, in the path-word loop: for a word that names an existing path, `Row(0, \"read\", target, commands=commands, text=line)`; and `Row(0, \"net\", host, commands=commands, text=line)` for the host of every word with `://` of any program and of every plain word of a program in `network` (a word that is no host is skipped). Level 0: only deny and ask rules and policies see them; `Rules.cover` ignores them. (2) `_tools/search.py`, grep and find: skip a file that a deny or ask `read` rule matches and count it in a note, as secret files are; collect those rules once and skip the test when there is none. (3) `Reading._secret_file()`: when the row is no secret, append it with level 0, so a path written in the call of a compiled reader (`pl.read_csv('data/raw/p.csv')`, a quoted name in SQL text) meets the read rules. Not done: following a file that was moved first, and a program that takes a folder above the file: bullet D9. Tests in auto: with `deny read(data/raw/**)`, `cat`, `head`, `grep x data/raw/p.csv`, `cp data/raw/p.csv x`, `python an.py data/raw/p.csv`, `cat data/raw/*` and `pl.read_csv('data/raw/p.csv')` are refused and `peter.grep('x', 'data')` skips the file; with `deny net(127.0.0.1)`, `curl -s http://127.0.0.1:8080`, `wget http://127.0.0.1/x`, `nc 127.0.0.1 80` and `ssh me@127.0.0.1` are refused.",
-  "ruling_why": "A deny rule that `cat` passes is a promise that does not hold (principle 5). Level-0 rows cost nothing without a rule and ask nothing new. A read row for a folder would refuse `ls data` under a rule for files below it, so the folder case is a stated limit; a rule that follows a moved file would be a second mechanism for a crafted form. Part 1 was prototyped (all listed commands refused, `grep -r x data` still allowed); parts 2 and 3 follow from reading the code."
+  "ruling_why": "A deny rule that `cat` passes is a promise that does not hold (principle 5). Level-0 rows cost nothing without a rule and ask nothing new. A read row for a folder would refuse `ls data` under a rule for files below it, so the folder case is a stated limit; a rule that follows a moved file would be a second mechanism for a crafted form. Part 1 was prototyped (all listed commands refused, `grep -r x data` still allowed); parts 2 and 3 follow from reading the code.",
+  "ruling_files": [
+   "src/pyptr/_gate.py",
+   "src/pyptr/_tools/search.py",
+   "docs/guide/security.md",
+   "tests/test_gate.py",
+   "tests/test_tools_search.py"
+  ]
  },
  {
   "id": "D1-0",
@@ -89,7 +111,13 @@
   "check": "Own probe, umask 022, 20,000 printed lines. With record=False: session.file and session.notebook are None, but .pyptr/sessions/output/oea6cf648.txt (239,999 bytes, mode 644) is written. pyptr.config(record=False) does the same. With recording on, the .jsonl and .ipynb are 600 and the output file is 644. .pyptr/sessions and .pyptr/sessions/output are 755. A second probe with record=False and a changed file: only the undo copy is stored, so the corrected sentence about undo is right.",
   "better_fix": "The direction is right, but it needs three details. (1) In _spill use _config.write_file(path, text, private=True). It encodes strictly, and _spill suppresses only OSError. So keep today's errors=\"replace\" by passing the text through encode(\"utf-8\", \"replace\").decode(). Otherwise a lone surrogate in the output raises UnicodeEncodeError. (2) cap() has no session argument. Decide through the current run: skip the file when there is a run and run.session.root._store is None. Without a run, follow _config.get(\"record\"). Use root, because a sub-agent's own _store is always None. (3) Correct the sentence in security.md: with record=False only the copies for undo are stored, and long outputs can be read back only from memory (the last 20). Test the mode 600, and that no file appears with record=False, also from a sub-agent.",
   "ruling": "The file with `record=False`: see PRIV-1. The mode: see SEC2-8; the folder is private, and `_spill()` keeps its own write with `errors=\"replace\"`. The sentences in security.md: see PRIV-6.",
-  "ruling_why": "Two roots that other rulings close: a file is written although the session is not recorded (PRIV-1), and the folder is open to other users (SEC2-8). No per-file mode is needed once both are done."
+  "ruling_why": "Two roots that other rulings close: a file is written although the session is not recorded (PRIV-1), and the folder is open to other users (SEC2-8). No per-file mode is needed once both are done.",
+  "ruling_files": [
+   "src/pyptr/_tools/output.py",
+   "src/pyptr/_config.py",
+   "tests/test_tools_output.py",
+   "docs/guide/security.md"
+  ]
  },
  {
   "id": "PRIV-1",
@@ -103,7 +131,12 @@
   "check": "Probe: record=False, model code prints 5000 lines 'Ann Lee MRN n'. session.notebook and session.file were None, yet .pyptr/sessions/output/oed229e77.txt was there after Python ended. cap() calls _spill() without looking at the session.",
   "better_fix": "The idea is right, but the test \"the running session has no store\" is wrong for sub-agents. A probe showed that a sub-agent has _store None while its recorded parent has a store, so the fix as worded would drop the files of sub-agents in recorded sessions. In _spill(), take current_run() (_loop.py), go up session.parent to the top session, and return if that one has no _store. Without a run (peter.sh at the prompt, and the direct cap() calls in tests/test_tools_output.py, which expect a file), follow _config.get(\"record\"). Test three cases: record=False leaves no file; a sub-agent of a recorded session still writes one; cap() without a run under config(record=False) writes none. Correct the docstring of cap(), which promises a file.",
   "ruling": "`_tools/output._spill()` writes no file for a session that is not recorded. With a run (`_loop.current_run()`), return when the top session has no store (`run.session.root._store is None`). Without a run, return when `_config.get(\"record\")` is false. The text stays readable from memory, the last 20. Correct the docstrings of `cap()` and `out()`: the file exists only for a recorded session. tests/test_tools_output.py: `record=False` leaves no file; a sub-agent of a recorded session still writes one; `cap()` without a run under `config(record=False)` writes none, and `out(id)` still returns the text.",
-  "ruling_why": "security.md says that `record=False` stores nothing. A file with the full output that stays for a week is the opposite (principles 5 and 8). The top session decides, because a sub-agent never has a store of its own."
+  "ruling_why": "security.md says that `record=False` stores nothing. A file with the full output that stays for a week is the opposite (principles 5 and 8). The top session decides, because a sub-agent never has a store of its own.",
+  "ruling_files": [
+   "src/pyptr/_tools/output.py",
+   "tests/test_tools_output.py",
+   "docs/guide/security.md"
+  ]
  },
  {
   "id": "PRIV-2",
@@ -117,7 +150,12 @@
   "check": "Probe under umask 022, then ls -lR .pyptr: .ipynb and .jsonl are -rw-------, sessions/output/oed229e77.txt and plans/2026-12-29-remove-patient-ann-lee.md are -rw-r--r--, and the folders sessions, output and plans are drwxr-xr-x. security.md says \"in files only you can read\".",
   "better_fix": "Use _config.write_file(..., private=True) in both places, but pass text that can be encoded. write_file() encodes strictly: my probe with a lone surrogate raised UnicodeEncodeError. _spill() and _keep() suppress only OSError, so an output with a broken character would then raise out of cap(), where today errors=\"replace\" handles it. So: write_file(path, redact(text).encode(\"utf-8\", \"replace\").decode(), private=True), and in _keep() write_file(path, text.decode(), private=True), since text is already replaced bytes there. Test the mode of both files, and an output with a lone surrogate.",
   "ruling": "See SEC2-8: the folders `.pyptr/sessions` and `.pyptr/plans` get mode 0700. No `write_file(private=True)` in `_spill()` or `_keep()`.",
-  "ruling_why": "Same root as SEC2-8. A private folder covers both files and every later one, and avoids the strict encoding that the check ran into."
+  "ruling_why": "Same root as SEC2-8. A private folder covers both files and every later one, and avoids the strict encoding that the check ran into.",
+  "ruling_files": [
+   "src/pyptr/_config.py",
+   "src/pyptr/_loop.py",
+   "tests/test_config.py"
+  ]
  },
  {
   "id": "PARITY-1",
@@ -131,7 +169,13 @@
   "check": "Own probe: turns return 1 and 2. After rewind(-1) the session has 1 turn and value 2. After rewind(0) it has 0 turns and value 2. fork(0) and fork(1) both have value 2. Code: fork() copies self.value whatever `at` is, and rewind(), redo() and _Undone do not mention value.",
   "better_fix": "The direction is right. Points to keep in mind: restore the value only when the conversation is cut (`talk` in rewind()), and put the value that was taken away into _Undone, so that redo() brings it back. The values per turn have to follow _starts wherever that list changes (fork, follow, rewind through _store.cut_to, redo). They keep old objects alive by reference. If that is too much, a smaller honest version is enough: note the message position at which the value was given, and set None when the cut is at or before it.",
   "ruling": "The smaller version. Keep where the value was given: a private `Session._valued: int | None`, the number of messages at that moment, set wherever `value` is set (src/pyptr/_tools/members.py:265, src/pyptr/_replaying.py:469, `Session.follow()`). `rewind()`: when it cuts the conversation to fewer messages than `_valued`, move the value and `_valued` into `_Undone` (two new fields) and set both None; `redo()` puts them back. `fork(at)`: copy the value and `_valued` only when the fork keeps at least `_valued` messages. The clear and restore of PARITY-0 in `configure()` carry `_valued` with the value. No list of values per turn. Docstrings of `rewind()` and `fork()` gain: \"A value given by a turn that is cut goes with it.\" Tests with turns that return 1 and 2: `rewind(-1)` gives None, `redo()` gives 2 again, `rewind(0)` gives None, `fork(0)` and `fork(1)` give None, `fork()` gives 2.",
-  "ruling_why": "After `rewind()` or `fork(at)` the session shows the value of a turn that is no longer in it, so a program reads a result its conversation does not hold (7). A list of values per turn would bring back more, but it keeps every old object alive by reference and has to follow `_starts` through fork, follow, rewind and redo. One position and None is the small honest rule (1). Touches R1 (result object); it follows PARITY-0."
+  "ruling_why": "After `rewind()` or `fork(at)` the session shows the value of a turn that is no longer in it, so a program reads a result its conversation does not hold (7). A list of values per turn would bring back more, but it keeps every old object alive by reference and has to follow `_starts` through fork, follow, rewind and redo. One position and None is the small honest rule (1). Touches R1 (result object); it follows PARITY-0.",
+  "ruling_files": [
+   "src/pyptr/_session.py",
+   "src/pyptr/_tools/members.py",
+   "src/pyptr/_replaying.py",
+   "tests/test_session.py"
+  ]
  },
  {
   "id": "D2-5",

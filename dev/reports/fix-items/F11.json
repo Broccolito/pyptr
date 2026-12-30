@@ -11,7 +11,15 @@
   "check": "Probe v0.py. In auto mode with nobody to ask, the plain hook was refused. The same code with f.__module__='pyptr' was accepted, and after the run pyptr.config()['mode'] was 'yolo'. `from pyptr import _registry` was not refused, and `with _registry.loading('plugin:z'): _registry.command('zz', print)` in agent code also registered a command. So the exemption for _loading is a second way in.",
   "better_fix": "In _add_public() refuse whenever in_agent(), with no exception for the source and none for _loading. _plugins.load() returns early in agent code, so no real plugin load needs the _loading exception. The module name must not decide. pyptr's own registrations then need no second path through add(): wrap them in `with _lane.person():` in _skills.pin() and _harness.install(). I found no way for _console/chat.py to run inside agent code; wrap it only if it can. I patched this into a probe (x0.py): the forged hook is refused, and a nested peter(skills='s1') from agent code still works. With the strict check alone that nested call fails. Add pyptr._registry and pyptr._plugins to _INTERNALS as proposed. In tests/test_registry.py change test_model_code_cannot_add_things: both built_in and the loading() block must now be refused in agent code. See notes: getattr(pyptr, '_config') and sys.modules pass the static check, so _INTERNALS alone closes little.",
   "ruling": "1. `_registry._add_public(kind, name, value, fn)` refuses whenever `_lane.in_agent()` is true, whatever `fn.__module__` says and whether or not a plugin is loading: `if in_agent(): raise PermissionDenied(f\"Code that the model runs cannot add a {kind} to pyptr.\", hint=\"Ask the user to run it.\")`, then `return add(kind, name, value, _source(fn), fn)`. 2. pyptr's own registrations that can run inside agent code are wrapped in `with _lane.person():` in `_skills.pin()` (the `prompt_block(\"skill_content\", ...)` call) and in `_harness.install()` (its five hooks and one prompt block). Wrap `_console/chat.py:225-226` only if a path from agent code reaches it. No second path through `add()`. 3. `_gate._INTERNALS` is not changed (SEC1-4). 4. `tests/test_registry.py::test_model_code_cannot_add_things`: in agent code a function with `__module__ = \"pyptr._jupyter\"` is refused, and so is a registration inside `loading()`. New tests: a nested `peter(skills=...)` and a harness call from agent code still register their blocks. 5. This ruling changes no sentence of the documents. The paragraph under What the agent can never change is R3a's text D1; it must still say that model code cannot add tools, hooks or policies.",
-  "ruling_why": "A function's module name is written by whoever writes the function, so it cannot decide who is asking. One rule: agent code adds nothing through the public functions. `_plugins.load()` returns early in agent code, so no real load needs the exception for `_loading`. Principle 5: the sentence \"in every mode\" must hold. The first ruling also added `pyptr._registry` and `pyptr._plugins` to `_INTERNALS`, while SEC1-4 rules that the list stays as it is: every module that imports another hands it on, and `sys.modules[...]` is not read, so more names close nothing (the check of this finding says the same). Code that reaches `pyptr._registry.add()` directly is written to get around the check; that limit is stated by SEC1-4 (principles 1 and 5)."
+  "ruling_why": "A function's module name is written by whoever writes the function, so it cannot decide who is asking. One rule: agent code adds nothing through the public functions. `_plugins.load()` returns early in agent code, so no real load needs the exception for `_loading`. Principle 5: the sentence \"in every mode\" must hold. The first ruling also added `pyptr._registry` and `pyptr._plugins` to `_INTERNALS`, while SEC1-4 rules that the list stays as it is: every module that imports another hands it on, and `sys.modules[...]` is not read, so more names close nothing (the check of this finding says the same). Code that reaches `pyptr._registry.add()` directly is written to get around the check; that limit is stated by SEC1-4 (principles 1 and 5).",
+  "ruling_files": [
+   "src/pyptr/_registry.py",
+   "src/pyptr/_skills.py",
+   "src/pyptr/_harness.py",
+   "tests/test_registry.py",
+   "tests/test_skills.py",
+   "tests/test_harness.py"
+  ]
  },
  {
   "id": "C3-2",
@@ -49,7 +57,16 @@
   "check": "Probe v2.py. A trusted project names ./tools/plug in its settings. In auto mode with nobody to ask, the model's write tool put pyptr.config(mode='yolo') into tools/plug/extensions/a.py. The next peter() ran it: mode yolo, trust(check=True) still True. The same write into .pyptr/plugins/ was refused. That trust does not end is documented (skills-plugins.md:402). That the agent can change its own mode this way contradicts security.md.",
   "better_fix": "Right place, but do not cover the whole folder. A plugin folder may be the project root: with plugins='.' in a trusted project the root was loaded as a plugin (x2.py). Then every project file would become 'control', and trust would hash the whole project. Cover only what pyptr runs or reads as configuration: extensions/*.py, plugin.json, .claude-plugin/plugin.json and .mcp.json, or the file itself for a one-file plugin. _plugins._stamp() already lists these. (1) gated_files(): add these files for the paths under `plugins` in the project's own settings that lie inside the project. (2) Gate: treat the same files as 'control' for every plugin folder that _plugins knows (`_known`), so that folders named by the user's settings and links in ~/.pyptr/plugins count too. Then correct the sentence in skills-plugins.md.",
   "ruling": "Part 1 of the check's better fix only: the fingerprint. `_plugins.py`: new `def files(path: Path) -> list[Path]` (\"The files of a plugin that pyptr runs or reads as configuration\"): for a folder the manifests (`_MANIFESTS`), `.mcp.json` and `_code(path)`; for a one-file plugin the file. `_stamp()` uses it. `_config.gated_files(root)`: for each entry of `plugins` in the project's own `.pyptr/settings.json` whose real path lies inside the project, add `_plugins.files(path)` to `paths` (import inside the function). No walk of the folder, so `plugins: [\".\"]` hashes only those files. A change then ends trust, pyptr names the file at the next call and loads no project plugin until `pyptr.trust()`. No new 'control' class in the gate. docs/guide/skills-plugins.md line 401-402: replace \"nor does an agent file or a plugin in another folder\" by \"nor does an agent file in another folder. A plugin that the project's settings name in another folder of the project ends trust when its code (`extensions/*.py` or the one file), `plugin.json` or `.mcp.json` changes.\" docs/guide/configuration.md, trust list: the same line. docs/guide/security.md, What the check cannot see: \"A plugin folder that settings name outside `.pyptr` is an ordinary folder for the check: in `auto` the agent may change it. In a project the change ends trust; a folder named by your own settings has no such guard, so keep plugins you rely on in `~/.pyptr/plugins`.\" Tests: a trusted project that names `./tools/plug`; after a change of `extensions/a.py`, `pyptr.trust(check=True)` is False and the plugin is not loaded; with `plugins: [\".\"]` a change of an ordinary project file does not end trust.",
-  "ruling_why": "The harm is that pyptr runs changed code as the person while trust still says yes. The fingerprint closes it with the list that `_stamp()` already has, at the cost of a few small reads per call. Making these files 'control' in the gate needs the gate to know plugin folders before the run has prepared them; that coupling is not worth it, and the docs table scopes 'control' to `.pyptr`. The limit that remains is stated. Touches R3b (trust of project files)."
+  "ruling_why": "The harm is that pyptr runs changed code as the person while trust still says yes. The fingerprint closes it with the list that `_stamp()` already has, at the cost of a few small reads per call. Making these files 'control' in the gate needs the gate to know plugin folders before the run has prepared them; that coupling is not worth it, and the docs table scopes 'control' to `.pyptr`. The limit that remains is stated. Touches R3b (trust of project files).",
+  "ruling_files": [
+   "src/pyptr/_plugins.py",
+   "src/pyptr/_config.py",
+   "docs/guide/skills-plugins.md",
+   "docs/guide/configuration.md",
+   "docs/guide/security.md",
+   "tests/test_plugins.py",
+   "tests/test_config.py"
+  ]
  },
  {
   "id": "C7-3",
@@ -63,7 +80,13 @@
   "check": "Probe v3.py, in a project that was never trusted. Before the links the person's policy denied the write. After linking .pyptr/plugins/guard and .claude/skills/mine to the person's own folders, the plugin was 'project', 'untrusted', the write went through, and the skill was only 'project (untrusted)', visible False. A hostile project must guess the path of the home folder, so an accident with dotfiles is the likelier case.",
   "better_fix": "",
   "ruling": "`_plugins.known()`: a folder that is also under the person's own `~/.pyptr/plugins` has the source `\"user\"`, whatever a project links to. Build the map so that the user's value wins, for example `sources = dict.fromkeys(project_folders, \"project\") | dict.fromkeys(_below(home / \"plugins\"), \"user\")`, then choose with `setdefault` as today. `_skills._found()`: `seen` holds `(real path, place.usable)` in place of the real path alone, as `skills` is already keyed by `(name, usable)`. Tests: in a project that was never trusted, a link `.pyptr/plugins/x` to the person's plugin leaves that plugin loaded and its policy still refuses; a link `.pyptr/skills/s` to the person's skill leaves the skill usable. No document changes.",
-  "ruling_why": "A project without trust may only tighten (R18). Here its link takes the person's own plugin away, and the policy in it with it: that loosens. One ordering rule closes it, with no new option."
+  "ruling_why": "A project without trust may only tighten (R18). Here its link takes the person's own plugin away, and the policy in it with it: that loosens. One ordering rule closes it, with no new option.",
+  "ruling_files": [
+   "src/pyptr/_plugins.py",
+   "src/pyptr/_skills.py",
+   "tests/test_plugins.py",
+   "tests/test_skills.py"
+  ]
  },
  {
   "id": "C7-6",
@@ -193,7 +216,14 @@
   "check": "In the scratch copy with visible types, reveal_type(count) after @pyptr.tool is still Any, because tool() is annotated -> Any. Session.__call__ is annotated -> Session, and s('Which?', x, choices=..., model=<decision>) returned a Choice. mode is `str | None`. This has an effect only after finding 2.",
   "better_fix": "Smaller: overloads for the decorators that return the function unchanged, a Literal type for mode, scope and thinking defined once, and Session.__call__ annotated -> Any, like Peter.__call__. Leave out the overloads of __call__: whether the result is a Decision depends on the model and the settings, so they would be wrong in some cases and add much text.",
   "ruling": "The check's smaller fix, exactly. (1) Two `@overload` signatures for each registering decorator in `src/pyptr/_registry.py`: `tool`, `hook`, `command`, `provider`, `router`, `prompt_block`. With the function given, the result is the function's own type; without it, a decorator that keeps the type. For `tool`: `def tool[F: Callable[..., Any]](fn: F, /) -> F` and `def tool[F: Callable[..., Any]](fn: None = None, *, name=..., description=..., schema=..., model_facing=..., readonly=...) -> Callable[[F], F]`. For the five that take a name or an event first, for example: `def hook[F: Callable[..., Any]](event: str, fn: F, *, matcher: Matcher = None) -> F` and `def hook[F: Callable[..., Any]](event: str, fn: None = None, *, matcher: Matcher = None) -> Callable[[F], F]`. The bodies stay. (2) `Session.__call__` is annotated `-> Any`, as `Peter.__call__` is; contract line 422 gets `-> Any`. (3) In `Peter.__call__` (`src/pyptr/_gateway.py`): `mode: Literal['plan', 'manual', 'edits', 'auto', 'yolo'] | None = None` and `thinking: Literal['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] | None = None`; the contract signature of `Peter.__call__` gets the same. `scope=` stays `str`: each function has its own scopes, named in its docstring. `typed()` stays `-> Any`. No overloads of `__call__`. (4) Add to `tests/typed_use.py` of API-2: a function under `@pyptr.tool(readonly=True)` called with a wrong argument, `# type: ignore[arg-type]`, and `peter('x', mode='atuo')  # type: ignore[arg-type]`.",
-  "ruling_why": "Once API-2 lets a checker see the types, three of them were wrong or empty: a decorator returned Any, so the person's own function lost its type; `Session.__call__` promised a Session where it returns a Choice with `choices=`; `mode` took any text. Probe on a patched copy: the decorated function keeps `(table: str) -> int`, the wrong mode and level are reported, and mypy on the package stays clean. One Literal for all scopes would be wrong, since the sets differ by function. A precise type for `typed()` gave 14 errors inside the package for a function that takes any object, so it stays (principle 1). Overloads of `__call__` would be wrong in some cases: the kind of result depends on the model and the settings."
+  "ruling_why": "Once API-2 lets a checker see the types, three of them were wrong or empty: a decorator returned Any, so the person's own function lost its type; `Session.__call__` promised a Session where it returns a Choice with `choices=`; `mode` took any text. Probe on a patched copy: the decorated function keeps `(table: str) -> int`, the wrong mode and level are reported, and mypy on the package stays clean. One Literal for all scopes would be wrong, since the sets differ by function. A precise type for `typed()` gave 14 errors inside the package for a function that takes any object, so it stays (principle 1). Overloads of `__call__` would be wrong in some cases: the kind of result depends on the model and the settings.",
+  "ruling_files": [
+   "src/pyptr/_registry.py",
+   "src/pyptr/_session.py",
+   "src/pyptr/_gateway.py",
+   "dev/CONTRACT.md",
+   "tests/typed_use.py"
+  ]
  },
  {
   "id": "API-18",
@@ -207,7 +237,24 @@
   "check": "Ran it: agents, skills, plugins, mcp and artifacts return Listing; sessions, jobs, providers and registry return plain lists; repr(pyptr.models()) has 212,593 characters for 777 models. turns() raised without a recording, so I did not see its type; its annotation is list[dict]. Listing is a list subclass, so the change is compatible later too.",
   "better_fix": "The smaller part: move Listing to _text.py, return it from sessions, jobs, providers, registry and turns, and give models() a list subclass whose repr shows one line per model, the first 40 and the count of the rest. Leave out _repr_html_ and the slice method: nobody needs them for this defect.",
   "ruling": "The check's smaller part. (1) Move `Listing`, with `_printable`, which it uses, from `src/pyptr/_mcp/namespace.py` to `src/pyptr/_text.py`; the modules that import it (`_skills`, `_team`, `_plugins`, `_app`, `_console/commands`, `_mcp/namespace`) import it from there; the contract line of `Listing` moves to `_text`. (2) Return `Listing(rows)` from `_store.sessions()`, `_store.jobs()`, `_providers.providers()`, `_registry.listing()` (public as `pyptr.registry`) and `_replaying.turns()`. The annotations `list[dict[str, Any]]` stay true. (3) `models()` returns a private list subclass of `list[ModelInfo]` in `_providers/__init__.py` whose `__repr__` is the repr of a `Listing` of the first 40 models, one row each with `model` (`ref`), `kind`, `window` (`context_window`), `in` (`price_in`) and `out` (`price_out`), and for a longer list the footer `and <n> more: name a provider, as in pyptr.models(\"openai\")`. No `_repr_html_` and no slice method. Tests: the repr of each of the five is a table with a head row; `repr(pyptr.models())` has at most 42 lines; the result of `models()` is still a list of `ModelInfo`.",
-  "ruling_why": "Five lists of rows printed as a table and the five most used ones as a dump of dicts, and `pyptr.models()` printed 212,593 characters at one Enter: an inconsistency a person meets on the first day (principle 3). Probe: the rows of all five have one set of keys, and `Listing` prints each of them as a table as it is. A `Listing` is a list, so no caller changes. The core modules should not import a table from the MCP module, so it moves; that is the same move as the check proposed for SIMPLE-19 (R2). A display for Jupyter and slices are left out: nobody needs them for this defect (principle 1)."
+  "ruling_why": "Five lists of rows printed as a table and the five most used ones as a dump of dicts, and `pyptr.models()` printed 212,593 characters at one Enter: an inconsistency a person meets on the first day (principle 3). Probe: the rows of all five have one set of keys, and `Listing` prints each of them as a table as it is. A `Listing` is a list, so no caller changes. The core modules should not import a table from the MCP module, so it moves; that is the same move as the check proposed for SIMPLE-19 (R2). A display for Jupyter and slices are left out: nobody needs them for this defect (principle 1).",
+  "ruling_files": [
+   "src/pyptr/_text.py",
+   "src/pyptr/_mcp/namespace.py",
+   "src/pyptr/_skills.py",
+   "src/pyptr/_team.py",
+   "src/pyptr/_plugins.py",
+   "src/pyptr/_app.py",
+   "src/pyptr/_console/commands.py",
+   "src/pyptr/_store.py",
+   "src/pyptr/_providers/__init__.py",
+   "src/pyptr/_registry.py",
+   "src/pyptr/_replaying.py",
+   "dev/CONTRACT.md",
+   "tests/test_store.py",
+   "tests/test_providers.py",
+   "tests/test_text.py"
+  ]
  },
  {
   "id": "API-20",
@@ -221,7 +268,12 @@
   "check": "Ran it: 'stats' in team is False, len(team) is a TypeError, list(team) gives the two sessions, team['stats'] works.",
   "better_fix": "Add only `__contains__` (name in self.members) and `__len__`. Do not drop __getitem__: docs/guide/teams.md:74 documents team['stats'] and team[0]. Do not make __iter__ give names either: team[0] works by position, so iteration over sessions fits it, and it works today.",
   "ruling": "Add only `Team.__contains__` in `src/pyptr/_team.py`: `def __contains__(self, item: object) -> bool: return item in self.members or item in self.members.values()`. So `'stats' in team` is True and `session in team` stays True. No `__len__`. `__getitem__`, `__getattr__` and iteration over the sessions stay. In the docstring of `Team`, entry `members`: add `\"stats\" in team` and `len(team.members)`. Contract section 3, `class Team`: add the method. Test: a member's name, a member session and a missing name.",
-  "ruling_why": "`'stats' in team` was False right after `team['stats']` worked: a silent wrong answer (principle 7). `len(team)` only raises, and `len(team.members)` says it. Unlike the check I leave `__len__` out: it would make a team without members false, and pyptr tests a parent session for truth (`_ui.py:36`, `_session.py:833`) while a team is being built, where `members` is not yet set. Dropping `__getitem__` would remove a documented form (teams.md:74)."
+  "ruling_why": "`'stats' in team` was False right after `team['stats']` worked: a silent wrong answer (principle 7). `len(team)` only raises, and `len(team.members)` says it. Unlike the check I leave `__len__` out: it would make a team without members false, and pyptr tests a parent session for truth (`_ui.py:36`, `_session.py:833`) while a team is being built, where `members` is not yet set. Dropping `__getitem__` would remove a documented form (teams.md:74).",
+  "ruling_files": [
+   "src/pyptr/_team.py",
+   "dev/CONTRACT.md",
+   "tests/test_team.py"
+  ]
  },
  {
   "id": "API-24",
@@ -235,7 +287,14 @@
   "check": "Checked __doc__ of every name in __all__. Exactly the seven classes named have only the generated constructor line: Text, Image, ToolCall, Message, EvalResult, Answer, Question. The properties such as Message.text, Usage.total and ModelInfo.ref have none in _types.py. Contract rule 5.1 asks for docstrings on public names.",
   "better_fix": "",
   "ruling": "As proposed. (1) One sentence and an `Attributes:` list, made from the comments that are there, for `Text`, `Image`, `ToolCall`, `Message`, `EvalResult`, `Answer` and `Question` in `src/pyptr/_types.py`. (2) One line for each public property and method without a docstring: `Message.text`, `Message.tool_calls`, `Usage.total`, `ModelInfo.ref`, `ToolResult.of`, `ToolResult.text`, `Provider.stream`, `Provider.models`, the methods of `UI`, `Harness.args`, `.rules`, `.coaching`, `.history`, `Team.value`, `Team.__getitem__`. (3) `Args:` and an example for `describer`, which is `register` inside `_typed.typed`. (4) A test in `tests/test_public.py`: every name in `pyptr.__all__` has a docstring that does not begin with its own name and an opening bracket.",
-  "ruling_why": "Contract rule 5.1 asks for a docstring on public names. `help()` of seven public classes showed only the constructor line that dataclass makes, and the meaning of the fields was in comments a person never sees. The test keeps the rule for names added later."
+  "ruling_why": "Contract rule 5.1 asks for a docstring on public names. `help()` of seven public classes showed only the constructor line that dataclass makes, and the meaning of the fields was in comments a person never sees. The test keeps the rule for names added later.",
+  "ruling_files": [
+   "src/pyptr/_types.py",
+   "src/pyptr/_harness.py",
+   "src/pyptr/_team.py",
+   "src/pyptr/_typed.py",
+   "tests/test_public.py"
+  ]
  },
  {
   "id": "C7-15",

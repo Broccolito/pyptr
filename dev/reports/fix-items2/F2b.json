@@ -1,0 +1,131 @@
+[
+ {
+  "kind": "open",
+  "unverified_repair": false,
+  "id": "STATE-6",
+  "wrong": "src/pyptr/_session.py does not yet use report=. After a Ctrl-C during session.rewind() the call is undone but not recorded: session.redo() brings nothing back and the conversation still holds the call. Nothing is left to do in _undo.py; this is for lane F3b or the integrator.",
+  "how_to_see": "ns = {'g': S([1])}, where class S(list) has clear() with time.sleep(1.2) before super().clear(). Agent code: g.append(2); open('ff','w').write('n'). Then threading.Timer(.4, lambda: os.kill(os.getpid(), signal.SIGINT)).start(); session.rewind(-1); after the KeyboardInterrupt, session.redo() leaves g at [1] and ff missing. Also: grep -n 'report=report' src/pyptr/_session.py finds nothing.",
+  "proposal": "Lane F3b applies the diff and the three tests in scratch/fixround/needs/F3b/F2b-STATE-6.json as they are (tests/test_session.py needs import signal). I checked that the diff applies to the current file and works on 3.13 and 3.12. Optional, minor: when the Ctrl-C falls between two turns, the diff cuts at the reply, so the prompt of the undone turn stays without an answer and session.turns still counts it. Session.rewind() already has a rule for that (cut = start when only the prompt is left); applying it to the new cut too would remove it. redo() and a later rewind(0) work either way."
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F2b.2",
+  "title": "A tensor with the conjugate flag that is changed in place is not restored, and the report shows an internal error of torch",
+  "where": "src/pyptr/_undo.py, _tensor, values()",
+  "how_to_see": "x = torch.ones(3, dtype=torch.complex64).conj(); agent code x.add_(1j); rewind() says 'RuntimeError: torch.Tensor.view is not supported for conjugate view tensors ...'. Proposal, not run: x.detach().resolve_conj().resolve_neg() in values().",
+  "severity": "nice"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F2b.2",
+  "title": "A person's move of a title is lost without a word when the agent had set that title",
+  "where": "src/pyptr/_undo.py, _PLACED and _only_drawn",
+  "how_to_see": "fig2.py, first line under 'person': the agent runs a.set_title('n'), the person runs a.title.set_position((.2,.5)), then rewind(). The position is (0.5, 1.0) again and not_restored is empty. The engineer names it too and says it was so before this repair.",
+  "severity": "nice"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F2b.2",
+  "title": "A change to only the first tick of a plot never drawn is reported as restored, but the other ticks keep it",
+  "where": "src/pyptr/_undo.py, Checkpoints.after (the copy of the axis is dropped because its list of ticks changes only at drawing)",
+  "how_to_see": "p5.py in the test scratch folder: new figure, agent code a.xaxis.majorTicks[0].label1.set_color('r'), draw, rewind(). The report says 'restored'; tick 0 is black, the other seven are red. The usual loops over get_xticklabels() and get_major_ticks() are restored correctly.",
+  "severity": "nice"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F2b.2",
+  "title": "redo() of clear() names a conflict that is not there when the axis shows an offset such as 1e7",
+  "where": "src/pyptr/_undo.py, _only_drawn (offset text of the axis)",
+  "how_to_see": "p6.py in the test scratch folder: plot values of 3e7 and 4e7, never drawn, a.clear(), draw, rewind(), draw, redo(). The picture is right, but not_restored says 'only in part: conflict'. The engineer names it too.",
+  "severity": "nice"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F3a.2",
+  "title": "rewind() reports a conflict for a name whose new object a sub-agent changed",
+  "where": "src/pyptr/_undo.py or src/pyptr/_session.py",
+  "how_to_see": "pytest tests/test_session.py -k test_rewind_takes_back_a_name_whose_new_object_a_sub_agent_changed: both cases fail with 'conflict: changed after the checkpoint'. The test is new in this round and both files were edited minutes before. It fails the same with and without my change to _loop.py.",
+  "severity": "should"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F3b.1",
+  "title": "A single call without a sub-agent has the same false conflict: a new name for an inner object that the call changed is not removed by the rewind",
+  "where": "src/pyptr/_undo.py, Checkpoints._swap(), the line 'same = now is new() and ...' (lane F2b)",
+  "how_to_see": "ns={'outer':[[1]]}, agent code ys=outer[0]; outer[0].append(2), then rewind(-1): 'object ys: not restored (conflict: changed after the checkpoint (kept current))' and ys stays. On HEAD ys is removed, so this came with the changes of this round. test_single_alias in the probe file test_reg.py. The change proposed for STATE-3 fixes it too.",
+  "severity": "should"
+ },
+ {
+  "id": "X8-18",
+  "severity": "should",
+  "kind": "late",
+  "title": "No test for undo of a file that has a second name (hard link)",
+  "where": "tests/test_undo.py (covers src/pyptr/_undo.py:535)",
+  "evidence": "Dropped `st.st_nlink == 1` (or made it always true). test_undo.py passes on both trees. The kept copy is then the same file as the other name. After os.remove('a.txt') and a write to b.txt, the kept copy has the new text and rewind cannot bring the old one back. The unchanged source restores both.",
+  "fix": "Write a.txt, os.link it to b.txt, run os.remove('a.txt') and open('b.txt','w').write('new'), rewind. Assert that both files have the old text.",
+  "verdict": "confirmed",
+  "check": "Without `st.st_nlink == 1` test_undo.py has no failure that belongs to this change. The proposed test restores both files on the clean source; on the mutant the rewind leaves 'new' in place of 'old'.",
+  "better_fix": "",
+  "was": "data-loss"
+ },
+ {
+  "id": "X8-19",
+  "severity": "should",
+  "kind": "late",
+  "title": "No test that a forked child leaves the kept undo files alone",
+  "where": "tests/test_undo.py (covers src/pyptr/_undo.py:1247)",
+  "evidence": "Made `os.getpid() == pid` in _leave always true. test_undo.py passes on both trees. Then any forked child that ends in the normal way (multiprocessing with fork) deletes the undo files of its parent, and later rewinds restore nothing.",
+  "fix": "POSIX only: change a file through Calls, fork, run weakref.finalize._exitfunc() in the child and leave with os._exit(0). Assert in the parent that the store still has the files and that rewind restores.",
+  "verdict": "confirmed",
+  "check": "With `os.getpid() == pid` always true test_undo.py has no failure that belongs to this change. The proposed test (fork, weakref.finalize._exitfunc() in the child, os._exit(0)) passes on the clean source; on the mutant the undo folder of the parent is gone. Mark it POSIX.",
+  "better_fix": "",
+  "was": "data-loss"
+ },
+ {
+  "id": "X6-13",
+  "severity": "nice",
+  "kind": "late",
+  "title": "Files without a stamp: decide before 0.1.0 which of them need one",
+  "where": "src/pyptr/_undo.py:805",
+  "evidence": "What I found for each file. Stamp that is checked: serve-<pid>.json (format 1); models.json (families and reviewed must equal the shipped ones); System 1 answers ('schema': 1 is part of the key, so another schema is a new question). Stamp that nobody checks: session .jsonl (pyptr version only), notebooks and record() files (format 1; known from C3), harness files. No stamp: settings.json ('version' is a reserved key that is skipped), trust.json, auth.json, mcp.json, artifact.json, undo.json, cache/mcp/*.json, cache/improve.json, and .py and .qmd recordings (the info with the format is given to _Script and never written). undo.json stores each entry as a bare list by position: with one more field per entry, resume() lists no calls and rewind() says 'an earlier process or session made these calls' (cut/undo.py), although all copies are there. artifact.json with other row names gives 'is damaged' from artifacts() and a bare KeyError: 'n' from peter.app() (cut/app.py).",
+  "fix": "Write entries of undo.json as dicts (asdict) and read only the known names. Write 'format': 1 into undo.json and artifact.json, and into the head comment or front matter of .py and .qmd recordings. In _write() and _version() of _app.py turn a KeyError into the 'is damaged' ConfigError. In settings.json, warn when 'version' is above 1. The caches need none.",
+  "verdict": "confirmed",
+  "check": "Reran both probes. With one more field per entry in undo.json, checkpoints.list() is [] and rewind() reports an earlier process, although the copies are there. An artifact.json with other row names gives 'is damaged' from artifacts() and a bare KeyError 'n' from peter.app(). By reading: read_object() has no version check, and the format given to _Script is never written.",
+  "better_fix": "Stamps in five more files are more than is needed. A file without a stamp can always be read as format 1, and a stamp that no 0.1.0 reader checks protects nothing. Make two small changes. In Checkpoints._earlier() accept longer rows ('for path, kind, keep, before, after, *_ in ...'), so that a later version can add a field. In _app.py turn KeyError and TypeError in _write() and _version() into the existing 'is damaged' ConfigError. Leave settings.json, the caches and the .py and .qmd recordings as they are.",
+  "ruling": "The check's better fix: no stamp in any further file; two small changes so that 0.1.0 reads a later file sanely.\n(1) `src/pyptr/_undo.py`, `Checkpoints._earlier()`: `for path, kind, keep, before, after, *_ in row[\"files\"]:`. A later version can add a field per entry. No change to `_note()`.\n(2) `src/pyptr/_app.py`: no bare KeyError or TypeError leaves the module for an `artifact.json` it cannot read. `_version()`: wrap its loop in `try/except (KeyError, TypeError)` and raise `ConfigError(f\"{artifacts_dir() / id / 'artifact.json'} is damaged.\")`. `_write()`, inside `change`: replace the scan `all(row[\"n\"] != ...)` by one use of `_version()`: `try: row = _version(artifact.id, stored, artifact.version)` / `except ValueError: versions.append(row := {\"n\": artifact.version, \"created\": now})` / `row.update(checks=artifact.checks, **facts)`. `update_object()` writes nothing when `change` raises, so a file this version cannot read is never overwritten.\n(3) Not done: `format` in undo.json, artifact.json, trust.json, auth.json, mcp.json and the caches; a warning for `version` in settings.json; a number in `.py` and `.qmd` recordings (C3-11 already ruled that out).\n(4) Tests: tests/test_undo.py: an undo.json with one more field per entry still lists its calls after a resume. tests/test_app.py: an artifact.json whose rows have other names gives ConfigError \"is damaged\" from `peter.app()` and from `artifacts()`, and the file is unchanged.",
+  "ruling_why": "The question of the finding is which files need a stamp before 0.1.0. None more: a file without a stamp can always be read as format 1 later, and a stamp that no 0.1.0 reader checks protects nothing (principle 1). The session file and the notebook get their check under X6-4 and C3-11. What 0.1.0 must do is read a later file without a false report: undo.json stores rows by position, so one more field made `resume()` list no calls although all copies were there (principle 7), and five characters cure it; artifact.json holds dicts, which already take new names, and only the bare KeyError from `peter.app()` is wrong. Touches R1 (C3-11).",
+  "ruling_files": [
+   "src/pyptr/_undo.py",
+   "src/pyptr/_app.py",
+   "tests/test_undo.py",
+   "tests/test_app.py"
+  ],
+  "was": "contract"
+ },
+ {
+  "id": "X8-20",
+  "severity": "nice",
+  "kind": "late",
+  "title": "No test that a project too large to scan is reported in words",
+  "where": "tests/test_undo.py (covers the 'lost' entry in Journal._compare, src/pyptr/_undo.py near :623)",
+  "evidence": "execution.md promises a note when a project has more than 5,000 files and a command changed some of them. On 0801620 the line that adds this note (then :555) can be removed and test_undo.py passes. The code there has changed since, so this mutant was not run again.",
+  "fix": "Set SCAN_MAX to 10, make 12 files, let a subprocess add files, and assert that the notes of the call are not empty.",
+  "verdict": "confirmed",
+  "check": "On f1d02f5 the line that says 'the project is too large to tell who made it' can be removed and test_undo.py passes (155 passed). On the working tree the line is another one: removing it fails two new tests. What is still untested is the half for a partial list, `or (found := now[path]) and found[2] >= self.started`: reduced to `elif complete`, nothing new fails. The proposed test is too weak. With SCAN_MAX 10, 12 files and a subprocess that changes them, the notes are never empty, because the files that the list did see are reported by the branch above.",
+  "better_fix": "Set SCAN_MAX to 10, make 12 files, let a subprocess only create a new file whose name no word of the code has, and make sure the second list sees it (for example it is the only change and the folder is read first). Assert that the notes name that file with APPEARED_TEXT.",
+  "was": "test"
+ },
+ {
+  "id": "X8-21",
+  "severity": "nice",
+  "kind": "late",
+  "title": "Promises about objects with no test: torch tensors, and arrays resized in place",
+  "where": "tests/test_undo.py (covers src/pyptr/_undo.py:150-154)",
+  "evidence": "(a) execution.md promises that torch tensors are restored. The word torch is not in test_undo.py, and torch is not in the environment, so nothing shows that it works. (b) The lines that bring back the shape of a resized numpy array, and the check for a read-only array, can be removed on both trees with no failure.",
+  "fix": "(a) Add a test with pytest.importorskip('torch') and install torch (CPU) in one CI job, or drop the promise. (b) a = np.arange(4); run a.resize(6, refcheck=False); a[:] = 9; rewind; assert [0, 1, 2, 3].",
+  "verdict": "confirmed",
+  "check": "(a) On f1d02f5 the word torch is not in test_undo.py. The working tree now has test_a_tensor_with_its_gradient and test_a_sparse_tensor_is_named, both with importorskip; torch is not in the development group and CI installs only that, so they are always skipped. execution.md still promises torch tensors. (b) Without the a.resize(...) line test_undo.py passes; the proposed test gives [9, 9, 9, 9, 9, 9] on the mutant and [0, 1, 2, 3] on the clean source. My check of a read-only array saw no difference without the writeable test.",
+  "better_fix": "The torch tests exist by now: only install torch (CPU wheel) in one CI job so that they run. Add the resize test as proposed.",
+  "was": "test"
+ }
+]

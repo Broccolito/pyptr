@@ -11,7 +11,14 @@
   "check": "Re-ran the probe. Trust was None. pyptr.artifacts('report', open=True) printed APP CODE RAN, and both files planted by the pickle's __reduce__ (a write in HOME and a started program) existed. Nobody was asked. My own probe confirms the path escape, which the reviewer had only read: with data {'d': '../../../../../home/out.pickle'} the app printed 'D is from outside'. SECURITY.md names this class as a vulnerability. Same class, not in the finding: a person's peter.app('own') runs a clone's app.py too, also without a question. That call is documented as running this file, so I would leave it.",
   "better_fix": "The proposal contradicts itself: it lets a trusted project through, then checks digests there too. Trust does not help here, because its fingerprint does not cover .pyptr/artifacts. Use one rule without trust. When a version is kept, _publish_file() stores a digest of (id, n, app.py text, its data mapping) in a JSON file under _config.home(). Agent code cannot change that file. To reopen a version (version is not None), the digest must be in the file, and each data file must match its own name (sha256(data)[:32] == stem) before pickle.loads. Otherwise raise ConfigError: this version was not made on this computer; read app.py, then peter.app('<id>') runs it on your objects. The digest covers the file names, so '../' is caught without a separate name check. It also catches pickles that agent code rewrote (finding 4). Add one sentence on artifacts to the trust section of security.md, and say there that peter.app(id) runs the file.",
   "ruling": "A version of an app is served from disk only if pyptr made it on this computer and it is unchanged. Trust plays no part. (a) When `_publish_file()` keeps a version, it adds a SHA-256 digest of (id, version number, text of that version's `app.py` or `page.html`, its data mapping as sorted JSON) to the list `made` in `~/.pyptr/artifacts.json`, written with `_config.update_object()` under `_gate.trusted()`. (b) To serve a kept version, the digest must be in the list, and for each data file `sha256(bytes).hexdigest()[:32] == stem` must hold before `pickle.loads`. Otherwise: `ConfigError(f'Version {n} of the app \"{id}\" was not made by pyptr on this computer, or was changed since.', hint=f'Read .pyptr/artifacts/{id}/app.py first. peter.app(\"{id}\") then runs that file on the objects of this session.')`. Nothing is unpickled or executed before the check. (c) `peter.app(id)` on the current `app.py` stays as documented. (d) tests/test_app.py: a version made here reopens; a copied artifact folder with a planted pickle, or a changed `v001/app.py`, is refused and nothing in it runs; a data name with `../` is refused; agent code cannot write `~/.pyptr/artifacts.json`. (e) docs/guide/security.md, \"Trust a project\", and docs/guide/tools-and-apps.md where versions are described: \"`pyptr.artifacts(open=True)` reopens only versions of apps that pyptr made on this computer and that are unchanged. An app that came with a clone is refused until you run its `app.py` yourself with `peter.app()`.\" (f) dev/CONTRACT.md R19, user files: add `artifacts.json` (digests of the app versions made here).",
-  "ruling_why": "Unpickling runs code. Today a clone runs code through `artifacts(open=True)` with no question, and trust would not help, because its fingerprint does not cover `.pyptr/artifacts`. One rule without trust closes the clone, the changed version, the `../` names and the pickle that agent code rewrote (SEC2-4). The list is in a file of its own because `trust.json` is read at every trust lookup and this list grows with every version. The list needs no secrecy, only that agent code cannot write it, which holds for pyptr's home folder."
+  "ruling_why": "Unpickling runs code. Today a clone runs code through `artifacts(open=True)` with no question, and trust would not help, because its fingerprint does not cover `.pyptr/artifacts`. One rule without trust closes the clone, the changed version, the `../` names and the pickle that agent code rewrote (SEC2-4). The list is in a file of its own because `trust.json` is read at every trust lookup and this list grows with every version. The list needs no secrecy, only that agent code cannot write it, which holds for pyptr's home folder.",
+  "ruling_files": [
+   "src/pyptr/_app.py",
+   "tests/test_app.py",
+   "docs/guide/security.md",
+   "docs/guide/tools-and-apps.md",
+   "dev/CONTRACT.md"
+  ]
  },
  {
   "id": "API-3",
@@ -25,7 +32,13 @@
   "check": "Ran the same scripted call twice. Normal Python: is_error True, AssertionError, `1 of 2 statements completed`. With -O: is_error False, `[Names added: total]`. With compile patched to optimize=0 in _evaluate, -O gives is_error True again.",
   "better_fix": "",
   "ruling": "As proposed. Pass `optimize=0` to the two `compile()` calls in `src/pyptr/_evaluate.py` (lines 322 and 324) and to the `compile()` of the app file in `src/pyptr/_app.py:590`. Not in `_plugins.py`: that is code of the person or of a package. Test in a child process started with `-O`: agent code `total = 3` and `assert total == 4, 'wrong total'` gives `is_error` True and an AssertionError. Contract section 3, `_evaluate`: `Agent code is compiled with optimize=0: its assert statements also run under python -O.`",
-  "ruling_why": "Under `python -O` or `PYTHONOPTIMIZE=1` the agent's own assert was dropped and the result said `[Names added: total]`, so the model read that its check passed: a wrong result given as right (principle 7). Probe: with `optimize=0` the same call fails again under `-O`. No cost at run time."
+  "ruling_why": "Under `python -O` or `PYTHONOPTIMIZE=1` the agent's own assert was dropped and the result said `[Names added: total]`, so the model read that its check passed: a wrong result given as right (principle 7). Probe: with `optimize=0` the same call fails again under `-O`. No cost at run time.",
+  "ruling_files": [
+   "src/pyptr/_evaluate.py",
+   "src/pyptr/_app.py",
+   "dev/CONTRACT.md",
+   "tests/test_evaluate.py"
+  ]
  },
  {
   "id": "SEC2-6",
@@ -39,7 +52,16 @@
   "check": "Re-ran the probe. is_secret_name() is False for DB_PASS, SMTP_PASS, MYSQL_PWD, NPM_AUTH and LAB_PWD. With DB_PASS set, os.environ['DB_PASS'] and peter.sh('echo $DB_PASS') both showed the value to the model in auto. names_secret() in _mcp/config.py:445 already has most of these forms. PWD and OLDPWD have no underscore before PWD, so _PWD$ leaves them alone. Side effect to accept or test: _app._keep() uses the same function on object names, so an object called first_pass would no longer be kept with an app version.",
   "better_fix": "",
   "ruling": "(a) `_redact._SECRET_NAME` gains the alternatives of `names_secret()`: `(^|_)PASS$`, `(^|_)CREDS?$`, `_PWD$` and `AUTHORIZATION$`. Not `(^|_)AUTH$`. (b) `is_secret_name(name)` reads `-` as `_` itself. `_mcp/config.names_secret()` is deleted; its callers in `_mcp/config.py` and `_mcp/client.py` call `is_secret_name()`. (c) `_app._keep()` applies the name test to the object, not to its pickled bytes: the line becomes `if secret_text(name, ns[name]) or _holds_secret(data):` with `secret_text` of SEC2-5. So only a str or bytes object under a secret-looking name is refused by name; other objects are still judged by content. (d) tests/test_redact.py: `DB_PASS`, `SMTP_PASS`, `MYSQL_PWD`, `AWS_CREDS`, `Authorization`, `Proxy-Authorization` and `X-Api-Key` are secret names; `PWD`, `OLDPWD`, `GIT_ASKPASS`, `SSH_ASKPASS`, `SSH_AUTH_SOCK`, `XAUTHORITY`, `NO_AUTH`, `OAUTH`, `bypass` and `compass` are not. tests/test_app.py: a table named `first_pass` or `tokens` is kept as data of an app; a str named `api_key` is not.",
-  "ruling_why": "Two lists of secret names are a duplicate mechanism, and `peter.sh()` passed `DB_PASS` on to programs. `(^|_)AUTH$` is left out: flags such as `NO_AUTH` or `DISABLE_AUTH` would be taken from the environment of `peter.sh()` and asked about, and names like `NPM_AUTH_TOKEN` are covered by `TOKEN` already. Probe of R3b (p_formats.py): with the four alternatives the names above come out as listed. The wider list makes `first_pass` a secret name, so the name test in `_keep()` must be for texts only, the same rule as in SEC2-5. The first ruling wrote `secret_text(name, data)`; in `_keep()` `data` is the pickled bytes, which are always bytes, so every object under such a name would have been refused. If SIMPLE-7 is answered yes, (c) goes with `_keep()`."
+  "ruling_why": "Two lists of secret names are a duplicate mechanism, and `peter.sh()` passed `DB_PASS` on to programs. `(^|_)AUTH$` is left out: flags such as `NO_AUTH` or `DISABLE_AUTH` would be taken from the environment of `peter.sh()` and asked about, and names like `NPM_AUTH_TOKEN` are covered by `TOKEN` already. Probe of R3b (p_formats.py): with the four alternatives the names above come out as listed. The wider list makes `first_pass` a secret name, so the name test in `_keep()` must be for texts only, the same rule as in SEC2-5. The first ruling wrote `secret_text(name, data)`; in `_keep()` `data` is the pickled bytes, which are always bytes, so every object under such a name would have been refused. If SIMPLE-7 is answered yes, (c) goes with `_keep()`.",
+  "ruling_files": [
+   "src/pyptr/_redact.py",
+   "src/pyptr/_mcp/config.py",
+   "src/pyptr/_mcp/client.py",
+   "src/pyptr/_app.py",
+   "tests/test_redact.py",
+   "tests/test_mcp_config.py",
+   "tests/test_app.py"
+  ]
  },
  {
   "id": "SEC2-8",
@@ -53,7 +75,15 @@
   "check": "Re-ran the probe with umask 022. .pyptr/sessions and sessions/output were 0755 and output/o*.txt 0644. artifacts/<id>/data was 0755 with a 0644 pickle. The .ipynb and .jsonl were 0600. security.md says 'in files only you can read'. The contract sets no mode for these folders. For existing folders put the chmod in its own suppress(OSError): sessions_dir() treats any OSError as 'cannot be written' and would move the sessions of a shared project to a temporary folder.",
   "better_fix": "",
   "ruling": "Make the folders private, not each file. One private helper in `_config`, for example `_private_dir(path: Path) -> Path`: `path.mkdir(mode=0o700, parents=True, exist_ok=True)`, then `path.chmod(0o700)` under `suppress(OSError)`. It is used for `.pyptr/sessions` in `sessions_dir()`, for `.pyptr/plans` in `_loop._keep()`, and for `.pyptr/artifacts/<id>` in `_app._publish_file()`, where the write tool may have made the folder before. No `write_file(private=True)` in `_spill()` or `_keep()`. Test, POSIX only, under umask 022: after a run with a long output, an accepted plan and a kept app version, the three folders have mode 0700. docs/guide/security.md says \"a folder that only you can read\" (text under PRIV-6).",
-  "ruling_why": "One rule covers every file in those folders, also later ones: long outputs, copies for undo, figures, and the pickled data of apps. It avoids the strict encoding of `write_file()`, which raised on a lone surrogate in the check's probe. The chmod makes the sentence true also for a folder that came with a clone or that the write tool made. The cost is one system call."
+  "ruling_why": "One rule covers every file in those folders, also later ones: long outputs, copies for undo, figures, and the pickled data of apps. It avoids the strict encoding of `write_file()`, which raised on a lone surrogate in the check's probe. The chmod makes the sentence true also for a folder that came with a clone or that the write tool made. The cost is one system call.",
+  "ruling_files": [
+   "src/pyptr/_config.py",
+   "src/pyptr/_loop.py",
+   "src/pyptr/_app.py",
+   "tests/test_config.py",
+   "tests/test_app.py",
+   "docs/guide/security.md"
+  ]
  },
  {
   "id": "SEC2-12",
@@ -67,7 +97,11 @@
   "check": "Re-ran the probe with BROWSER set to a script: its own ps line held http://127.0.0.1:<port>/?pyptr_token=<token>. _open_page() passes artifact.url to webbrowser.open(), and the token lives as long as the app. SECURITY.md lists access to an app by another user. I did not run it on Linux.",
   "better_fix": "Use the second form, not the redirect file: browsers in a sandbox (snap, flatpak) often cannot open files in /tmp or in hidden folders of the home, so the page would fail to open there. In _Door keep a set of tokens that are accepted once. _open_page() adds a fresh one and opens the address with it. _has_token() removes it on first use, and the answer sets the usual cookie. artifact.url, which is only printed, keeps the lasting token. If somebody else uses the single token first, the person sees the 403 page. Test: the second request with that token and without a cookie gets 403.",
   "ruling": "`_app._Door` keeps a set of tokens that are good once. `_open_page()` adds a fresh `secrets.token_hex(16)` to it and opens the address with that token in place of the lasting one. `_has_token()` accepts the lasting token as today, or removes a one-time token at its first use; the answer sets the cookie as today. `artifact.url`, which is only printed, keeps the lasting token. tests/test_app.py: a request with the one-time token gets the page and the cookie; the same token again, without the cookie, gets 403.",
-  "ruling_why": "SECURITY.md counts access to an app by another user of the computer as a vulnerability. The lasting token in the arguments of the browser program can be read by other users. A redirect file would fail in sandboxed browsers (check). The change is about ten lines and adds no option. If somebody else uses the single token first, the person sees the 403 page."
+  "ruling_why": "SECURITY.md counts access to an app by another user of the computer as a vulnerability. The lasting token in the arguments of the browser program can be read by other users. A redirect file would fail in sandboxed browsers (check). The change is about ten lines and adds no option. If somebody else uses the single token first, the person sees the 403 page.",
+  "ruling_files": [
+   "src/pyptr/_app.py",
+   "tests/test_app.py"
+  ]
  },
  {
   "id": "L-45",
@@ -103,7 +137,24 @@
   "check": "Ran it: agents, skills, plugins, mcp and artifacts return Listing; sessions, jobs, providers and registry return plain lists; repr(pyptr.models()) has 212,593 characters for 777 models. turns() raised without a recording, so I did not see its type; its annotation is list[dict]. Listing is a list subclass, so the change is compatible later too.",
   "better_fix": "The smaller part: move Listing to _text.py, return it from sessions, jobs, providers, registry and turns, and give models() a list subclass whose repr shows one line per model, the first 40 and the count of the rest. Leave out _repr_html_ and the slice method: nobody needs them for this defect.",
   "ruling": "The check's smaller part. (1) Move `Listing`, with `_printable`, which it uses, from `src/pyptr/_mcp/namespace.py` to `src/pyptr/_text.py`; the modules that import it (`_skills`, `_team`, `_plugins`, `_app`, `_console/commands`, `_mcp/namespace`) import it from there; the contract line of `Listing` moves to `_text`. (2) Return `Listing(rows)` from `_store.sessions()`, `_store.jobs()`, `_providers.providers()`, `_registry.listing()` (public as `pyptr.registry`) and `_replaying.turns()`. The annotations `list[dict[str, Any]]` stay true. (3) `models()` returns a private list subclass of `list[ModelInfo]` in `_providers/__init__.py` whose `__repr__` is the repr of a `Listing` of the first 40 models, one row each with `model` (`ref`), `kind`, `window` (`context_window`), `in` (`price_in`) and `out` (`price_out`), and for a longer list the footer `and <n> more: name a provider, as in pyptr.models(\"openai\")`. No `_repr_html_` and no slice method. Tests: the repr of each of the five is a table with a head row; `repr(pyptr.models())` has at most 42 lines; the result of `models()` is still a list of `ModelInfo`.",
-  "ruling_why": "Five lists of rows printed as a table and the five most used ones as a dump of dicts, and `pyptr.models()` printed 212,593 characters at one Enter: an inconsistency a person meets on the first day (principle 3). Probe: the rows of all five have one set of keys, and `Listing` prints each of them as a table as it is. A `Listing` is a list, so no caller changes. The core modules should not import a table from the MCP module, so it moves; that is the same move as the check proposed for SIMPLE-19 (R2). A display for Jupyter and slices are left out: nobody needs them for this defect (principle 1)."
+  "ruling_why": "Five lists of rows printed as a table and the five most used ones as a dump of dicts, and `pyptr.models()` printed 212,593 characters at one Enter: an inconsistency a person meets on the first day (principle 3). Probe: the rows of all five have one set of keys, and `Listing` prints each of them as a table as it is. A `Listing` is a list, so no caller changes. The core modules should not import a table from the MCP module, so it moves; that is the same move as the check proposed for SIMPLE-19 (R2). A display for Jupyter and slices are left out: nobody needs them for this defect (principle 1).",
+  "ruling_files": [
+   "src/pyptr/_text.py",
+   "src/pyptr/_mcp/namespace.py",
+   "src/pyptr/_skills.py",
+   "src/pyptr/_team.py",
+   "src/pyptr/_plugins.py",
+   "src/pyptr/_app.py",
+   "src/pyptr/_console/commands.py",
+   "src/pyptr/_store.py",
+   "src/pyptr/_providers/__init__.py",
+   "src/pyptr/_registry.py",
+   "src/pyptr/_replaying.py",
+   "dev/CONTRACT.md",
+   "tests/test_store.py",
+   "tests/test_providers.py",
+   "tests/test_text.py"
+  ]
  },
  {
   "id": "X6-9",

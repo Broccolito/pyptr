@@ -1,0 +1,53 @@
+[
+ {
+  "kind": "need",
+  "from": "F13",
+  "item": "TESTS-4",
+  "file": "tests/test_app.py",
+  "what": "In the fixture `browser`, replace `pytest.skip(\"no browser\")` by `(pytest.fail if os.environ.get(\"CI\") else pytest.skip)(\"no browser\")` (import os if needed). Only a run of CI fails; a person without a browser still skips.",
+  "why": "ci.yml now prints the reasons of skips (-rs); a missing browser on the runner must turn CI red and not remove the tests."
+ },
+ {
+  "id": "SIMPLE-7",
+  "severity": "nice",
+  "kind": "late",
+  "title": "Maintainer decides: peter.app() (669 code lines), or only its two costliest parts (about 178)",
+  "where": "src/pyptr/_app.py:382",
+  "evidence": "_app.py is 669 code lines; used from _tools/members.py:678 and __init__.py, _store.jobs, _prompt.py:84, _mcp/server.py:345. Two parts carry much of it. (a) Keeping the session's objects with each version so that it can be opened later: _Pickler, _TooLarge, _Bounded, _from_session, _keep, _holds_secret, _load, 84 lines, for restarting an old version in a new process. (b) Looking at the app with Playwright: _check, _look, _first_line, _request, _browse, _browser, 94 lines, which work only when Playwright and a browser are installed. tests/test_app.py is 1,036 lines.",
+  "fix": "Smaller cut: drop (a) and say that a version runs on the objects of the session that is open; drop (b) and leave the static check and the start-up error. Larger cut: leave apps out of the first release. Risk of the smaller cut: low.",
+  "verdict": "confirmed",
+  "check": "Counted again: _app.py 669; part (a) 84 lines (7+2+8+16+31+4+16), part (b) 94 (8+14+2+13+51+6). D25 in DESIGN.md says that peter.app 'returns a screenshot and its errors', so dropping (b) breaks a stated decision. (a) lets an old version start in a new process. I read the code and did not run an app.",
+  "better_fix": "Keep (b); D25 requires it. (a) can be dropped only if the maintainer agrees that an old version runs on the objects of the open session; the docs of artifacts then have to say so. Without a decision, no change.",
+  "ruling": "The maintainer said yes (29 Dec 2026) to part (a) only. Remove from src/pyptr/_app.py: `_Pickler`, `_TooLarge`, `_Bounded`, `_keep`, `_holds_secret`, `KEEP_LIMIT`, `LOST_TEXT` and the `pickle.loads` in `_publish_file.load()`, and `_from_session` if nothing else uses it (about 84 lines and their tests). pyptr then reads no pickle. A version keeps its `app.py` or `page.html`. Opening a version whose objects are not in the session reports the NameError of the app file with the hint: \"Load the objects, for example by replaying the notebook, then open it again.\" The digest list of SEC2-0 stays, because a reopened version still runs its `app.py`; its digest is now of (id, version number, text of the file) alone and the check of data files goes. SEC2-6 (c) goes with `_keep`. docs/guide/tools-and-apps.md (the part on versions, lines 308-329 before this round) then says that an app runs on the live objects and that a later Python session must bring the objects back first. In the text that PRIV-6 gives for security.md the words \"with a copy of the objects they show\" go. The row of dev/PARITY.md on app snapshots becomes `adapted`, through dev/parity.py and not by hand, with the reason: reading a Python pickle runs code, so pyptr keeps no snapshot; gptr's snapshot in a child R process is the R shape. Keep part (b), the look through Playwright (`_check`, `_look`, `_browse`, `_browser`), and peter.app() itself.",
+  "ruling_why": "Removing the kept copies takes a user-visible ability away, so it is the maintainer's (10). The gain: about 84 lines, no pickle is read any more, a copy of up to 200 MB per version goes (7), and objects come back the pyptr way, by replay (2). The first ruling said that a yes makes the blocker SEC2-0 disappear without new code. That is not so: `artifacts(id, open=True)` also runs `v00N/app.py` of a clone (`_load()` in `_app.py`), and the finding saw that code run. The digest list of SEC2-0 is needed with or without the pickles. The question is corrected so that the maintainer decides on the true gain.",
+  "ruling_files": [
+   "src/pyptr/_app.py",
+   "tests/test_app.py",
+   "docs/guide/tools-and-apps.md",
+   "docs/guide/security.md",
+   "dev/PARITY.md"
+  ],
+  "was": "simplicity"
+ },
+ {
+  "id": "X6-13",
+  "severity": "nice",
+  "kind": "late",
+  "title": "Files without a stamp: decide before 0.1.0 which of them need one",
+  "where": "src/pyptr/_undo.py:805",
+  "evidence": "What I found for each file. Stamp that is checked: serve-<pid>.json (format 1); models.json (families and reviewed must equal the shipped ones); System 1 answers ('schema': 1 is part of the key, so another schema is a new question). Stamp that nobody checks: session .jsonl (pyptr version only), notebooks and record() files (format 1; known from C3), harness files. No stamp: settings.json ('version' is a reserved key that is skipped), trust.json, auth.json, mcp.json, artifact.json, undo.json, cache/mcp/*.json, cache/improve.json, and .py and .qmd recordings (the info with the format is given to _Script and never written). undo.json stores each entry as a bare list by position: with one more field per entry, resume() lists no calls and rewind() says 'an earlier process or session made these calls' (cut/undo.py), although all copies are there. artifact.json with other row names gives 'is damaged' from artifacts() and a bare KeyError: 'n' from peter.app() (cut/app.py).",
+  "fix": "Write entries of undo.json as dicts (asdict) and read only the known names. Write 'format': 1 into undo.json and artifact.json, and into the head comment or front matter of .py and .qmd recordings. In _write() and _version() of _app.py turn a KeyError into the 'is damaged' ConfigError. In settings.json, warn when 'version' is above 1. The caches need none.",
+  "verdict": "confirmed",
+  "check": "Reran both probes. With one more field per entry in undo.json, checkpoints.list() is [] and rewind() reports an earlier process, although the copies are there. An artifact.json with other row names gives 'is damaged' from artifacts() and a bare KeyError 'n' from peter.app(). By reading: read_object() has no version check, and the format given to _Script is never written.",
+  "better_fix": "Stamps in five more files are more than is needed. A file without a stamp can always be read as format 1, and a stamp that no 0.1.0 reader checks protects nothing. Make two small changes. In Checkpoints._earlier() accept longer rows ('for path, kind, keep, before, after, *_ in ...'), so that a later version can add a field. In _app.py turn KeyError and TypeError in _write() and _version() into the existing 'is damaged' ConfigError. Leave settings.json, the caches and the .py and .qmd recordings as they are.",
+  "ruling": "The check's better fix: no stamp in any further file; two small changes so that 0.1.0 reads a later file sanely.\n(1) `src/pyptr/_undo.py`, `Checkpoints._earlier()`: `for path, kind, keep, before, after, *_ in row[\"files\"]:`. A later version can add a field per entry. No change to `_note()`.\n(2) `src/pyptr/_app.py`: no bare KeyError or TypeError leaves the module for an `artifact.json` it cannot read. `_version()`: wrap its loop in `try/except (KeyError, TypeError)` and raise `ConfigError(f\"{artifacts_dir() / id / 'artifact.json'} is damaged.\")`. `_write()`, inside `change`: replace the scan `all(row[\"n\"] != ...)` by one use of `_version()`: `try: row = _version(artifact.id, stored, artifact.version)` / `except ValueError: versions.append(row := {\"n\": artifact.version, \"created\": now})` / `row.update(checks=artifact.checks, **facts)`. `update_object()` writes nothing when `change` raises, so a file this version cannot read is never overwritten.\n(3) Not done: `format` in undo.json, artifact.json, trust.json, auth.json, mcp.json and the caches; a warning for `version` in settings.json; a number in `.py` and `.qmd` recordings (C3-11 already ruled that out).\n(4) Tests: tests/test_undo.py: an undo.json with one more field per entry still lists its calls after a resume. tests/test_app.py: an artifact.json whose rows have other names gives ConfigError \"is damaged\" from `peter.app()` and from `artifacts()`, and the file is unchanged.",
+  "ruling_why": "The question of the finding is which files need a stamp before 0.1.0. None more: a file without a stamp can always be read as format 1 later, and a stamp that no 0.1.0 reader checks protects nothing (principle 1). The session file and the notebook get their check under X6-4 and C3-11. What 0.1.0 must do is read a later file without a false report: undo.json stores rows by position, so one more field made `resume()` list no calls although all copies were there (principle 7), and five characters cure it; artifact.json holds dicts, which already take new names, and only the bare KeyError from `peter.app()` is wrong. Touches R1 (C3-11).",
+  "ruling_files": [
+   "src/pyptr/_undo.py",
+   "src/pyptr/_app.py",
+   "tests/test_undo.py",
+   "tests/test_app.py"
+  ],
+  "was": "contract"
+ }
+]

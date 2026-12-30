@@ -143,5 +143,20 @@
   "id": "TESTS-13",
   "title": "`UI` is a public name with no test",
   "why": "refuted by the independent check"
+ },
+ {
+  "id": "X3-7",
+  "title": "/proc/self/mem opens without a question, for reading and for writing, and gives the environment with its keys",
+  "why": "Reading the environment out of `/proc/self/mem` takes the map of the process and offsets: only code written to get around the check does that. The fix is three special cases (the pattern in `_refusal()`, a name in `_SPECIAL`, the kind write) with a refusal text that would be wrong for a write, and it closes one door of a class: `ctypes` reads and writes the same memory with no file at all (principles 1 and 5). This is in line with SEC1-4 and SEC1-17 (leave). SEC1-19 stays as ruled: `environ` is the documented promise, `mem` is not. The documents must say it. Touches R3a (gate promises) and R3b (secrets).\nEditor. The ruling left open whether the text is a bullet or one more sentence in R3a's bullet D4, \"if that already names `ctypes`\". It does not: no page of the documents names `ctypes`. So it is a bullet of its own, and the instruction now stands under how."
+ },
+ {
+  "id": "X8-4",
+  "title": "No test notices that approval, answers and secrets of one python call carry over to the next",
+  "why": "refuted by the independent check"
+ },
+ {
+  "id": "X8-22",
+  "title": "fake_claude reports token counts that the real program cannot give",
+  "why": "refuted by the independent check"
  }
 ]

@@ -25,7 +25,18 @@
   "check": "My probe over all code points: the two functions differ on 149 Cf characters, 1 unassigned (U+2065) and 2,048 surrogates. safe('ls\\U000e0041') returns the text unchanged; markdown.clean gives 'ls<U+E0041>'. U+00AD (soft hyphen) also passes safe(). _ui.py uses safe() for the summary, detail, reason and rule of an approval, and _jupyter.py:20 imports it. The docstring of safe() promises that text cannot hide a part of itself.",
   "better_fix": "",
   "ruling": "One filter. src/pyptr/_ui.py: `safe(text: str) -> str` gets the body of `_console/markdown.clean()`: text that `isprintable()` returns unchanged; else every character of category Cc, Cf or Cs is shown as `<U+XXXX>`, except newline, tab, U+200C and U+200D. Delete `_UNSAFE`. Delete `clean()` in src/pyptr/_console/markdown.py; render.py, composer.py, chat.py, plain.py and markdown.py import `safe` from `.._ui` and call it under that name (no alias). src/pyptr/_jupyter.py keeps its import. tests/test_console_render.py imports `safe` from `pyptr._ui`. New tests in tests/test_ui.py: `safe(\"ok\\U000e0041\")` shows `<U+E0041>`, `safe(\"a\\u00adb\")` shows `a<U+00AD>b`, and an approval question of PlainUI with a tag character shows it. dev/CONTRACT.md, the `_ui.safe` line: \"def safe(text: str) -> str  # Text of a model or a tool made safe to show: control, format and surrogate characters appear as <U+XXXX>; newline, tab, U+200C and U+200D stay\".",
-  "ruling_why": "Measured over all code points: the filter behind the approval question in the plain and Jupyter front ends lets all 149 format characters through that the console's filter shows (for example U+E0041 and U+00AD). The approval question is where the person decides, so the weaker filter sits at the wrong place (5). Two filters with two rules are a duplicate mechanism with no user loss in joining them (1, 10). The joined one costs about half a microsecond on printable text (6). The only loss is U+2065, an unassigned code point. Touches R3a: what the person sees when approving."
+  "ruling_why": "Measured over all code points: the filter behind the approval question in the plain and Jupyter front ends lets all 149 format characters through that the console's filter shows (for example U+E0041 and U+00AD). The approval question is where the person decides, so the weaker filter sits at the wrong place (5). Two filters with two rules are a duplicate mechanism with no user loss in joining them (1, 10). The joined one costs about half a microsecond on printable text (6). The only loss is U+2065, an unassigned code point. Touches R3a: what the person sees when approving.",
+  "ruling_files": [
+   "src/pyptr/_ui.py",
+   "src/pyptr/_console/markdown.py",
+   "src/pyptr/_console/render.py",
+   "src/pyptr/_console/composer.py",
+   "src/pyptr/_console/chat.py",
+   "src/pyptr/_console/plain.py",
+   "tests/test_console_render.py",
+   "tests/test_ui.py",
+   "dev/CONTRACT.md"
+  ]
  },
  {
   "id": "C5-0",
@@ -87,7 +98,14 @@
   "check": "Script probe: peter(\"one\", df, context=\"none\") sent no object. The next turn s(\"two\", late) sent '+ late DataFrame 2 x 2' and an <attached> block with 'Ann Lee', 'Bob Roe'. pyptr.config(context=\"none\") did hold. For the chat I only read the code: _console/chat.py:239 and 389-396 keep the ONE_CALL options for one prompt. docs/reference/ask-peter.md:64-65 documents this for sessions, so it is documented behaviour, but it is a bad default for an option that security.md recommends for sending less. dev/CONTRACT.md has no rule on it.",
   "better_fix": "The proposed fix holds. I patched ONE_CALL without \"context\": turn 2 then sent no object, and test_session, test_gateway, test_prompt, test_console*, test_loops and test_team passed (635). By reading, the other users of ONE_CALL (aio, until loops, /clear, fork) still work, because they take the option from session.settings. Also state in ask-peter.md that the kept option wins over a later pyptr.config(context=...), and that it is not stored, so a resumed session uses the setting again.",
   "ruling": "Take `\"context\"` out of `_session.ONE_CALL`. A session then keeps the option like `mode` and `model` until a call gives another. docs/reference/ask-peter.md, the item on later turns: \"**Later turns of a session** keep `model`, `mode`, `tools`, `skills`, `thinking` and `context` until you change them. A `context` given to a call wins over a later `pyptr.config(context=...)`. It is not stored with the session: after `pyptr.resume()` the setting counts again. `budget`, `max_turns`, `timeout`, `returns`, `quiet` and `replay` hold for one call. `system` and `record` are for a new session only.\" The item \"Describe less\" of security.md is given under PRIV-4. Tests: tests/test_session.py: the second turn of a session opened with `context=\"none\"` describes no object, also one that is passed (`s(\"two\", late)`); tests/test_console_chat.py: the second prompt of a chat opened with `peter(context=\"none\")` describes none.",
-  "ruling_why": "security.md recommends the option as the way to send less. A person who opens a chat or a session with `context=\"none\"` expects it to last; today the second prompt sends types and first rows again, and nothing tells them (principle 8). The check patched it and 635 tests passed. Touches R1: which options a session keeps."
+  "ruling_why": "security.md recommends the option as the way to send less. A person who opens a chat or a session with `context=\"none\"` expects it to last; today the second prompt sends types and first rows again, and nothing tells them (principle 8). The check patched it and 635 tests passed. Touches R1: which options a session keeps.",
+  "ruling_files": [
+   "src/pyptr/_session.py",
+   "docs/reference/ask-peter.md",
+   "docs/guide/security.md",
+   "tests/test_session.py",
+   "tests/test_console_chat.py"
+  ]
  },
  {
   "id": "PARITY-4",
@@ -101,7 +119,12 @@
   "check": "Ran it in the plain chat. '/doc a.ipynb' says 'Recording into a.ipynb.' and pyptr.record() afterwards gives that path. '/doc' lists only the notebook and the session file, not a.ipynb. '/doc off' and '/doc False' give 'Cannot record in off/False. Use a file that ends in ...'. From the chat one can still stop with '! pyptr.record(False)', so this is a gap in the command and not a trap.",
   "better_fix": "As proposed. Use the public record() without an argument to read the path. Accept only the word 'off'.",
   "ruling": "src/pyptr/_console/commands.py, `_doc`: `/doc` without an argument prints \"Recording into <path>.\" with the file `_notebook.record()` returns, or \"Not recording.\"; `/doc off` calls `record(False)` and prints \"Recording stopped.\"; `/doc <file>` is unchanged. Only the word `off`; a file of that name is given as `./off`. The help line of the command and the row in docs/guide/console.md (line 193) read: \"`/doc [file | off]` | Show the file the session records into, record into another file, or stop.\" Import `_notebook.record` plainly (SIMPLE-13). Tests for the three forms in tests/test_console_commands.py.",
-  "ruling_why": "In the chat the person cannot see where the session is written and cannot stop it, though `pyptr.record()` and `record(False)` do both; gptr's `/doc` shows the bound file. Knowing what is written where is principle 7 and 8. A few lines, no new mechanism (1). Same root as C5-8."
+  "ruling_why": "In the chat the person cannot see where the session is written and cannot stop it, though `pyptr.record()` and `record(False)` do both; gptr's `/doc` shows the bound file. Knowing what is written where is principle 7 and 8. A few lines, no new mechanism (1). Same root as C5-8.",
+  "ruling_files": [
+   "src/pyptr/_console/commands.py",
+   "tests/test_console_commands.py",
+   "docs/guide/console.md"
+  ]
  },
  {
   "id": "H1-friction1",
@@ -183,7 +206,13 @@
   "check": "All nine targets of part() and those of optional() are files of the package, so 'may not be there' cannot happen in a whole installation. The message 'is not available in this version of pyptr' would be wrong for a module that fails to import; the real cause appears only in a warning. But dev/CONTRACT.md:512 states this mechanism on purpose: 'None and one warning when a module fails', and for part() 'whose errors reach the person'. The last words are not true today: part() replaces the error.",
   "better_fix": "Replace part() by plain local imports; that alone gives what the contract says about it (the real error reaches the person). Keep optional() where a session must go on without the unit (_prompt catalog, recorder, console listings) and under attempt(). Change CONTRACT line 512 in the same commit.",
   "ruling": "Delete `part()` in src/pyptr/_gateway.py. Its nine call sites in `_gateway.py` and `_console/commands.py` become plain local imports. Keep `_session.optional()` and `attempt()`. dev/CONTRACT.md: remove the line `def part(...)` (line 389); lines 512-513 become: \"Late modules that a session can do without are loaded through `_session.optional()` and `attempt()`, which give None and one warning when a module fails. What a person names (a team, a loop, a replay, the chat, /mcp serve, the listings) is imported plainly, so its errors reach the person.\" tests/test_console_commands.py: delete `test_parts`; `test_goal_and_loop_use_the_session` patches `pyptr._loops.run_loop` instead of `_session.optional`.",
-  "ruling_why": "Every module that `part()` guards ships in the wheel, so \"not available in this version\" cannot happen; and a failure inside such a module would be reported as that sentence instead of its own error (5). Deleting it is removal of dead code with no user loss (10). `optional()` stays because it has a live use: a session goes on when a part it can do without fails to load. The contract changes with it (11); R1 owns the contract text and may reword it."
+  "ruling_why": "Every module that `part()` guards ships in the wheel, so \"not available in this version\" cannot happen; and a failure inside such a module would be reported as that sentence instead of its own error (5). Deleting it is removal of dead code with no user loss (10). `optional()` stays because it has a live use: a session goes on when a part it can do without fails to load. The contract changes with it (11); R1 owns the contract text and may reword it.",
+  "ruling_files": [
+   "src/pyptr/_gateway.py",
+   "src/pyptr/_console/commands.py",
+   "tests/test_console_commands.py",
+   "dev/CONTRACT.md"
+  ]
  },
  {
   "id": "API-18",
@@ -197,7 +226,24 @@
   "check": "Ran it: agents, skills, plugins, mcp and artifacts return Listing; sessions, jobs, providers and registry return plain lists; repr(pyptr.models()) has 212,593 characters for 777 models. turns() raised without a recording, so I did not see its type; its annotation is list[dict]. Listing is a list subclass, so the change is compatible later too.",
   "better_fix": "The smaller part: move Listing to _text.py, return it from sessions, jobs, providers, registry and turns, and give models() a list subclass whose repr shows one line per model, the first 40 and the count of the rest. Leave out _repr_html_ and the slice method: nobody needs them for this defect.",
   "ruling": "The check's smaller part. (1) Move `Listing`, with `_printable`, which it uses, from `src/pyptr/_mcp/namespace.py` to `src/pyptr/_text.py`; the modules that import it (`_skills`, `_team`, `_plugins`, `_app`, `_console/commands`, `_mcp/namespace`) import it from there; the contract line of `Listing` moves to `_text`. (2) Return `Listing(rows)` from `_store.sessions()`, `_store.jobs()`, `_providers.providers()`, `_registry.listing()` (public as `pyptr.registry`) and `_replaying.turns()`. The annotations `list[dict[str, Any]]` stay true. (3) `models()` returns a private list subclass of `list[ModelInfo]` in `_providers/__init__.py` whose `__repr__` is the repr of a `Listing` of the first 40 models, one row each with `model` (`ref`), `kind`, `window` (`context_window`), `in` (`price_in`) and `out` (`price_out`), and for a longer list the footer `and <n> more: name a provider, as in pyptr.models(\"openai\")`. No `_repr_html_` and no slice method. Tests: the repr of each of the five is a table with a head row; `repr(pyptr.models())` has at most 42 lines; the result of `models()` is still a list of `ModelInfo`.",
-  "ruling_why": "Five lists of rows printed as a table and the five most used ones as a dump of dicts, and `pyptr.models()` printed 212,593 characters at one Enter: an inconsistency a person meets on the first day (principle 3). Probe: the rows of all five have one set of keys, and `Listing` prints each of them as a table as it is. A `Listing` is a list, so no caller changes. The core modules should not import a table from the MCP module, so it moves; that is the same move as the check proposed for SIMPLE-19 (R2). A display for Jupyter and slices are left out: nobody needs them for this defect (principle 1)."
+  "ruling_why": "Five lists of rows printed as a table and the five most used ones as a dump of dicts, and `pyptr.models()` printed 212,593 characters at one Enter: an inconsistency a person meets on the first day (principle 3). Probe: the rows of all five have one set of keys, and `Listing` prints each of them as a table as it is. A `Listing` is a list, so no caller changes. The core modules should not import a table from the MCP module, so it moves; that is the same move as the check proposed for SIMPLE-19 (R2). A display for Jupyter and slices are left out: nobody needs them for this defect (principle 1).",
+  "ruling_files": [
+   "src/pyptr/_text.py",
+   "src/pyptr/_mcp/namespace.py",
+   "src/pyptr/_skills.py",
+   "src/pyptr/_team.py",
+   "src/pyptr/_plugins.py",
+   "src/pyptr/_app.py",
+   "src/pyptr/_console/commands.py",
+   "src/pyptr/_store.py",
+   "src/pyptr/_providers/__init__.py",
+   "src/pyptr/_registry.py",
+   "src/pyptr/_replaying.py",
+   "dev/CONTRACT.md",
+   "tests/test_store.py",
+   "tests/test_providers.py",
+   "tests/test_text.py"
+  ]
  },
  {
   "id": "C5-8",
@@ -235,7 +281,11 @@
   "check": "Raw output with TERM=xterm and TERM=screen: the bar of a tool call is ESC[91m and the dim text ESC[37m. With xterm-256color they are 179 and 102. In the same xterm run prompt_toolkit already sends 256-colour codes (38;5;102 and 38;5;67) for the input line, so only the rows drawn by rich are wrong.",
   "better_fix": "Named colours would give a second palette, and composer._STYLE does not need one, because prompt_toolkit uses 256 colours in these terminals already. In markdown.render(), when console.color_system is 'standard', make the Console with color_system='256'. I ran it: xterm and screen then give the same colours as xterm-256color, and the render and chat tests pass.",
   "ruling": "The check's better fix. In `render()` (`src/pyptr/_console/markdown.py:173`), after the `Console` is made: `if console.color_system == 'standard':` make it again with the same arguments and `color_system='256'`. No second palette and no change in the composer. Test: with `TERM=xterm` and with `TERM=screen` the bar of a tool call is written with `38;5;179` and dim text with `38;5;102`, as with `xterm-256color`.",
-  "ruling_why": "With `TERM=xterm` (PuTTY) or `TERM=screen` (GNU screen), which people who work on servers use, rich fell back to 16 colours: hints were light grey, nearly invisible on a light background, and the gold bar of every successful call was bright red, the look of an error. The input line of the same chat already uses 256 colours there. Named colours would be a second palette to keep (principle 1). The check ran this fix: the rows match `xterm-256color` and the render and chat tests pass."
+  "ruling_why": "With `TERM=xterm` (PuTTY) or `TERM=screen` (GNU screen), which people who work on servers use, rich fell back to 16 colours: hints were light grey, nearly invisible on a light background, and the gold bar of every successful call was bright red, the look of an error. The input line of the same chat already uses 256 colours there. Named colours would be a second palette to keep (principle 1). The check ran this fix: the rows match `xterm-256color` and the render and chat tests pass.",
+  "ruling_files": [
+   "src/pyptr/_console/markdown.py",
+   "tests/test_console_render.py"
+  ]
  },
  {
   "id": "C5-13",
@@ -261,7 +311,11 @@
   "check": "The fault is real, but not on the path the report implies. The probe used the private _console.run(s, stdin=True). The public way, s = peter(..., quiet=True); s(), goes through Call.build() and session.configure(), which drops all ONE_CALL settings first. I ran it with _config.can_ask patched to True: both answers were shown, and a leftover returns=int was gone too. So the proposed test session = peter(..., quiet=True); session() passes today. The fault can be reached from inside the chat: '/resume <id>' of a session that is still live in the process and was last called with quiet=True. I ran that: the answer to q1 is hidden, the answer to q2 is shown.",
   "better_fix": "Take the ONE_CALL settings only from the call that opens the chat: set self.first in Chat.__init__ from the session it is given, and set self.first = {} in begin(), which /resume, /fork and /clear use. The condition session.runs == 0 is wrong: it would drop the options of `session(quiet=True)` or `session(budget=...)` when they open the chat on a session that has already run. Test through /resume of a live session that ran with quiet=True.",
   "ruling": "src/pyptr/_console/chat.py: `Chat.__init__` takes the one-call settings (`ONE_CALL`) of the session it is given into `self.first`; `begin()`, which `/resume`, `/fork` and `/clear` use, sets `self.first = {}`. Do not use `session.runs == 0`: that would drop `session(quiet=True)` or `session(budget=...)` when they open the chat on a session that has run. Test in tests/test_console_chat.py: in the chat, `/resume <id>` of a session that is live in the process and last ran with `quiet=True` shows the next answer.",
-  "ruling_why": "After `/resume` of such a session the first answer is hidden: the person pays for a reply and sees nothing (7). One-call settings belong to the call that opened the chat; saying that in one place is the whole fix (1)."
+  "ruling_why": "After `/resume` of such a session the first answer is hidden: the person pays for a reply and sees nothing (7). One-call settings belong to the call that opened the chat; saying that in one place is the whole fix (1).",
+  "ruling_files": [
+   "src/pyptr/_console/chat.py",
+   "tests/test_console_chat.py"
+  ]
  },
  {
   "id": "PERF-7",

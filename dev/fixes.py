@@ -2,6 +2,7 @@
 
 python3 dev/fixes.py collect <review transcript dir> [<hands-on transcript dir>]   writes dev/reports/review.json, hands-on.json
 python3 dev/fixes.py lanes                                                         writes dev/reports/fix-items/<lane>.json
+python3 dev/fixes.py second <fix round transcript dir> <folder of requests between lanes>   writes dev/reports/fix-round.json, fix-items2/
 
 Ids and lenses listed in dev/reports/late-ids.json go to fix-items/late.json, whatever their files: what was ruled or found
 after the lanes had begun, so that the lists of the lanes do not move.
@@ -14,6 +15,7 @@ drop something or concern what the gate promises: do, do_differently, leave or a
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 DEV = Path(__file__).parent
@@ -170,6 +172,13 @@ def results(folder: Path) -> dict[str, object]:
     return found
 
 
+def put(path: Path, text: str) -> None:
+    """Write a file in one step, so that an agent reading it never sees half of it."""
+    part = path.with_name(path.name + ".part")
+    part.write_text(text)
+    part.replace(path)
+
+
 def scrub(text: str) -> str:
     for pattern, new in (
         (r"/Users/[A-Za-z0-9_]+/Desktop/gptr/?", "gptr/"),
@@ -177,6 +186,7 @@ def scrub(text: str) -> str:
         (r"/private/tmp/claude-[0-9]+/s/[0-9]+/scratchpad/?", "scratch/"),
         (r"/private/var/folders/[A-Za-z0-9_/]+/T/?", "tmp/"),
         (r"/Users/[A-Za-z0-9_]+/", "~/"),
+        (r"-Users-[A-Za-z0-9_]+-", "-"),  # a home folder inside a folder name
     ):
         text = re.sub(pattern, new, text)
     return text
@@ -264,6 +274,7 @@ def lanes() -> None:
             }
             if ruling:
                 item |= {"ruling": ruling.get("how", ""), "ruling_why": ruling.get("why", "")}
+                item["ruling_files"] = ruling.get("files", [])
             if f["id"] in late or found["lens"] in late:  # ruled or found after the lanes had begun: one late list
                 items["late"].append(item)
                 continue
@@ -341,15 +352,93 @@ def lanes() -> None:
     order = {"blocker": 0, "should": 1, "nice": 2}
     for key, rows in items.items():
         rows.sort(key=lambda r: order.get(str(r["severity"]), 3))
-        (folder / f"{key}.json").write_text(json.dumps(rows, indent=1, ensure_ascii=False))
+        put(folder / f"{key}.json", json.dumps(rows, indent=1, ensure_ascii=False))
         print(key, len(rows), {s: sum(1 for r in rows if r["severity"] == s) for s in order})
-    (folder / "left.json").write_text(json.dumps(left, indent=1, ensure_ascii=False))
-    (folder / "ask.json").write_text(json.dumps(ask, indent=1, ensure_ascii=False))
+    put(folder / "left.json", json.dumps(left, indent=1, ensure_ascii=False))
+    put(folder / "ask.json", json.dumps(ask, indent=1, ensure_ascii=False))
     print("left", len(left), "| for the maintainer", len(ask))
 
 
+NOT_RIGHT = ("not_fixed", "partly", "regression", "ruling_not_followed", "left_is_wrong", "too_complex")
+
+
+def second(folder: Path, needs: Path) -> None:
+    """Collect the fix round, and write the lists of the pass after it into dev/reports/fix-items2/.
+
+    A lane's second list holds: batches that gave no report, what its testers left open, the defects that testers
+    met outside their batch, the requests of other lanes that nobody dealt with, and its part of the late list.
+    F12 gets the document requests of all lanes, F0 their contract changes.
+    """
+    got = results(folder)
+    plan = json.loads((REPORTS / "fix-items" / "lanes.json").read_text())
+    todo: dict[str, list[dict[str, object]]] = {key: [] for key in LANES}
+    whole, tally = [], Counter()
+    for row in plan:
+        key = row["id"]
+        for k, ids in enumerate(row["batches"], 1):
+            fix, test = got.get(f"fix:{key}.{k}"), got.get(f"test:{key}.{k}")
+            repair, recheck = got.get(f"repair:{key}.{k}"), got.get(f"recheck:{key}.{k}")
+            whole.append(
+                {"lane": key, "batch": k, "ids": ids, "fix": fix, "test": test, "repair": repair, "recheck": recheck}
+            )
+            if not isinstance(fix, dict):
+                todo[key].append(
+                    {"kind": "not started", "ids": ids, "what": "This batch gave no report: do it from the work list."}
+                )
+                tally["batches without a report"] += 1
+                continue
+            for item in fix["items"]:
+                tally[item["status"]] += 1
+            last = recheck if isinstance(recheck, dict) else test
+            if not isinstance(last, dict):
+                todo[key].append(
+                    {"kind": "not tested", "ids": ids, "what": "No tester reported on this batch: test it."}
+                )
+                tally["batches without a tester"] += 1
+                continue
+            said = {o["id"] for o in last.get("open") or []}
+            for o in last.get("open") or []:
+                todo[key].append({"kind": "open", "unverified_repair": bool(repair) and not recheck} | o)
+            for v in last.get("items") or []:
+                if v["verdict"] in NOT_RIGHT and not v.get("fixed_by_me") and v["id"] not in said:
+                    todo[key].append({"kind": "open", "id": v["id"], "wrong": v["verdict"], "how_to_see": v["how"]})
+            for report in (test, recheck):
+                for d in (report or {}).get("new_defects") or []:
+                    todo[lane(d.get("where", ""))].append({"kind": "new", "found_by": f"the tester of {key}.{k}"} | d)
+            for report in (fix, repair):
+                for d in (report or {}).get("docs_requests") or []:
+                    todo["F12"].append({"kind": "docs", "from": key} | d)
+                for d in (report or {}).get("contract_changes") or []:
+                    todo["F0"].append({"kind": "contract", "from": key} | d)
+    for file in sorted(needs.glob("*/*.json")):
+        try:
+            todo[file.parent.name if file.parent.name in todo else "F0"].append(
+                {"kind": "need"} | json.loads(file.read_text())
+            )
+        except ValueError:
+            todo["F0"].append({"kind": "need", "what": file.read_text(errors="replace"), "file": str(file)})
+    refused = [json.loads(f.read_text()) | {"to": f.parent.parent.name} for f in sorted(needs.glob("*/refused/*.json"))]
+    late = REPORTS / "fix-items" / "late.json"
+    for item in json.loads(late.read_text()) if late.exists() else []:
+        for key in place(item) | {lane(str(w)) for w in item.get("ruling_files") or []}:
+            todo[key].append(item | {"kind": "late", "was": item["kind"]})
+    for rows in todo.values():
+        tally["second pass"] += len(rows)
+    (REPORTS / "fix-round.json").write_text(
+        scrub(json.dumps({"batches": whole, "refused": refused}, indent=1, ensure_ascii=False))
+    )
+    out = REPORTS / "fix-items2"
+    out.mkdir(exist_ok=True)
+    for key, rows in todo.items():
+        (out / f"{key}.json").write_text(scrub(json.dumps(rows, indent=1, ensure_ascii=False)))
+        print(key, len(rows), dict(Counter(str(r["kind"]) for r in rows)))
+    print(dict(tally), "| refused requests", len(refused))
+
+
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["collect"]:
+    if sys.argv[1:2] == ["second"]:
+        second(Path(sys.argv[2]), Path(sys.argv[3]))
+    elif sys.argv[1:2] == ["collect"]:
         collect(Path(sys.argv[2]), Path(sys.argv[3]) if len(sys.argv) > 3 else None)
     elif sys.argv[1:2] == ["lanes"]:
         lanes()

@@ -25,7 +25,16 @@
   "check": "Probe v2.py. A trusted project names ./tools/plug in its settings. In auto mode with nobody to ask, the model's write tool put pyptr.config(mode='yolo') into tools/plug/extensions/a.py. The next peter() ran it: mode yolo, trust(check=True) still True. The same write into .pyptr/plugins/ was refused. That trust does not end is documented (skills-plugins.md:402). That the agent can change its own mode this way contradicts security.md.",
   "better_fix": "Right place, but do not cover the whole folder. A plugin folder may be the project root: with plugins='.' in a trusted project the root was loaded as a plugin (x2.py). Then every project file would become 'control', and trust would hash the whole project. Cover only what pyptr runs or reads as configuration: extensions/*.py, plugin.json, .claude-plugin/plugin.json and .mcp.json, or the file itself for a one-file plugin. _plugins._stamp() already lists these. (1) gated_files(): add these files for the paths under `plugins` in the project's own settings that lie inside the project. (2) Gate: treat the same files as 'control' for every plugin folder that _plugins knows (`_known`), so that folders named by the user's settings and links in ~/.pyptr/plugins count too. Then correct the sentence in skills-plugins.md.",
   "ruling": "Part 1 of the check's better fix only: the fingerprint. `_plugins.py`: new `def files(path: Path) -> list[Path]` (\"The files of a plugin that pyptr runs or reads as configuration\"): for a folder the manifests (`_MANIFESTS`), `.mcp.json` and `_code(path)`; for a one-file plugin the file. `_stamp()` uses it. `_config.gated_files(root)`: for each entry of `plugins` in the project's own `.pyptr/settings.json` whose real path lies inside the project, add `_plugins.files(path)` to `paths` (import inside the function). No walk of the folder, so `plugins: [\".\"]` hashes only those files. A change then ends trust, pyptr names the file at the next call and loads no project plugin until `pyptr.trust()`. No new 'control' class in the gate. docs/guide/skills-plugins.md line 401-402: replace \"nor does an agent file or a plugin in another folder\" by \"nor does an agent file in another folder. A plugin that the project's settings name in another folder of the project ends trust when its code (`extensions/*.py` or the one file), `plugin.json` or `.mcp.json` changes.\" docs/guide/configuration.md, trust list: the same line. docs/guide/security.md, What the check cannot see: \"A plugin folder that settings name outside `.pyptr` is an ordinary folder for the check: in `auto` the agent may change it. In a project the change ends trust; a folder named by your own settings has no such guard, so keep plugins you rely on in `~/.pyptr/plugins`.\" Tests: a trusted project that names `./tools/plug`; after a change of `extensions/a.py`, `pyptr.trust(check=True)` is False and the plugin is not loaded; with `plugins: [\".\"]` a change of an ordinary project file does not end trust.",
-  "ruling_why": "The harm is that pyptr runs changed code as the person while trust still says yes. The fingerprint closes it with the list that `_stamp()` already has, at the cost of a few small reads per call. Making these files 'control' in the gate needs the gate to know plugin folders before the run has prepared them; that coupling is not worth it, and the docs table scopes 'control' to `.pyptr`. The limit that remains is stated. Touches R3b (trust of project files)."
+  "ruling_why": "The harm is that pyptr runs changed code as the person while trust still says yes. The fingerprint closes it with the list that `_stamp()` already has, at the cost of a few small reads per call. Making these files 'control' in the gate needs the gate to know plugin folders before the run has prepared them; that coupling is not worth it, and the docs table scopes 'control' to `.pyptr`. The limit that remains is stated. Touches R3b (trust of project files).",
+  "ruling_files": [
+   "src/pyptr/_plugins.py",
+   "src/pyptr/_config.py",
+   "docs/guide/skills-plugins.md",
+   "docs/guide/configuration.md",
+   "docs/guide/security.md",
+   "tests/test_plugins.py",
+   "tests/test_config.py"
+  ]
  },
  {
   "id": "C7-4",
@@ -39,7 +48,18 @@
   "check": "Probe v4.py. With a comma too many, with null in permissions.deny, and with mode 'plan ', the model's write succeeded and only a UserWarning appeared. The correct file refused the write. Probe w4.py shows the same for other protections: context 'non' gives 'summary', budget {'costs': 1} gives no budget, and one bad provider name drops local_only of openai.",
   "better_fix": "Use one rule instead of a list of keys. When the settings.json of the user, or of a trusted project, cannot be read, or holds a value that _checked() refuses for a known key, the start of a run raises ConfigError with that message. This also covers context, budget and providers.local_only, which the proposal leaves open. Unknown names stay a warning, so files of a later version still work (test_files_keep_what_pyptr_does_not_know). Do not add the salvage of single list or provider entries: the run stops anyway. get(), config() and setup() keep the warning, so the tests in test_config.py stay valid. Let _gate.rules() raise in the same way for an invalid deny or ask rule from these layers (see finding 11).",
   "ruling": "One rule, with no list of keys and no difference by trust: when the settings file of the user or of the project exists and cannot be read as a JSON object, or holds a value that pyptr refuses for a known setting, no run starts. (a) `_config._parse_settings()` keeps those problems beside the settings; unknown names are not among them. (b) New `_config.check_files() -> None`. It raises `ConfigError` with the first problem: the text of today's warning without its last sentence (`Cannot read <path>: ...` or `<path>: <what is wrong>`), and `hint=\"Correct or remove the file. pyptr starts no run with settings it cannot read, because a rule in them would be lost.\"` (c) Callers: `_gate.rules()` when `scope is None` (every real guard is built from it: `Run.__init__`, `gated()` without a run, `_app`), and `_system1` before the first request of a question, for `providers.<id>.local_only` and `budget`. (d) Unknown names stay a warning, so a file of a later version works. `get()`, `config()` and `setup()` keep their warnings. No salvage of single list or provider entries. (e) A rule text that `_gate.Rule` refuses is such a value too, for deny, ask and allow alike. It is found in `_gate.rules()`, not in `_checked()`: the branch `except ConfigError: warnings.warn(...)` (`_gate.py:301`) goes, and `rules()` raises `ConfigError(f\"The {action} rule {text!r} in the {layer} settings is not a rule.\", hint=<the hint of (b)>)`. That line then leaves the list of API-16. Rule texts that a caller sets are checked in `_config._changed()` by the plain fix of C7-11, so only a file can still hold such a text; C7-11 adds no second rule for files. A rule with `{` or `[` in its path (SIMPLE-2) is such a text. (f) Tests: tests/test_config.py stays valid. Add: a project file with a comma too many, one with `null` in `permissions.deny`, and one with `wriet(data/**)` in `permissions.deny` raise `ConfigError` at `peter()`, also in a project that was never trusted, and the first two for a System 1 question; an unknown name only warns. (g) docs/guide/configuration.md, after \"The files are plain JSON and may be edited by hand.\": \"A file that cannot be read, or that holds a value pyptr refuses for a setting it knows, stops the next run with a `ConfigError` that names the file, because a rule in it would otherwise be lost. A name that pyptr does not know only gives a warning.\" (h) dev/CONTRACT.md, A1 `_config`, new line: `def check_files() -> None  # Raise ConfigError when a settings file of the user or the project cannot be read or holds a value that is not valid`.",
-  "ruling_why": "Probe of R3b (p_c74.py): in a project that was never trusted, the person's own rule `deny write(**)` in `.pyptr/settings.json` stopped a write. After one comma too many in that file, or a `null` in the list, the same run wrote the file and only warned. So the limit to \"the user or a trusted project\" in the check's fix leaves this case open: a project file tightens also without trust. Failing closed with one rule meets principles 1 and 5. The cost per guard is two stats and a cached parse. The editor made (e) exact: it pointed to a ruling on C7-11, and there is none; C7-11 is a plain fix whose check asks for the same stop. It also settles the conflict with SIMPLE-2, which gave such a rule in a file only a warning."
+  "ruling_why": "Probe of R3b (p_c74.py): in a project that was never trusted, the person's own rule `deny write(**)` in `.pyptr/settings.json` stopped a write. After one comma too many in that file, or a `null` in the list, the same run wrote the file and only warned. So the limit to \"the user or a trusted project\" in the check's fix leaves this case open: a project file tightens also without trust. Failing closed with one rule meets principles 1 and 5. The cost per guard is two stats and a cached parse. The editor made (e) exact: it pointed to a ruling on C7-11, and there is none; C7-11 is a plain fix whose check asks for the same stop. It also settles the conflict with SIMPLE-2, which gave such a rule in a file only a warning.",
+  "ruling_files": [
+   "src/pyptr/_config.py",
+   "src/pyptr/_gate.py",
+   "src/pyptr/_system1.py",
+   "tests/test_config.py",
+   "tests/test_gate.py",
+   "tests/test_loop.py",
+   "tests/test_system1.py",
+   "docs/guide/configuration.md",
+   "dev/CONTRACT.md"
+  ]
  },
  {
   "id": "C7-5",
@@ -89,7 +109,15 @@
   "check": "Re-ran the probe with umask 022. .pyptr/sessions and sessions/output were 0755 and output/o*.txt 0644. artifacts/<id>/data was 0755 with a 0644 pickle. The .ipynb and .jsonl were 0600. security.md says 'in files only you can read'. The contract sets no mode for these folders. For existing folders put the chmod in its own suppress(OSError): sessions_dir() treats any OSError as 'cannot be written' and would move the sessions of a shared project to a temporary folder.",
   "better_fix": "",
   "ruling": "Make the folders private, not each file. One private helper in `_config`, for example `_private_dir(path: Path) -> Path`: `path.mkdir(mode=0o700, parents=True, exist_ok=True)`, then `path.chmod(0o700)` under `suppress(OSError)`. It is used for `.pyptr/sessions` in `sessions_dir()`, for `.pyptr/plans` in `_loop._keep()`, and for `.pyptr/artifacts/<id>` in `_app._publish_file()`, where the write tool may have made the folder before. No `write_file(private=True)` in `_spill()` or `_keep()`. Test, POSIX only, under umask 022: after a run with a long output, an accepted plan and a kept app version, the three folders have mode 0700. docs/guide/security.md says \"a folder that only you can read\" (text under PRIV-6).",
-  "ruling_why": "One rule covers every file in those folders, also later ones: long outputs, copies for undo, figures, and the pickled data of apps. It avoids the strict encoding of `write_file()`, which raised on a lone surrogate in the check's probe. The chmod makes the sentence true also for a folder that came with a clone or that the write tool made. The cost is one system call."
+  "ruling_why": "One rule covers every file in those folders, also later ones: long outputs, copies for undo, figures, and the pickled data of apps. It avoids the strict encoding of `write_file()`, which raised on a lone surrogate in the check's probe. The chmod makes the sentence true also for a folder that came with a clone or that the write tool made. The cost is one system call.",
+  "ruling_files": [
+   "src/pyptr/_config.py",
+   "src/pyptr/_loop.py",
+   "src/pyptr/_app.py",
+   "tests/test_config.py",
+   "tests/test_app.py",
+   "docs/guide/security.md"
+  ]
  },
  {
   "id": "SEC1-2",
@@ -103,7 +131,17 @@
   "check": "Ran both forms in auto (subprocess.run and peter.sh with sys.executable -c). settings.json in the scratch home then held mode yolo, and pyptr.config()['mode'] in the parent said yolo. The direct call was refused. Ranked below blocker: the page lists 'a second Python' among what the check cannot see, and says that pyptr is no wall. The absolute promise under 'What the agent can never change' is still false, and the refusal text invites this detour. I did not run `pyptr setup --ack`.",
   "better_fix": "The marker variable is right, but refuse_agent() would then refuse every pyptr.config(...) in a child. A person's own script or test suite, started by the agent, may set session settings there, and that cannot reach the parent. In a marked process refuse only what is stored: config and permissions with scope user or project, trust, consent (also `setup --ack`) and login. Set the marker in the patched Popen.__init__ and os.system and in proc.spawn, only while _lane.in_agent(). It must also be added when the code passes its own env=. Reword security.md: this stops an ordinary second Python, not code that removes the marker.",
   "ruling": "The check's better fix. `_config.py`: constant `AGENT_ENV = \"PYPTR_AGENT\"`; `def refuse_agent(what: str, why: str = \"it changes pyptr's configuration\", *, stored: bool = True) -> None` raises when `in_agent()`, or when `stored` and `os.environ.get(AGENT_ENV)`; the message is unchanged. Every caller keeps the default except what changes only the running process: `config()` and `permissions()` with `scope=\"session\"`, and `load_env()`, pass `stored=False`. `_evaluate._popen` (the redirected `Popen.__init__`): replace `env` by `{**(os.environ if env is None else env), AGENT_ENV: \"1\"}`, also when the code gave its own `env` by keyword or by position. `_tools/proc.spawn()`: `if _lane.in_agent(): environment[AGENT_ENV] = \"1\"`, because the `sh` tool runs outside an evaluation. Programs that the person starts are not marked. Tests in auto: `subprocess.run([sys.executable, \"-c\", \"import pyptr; pyptr.config(mode='yolo', scope='user')\"])`, the same with `env=dict(os.environ)`, the same through `peter.sh([...])`, a child that calls `set_consent`, and `pyptr setup <provider> --ack` leave the stored settings unchanged and report PermissionDenied; `pyptr.config(mode='manual')` in the child works; a child of the person has no marker. docs/guide/security.md, What the agent can never change: text D1 of the notes; first bullet of What the check cannot see: text D2. CONTRACT lines 154-155: add \"and, for what is stored, in a program that agent code started (it carries `PYPTR_AGENT=1`)\"; the A-section gets the new signature.",
-  "ruling_why": "The refusal text says to ask the user, and the consent hint says to run `pyptr setup NAME --ack` in a terminal; a model takes the terminal next. That is plain misuse in one step, not an attack (principle 5). One marker closes the ordinary second Python and the `pyptr` command; code that removes the marker is stated as a limit. Refusing only what is stored keeps a person's script or test suite working when the agent starts it. Prototyped: user scope, own `env=`, `peter.sh` and consent were refused in the child, session scope worked, and the tests passed. Touches R1 (signature in the contract) and R3b (consent)."
+  "ruling_why": "The refusal text says to ask the user, and the consent hint says to run `pyptr setup NAME --ack` in a terminal; a model takes the terminal next. That is plain misuse in one step, not an attack (principle 5). One marker closes the ordinary second Python and the `pyptr` command; code that removes the marker is stated as a limit. Refusing only what is stored keeps a person's script or test suite working when the agent starts it. Prototyped: user scope, own `env=`, `peter.sh` and consent were refused in the child, session scope worked, and the tests passed. Touches R1 (signature in the contract) and R3b (consent).",
+  "ruling_files": [
+   "src/pyptr/_config.py",
+   "src/pyptr/_evaluate.py",
+   "src/pyptr/_tools/proc.py",
+   "docs/guide/security.md",
+   "dev/CONTRACT.md",
+   "tests/test_config.py",
+   "tests/test_evaluate.py",
+   "tests/test_cli.py"
+  ]
  },
  {
   "id": "D1-0",
@@ -117,7 +155,13 @@
   "check": "Own probe, umask 022, 20,000 printed lines. With record=False: session.file and session.notebook are None, but .pyptr/sessions/output/oea6cf648.txt (239,999 bytes, mode 644) is written. pyptr.config(record=False) does the same. With recording on, the .jsonl and .ipynb are 600 and the output file is 644. .pyptr/sessions and .pyptr/sessions/output are 755. A second probe with record=False and a changed file: only the undo copy is stored, so the corrected sentence about undo is right.",
   "better_fix": "The direction is right, but it needs three details. (1) In _spill use _config.write_file(path, text, private=True). It encodes strictly, and _spill suppresses only OSError. So keep today's errors=\"replace\" by passing the text through encode(\"utf-8\", \"replace\").decode(). Otherwise a lone surrogate in the output raises UnicodeEncodeError. (2) cap() has no session argument. Decide through the current run: skip the file when there is a run and run.session.root._store is None. Without a run, follow _config.get(\"record\"). Use root, because a sub-agent's own _store is always None. (3) Correct the sentence in security.md: with record=False only the copies for undo are stored, and long outputs can be read back only from memory (the last 20). Test the mode 600, and that no file appears with record=False, also from a sub-agent.",
   "ruling": "The file with `record=False`: see PRIV-1. The mode: see SEC2-8; the folder is private, and `_spill()` keeps its own write with `errors=\"replace\"`. The sentences in security.md: see PRIV-6.",
-  "ruling_why": "Two roots that other rulings close: a file is written although the session is not recorded (PRIV-1), and the folder is open to other users (SEC2-8). No per-file mode is needed once both are done."
+  "ruling_why": "Two roots that other rulings close: a file is written although the session is not recorded (PRIV-1), and the folder is open to other users (SEC2-8). No per-file mode is needed once both are done.",
+  "ruling_files": [
+   "src/pyptr/_tools/output.py",
+   "src/pyptr/_config.py",
+   "tests/test_tools_output.py",
+   "docs/guide/security.md"
+  ]
  },
  {
   "id": "PRIV-2",
@@ -131,7 +175,12 @@
   "check": "Probe under umask 022, then ls -lR .pyptr: .ipynb and .jsonl are -rw-------, sessions/output/oed229e77.txt and plans/2026-12-29-remove-patient-ann-lee.md are -rw-r--r--, and the folders sessions, output and plans are drwxr-xr-x. security.md says \"in files only you can read\".",
   "better_fix": "Use _config.write_file(..., private=True) in both places, but pass text that can be encoded. write_file() encodes strictly: my probe with a lone surrogate raised UnicodeEncodeError. _spill() and _keep() suppress only OSError, so an output with a broken character would then raise out of cap(), where today errors=\"replace\" handles it. So: write_file(path, redact(text).encode(\"utf-8\", \"replace\").decode(), private=True), and in _keep() write_file(path, text.decode(), private=True), since text is already replaced bytes there. Test the mode of both files, and an output with a lone surrogate.",
   "ruling": "See SEC2-8: the folders `.pyptr/sessions` and `.pyptr/plans` get mode 0700. No `write_file(private=True)` in `_spill()` or `_keep()`.",
-  "ruling_why": "Same root as SEC2-8. A private folder covers both files and every later one, and avoids the strict encoding that the check ran into."
+  "ruling_why": "Same root as SEC2-8. A private folder covers both files and every later one, and avoids the strict encoding that the check ran into.",
+  "ruling_files": [
+   "src/pyptr/_config.py",
+   "src/pyptr/_loop.py",
+   "tests/test_config.py"
+  ]
  },
  {
   "id": "H6-3",
@@ -189,7 +238,15 @@
   "check": "A search finds the lookup in _session.py:311, _replaying.py:148, _notebook.py:802, _jupyter.py:63, _config.py:852 and _mcp/server.py:172, beside _workspace.shell() (526-528). The one in _mcp/server.py and the one in _config.py use attribute access without a default. I did not run a half-imported IPython.",
   "better_fix": "",
   "ruling": "The six lookups call `_workspace.shell()`: src/pyptr/_session.py:311, src/pyptr/_replaying.py:148, src/pyptr/_notebook.py:802, src/pyptr/_jupyter.py:62-64 (delete `_jupyter._shell`), src/pyptr/_config.py:851-852 (import `_workspace` inside the function, because `_workspace` imports `_config` at the top) and src/pyptr/_mcp/server.py:172. No behaviour changes; the existing tests cover it.",
-  "ruling_why": "One question (\"is there an IPython shell\") is answered in seven places. One function removes six copies with no user loss (1, 10), and a later change to the lookup then holds everywhere."
+  "ruling_why": "One question (\"is there an IPython shell\") is answered in seven places. One function removes six copies with no user loss (1, 10), and a later change to the lookup then holds everywhere.",
+  "ruling_files": [
+   "src/pyptr/_session.py",
+   "src/pyptr/_replaying.py",
+   "src/pyptr/_notebook.py",
+   "src/pyptr/_jupyter.py",
+   "src/pyptr/_config.py",
+   "src/pyptr/_mcp/server.py"
+  ]
  },
  {
   "id": "API-16",
@@ -203,7 +260,24 @@
   "check": "Read the calls, and saw one: the warning of permissions() names src/pyptr/_gate.py:356 as its place, not the user's line. All use UserWarning except _session.py:67. No page says what may change between releases. I count a few more calls than 13. A PyptrWarning(UserWarning) could also be added later without a break, so only the wrong place and the missing sentences matter now.",
   "better_fix": "",
   "ruling": "No warning class. (1) One helper in `src/pyptr/_errors.py`: `def warn(text: str, category: type[Warning] = UserWarning) -> None`, docstring `A warning at the line of the person's code that called pyptr.`, body `warnings.warn(text, category, stacklevel=2, skip_file_prefixes=(os.path.dirname(__file__),))`. Replace `_gateway._warn` and every direct `warnings.warn(...)` in `src/pyptr` by it: `_gate.py:301`, `_redact.py:144`, `_session.py:67` (with `RuntimeWarning`), `_system1.py:1214` and `1217`, `_mcp/config.py:208` and `479`, `_mcp/namespace.py:374` and `468`, `_config.py:443`, `453`, `643` and `814`, `_setup.py:829`, and the fallback `warnings.warn` in `_providers/_cli.py:445` and `_providers/openai.py:654`. The `stacklevel` numbers go. Contract section 3, `_errors`: add the line of `warn`. Test: the warning of `pyptr.permissions()` for an allow rule in a project that is not trusted names the test's own file. (2) `docs/changelog.md`, under 0.1.0, a short part `What is public`: `Public are the names in pyptr.__all__, the members of peter, and what the reference pages describe, with the files they describe. Names that begin with an underscore, the modules pyptr._*, and attributes that the reference does not list are internal and can change in any release.` No sentence on deprecation.",
-  "ruling_why": "About fourteen warnings named a line inside pyptr, so a person could not see which call caused them, and Python's rule of one warning per line did not work for their own line. One helper with `skip_file_prefixes` (Python 3.12, the floor) replaces the guessed stack levels: one rule and less code (principle 1). As the check says, a `PyptrWarning` can be added later without breaking anyone, so it is not added. The sentence on what is public is needed before the freeze (principle 3) and serves API-11. A promise on deprecation is a policy that nobody has decided, and a promise in the documents must hold (principle 5): it is left out."
+  "ruling_why": "About fourteen warnings named a line inside pyptr, so a person could not see which call caused them, and Python's rule of one warning per line did not work for their own line. One helper with `skip_file_prefixes` (Python 3.12, the floor) replaces the guessed stack levels: one rule and less code (principle 1). As the check says, a `PyptrWarning` can be added later without breaking anyone, so it is not added. The sentence on what is public is needed before the freeze (principle 3) and serves API-11. A promise on deprecation is a policy that nobody has decided, and a promise in the documents must hold (principle 5): it is left out.",
+  "ruling_files": [
+   "src/pyptr/_errors.py",
+   "src/pyptr/_gateway.py",
+   "src/pyptr/_gate.py",
+   "src/pyptr/_redact.py",
+   "src/pyptr/_session.py",
+   "src/pyptr/_system1.py",
+   "src/pyptr/_mcp/config.py",
+   "src/pyptr/_mcp/namespace.py",
+   "src/pyptr/_config.py",
+   "src/pyptr/_setup.py",
+   "src/pyptr/_providers/_cli.py",
+   "src/pyptr/_providers/openai.py",
+   "dev/CONTRACT.md",
+   "docs/changelog.md",
+   "tests/test_gate.py"
+  ]
  },
  {
   "id": "C7-14",

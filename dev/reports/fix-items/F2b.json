@@ -255,7 +255,15 @@
   "check": "Ran it: describe(obj=[1]) and preimage(obj=[1]) raise `missing 1 required positional argument: 'x'`, while the signature shows obj without a slash. _typed.py: `def call(x, *args, **kwargs)` under functools.wraps.",
   "better_fix": "",
   "ruling": "As proposed. `def describe(obj: Any, /, *, budget: int = 150) -> str` in `_describe.py`, `def preimage(obj: Any, /) -> Callable[[], None] | None` in `_undo.py`, and `/` after the first parameter of the other defaults under `@typed` (`shape_of`, `_held`, `_how`, `_signature`). In `_typed.typed`: `def call(x: Any, /, *args: Any, **kwargs: Any) -> Any`. Contract lines 196 and 246 get the `/`. Test: `str(inspect.signature(pyptr.describe))` is `(obj: Any, /, *, budget: int = 150) -> str`.",
-  "ruling_why": "The signature showed `obj` as a name that could be given, but `describe(obj=[1])` raised `missing 1 required positional argument: 'x'`, because the dispatcher takes its first argument by position. The slash makes help, checkers and the behaviour agree; nothing that worked stops working (principle 5)."
+  "ruling_why": "The signature showed `obj` as a name that could be given, but `describe(obj=[1])` raised `missing 1 required positional argument: 'x'`, because the dispatcher takes its first argument by position. The slash makes help, checkers and the behaviour agree; nothing that worked stops working (principle 5).",
+  "ruling_files": [
+   "src/pyptr/_describe.py",
+   "src/pyptr/_undo.py",
+   "src/pyptr/_workspace.py",
+   "src/pyptr/_typed.py",
+   "dev/CONTRACT.md",
+   "tests/test_typed.py"
+  ]
  },
  {
   "id": "PERF-6",

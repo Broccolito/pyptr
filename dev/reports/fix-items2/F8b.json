@@ -1,0 +1,51 @@
+[
+ {
+  "kind": "new",
+  "found_by": "the tester of F1b.1",
+  "title": "json_in() is not yet used by three of its ruled callers",
+  "where": "src/pyptr/_loops.py:712, src/pyptr/_coach.py:766, src/pyptr/_notebook.py:436",
+  "how_to_see": "grep -n 'rindex(\"}\")' src/pyptr/*.py shows the same expression in the three files. Their lanes may still be at work.",
+  "severity": "nice"
+ },
+ {
+  "id": "X2-0",
+  "severity": "blocker",
+  "kind": "late",
+  "title": "coach() runs send known secrets to the provider in clear and write them into .pyptr/sessions",
+  "where": "src/pyptr/_coach.py:385 (_trial, child_env); src/pyptr/_child.py (start of a run)",
+  "evidence": "Each trial is a new Python process. child_env() rightly removes the secret variables, but nothing tells the child which values are secret, so its redaction knows none of them. Probe (scratch file coachp.py): one secret in the environment (DEMO_SERVICE_TOKEN), one read with pyptr.load_env(..., set_env=False), one stored in auth.json for another provider. df = DataFrame of the three values. Stand-in chat server on 127.0.0.1; the scripted model runs print(df.to_dict()).\n- peter('look at df', df, ...): no secret in any request body.\n- pyptr.coach('look at df', df=df, ...): the first two requests, those of the trial, held all three values in clear. The coach's own requests, made in the parent, held none.\n- .pyptr/sessions/<time>_coach-<id>/start1.ipynb and start1.jsonl held all three values in clear.\nSECURITY.md counts 'a secret that pyptr sends to a provider or writes to a session file although it knows the value' as a vulnerability. security.md 'Secrets and redaction' promises the opposite. The harness guide does not mention an exception.",
+  "fix": "Give the child the known values before it unpacks the objects or loads plugins. Send {name: value} of the parent's registered secrets (after _scan_environment() and _auth.known()) over the child's standard input, which is DEVNULL now, and call register_secret() for each as the first step in _child. Do not put them in the environment, the command line or the job file. Test: coach() with a table that holds an environment secret, a load_env(set_env=False) value and a stored key; assert that no request body and no file under .pyptr/sessions holds one.",
+  "verdict": "confirmed",
+  "check": "Own probe (p0.py, stand-in chat server on 127.0.0.1). The table held an environment secret, a load_env(set_env=False) value and a stored key of another provider. In pyptr.coach(), both requests of the trial held all three in clear. The coach's own two requests held none. start1.ipynb and start1.jsonl in the kept records held all three in clear. The trial model's own key did not leak, because child_keys passes it on. The cause is as described: _trial() calls child_env(), and _child.main() registers nothing.",
+  "better_fix": "The fix is right. Details for the engineer: replace process.wait(...) by process.communicate(payload, timeout=...), so that stdin is written and closed (a payload can be larger than the pipe buffer) and the trial's code finds an empty stdin, as with DEVNULL today. Read all of stdin in main() before unpack(). _known holds no names, so take them from _forms: {value: _forms[value] for value in _known}. _child.main has no other caller than _coach.py:388.",
+  "ruling": "As proposed, with the details of the check. The values stay inside `_redact`; `_coach` and `_child` pass bytes only.\n(1) `src/pyptr/_redact.py`, two functions, with their lines in dev/CONTRACT.md A1: `def for_child() -> bytes  # The known values, for the standard input of a child process that must redact them too`, body under `_lock`: `return json.dumps({value: _forms[value] for value in _known}).encode()`. `def from_parent(data: bytes) -> None  # Register what the parent process wrote with for_child()`, body: `for value, name in json.loads(data or b\"{}\").items(): register_secret(name, value)`.\n(2) `src/pyptr/_coach.py`, `_trial()`: `proc.spawn(..., stdin=subprocess.PIPE, ...)`; replace `process.wait(t)` by `process.communicate(_redact.for_child(), timeout=t)` with the same `t`. `child_env()` on the lines before has scanned the environment and, with SEC2-1, the stored keys, so the payload holds them. Nothing goes into the environment, the command line or the job file.\n(3) `src/pyptr/_child.py`, `main()`: the first statement is `from_parent(sys.stdin.buffer.read())`, before the job file is read, before `unpack()` and before any plugin loads. Standard input is then at its end for the trial's code, as with DEVNULL today.\n(4) dev/CONTRACT.md: the sentence under `_coach` becomes \"Coaching runs are child processes with `child_env()` and `child_keys()` of their provider; they get the known secret values on standard input (`_redact.for_child()`, `from_parent()`) and redact as this process does.\" Convention 7 ends: \"Child processes get `child_env()`; one that calls a model or records a session also gets `for_child()`.\"\n(5) tests/test_coach.py: `coach()` with a table that holds an environment secret, a `load_env(set_env=False)` value and a stored key of another provider; no request body of a trial and no file under the kept records holds one of them.",
+  "ruling_why": "A blocker: SECURITY.md counts a known secret that is sent or written as a vulnerability, and security.md promises the opposite (principles 5 and 8). The cause is as described: the child starts with no known values, and `child_env()` has taken the variables away, so it cannot learn them itself. Standard input is the one channel that is not kept on disk and not readable by other users. `communicate()` writes and closes the pipe, so a large payload cannot block. `_child.main` has one caller. The contract says that only `_redact` and `_auth` hold secret values, hence two functions there and not a dict passed through `_coach`. Relies on SEC2-1 (R3b) for the stored keys.",
+  "ruling_files": [
+   "src/pyptr/_redact.py",
+   "src/pyptr/_coach.py",
+   "src/pyptr/_child.py",
+   "tests/test_coach.py",
+   "dev/CONTRACT.md"
+  ],
+  "was": "security"
+ },
+ {
+  "id": "X6-11",
+  "severity": "nice",
+  "kind": "late",
+  "title": "A harness file of a newer pyptr is called 'not a harness file'",
+  "where": "src/pyptr/_harness.py:464",
+  "evidence": "Harness.save() writes 'pyptr: 0.1.0' and _load() checks only that the key exists. Probe cut/newer.py: the same file with 'pyptr: 0.9.0' and one more part gives 'ConfigError: .../h.yaml is not a harness file.' Harness files are meant to be shared between people, so they will meet other versions.",
+  "fix": "When there are unknown parts, name them and the version in the message: 'h.yaml was written by pyptr 0.9.0 and has parts that 0.1.0 does not know: budget_plan. Update pyptr.'",
+  "verdict": "confirmed",
+  "check": "Reran newer.py: the saved file with 'pyptr: 0.9.0' and an extra part budget_plan gives 'ConfigError: .../h.yaml is not a harness file.' _load() checks only that the key 'pyptr' exists and that there are no unknown parts.",
+  "better_fix": "Name the unknown parts always. Add the sentence about updating only when the version in the file is higher than the running one; otherwise the unknown part is a typing error.",
+  "ruling": "Name the unknown parts and both versions always; compare no versions. `src/pyptr/_harness.py`, `_load()`: split the test. `if not isinstance(given, dict) or \"pyptr\" not in given: raise ConfigError(f\"{path} is not a harness file.\")`. Then `if unknown := sorted(map(str, given.keys() - {\"pyptr\", *parts})): raise ConfigError(f\"{path} has parts that pyptr {pyptr.__version__} does not know: {', '.join(unknown)[:200]}.\", hint=f\"It was written by pyptr {str(given['pyptr'])[:20]}. Update pyptr if that is newer, or correct the names.\")`. tests/test_harness.py: a saved file with `pyptr: 0.9.0` and a part `budget_plan` gives this message with both versions and the name; a file without `pyptr` is still \"not a harness file\".",
+  "ruling_why": "Harness files are meant to be passed on, so they meet other versions, and \"is not a harness file\" is false for one that a newer pyptr wrote (principle 5: the message must be true). The check's form adds the advice to update only when the file's version is higher; that needs a version parser for one hint. Naming both versions lets the person see which case it is, a newer file or a typing error, with no comparison (principle 1). The texts from the file are cut, because a file can hold anything.",
+  "ruling_files": [
+   "src/pyptr/_harness.py",
+   "tests/test_harness.py"
+  ],
+  "was": "contract"
+ }
+]

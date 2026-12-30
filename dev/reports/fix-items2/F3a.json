@@ -1,0 +1,24 @@
+[
+ {
+  "kind": "open",
+  "id": "C1-14",
+  "wrong": "partly",
+  "how_to_see": "The docstring of Peter.stream() in _gateway.py now says it. docs/guide/teams.md, section 'Follow a run event by event', still does not. That file is not in this lane; see new_defects."
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F9a.3",
+  "title": "L-14, second half: the notice about the kept plan gives the absolute path, which the terminal breaks at the first column",
+  "where": "src/pyptr/_loop.py:500 (lane F3a)",
+  "how_to_see": "In a terminal of 100 columns run a session with mode='plan' and a fake answer '<proposed_plan>\\n# A plan\\n1. go\\n</proposed_plan>' in a project folder with a longer path. Proposal: PLAN_TEXT.format(path.relative_to(folder.parent)), as the engineer already requested from F3a; check that this name fits the code there.",
+  "severity": "nice"
+ },
+ {
+  "kind": "need",
+  "from": "F9a",
+  "item": "L-14",
+  "file": "src/pyptr/_loop.py",
+  "what": "In _Run._keep, replace PLAN_TEXT.format(path) by PLAN_TEXT.format(path.relative_to(folder.parent)), so that the notice reads 'The plan is kept in .pyptr/plans/2026-12-29-....md.' `folder` is the .pyptr folder that _config.project_dir() returns. If a test of yours or tests/test_console_chat.py::test_a_plan_is_kept looks for the absolute path in the notice, say so to F9a.",
+  "why": "The absolute path makes a row of about 140 characters that the terminal breaks at the first column."
+ }
+]

@@ -1,0 +1,58 @@
+[
+ {
+  "kind": "new",
+  "found_by": "the tester of F6a.1",
+  "title": "A paid reply that is asked for again inside with_retries() leaves no usage row, so cost and budget are too low",
+  "where": "src/pyptr/_providers/openai.py, Adapter.stream() (attempt)",
+  "how_to_see": "Google stand-in: first reply finishReason MALFORMED_FUNCTION_CALL with usageMetadata and no text, second reply good. peter() makes 2 requests, but len(session.usage) is 1. With text before the bad reason it is 2, because the loop does the retry. The same path already existed for Anthropic schema_enforcement_failed; W1-3 makes it reachable for Google and Bedrock. At most three prompts per call are missed. Proposal: carry the counts of a discarded attempt into the final Message's usage, or let the loop repeat a reply that already reported counts.",
+  "severity": "nice"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F6b.1",
+  "title": "W2-11, lane F6a: the comment '# supports_tool_choice' is still there",
+  "where": "tests/test_openai.py:1131",
+  "how_to_see": "grep -n supports_tool_choice tests/test_openai.py",
+  "severity": "nice"
+ },
+ {
+  "id": "X1-2",
+  "severity": "should",
+  "kind": "late",
+  "title": "A figure drawn by code that then fails is sent as an image inside a tool result marked as an error",
+  "where": "src/pyptr/_providers/anthropic.py:249 and src/pyptr/_providers/bedrock.py:267",
+  "evidence": "_tools/python.py:59-60 returns the images together with is_error=True when the code fails after plt.show().\nProbe p1.py (image_err): the call 'draw a figure; plt.show(); 1/0' gave a tool message with [Text, Image] and is_error True. The Anthropic body then held a tool_result with is_error: true and an image block. The Bedrock body held status 'error' with an image.\nRule: as I remember it, the Messages API answers 400 with 'all content must be type `text` if `is_error` is true'. I could not find this in the current documentation, whose error examples hold only text. So the body is proved and the refusal is not. If the rule holds, the result stays in the history and every later request of the session fails too. A plot followed by an error is common in data work.",
+  "fix": "For an error result, keep only the text in the tool_result and put the images after all tool results of that user message (text 'Attached image(s) from tool result:' and the images), as openai.py:_results does for chat completions. Do it in both adapters. Settle the rule with one request in the live rerun first; if the server accepts the image, drop this item.",
+  "verdict": "confirmed",
+  "check": "The body is proved. Code that shows a figure and then fails gives a tool message with Text and Image and is_error True. The Anthropic body then has is_error: true with an image block, and the Bedrock body has status 'error' with an image. The rule is supported, not proved. The current documentation does not state it. A web search found a public Claude Code report (issue 970, 'Image and Error Handling Conflict Preventing Request Progression'), which the search summary describes as a 400 that forbids image blocks when is_error is true and that also came back on every later request. I could not open that page, and I sent nothing to a server. A plot followed by an error is common in data work, and the result stays in the history, so the session would be stuck.",
+  "better_fix": "The proposed fix works but moves blocks around in two adapters, and it must keep the order of parallel results. Smaller: leave the error mark out when the result holds an image. In anthropic.py:_content: `if message.is_error and all(part['type'] == 'text' for part in out)`. In bedrock.py:_content: the same test with `'text' in part`. The text already holds the traceback, and the Responses and chat-completions bodies never carry an error mark either. Add one test per adapter. Make one live request to confirm the rule if possible, but the change is harmless either way, so it need not wait.",
+  "ruling": "The check's better fix: leave the error mark out when the result holds an image. `src/pyptr/_providers/anthropic.py`, `_content()`: `if message.is_error and all(part[\"type\"] == \"text\" for part in out): result[\"is_error\"] = True`. `src/pyptr/_providers/bedrock.py`, `_content()`: `if message.is_error and all(\"text\" in part for part in out): result[\"status\"] = \"error\"`. Nothing is moved and the order of parallel results stays. Tests, one per adapter (tests/test_anthropic.py, tests/test_bedrock.py): a failed result with a figure has the image and no error mark; a failed result of text only keeps the mark; for a model that takes no images the image is the note text and the mark stays. If the live rerun happens, one request may confirm the rule; the change does not wait for it.",
+  "ruling_why": "The body is proved by the reviewer and the check. The refusal is supported, not proved: I read the current page \"Handle tool calls\"; it allows text, image and document blocks in a `tool_result`, shows error results with text only, and does not state the rule. If the rule holds, the result stays in the history and every later request of the session fails, so a plot followed by an error would end the person's session (principle 7). The mark carries nothing that the text lacks: the traceback is in it, and the two OpenAI bodies never send a mark. Two conditions are smaller than moving blocks in two adapters (principle 1), and harmless if the server accepts the image.",
+  "ruling_files": [
+   "src/pyptr/_providers/anthropic.py",
+   "src/pyptr/_providers/bedrock.py",
+   "tests/test_anthropic.py",
+   "tests/test_bedrock.py"
+  ],
+  "was": "contract"
+ },
+ {
+  "id": "X1-5",
+  "severity": "should",
+  "kind": "late",
+  "title": "A paused run that goes on with a Gemini 3 or 4 model sends a function call without a thought signature, which Google refuses",
+  "where": "src/pyptr/_providers/google.py:141 (_content)",
+  "evidence": "Probe p4.py, public calls only: s = peter('hi', model=OpenAI stand-in, run=False); s.step(1) makes one tool call and pauses. Then peter(session=s, model=Google stand-in) goes on without a new prompt. The body held a model turn with text and a functionCall without thoughtSignature, then its functionResponse, and no later user text.\nRule (Google Cloud, 'Thought signatures'): the current turn begins with the last user message that is not a functionResponse. The first functionCall of each step in it must carry a signature, or a Gemini 3 model answers 400. For calls from another model the page gives the value 'skip_thought_signature_validator'.\nA new prompt starts a new turn, so the usual change of model between turns is fine. A paused run, or a resumed one that is continued without a prompt, is not.",
+  "fix": "In _content(), when the first functionCall of an assistant message has no valid signature, add \"thoughtSignature\": \"skip_thought_signature_validator\". Test: a history whose last call was made by another provider. Confirm once live that the Gemini API (not only Vertex) accepts the value.",
+  "verdict": "confirmed",
+  "check": "I reproduced it with public calls: a run of an OpenAI stand-in paused with step(1), then peter(session=s, model=Google stand-in) without a prompt. The body ends with a model turn whose functionCall has no thoughtSignature and its functionResponse, with no user text after. Google's pages (Gemini API and Vertex) both say that the current turn starts at the last user message that is not a function response, that the first functionCall of each step in it needs a signature, and that Gemini 3 answers 400 without one. Both give 'skip_thought_signature_validator' for calls of another model, so the open question about the Gemini API is settled by its documentation. Not sent live.",
+  "better_fix": "As proposed, the value would go on every unsigned call, also on finished turns and on Gemini 2.5. Google calls it a last resort that lowers quality, and tests/test_google.py asserts that gemini-2.5-flash-lite gets no signature of another model. Limit it: in Google.body(), only when `named` is true (models with thinking levels), and only for the first functionCall of each model message after the last user message that is not a tool result, set thoughtSignature to 'skip_thought_signature_validator' when it has none. Test: a call of another provider in the current turn gets the value; the same call before a newer prompt does not; a 2.5 model never does.",
+  "ruling": "The check's better fix, applied to the finished body, where it mirrors Google's own rule. `src/pyptr/_providers/google.py`: `Google.body()`, after `contents` is complete (also after the schema text is appended): `if named: _vouch(contents)`. New function:\n`def _vouch(contents: list[dict[str, Any]]) -> None:` docstring `Models with thinking levels refuse the current turn when the first call of a step has no signature. A call of another model gets the value Google names for that.` Body: `for content in reversed(contents):` / `parts = content[\"parts\"]` / `if content[\"role\"] == \"user\":` / `if not any(\"functionResponse\" in part for part in parts): return` / `elif call := next((part for part in parts if \"functionCall\" in part), None): call.setdefault(\"thoughtSignature\", \"skip_thought_signature_validator\")`.\nSo only the first functionCall of each model message after the last user turn that is not a tool result gets the value, only when it has no signature, and never for a model with a thinking budget. tests/test_google.py: a call of another provider in the current turn gets the value on its first call only; the same call before a newer prompt gets none; `gemini-2.5-flash-lite` never gets it (the assertion that is there stays); a call with its own signature keeps it. A request in the live rerun may confirm that the Gemini API takes the value; both of Google's pages name it.",
+  "ruling_why": "Reproduced by the reviewer and the check with public calls: a run paused with `step(1)`, or a resumed one, that goes on with a Gemini 3 model without a new prompt sends a call without a signature, and Google answers 400. My probe (p_google.py) ran the function above on four histories: current turn of another model, an older turn before a new prompt, a 2.5 model, and an own signed call; each came out as the tests above state. The unlimited form of the first proposal would put a value that Google calls a last resort on every finished turn and on 2.5 models. Eight lines, no state, no new option (principle 1).",
+  "ruling_files": [
+   "src/pyptr/_providers/google.py",
+   "tests/test_google.py"
+  ],
+  "was": "contract"
+ }
+]

@@ -1,0 +1,26 @@
+[
+ {
+  "kind": "new",
+  "found_by": "the tester of F3c.2",
+  "title": "An error with a cause still shows pyptr's own frames for the cause, for example when a local model server is off",
+  "where": "src/pyptr/_providers/__init__.py:369-370; the same pattern in src/pyptr/_setup.py:623-626 and src/pyptr/_config.py:290",
+  "how_to_see": "Let provider.models() of a local provider raise ProviderError without a status, then call peter(model='ollama/x'): IPython and plain Python first print the traceback of the ProviderError in _providers/__init__.py, then 'The above exception was the direct cause', then the SetupError. I saw it with a stand-in provider. The new message already says all of it, so `from None` in these places would do, as _http.py and _system1.py do.",
+  "severity": "nice"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F6b.1",
+  "title": "On macOS the reason of a refused certificate is printed as a Python tuple",
+  "where": "src/pyptr/_providers/_http.py, _unreachable()",
+  "how_to_see": "Point a provider at a self-signed https server on 127.0.0.1: \"... does not trust: ('“127.0.0.1” certificate is not trusted',)\". The text comes from str(error) of the network library and was there before this round.",
+  "severity": "nice"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F12.1",
+  "title": "A provider setting with an unknown api ends peter() in a bare KeyError",
+  "where": "src/pyptr/_providers/__init__.py (the readable message is at line 209, but the run does not reach it)",
+  "how_to_see": "pyptr.config(providers={'lab': {'base_url': 'http://127.0.0.1:9/v1', 'api': 'openai'}}, scope='session'); peter('x', model='lab/foo') raises KeyError: 'openai'. Expected is the ConfigError or SetupError text that exists already: 'providers.lab.api is ... Use one of ...'.",
+  "severity": "should"
+ }
+]

@@ -35,7 +35,15 @@
   "check": "Own probe with pyptr.fake: turn 1 returns 5, turn 2 with returns=int gives no value. Result: value 5, status done, reason None. A fresh session in the same case has value None, so only later turns are wrong. until=lambda s: s.value > 0.9 on a session with the old value 0.99 stopped after one round in which the model said 'cannot'. The replay path has the same fault, which the report does not say: the second run of a recorded script asked no model (0 requests) and also gave 5 for the unmet second turn, because Session.follow() (_session.py:900) keeps the old value when the replayed turn has none. docs/guide/execution.md:296 promises None. No test in tests/ covers a second turn.",
   "better_fix": "(1) In Run._deliver (_loop.py), at the place where RETURN_TEXT is added for the first item, set session.value = None when 'returns' is in the settings and self.turn == 0. I tried this rule as a monkeypatch: turn 2 gives None, turn 3 gives its own value, a later turn without returns= keeps the value, and step() keeps a value given in an earlier step. Do not clear in Run.begin(): each step() is a new Run and would lose the value. Do not clear for a follow-up inside a run: run.returned stays True, so the model would not be reminded. (2) In Session.follow(), take turn.value also when it is None if the call has returns=. (3) A reason set in _close() has no effect: events() sets reason to None after _work(), and _settle() writes that. To give a reason, _work() has to return it. That part is optional, since None already answers the guide's test; if done, add to the table in docs/reference/sessions.md that done may have a reason. (4) Do not clear the value before each round for a function in until=: `s.value > 0.9` would then raise TypeError in every round without a value (I saw that error for a first round without one). Say in docs/guide/replay.md that s.value may be of an earlier turn or round. Tests: second turn unmet, live and replayed; step() keeps the value.",
   "ruling": "src/pyptr/_session.py, `Session.configure()`: when the options hold `returns`, remember the old value, set `self.value = None`, and let `back()` put the old value back, so a call that is refused before it runs loses nothing. Change nothing in `_loop._deliver()`, in `follow()` or in `session.reason`. Do not clear per round of a loop. Measured with this change: a second turn with `returns=int` that gives no value ends with value None, live and under `PYPTR_REPLAY=replay`; a third turn gets its own value; a turn without `returns=` keeps the earlier value; `step()` keeps the value of an earlier step; a call refused with ConfigError keeps the old value; a function in `until=` together with `returns=` runs its rounds and ends with None when no round gave a value. Tests for exactly these in tests/test_session.py and tests/test_replaying.py. Documents: docs/guide/execution.md near line 296 and the `value` line of docs/reference/sessions.md: \"`value` is the value of the last call that asked for one with `returns=`. Such a call starts with `value` None, so a value you read after it is its own.\" dev/CONTRACT.md R4 gets the same sentence.",
-  "ruling_why": "A program that reads `s.value` after a call with `returns=` gets the value of another turn, with status done and no sign: a wrong result handed over silently (7), against R4. Clearing at the one place every call passes fixes the live and the replayed path in three lines; a fix in `_deliver()` or `follow()` needs two places and I measured that the replayed path has the fault too (1). Same root and same fix as C1-3; R1 owns the result object, and its wording wins if it differs."
+  "ruling_why": "A program that reads `s.value` after a call with `returns=` gets the value of another turn, with status done and no sign: a wrong result handed over silently (7), against R4. Clearing at the one place every call passes fixes the live and the replayed path in three lines; a fix in `_deliver()` or `follow()` needs two places and I measured that the replayed path has the fault too (1). Same root and same fix as C1-3; R1 owns the result object, and its wording wins if it differs.",
+  "ruling_files": [
+   "src/pyptr/_session.py",
+   "tests/test_session.py",
+   "tests/test_replaying.py",
+   "docs/guide/execution.md",
+   "docs/reference/sessions.md",
+   "dev/CONTRACT.md"
+  ]
  },
  {
   "id": "H4-0",
@@ -101,7 +109,14 @@
   "check": "Ran it. peter.stream(..., choices=, threshold=, returns=bool, model=<chat fake>) runs a chat to run_end; peter() raises ConfigError for the same options. Without model=, stream() went to the default chat route. Session.stream() does the same (it calls peter.stream()). Harness.stream() does it too, and it does not go through peter.stream(): _harness.py:361 builds the call itself, while the harness call raises. stream(model=<decision fake>) already raises a clear error.",
   "better_fix": "The same check, but where all three routes pass: put is_question() and the ConfigError into one method of Call (for example Call.events(), which builds, wraps in undone() and returns session.events()), and call it from Peter.stream() and Harness.stream(). With the check in Peter.stream() alone, Harness.stream() keeps the defect. Test peter, a session and a harness.",
   "ruling": "The check's better fix. The test is in `Call.events()` (the method of C3-4), which `Peter.stream`, `Session.stream` and `Harness.stream` all reach. After `self.runs_here('stream')`: `if self.is_question(): raise ConfigError('A System 1 question has no events to stream.', hint='Use peter(...) or peter.aio(...).')`. `is_question()` itself raises the present ConfigError for a chat model with these options. Tests for peter, a session and a harness: `stream(..., choices=[...], model=<chat fake>)` raises the ConfigError that `peter()` raises for it; `stream(..., returns=bool)` without `model=` raises the new text and sends no request; `harness.stream(..., background=True)` raises `peter.stream() takes no background=.`",
-  "ruling_why": "`stream()` ignored `choices=`, `levels=`, `threshold=` and `returns=bool` and asked a paid chat model, which answers in words, where `peter()` raises or asks the System 1 model. With the test in `Peter.stream()` alone, `Harness.stream()`, which builds its own call, would keep the defect. Probe on the patched copy: all three raise."
+  "ruling_why": "`stream()` ignored `choices=`, `levels=`, `threshold=` and `returns=bool` and asked a paid chat model, which answers in words, where `peter()` raises or asks the System 1 model. With the test in `Peter.stream()` alone, `Harness.stream()`, which builds its own call, would keep the defect. Probe on the patched copy: all three raise.",
+  "ruling_files": [
+   "src/pyptr/_gateway.py",
+   "src/pyptr/_harness.py",
+   "tests/test_gateway.py",
+   "tests/test_harness.py",
+   "tests/test_session.py"
+  ]
  },
  {
   "id": "API-9",
@@ -115,7 +130,11 @@
   "check": "Ran it. asyncio.wait_for(session, .2) on a 3 s background run timed out at 0.45 s, but asyncio.run() returned only after 3.26 s. With 40 awaited sessions of 0.5 s, an unrelated to_thread waited 0.16 s. peter.aio() cancels its session, so there the delay lasts only until the run notices; my fake model sleeps and cannot notice, so it also took 3 s.",
   "better_fix": "Take the smaller alternative and complete it: in Session.__await__, start one daemon thread that runs self.wait and hands result or error to a loop future with call_soon_threadsafe. Three things the finding leaves out: run it in contextvars.copy_context(), as to_thread does, because in_agent() and current_run() read context variables; do nothing when the future is already cancelled; and ignore the RuntimeError of a loop that is closed by then. The Event variant needs a thread for questions anyway. Test the time asyncio.run() needs after a cancelled await, and await inside agent code.",
   "ruling": "The check's better fix. `Session.__await__` (`src/pyptr/_session.py:325`) no longer uses `asyncio.to_thread`. It makes a future on the running loop and starts one daemon thread named `pyptr-await-<id>` whose target is `contextvars.copy_context().run`. The thread calls `self.wait()` and hands the session or the exception to the future with `loop.call_soon_threadsafe`. The callback does nothing when the future is already done (a cancelled await), and the `RuntimeError` of a loop that is closed by then is suppressed. Then `return (yield from future.__await__())`. Tests: after `asyncio.wait_for(session, 0.2)` on a 3 s background run, `asyncio.run()` returns in well under 3 s; with 40 awaited sessions an unrelated `asyncio.to_thread` is served at once; an error of the run reaches the awaiter; `await session` inside agent code works; no thread whose name starts with `pyptr-await-` is left.",
-  "ruling_why": "`await session` held a thread of asyncio's small shared pool, and after a cancelled await `asyncio.run()` waited for the whole run, so a program seemed to hang. Probe on the patched copy: `asyncio.run()` returned after 0.5 s where it took 3.2 s, an unrelated `to_thread` waited 0.001 s beside 40 awaited sessions, and no thread was left. The copied context is needed because `in_agent()` and `current_run()` read context variables. A variant without a thread would still need one to answer questions."
+  "ruling_why": "`await session` held a thread of asyncio's small shared pool, and after a cancelled await `asyncio.run()` waited for the whole run, so a program seemed to hang. Probe on the patched copy: `asyncio.run()` returned after 0.5 s where it took 3.2 s, an unrelated `to_thread` waited 0.001 s beside 40 awaited sessions, and no thread was left. The copied context is needed because `in_agent()` and `current_run()` read context variables. A variant without a thread would still need one to answer questions.",
+  "ruling_files": [
+   "src/pyptr/_session.py",
+   "tests/test_session.py"
+  ]
  },
  {
   "id": "C1-8",
@@ -129,7 +148,14 @@
   "check": "Own probe: `x=1` in an async def, then await peter.aio() with agent code x=2: x stays 1 and session.objects has x 2. A plain call in a function gives 2. background=True with wait() gives 1. CONTRACT R2 says rebound variables are written back 'after each run', and ask-peter.md states it without an exception.",
   "better_fix": "The proposed fix is right. I tested it as a patch in memory on 3.13: with working_for(call.frame, session.ns) around the start and the await, two aio() calls in one gather() wrote x=2 and y=5 back, and a variable that another task changed meanwhile kept its value. Apply it only when call.frame.f_code is session.home, and test it on 3.12 too, where write_back() uses PyFrame_LocalsToFast.",
   "ruling": "The check's better fix, inside `Call.aio()` of C3-4 (`src/pyptr/_gateway.py`). After `session, back = self.build()`: `home = working_for(self.frame, session.ns) if self.frame.f_code is session.home else nullcontext()`, with `working_for` of `_session`; the coroutine runs the start and the await inside `with home:`. `background=True` writes nothing back. Texts: `docs/reference/ask-peter.md`, after the sentence that only the variables the function already has are rebound: `A background run (background=True) writes nothing back: its names are in session.objects.`; the same sentence in `docs/guide/teams.md` where background runs are described. Contract R2, after `(f_locals; PyFrame_LocalsToFast on 3.12)`: `, also after await peter.aio(...). A background run writes nothing back: its names are in session.objects.` Tests on Python 3.12 and 3.13: a variable of an async function is rebound after `await peter.aio(...)`; two aio calls in one `gather` write x and y, and a variable that another task changed meanwhile keeps its value; a coroutine made in a function that has returned still runs; with `background=True` the variable stays and `session.objects` has the new value.",
-  "ruling_why": "R2 says rebound variables are written back after each run, and ask-peter.md states it without an exception. aio is nearly always called in a function, so the old value silently stayed there (principle 7). Probe on the patched copy: x is 2 after the await, a gather writes both names, another task's change is kept, and a dead frame still runs. A background run ends at no fixed line of the function, so writing back then would change variables under the person's running code: that limit is written down instead (principle 5). 3.12 uses another way to write back, so it is tested too."
+  "ruling_why": "R2 says rebound variables are written back after each run, and ask-peter.md states it without an exception. aio is nearly always called in a function, so the old value silently stayed there (principle 7). Probe on the patched copy: x is 2 after the await, a gather writes both names, another task's change is kept, and a dead frame still runs. A background run ends at no fixed line of the function, so writing back then would change variables under the person's running code: that limit is written down instead (principle 5). 3.12 uses another way to write back, so it is tested too.",
+  "ruling_files": [
+   "src/pyptr/_gateway.py",
+   "docs/reference/ask-peter.md",
+   "docs/guide/teams.md",
+   "dev/CONTRACT.md",
+   "tests/test_gateway.py"
+  ]
  },
  {
   "id": "C1-9",
@@ -167,7 +193,14 @@
   "check": "Script probe: peter(\"one\", df, context=\"none\") sent no object. The next turn s(\"two\", late) sent '+ late DataFrame 2 x 2' and an <attached> block with 'Ann Lee', 'Bob Roe'. pyptr.config(context=\"none\") did hold. For the chat I only read the code: _console/chat.py:239 and 389-396 keep the ONE_CALL options for one prompt. docs/reference/ask-peter.md:64-65 documents this for sessions, so it is documented behaviour, but it is a bad default for an option that security.md recommends for sending less. dev/CONTRACT.md has no rule on it.",
   "better_fix": "The proposed fix holds. I patched ONE_CALL without \"context\": turn 2 then sent no object, and test_session, test_gateway, test_prompt, test_console*, test_loops and test_team passed (635). By reading, the other users of ONE_CALL (aio, until loops, /clear, fork) still work, because they take the option from session.settings. Also state in ask-peter.md that the kept option wins over a later pyptr.config(context=...), and that it is not stored, so a resumed session uses the setting again.",
   "ruling": "Take `\"context\"` out of `_session.ONE_CALL`. A session then keeps the option like `mode` and `model` until a call gives another. docs/reference/ask-peter.md, the item on later turns: \"**Later turns of a session** keep `model`, `mode`, `tools`, `skills`, `thinking` and `context` until you change them. A `context` given to a call wins over a later `pyptr.config(context=...)`. It is not stored with the session: after `pyptr.resume()` the setting counts again. `budget`, `max_turns`, `timeout`, `returns`, `quiet` and `replay` hold for one call. `system` and `record` are for a new session only.\" The item \"Describe less\" of security.md is given under PRIV-4. Tests: tests/test_session.py: the second turn of a session opened with `context=\"none\"` describes no object, also one that is passed (`s(\"two\", late)`); tests/test_console_chat.py: the second prompt of a chat opened with `peter(context=\"none\")` describes none.",
-  "ruling_why": "security.md recommends the option as the way to send less. A person who opens a chat or a session with `context=\"none\"` expects it to last; today the second prompt sends types and first rows again, and nothing tells them (principle 8). The check patched it and 635 tests passed. Touches R1: which options a session keeps."
+  "ruling_why": "security.md recommends the option as the way to send less. A person who opens a chat or a session with `context=\"none\"` expects it to last; today the second prompt sends types and first rows again, and nothing tells them (principle 8). The check patched it and 635 tests passed. Touches R1: which options a session keeps.",
+  "ruling_files": [
+   "src/pyptr/_session.py",
+   "docs/reference/ask-peter.md",
+   "docs/guide/security.md",
+   "tests/test_session.py",
+   "tests/test_console_chat.py"
+  ]
  },
  {
   "id": "PARITY-1",
@@ -181,7 +214,13 @@
   "check": "Own probe: turns return 1 and 2. After rewind(-1) the session has 1 turn and value 2. After rewind(0) it has 0 turns and value 2. fork(0) and fork(1) both have value 2. Code: fork() copies self.value whatever `at` is, and rewind(), redo() and _Undone do not mention value.",
   "better_fix": "The direction is right. Points to keep in mind: restore the value only when the conversation is cut (`talk` in rewind()), and put the value that was taken away into _Undone, so that redo() brings it back. The values per turn have to follow _starts wherever that list changes (fork, follow, rewind through _store.cut_to, redo). They keep old objects alive by reference. If that is too much, a smaller honest version is enough: note the message position at which the value was given, and set None when the cut is at or before it.",
   "ruling": "The smaller version. Keep where the value was given: a private `Session._valued: int | None`, the number of messages at that moment, set wherever `value` is set (src/pyptr/_tools/members.py:265, src/pyptr/_replaying.py:469, `Session.follow()`). `rewind()`: when it cuts the conversation to fewer messages than `_valued`, move the value and `_valued` into `_Undone` (two new fields) and set both None; `redo()` puts them back. `fork(at)`: copy the value and `_valued` only when the fork keeps at least `_valued` messages. The clear and restore of PARITY-0 in `configure()` carry `_valued` with the value. No list of values per turn. Docstrings of `rewind()` and `fork()` gain: \"A value given by a turn that is cut goes with it.\" Tests with turns that return 1 and 2: `rewind(-1)` gives None, `redo()` gives 2 again, `rewind(0)` gives None, `fork(0)` and `fork(1)` give None, `fork()` gives 2.",
-  "ruling_why": "After `rewind()` or `fork(at)` the session shows the value of a turn that is no longer in it, so a program reads a result its conversation does not hold (7). A list of values per turn would bring back more, but it keeps every old object alive by reference and has to follow `_starts` through fork, follow, rewind and redo. One position and None is the small honest rule (1). Touches R1 (result object); it follows PARITY-0."
+  "ruling_why": "After `rewind()` or `fork(at)` the session shows the value of a turn that is no longer in it, so a program reads a result its conversation does not hold (7). A list of values per turn would bring back more, but it keeps every old object alive by reference and has to follow `_starts` through fork, follow, rewind and redo. One position and None is the small honest rule (1). Touches R1 (result object); it follows PARITY-0.",
+  "ruling_files": [
+   "src/pyptr/_session.py",
+   "src/pyptr/_tools/members.py",
+   "src/pyptr/_replaying.py",
+   "tests/test_session.py"
+  ]
  },
  {
   "id": "D2-1",
@@ -195,7 +234,13 @@
   "check": "Probe: list(s.usage) raises TypeError 'Ledger' object is not iterable; repr is <pyptr._usage.Ledger object at 0x...>; s.checkpoints prints as <pyptr._session.Places object ...>; s.usage.rows holds the Usage rows. docs/guide/execution.md:307 and the Attributes entry both say one row per request.",
   "better_fix": "Do not turn Session.usage into a list: dev/CONTRACT.md:409 fixes `usage: Ledger`, and the parent chain, budgets, loops and about 29 test lines use .add, .totals, .rows. Take the second option: give Ledger __iter__ (over a copy of rows), __len__ and a one-line __repr__ (requests, tokens, cost). No code tests a Ledger for truth (checked by grep), so __len__ is safe. In the Attributes entry write `checkpoints: What rewind() can go back to; .list() shows it`.",
   "ruling": "The check's better fix: `Session.usage` stays a `Ledger` (contract line 409). In `src/pyptr/_usage.py` give `Ledger`: `__iter__` over a copy of `rows` taken under the lock, `__len__` (the number of rows) and a one-line `__repr__` made from `totals()`, such as `Ledger(3 requests, 12.4k tokens, $0.03)`, with `_text.count` and `_text.money`. In the `Session` docstring: `usage: The model requests, one row each: iterate it, or call .totals().` and `checkpoints: What rewind() can go back to; .list() shows it.` Contract lines 316 to 319: add `__iter__` and `__len__`. Tests: `list(session.usage)` gives the `Usage` rows, `len()` their number, and the repr is one line.",
-  "ruling_why": "The docstring and execution.md say `one row each`, but `list(session.usage)` raised a TypeError and the object printed as an address (principle 5). Turning `usage` into a list would break the contract and the budgets, loops and about 29 test lines that use `.add`, `.totals` and `.rows`. Three small methods make the sentence true. I looked for places that test a Ledger for truth and found none, so `__len__` is safe."
+  "ruling_why": "The docstring and execution.md say `one row each`, but `list(session.usage)` raised a TypeError and the object printed as an address (principle 5). Turning `usage` into a list would break the contract and the budgets, loops and about 29 test lines that use `.add`, `.totals` and `.rows`. Three small methods make the sentence true. I looked for places that test a Ledger for truth and found none, so `__len__` is safe.",
+  "ruling_files": [
+   "src/pyptr/_usage.py",
+   "src/pyptr/_session.py",
+   "dev/CONTRACT.md",
+   "tests/test_usage.py"
+  ]
  },
  {
   "id": "X1-1",
@@ -353,7 +398,15 @@
   "check": "A search finds the lookup in _session.py:311, _replaying.py:148, _notebook.py:802, _jupyter.py:63, _config.py:852 and _mcp/server.py:172, beside _workspace.shell() (526-528). The one in _mcp/server.py and the one in _config.py use attribute access without a default. I did not run a half-imported IPython.",
   "better_fix": "",
   "ruling": "The six lookups call `_workspace.shell()`: src/pyptr/_session.py:311, src/pyptr/_replaying.py:148, src/pyptr/_notebook.py:802, src/pyptr/_jupyter.py:62-64 (delete `_jupyter._shell`), src/pyptr/_config.py:851-852 (import `_workspace` inside the function, because `_workspace` imports `_config` at the top) and src/pyptr/_mcp/server.py:172. No behaviour changes; the existing tests cover it.",
-  "ruling_why": "One question (\"is there an IPython shell\") is answered in seven places. One function removes six copies with no user loss (1, 10), and a later change to the lookup then holds everywhere."
+  "ruling_why": "One question (\"is there an IPython shell\") is answered in seven places. One function removes six copies with no user loss (1, 10), and a later change to the lookup then holds everywhere.",
+  "ruling_files": [
+   "src/pyptr/_session.py",
+   "src/pyptr/_replaying.py",
+   "src/pyptr/_notebook.py",
+   "src/pyptr/_jupyter.py",
+   "src/pyptr/_config.py",
+   "src/pyptr/_mcp/server.py"
+  ]
  },
  {
   "id": "API-7",
@@ -367,7 +420,15 @@
   "check": "Ran it: async for raises TypeError, and session('again') inside a coroutine gave 0 beats in 0.5 s. peter.aio('again', session=s) and peter.aio(s, 'again') both work, return the same session and leave the loop free (10 beats). Only DESIGN.md D4 promises `async for`; the contract (line 384) says Iterator[Event], and no user page promises async iteration. A synchronous session call that blocks is normal Python.",
   "better_fix": "Take the small half for 0.1.0. Correct D4 to what exists, and add one sentence and a tested example to teams.md (around line 262) and sessions.md: `await peter.aio(\"...\", session=s)` goes on with a session, and peter.stream() is for synchronous code, so run it in a thread in a web service. An async iterator and Session.aio() can be added later without breaking anyone.",
   "ruling": "No async iterator. (1) Add to `Session` (`src/pyptr/_session.py`), beside `stream`: `def aio(self, prompt: str, *data: Any, **options: Any) -> Coroutine[Any, Any, Any]`, docstring `Like calling the session, for await.`, body `return peter.aio(prompt, *data, session=self, **options)`. peter, a session and a harness then each have the call, `stream` and `aio`. (2) Contract section 3, `class Session`: add that line. (3) `dev/DESIGN.md`, D4: replace `await peter.aio(...) and async for wrap it for async callers` by `await peter.aio(...) runs it for async callers; events are not iterated asynchronously`. (4) `docs/guide/teams.md`, part Async calls, and `docs/reference/sessions.md`: `await session.aio(\"...\") goes on with a session. peter.stream() is for synchronous code: in a web service, call it and read it inside one worker thread.`, with one example that the docs tests run. Test: `await s.aio(...)` returns the same session, leaves the event loop free and rebinds a variable of the async function.",
-  "ruling_why": "Only DESIGN.md promised `async for`; the contract says `Iterator[Event]` and no user page promises it, so D4 is corrected and nothing is built (principle 1). The missing `Session.aio` is an inconsistency a person meets: `session('go on')` in a coroutine blocks the loop, peter and a harness have `aio`, and the working spelling was written nowhere. It is one line on top of `Call.aio()` of C3-4, like `Session.stream`, and is fixed now (principle 3). Probe on the patched copy: the same session comes back, the loop made 26 beats during a 0.3 s run, and the variable was rebound. The check preferred documents alone. The sentence on `peter.stream()` touches C1-0 of another lane."
+  "ruling_why": "Only DESIGN.md promised `async for`; the contract says `Iterator[Event]` and no user page promises it, so D4 is corrected and nothing is built (principle 1). The missing `Session.aio` is an inconsistency a person meets: `session('go on')` in a coroutine blocks the loop, peter and a harness have `aio`, and the working spelling was written nowhere. It is one line on top of `Call.aio()` of C3-4, like `Session.stream`, and is fixed now (principle 3). Probe on the patched copy: the same session comes back, the loop made 26 beats during a 0.3 s run, and the variable was rebound. The check preferred documents alone. The sentence on `peter.stream()` touches C1-0 of another lane.",
+  "ruling_files": [
+   "src/pyptr/_session.py",
+   "dev/CONTRACT.md",
+   "dev/DESIGN.md",
+   "docs/guide/teams.md",
+   "docs/reference/sessions.md",
+   "tests/test_session.py"
+  ]
  },
  {
   "id": "API-15",
@@ -381,7 +442,14 @@
   "check": "In the scratch copy with visible types, reveal_type(count) after @pyptr.tool is still Any, because tool() is annotated -> Any. Session.__call__ is annotated -> Session, and s('Which?', x, choices=..., model=<decision>) returned a Choice. mode is `str | None`. This has an effect only after finding 2.",
   "better_fix": "Smaller: overloads for the decorators that return the function unchanged, a Literal type for mode, scope and thinking defined once, and Session.__call__ annotated -> Any, like Peter.__call__. Leave out the overloads of __call__: whether the result is a Decision depends on the model and the settings, so they would be wrong in some cases and add much text.",
   "ruling": "The check's smaller fix, exactly. (1) Two `@overload` signatures for each registering decorator in `src/pyptr/_registry.py`: `tool`, `hook`, `command`, `provider`, `router`, `prompt_block`. With the function given, the result is the function's own type; without it, a decorator that keeps the type. For `tool`: `def tool[F: Callable[..., Any]](fn: F, /) -> F` and `def tool[F: Callable[..., Any]](fn: None = None, *, name=..., description=..., schema=..., model_facing=..., readonly=...) -> Callable[[F], F]`. For the five that take a name or an event first, for example: `def hook[F: Callable[..., Any]](event: str, fn: F, *, matcher: Matcher = None) -> F` and `def hook[F: Callable[..., Any]](event: str, fn: None = None, *, matcher: Matcher = None) -> Callable[[F], F]`. The bodies stay. (2) `Session.__call__` is annotated `-> Any`, as `Peter.__call__` is; contract line 422 gets `-> Any`. (3) In `Peter.__call__` (`src/pyptr/_gateway.py`): `mode: Literal['plan', 'manual', 'edits', 'auto', 'yolo'] | None = None` and `thinking: Literal['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] | None = None`; the contract signature of `Peter.__call__` gets the same. `scope=` stays `str`: each function has its own scopes, named in its docstring. `typed()` stays `-> Any`. No overloads of `__call__`. (4) Add to `tests/typed_use.py` of API-2: a function under `@pyptr.tool(readonly=True)` called with a wrong argument, `# type: ignore[arg-type]`, and `peter('x', mode='atuo')  # type: ignore[arg-type]`.",
-  "ruling_why": "Once API-2 lets a checker see the types, three of them were wrong or empty: a decorator returned Any, so the person's own function lost its type; `Session.__call__` promised a Session where it returns a Choice with `choices=`; `mode` took any text. Probe on a patched copy: the decorated function keeps `(table: str) -> int`, the wrong mode and level are reported, and mypy on the package stays clean. One Literal for all scopes would be wrong, since the sets differ by function. A precise type for `typed()` gave 14 errors inside the package for a function that takes any object, so it stays (principle 1). Overloads of `__call__` would be wrong in some cases: the kind of result depends on the model and the settings."
+  "ruling_why": "Once API-2 lets a checker see the types, three of them were wrong or empty: a decorator returned Any, so the person's own function lost its type; `Session.__call__` promised a Session where it returns a Choice with `choices=`; `mode` took any text. Probe on a patched copy: the decorated function keeps `(table: str) -> int`, the wrong mode and level are reported, and mypy on the package stays clean. One Literal for all scopes would be wrong, since the sets differ by function. A precise type for `typed()` gave 14 errors inside the package for a function that takes any object, so it stays (principle 1). Overloads of `__call__` would be wrong in some cases: the kind of result depends on the model and the settings.",
+  "ruling_files": [
+   "src/pyptr/_registry.py",
+   "src/pyptr/_session.py",
+   "src/pyptr/_gateway.py",
+   "dev/CONTRACT.md",
+   "tests/typed_use.py"
+  ]
  },
  {
   "id": "API-16",
@@ -395,7 +463,24 @@
   "check": "Read the calls, and saw one: the warning of permissions() names src/pyptr/_gate.py:356 as its place, not the user's line. All use UserWarning except _session.py:67. No page says what may change between releases. I count a few more calls than 13. A PyptrWarning(UserWarning) could also be added later without a break, so only the wrong place and the missing sentences matter now.",
   "better_fix": "",
   "ruling": "No warning class. (1) One helper in `src/pyptr/_errors.py`: `def warn(text: str, category: type[Warning] = UserWarning) -> None`, docstring `A warning at the line of the person's code that called pyptr.`, body `warnings.warn(text, category, stacklevel=2, skip_file_prefixes=(os.path.dirname(__file__),))`. Replace `_gateway._warn` and every direct `warnings.warn(...)` in `src/pyptr` by it: `_gate.py:301`, `_redact.py:144`, `_session.py:67` (with `RuntimeWarning`), `_system1.py:1214` and `1217`, `_mcp/config.py:208` and `479`, `_mcp/namespace.py:374` and `468`, `_config.py:443`, `453`, `643` and `814`, `_setup.py:829`, and the fallback `warnings.warn` in `_providers/_cli.py:445` and `_providers/openai.py:654`. The `stacklevel` numbers go. Contract section 3, `_errors`: add the line of `warn`. Test: the warning of `pyptr.permissions()` for an allow rule in a project that is not trusted names the test's own file. (2) `docs/changelog.md`, under 0.1.0, a short part `What is public`: `Public are the names in pyptr.__all__, the members of peter, and what the reference pages describe, with the files they describe. Names that begin with an underscore, the modules pyptr._*, and attributes that the reference does not list are internal and can change in any release.` No sentence on deprecation.",
-  "ruling_why": "About fourteen warnings named a line inside pyptr, so a person could not see which call caused them, and Python's rule of one warning per line did not work for their own line. One helper with `skip_file_prefixes` (Python 3.12, the floor) replaces the guessed stack levels: one rule and less code (principle 1). As the check says, a `PyptrWarning` can be added later without breaking anyone, so it is not added. The sentence on what is public is needed before the freeze (principle 3) and serves API-11. A promise on deprecation is a policy that nobody has decided, and a promise in the documents must hold (principle 5): it is left out."
+  "ruling_why": "About fourteen warnings named a line inside pyptr, so a person could not see which call caused them, and Python's rule of one warning per line did not work for their own line. One helper with `skip_file_prefixes` (Python 3.12, the floor) replaces the guessed stack levels: one rule and less code (principle 1). As the check says, a `PyptrWarning` can be added later without breaking anyone, so it is not added. The sentence on what is public is needed before the freeze (principle 3) and serves API-11. A promise on deprecation is a policy that nobody has decided, and a promise in the documents must hold (principle 5): it is left out.",
+  "ruling_files": [
+   "src/pyptr/_errors.py",
+   "src/pyptr/_gateway.py",
+   "src/pyptr/_gate.py",
+   "src/pyptr/_redact.py",
+   "src/pyptr/_session.py",
+   "src/pyptr/_system1.py",
+   "src/pyptr/_mcp/config.py",
+   "src/pyptr/_mcp/namespace.py",
+   "src/pyptr/_config.py",
+   "src/pyptr/_setup.py",
+   "src/pyptr/_providers/_cli.py",
+   "src/pyptr/_providers/openai.py",
+   "dev/CONTRACT.md",
+   "docs/changelog.md",
+   "tests/test_gate.py"
+  ]
  },
  {
   "id": "C1-6",

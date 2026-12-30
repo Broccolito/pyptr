@@ -25,7 +25,20 @@
   "check": "The signatures are as reported, and serve(None, None, None, True) was taken as stop=True. The calls I found by position in docs, README and tests stay within the proposed limits: mcp_add(name, command, args), export(src, dst), mcp_remove(name), login(provider), with one exception: tests/test_replaying.py calls replay(path, ns) many times.",
   "better_fix": "The same change, but put `*` after ns in replay(path, ns, *, live, model): the namespace is a natural second argument, live is the dangerous one, and the tests then stay as they are. The other places are right: tools in serve, args in mcp_add, provider in login, dst in export, name in mcp_remove. Update the contract lines 637, 656, 662, 683, 685 and 695.",
   "ruling": "The check's better fix. New signatures: `serve(tools=None, *, ns=None, port=None, stop=False, mode=None, block=False, label=None)`; `mcp_add(name, command=None, args=(), *, url=None, env=None, headers=None, exposure='python', timeout=TIMEOUT, scope='user')`; `login(provider, *, method='auto', scope='user', slot=None, ask=None)`; `replay(path, ns=None, *, live=False, model=None)`; `export(src, dst=None, *, format='python')`; `mcp_remove(name, *, scope='user')`. Types and defaults stay. Contract lines 637, 656, 662, 683, 685 and 695 get the `*` at the same places. Change the calls in tests that pass more by position; the calls in src and in the documents already fit.",
-  "ruling_why": "`replay('a.ipynb', None, True)` asked a model and `serve(None, None, None, True)` stopped the server: flags by position. All other public functions take options by keyword only, so this is an inconsistency a person meets, and after the release no parameter could be inserted or reordered (principle 3). `ns` stays the second positional argument of `replay`: it is its natural object, and `live` is the dangerous one. My look at the signatures and the calls agrees with the check."
+  "ruling_why": "`replay('a.ipynb', None, True)` asked a model and `serve(None, None, None, True)` stopped the server: flags by position. All other public functions take options by keyword only, so this is an inconsistency a person meets, and after the release no parameter could be inserted or reordered (principle 3). `ns` stays the second positional argument of `replay`: it is its natural object, and `live` is the dangerous one. My look at the signatures and the calls agrees with the check.",
+  "ruling_files": [
+   "src/pyptr/_mcp/server.py",
+   "src/pyptr/_mcp/config.py",
+   "src/pyptr/_setup.py",
+   "src/pyptr/_replaying.py",
+   "src/pyptr/_notebook.py",
+   "dev/CONTRACT.md",
+   "tests/test_mcp_server.py",
+   "tests/test_mcp_config.py",
+   "tests/test_setup.py",
+   "tests/test_replaying.py",
+   "tests/test_notebook.py"
+  ]
  },
  {
   "id": "C7-7",
@@ -51,7 +64,15 @@
   "check": "Re-ran the probe. A key stored by one process and printed from notes.txt in a second process reached the model in clear, and was in the .ipynb and the .jsonl. scrub() in the same process then reported it. Only scrub() calls _auth.known(). This contradicts security.md ('keys you stored with pyptr') and SECURITY.md. I rank it below blocker because the key must also stand in some other file that the agent reads; auth.json itself is refused. It is still a broken promise about keys, and the fix is small, so it belongs in this round.",
   "better_fix": "The cause is right, but starting it in a run misses the public redact(), the MCP server and the recorder outside a run. Do it in _redact._scan_environment(), which redact(), Redactor.feed() and child_env() already pass through. Stat auth.json there; when its (mtime_ns, size) differs from the last seen, store the new stamp first (against recursion), then call _auth.known(). Let known() skip keyring records unless scrub() asks for them, so that no keychain question appears; lookup() registers those when they are used. Say this about the keyring in security.md. Use the reviewer's test.",
   "ruling": "(a) `_redact._scan_environment()` also looks at the stored keys: it stats `auth.json`; when `(st_mtime_ns, st_size)` differs from the last one seen, it stores the new stamp first (against recursion) and then calls `_auth.known()`. (b) `_auth.known(*, keyring: bool = False) -> None` skips records that are held in the system's keyring unless `keyring=True`. `scrub()` passes `keyring=True`. `lookup()` registers a keyring key when it is used, as today. (c) dev/CONTRACT.md: `def known(*, keyring: bool = False) -> None  # Let redaction know every stored credential, also those that this process has not used; those in the system's keyring only when asked`. (d) security.md gets the sentence \"A key in the system's keyring becomes known when it is first used.\" (in the paragraph given under SEC2-7). (e) Test: a key stored by another process is replaced in the request, the `.ipynb` and the `.jsonl` of a new session that prints it; a keyring record causes no keyring call.",
-  "ruling_why": "security.md says the keys stored with pyptr are known values. Today one is known only after this process has used it. `_scan_environment()` is the one place that `redact()`, `Redactor.feed()` and `child_env()` pass, so the MCP server and the recorder outside a run are covered too. Measured (p_scan.py): one stat costs 1.2 microseconds beside a scan of 9.9. The keyring is left out so that no keychain question appears for providers that are not used; the documents say so. Touches R1 only through the contract line of a private function."
+  "ruling_why": "security.md says the keys stored with pyptr are known values. Today one is known only after this process has used it. `_scan_environment()` is the one place that `redact()`, `Redactor.feed()` and `child_env()` pass, so the MCP server and the recorder outside a run are covered too. Measured (p_scan.py): one stat costs 1.2 microseconds beside a scan of 9.9. The keyring is left out so that no keychain question appears for providers that are not used; the documents say so. Touches R1 only through the contract line of a private function.",
+  "ruling_files": [
+   "src/pyptr/_redact.py",
+   "src/pyptr/_auth.py",
+   "tests/test_redact.py",
+   "tests/test_auth.py",
+   "docs/guide/security.md",
+   "dev/CONTRACT.md"
+  ]
  },
  {
   "id": "X5-7",
@@ -143,7 +164,24 @@
   "check": "Read the calls, and saw one: the warning of permissions() names src/pyptr/_gate.py:356 as its place, not the user's line. All use UserWarning except _session.py:67. No page says what may change between releases. I count a few more calls than 13. A PyptrWarning(UserWarning) could also be added later without a break, so only the wrong place and the missing sentences matter now.",
   "better_fix": "",
   "ruling": "No warning class. (1) One helper in `src/pyptr/_errors.py`: `def warn(text: str, category: type[Warning] = UserWarning) -> None`, docstring `A warning at the line of the person's code that called pyptr.`, body `warnings.warn(text, category, stacklevel=2, skip_file_prefixes=(os.path.dirname(__file__),))`. Replace `_gateway._warn` and every direct `warnings.warn(...)` in `src/pyptr` by it: `_gate.py:301`, `_redact.py:144`, `_session.py:67` (with `RuntimeWarning`), `_system1.py:1214` and `1217`, `_mcp/config.py:208` and `479`, `_mcp/namespace.py:374` and `468`, `_config.py:443`, `453`, `643` and `814`, `_setup.py:829`, and the fallback `warnings.warn` in `_providers/_cli.py:445` and `_providers/openai.py:654`. The `stacklevel` numbers go. Contract section 3, `_errors`: add the line of `warn`. Test: the warning of `pyptr.permissions()` for an allow rule in a project that is not trusted names the test's own file. (2) `docs/changelog.md`, under 0.1.0, a short part `What is public`: `Public are the names in pyptr.__all__, the members of peter, and what the reference pages describe, with the files they describe. Names that begin with an underscore, the modules pyptr._*, and attributes that the reference does not list are internal and can change in any release.` No sentence on deprecation.",
-  "ruling_why": "About fourteen warnings named a line inside pyptr, so a person could not see which call caused them, and Python's rule of one warning per line did not work for their own line. One helper with `skip_file_prefixes` (Python 3.12, the floor) replaces the guessed stack levels: one rule and less code (principle 1). As the check says, a `PyptrWarning` can be added later without breaking anyone, so it is not added. The sentence on what is public is needed before the freeze (principle 3) and serves API-11. A promise on deprecation is a policy that nobody has decided, and a promise in the documents must hold (principle 5): it is left out."
+  "ruling_why": "About fourteen warnings named a line inside pyptr, so a person could not see which call caused them, and Python's rule of one warning per line did not work for their own line. One helper with `skip_file_prefixes` (Python 3.12, the floor) replaces the guessed stack levels: one rule and less code (principle 1). As the check says, a `PyptrWarning` can be added later without breaking anyone, so it is not added. The sentence on what is public is needed before the freeze (principle 3) and serves API-11. A promise on deprecation is a policy that nobody has decided, and a promise in the documents must hold (principle 5): it is left out.",
+  "ruling_files": [
+   "src/pyptr/_errors.py",
+   "src/pyptr/_gateway.py",
+   "src/pyptr/_gate.py",
+   "src/pyptr/_redact.py",
+   "src/pyptr/_session.py",
+   "src/pyptr/_system1.py",
+   "src/pyptr/_mcp/config.py",
+   "src/pyptr/_mcp/namespace.py",
+   "src/pyptr/_config.py",
+   "src/pyptr/_setup.py",
+   "src/pyptr/_providers/_cli.py",
+   "src/pyptr/_providers/openai.py",
+   "dev/CONTRACT.md",
+   "docs/changelog.md",
+   "tests/test_gate.py"
+  ]
  },
  {
   "id": "C7-12",

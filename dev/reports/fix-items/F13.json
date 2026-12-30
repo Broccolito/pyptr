@@ -11,7 +11,13 @@
   "check": "Own probe: requests to openai/gpt-5.5 and openai/gpt-5.2 carry prompt_cache_options {'mode':'implicit'} and prompt_cache_breakpoint {'mode':'explicit'} on the system prompt. The API reference says prompt_cache_options is 'Supported for gpt-5.6 and later models' and that mode 'Defaults to implicit'. The caching guide's table says explicit breakpoints are 'Not supported' for GPT-5.5 and earlier. The official pages do not say whether the API refuses the fields. One post in OpenAI's community forum (thread 1387507) reports that a breakpoint makes gpt-5.5 return an error; I could not check this. If true, seven catalog models fail on every call, so one live call to gpt-5.5 should be made before the release.",
   "better_fix": "I checked the catalog values: price_cache_write is None for all seven models from gpt-5.2 to gpt-5.5-pro, and set for GPT-5.6 and later except gpt-6-astra-healthcare and gpt-6.1-sol-healthcare. Those two and unknown models only lose the extra breakpoint and keep the implicit one, which is harmless. The chat adapter already uses the same condition for cache_control. The expected body in the Responses body test loses prompt_cache_options.",
   "ruling": "The check's better fix. In `OpenAIResponses.body()` (`src/pyptr/_providers/openai.py:397`): `explicit = self.record.extra.get('explicit_cache_mode', False) and model.price_cache_write is not None`. Delete the two lines that set `body['prompt_cache_options'] = {'mode': 'implicit'}`; implicit is the documented default. The `prompt_cache_breakpoint` on the system prompt stays under `explicit`. Tests in `tests/test_openai.py`: the expected body (lines 244 to 262) loses `prompt_cache_options`; add that a request to `gpt-5.5` carries neither field and a request to a GPT-5.6 model carries the breakpoint. Update the lines that name the two fields in `dev/briefs/05-providers.md` (198, 231, 235) and `dev/briefs/03-prompt.md` (239).",
-  "ruling_why": "The two fields are for GPT-5.6 and later, and pyptr sent them to the seven older models of its catalog (gpt-5.2 to gpt-5.5-pro). The catalog already tells the groups apart: my probe shows `price_cache_write` is None for exactly these seven and set from GPT-5.6 on, except two healthcare models, which only lose the extra breakpoint. The chat adapter uses the same condition, so this is one rule and no new table (principle 1). Tests stay offline (principle 9); whether the API refuses the fields on gpt-5.5 can only be seen in a live call, which is the maintainer's."
+  "ruling_why": "The two fields are for GPT-5.6 and later, and pyptr sent them to the seven older models of its catalog (gpt-5.2 to gpt-5.5-pro). The catalog already tells the groups apart: my probe shows `price_cache_write` is None for exactly these seven and set from GPT-5.6 on, except two healthcare models, which only lose the extra breakpoint. The chat adapter uses the same condition, so this is one rule and no new table (principle 1). Tests stay offline (principle 9); whether the API refuses the fields on gpt-5.5 can only be seen in a live call, which is the maintainer's.",
+  "ruling_files": [
+   "src/pyptr/_providers/openai.py",
+   "tests/test_openai.py",
+   "dev/briefs/05-providers.md",
+   "dev/briefs/03-prompt.md"
+  ]
  },
  {
   "id": "API-2",
@@ -25,7 +31,13 @@
   "check": "Ran mypy --strict on a user file. peter, the session and pyptr.sessions are all Any; .txet and pyptr.nosuchname pass; @pyptr.tool gives untyped-decorator. In a scratch copy with an `if TYPE_CHECKING:` import block, the types appear and s2.txet, nosuchname and the wrong Provider are reported. DESIGN.md:22 promises `Typed (py.typed)`.",
   "better_fix": "The proposed block, plus one part it leaves out: hide the module __getattr__ from checkers (`if not TYPE_CHECKING:` around it). Otherwise its `-> Any` still accepts every misspelt name; in my copy pyptr.nosuchname was reported with it hidden. describer needs `from ._describe import describe as _d; describer = _d.register`, and registry and prompt need `import listing as registry` and `import preview as prompt`. Keep one test that compares the block with _PUBLIC, and one that runs mypy on a short user file. mode='atuo' stays unreported until mode is a Literal (finding 15).",
   "ruling": "The check's better fix, with the test in the mypy step. In `src/pyptr/__init__.py`: (1) an `if TYPE_CHECKING:` block with one `from ._module import name as name` for each entry of `_PUBLIC`. The three renamed entries are assignments, so that linters and checkers take them as public names: `from ._registry import listing as _listing` and `registry = _listing`; `from ._prompt import preview as _preview` and `prompt = _preview`; `from ._describe import describe as _describe` and `describer = _describe.register`. Nothing more is imported at run time. (2) Put the module `__getattr__` under `if not TYPE_CHECKING:`, so that a misspelt name is reported. `__all__ = list(_PUBLIC)` stays; no literal list. (3) One test in `tests/test_public.py`: the names bound in the block (read with `ast`) equal the keys of `_PUBLIC`. (4) A new file `tests/typed_use.py` with typical user code, in which each wrong line carries its ignore: `session.txet  # type: ignore[attr-defined]`, `pyptr.nosuchname  # type: ignore[attr-defined]`, `pyptr.sessions(projekt=False)  # type: ignore[call-arg]`, and a class with a wrong `models()` assigned to a `Provider` variable `# type: ignore[assignment]`. In `pyproject.toml`: `files = [\"src/pyptr\", \"tests/typed_use.py\"]` under `[tool.mypy]`. `warn_unused_ignores` is on already, so the present `uv run mypy` step fails when a name falls back to Any. No pytest that starts mypy.",
-  "ruling_why": "The wheel ships `py.typed` and DESIGN.md promises typing, but every public name came from `__getattr__ -> Any`, so a checker and an editor saw nothing (principle 5). Probe on a patched copy: mypy shows the real types and reports the four wrong lines; against the present source the same file gives four unused-ignore errors, so the file works as a test; mypy on the package stays clean and `test_public` and `test_isolation` pass. Imports at run time stay lazy (principle 6). API-15 builds on this."
+  "ruling_why": "The wheel ships `py.typed` and DESIGN.md promises typing, but every public name came from `__getattr__ -> Any`, so a checker and an editor saw nothing (principle 5). Probe on a patched copy: mypy shows the real types and reports the four wrong lines; against the present source the same file gives four unused-ignore errors, so the file works as a test; mypy on the package stays clean and `test_public` and `test_isolation` pass. Imports at run time stay lazy (principle 6). API-15 builds on this.",
+  "ruling_files": [
+   "src/pyptr/__init__.py",
+   "pyproject.toml",
+   "tests/typed_use.py",
+   "tests/test_public.py"
+  ]
  },
  {
   "id": "API-4",
@@ -39,7 +51,12 @@
   "check": "Ran a spawn ProcessPoolExecutor. A budget={'turns': 1} run in the worker gives the parent `TypeError: cannot pickle 'module' object`. A raised BudgetExceeded gives BrokenProcessPool, also for the other future. copy.copy() of BudgetExceeded fails. PyptrError and ProviderError without a session round-trip already. With the proposed __reduce__ patched in, pickle and copy keep the message, hint, kind, limit and used. The answers of a NoAnswerError pickle too. A copy.copy() then has no session, which is acceptable.",
   "better_fix": "",
   "ruling": "As proposed. In `src/pyptr/_errors.py`: `PyptrError.__reduce__(self)` returns `(_rebuilt, (type(self), self.args, {**vars(self), 'session': None}))`. A module function `_rebuilt(cls, args, state)` does `error = cls.__new__(cls, *args)`, `error.args = args`, `vars(error).update(state)` and returns it. One method serves every subclass. The docstring of `PyptrError` and `docs/reference/results.md` get the sentence `A pickled or copied error has no session.` Tests for every class of `_errors.py`, with a session attached: `pickle` and `copy.copy` keep the message, the hint and the fields of the class (`kind`, `limit`, `used`, `provider`, `status`), and `session` is None; one test with a spawn process pool whose worker raises `BudgetExceeded`.",
-  "ruling_why": "An error of a run could not leave a worker process (`Can't get local object ...` from its session), and a raised `BudgetExceeded` broke the whole pool, so the other results were lost too (principle 7). joblib, dask and multiprocessing all pickle exceptions. Probe on a patched copy: every class goes through pickle and copy with its fields, and the pool returns the error and the other result. A session holds what no pickle can take, so it is left out and the documents say so."
+  "ruling_why": "An error of a run could not leave a worker process (`Can't get local object ...` from its session), and a raised `BudgetExceeded` broke the whole pool, so the other results were lost too (principle 7). joblib, dask and multiprocessing all pickle exceptions. Probe on a patched copy: every class goes through pickle and copy with its fields, and the pool returns the error and the other result. A session holds what no pickle can take, so it is left out and the documents say so.",
+  "ruling_files": [
+   "src/pyptr/_errors.py",
+   "docs/reference/results.md",
+   "tests/test_public.py"
+  ]
  },
  {
   "id": "API-5",
@@ -53,7 +70,11 @@
   "check": "Ran it: copy, deepcopy and pickle of an Event each raise RecursionError. The asdict claim was not supported: dataclasses.asdict(ev) works. With a guard for the name 'data' alone, all three work and compare equal. The extra test for names that start with '__' is not needed: the lookup of __setstate__ then ends in AttributeError by itself.",
   "better_fix": "",
   "ruling": "As proposed, with the guard that the check found enough. In `Event.__getattr__` (`src/pyptr/_types.py:286`), first: `if name == 'data': raise AttributeError(name)`. No test of names that start with `__`. Test: `copy.copy`, `copy.deepcopy` and `pickle` of `Event('text', data={'delta': 'x'})` each give an equal Event.",
-  "ruling_why": "Copy and pickle of an Event ended in RecursionError: the new object has no `data` yet and `__getattr__` asks for it again. A person who keeps the events of `peter.stream()` or puts them on a queue meets it. Probe: with the one line all three work. Same root as C1-10 of another lane: one change."
+  "ruling_why": "Copy and pickle of an Event ended in RecursionError: the new object has no `data` yet and `__getattr__` asks for it again. A person who keeps the events of `peter.stream()` or puts them on a queue meets it. Probe: with the one line all three work. Same root as C1-10 of another lane: one change.",
+  "ruling_files": [
+   "src/pyptr/_types.py",
+   "tests/test_public.py"
+  ]
  },
  {
   "id": "PARITY-5",
@@ -67,7 +88,13 @@
   "check": "Read, not run. pyproject.toml has 'Operating System :: OS Independent'. The CI matrix has ubuntu-latest and one macos-latest entry. docs/changelog.md:71 and docs/guide/getting-started.md:419 say that Windows has not been tested; README.md does not contain the word Windows. One correction: somebody does own it. dev/INTEGRATION.md:60-64 lists it as open and says that the classifier is for the maintainer.",
   "better_fix": "The small version (two classifiers and one README sentence) is right for the fix round. The classifier needs the maintainer's word, as INTEGRATION.md says. A Windows CI job is a separate task and should not hold up the release.",
   "ruling": "pyproject.toml: replace `Operating System :: OS Independent` by `Operating System :: MacOS` and `Operating System :: POSIX :: Linux`. README.md, after \"pyptr requires Python 3.12 or later and has no compiled code.\": \"It is tested on Linux and macOS; Windows has not been tested.\" This is the one sentence of the README on it: PKG-10 (plain fix, same change) adds no second one. The sentences on Windows in docs/guide/getting-started.md, docs/changelog.md and docs/guide/console.md are those of PLAT-1 (plain fix, with the three details of its check: console.md lines 433 and 453 too, no promise about WSL, the Windows branches of the code stay). This ruling does not fix their wording. dev/INTEGRATION.md (lines 55-64): record that the classifiers now name the two tested systems. Keep the Windows row of dev/PARITY.md as an open difference to gptr through a `parity_lines` entry in the report of the fix, then regenerate with dev/parity.py. A Windows CI job is a separate task; when it is green, the classifier and the sentence go back.",
-  "ruling_why": "\"OS Independent\" on the package page is a promise nobody has run (5), and the README, which becomes the PyPI page, does not say what two inner pages say. Two classifier lines and one sentence cost nothing before release (3) and are undone by one green Windows job. dev/INTEGRATION.md itself says to correct the classifier if Windows is not supported. The first ruling said that getting-started.md and the changelog stay and that the wording must agree with the rulings on PKG-10 and PLAT-1. There are no such rulings: both are plain fixes, and PLAT-1's checked fix rewrites those two pages. So this ruling holds the classifier and the README sentence, and PLAT-1 the guide pages."
+  "ruling_why": "\"OS Independent\" on the package page is a promise nobody has run (5), and the README, which becomes the PyPI page, does not say what two inner pages say. Two classifier lines and one sentence cost nothing before release (3) and are undone by one green Windows job. dev/INTEGRATION.md itself says to correct the classifier if Windows is not supported. The first ruling said that getting-started.md and the changelog stay and that the wording must agree with the rulings on PKG-10 and PLAT-1. There are no such rulings: both are plain fixes, and PLAT-1's checked fix rewrites those two pages. So this ruling holds the classifier and the README sentence, and PLAT-1 the guide pages.",
+  "ruling_files": [
+   "pyproject.toml",
+   "README.md",
+   "dev/INTEGRATION.md",
+   "dev/PARITY.md"
+  ]
  },
  {
   "id": "PKG-4",
@@ -93,7 +120,11 @@
   "check": "Read: GH_TOKEN is set in the workflow-level env, and the job `github` has contents: write. So uv sync, pytest, uv build and uvx all run with a write token in the environment. checkout has no persist-credentials: false. The pypi job checks the files against SHA256SUMS from the same release, so a replaced release would pass. It needs a compromised dependency; the versions are locked with hashes, but the uvx step resolves the runtime dependencies fresh.",
   "better_fix": "",
   "ruling": "`.github/workflows/release.yml`: (a) remove the workflow-level `env` with `GH_TOKEN` and `GH_REPO`. (b) New job `build`, `if: github.event_name == 'push'`, `permissions: contents: read`: checkout with `persist-credentials: false`, setup-uv, the version check, `uv sync --locked`, `uv run pytest`, `uv build`, `dev/plugins.py`, the wheel check, then upload `dist/` as a workflow artifact. (c) Job `github`, `needs: build`, the same `if`, `permissions: contents: write`: only download the artifact into `dist/` and run the step \"Attach the files\", with `GH_TOKEN` and `GH_REPO` in the `env` of that step. No checkout and no uv there. (d) Job `pypi`: `GH_TOKEN` and `GH_REPO` in the `env` of its run step. (e) `tests/test_mcp_bridge.py::test_a_release_is_published_only_by_hand` keeps passing, since the job names `github` and `pypi` and their `if` stay. Add to it: the workflow has no top-level `env`, and no step of the job `github` runs `uv`.",
-  "ruling_why": "The token that can replace release files and push to the repository sits in the environment while about 180 locked packages and the whole test suite run. The PyPI job later publishes what the release holds and checks it only against sums from the same release. After the split the token reaches two `gh` commands. The package gets no new dependency; the workflow gets two GitHub-owned actions, pinned under PKG-6."
+  "ruling_why": "The token that can replace release files and push to the repository sits in the environment while about 180 locked packages and the whole test suite run. The PyPI job later publishes what the release holds and checks it only against sums from the same release. After the split the token reaches two `gh` commands. The package gets no new dependency; the workflow gets two GitHub-owned actions, pinned under PKG-6.",
+  "ruling_files": [
+   ".github/workflows/release.yml",
+   "tests/test_mcp_bridge.py"
+  ]
  },
  {
   "id": "PKG-6",
@@ -107,7 +138,13 @@
   "check": "No action in the three workflows is pinned to a commit. The pypi job has id-token: write and runs astral-sh/setup-uv@v6. In v6 the action.yml has enable-cache default 'auto' and runs on node20; deploy-pages@v4 is also node20. The API gives setup-uv v10.4.2, checkout v7.0.1, upload-pages-artifact v5.0.1 and deploy-pages v5.0.1 as latest. The cache part is weaker than stated: a tag run can read only caches of its own ref or of main, not those of pull requests. setup-uv v10.4.2 already turns its 'auto' cache off for tag pushes, so the update alone closes that part.",
   "better_fix": "",
   "ruling": "In `ci.yml`, `docs.yml` and `release.yml`, every `uses:` names a full commit SHA with the version in a comment, at the current major version of each action: checkout, setup-uv, upload-pages-artifact, deploy-pages, and the two artifact actions of PKG-5. In `release.yml`, setup-uv gets `enable-cache: false` and a fixed uv `version` that fits `uv_build>=0.14,<0.16` of pyproject.toml. The engineers read each SHA from its tag at the time of the change; I worked offline and give none. Add a test beside the one for the release workflow: every `uses:` in the three files ends in `@` and 40 hex characters.",
-  "ruling_why": "The job `pypi` has `id-token: write` and runs a third-party action by a tag that can be moved; whoever moves it publishes as pyptr. The test keeps a later edit from going back to a tag. The old majors also run on a Node version that GitHub is retiring. No Dependabot file: that would be a new mechanism, and is the maintainer's choice."
+  "ruling_why": "The job `pypi` has `id-token: write` and runs a third-party action by a tag that can be moved; whoever moves it publishes as pyptr. The test keeps a later edit from going back to a tag. The old majors also run on a Node version that GitHub is retiring. No Dependabot file: that would be a new mechanism, and is the maintainer's choice.",
+  "ruling_files": [
+   ".github/workflows/ci.yml",
+   ".github/workflows/docs.yml",
+   ".github/workflows/release.yml",
+   "tests/test_mcp_bridge.py"
+  ]
  },
  {
   "id": "PKG-8",
@@ -217,7 +254,14 @@
   "check": "By reading: unbuilt() returns names of the contract that are missing from pyptr.__all__. test_public.py:48 asserts contract_names() <= set(pyptr.__all__), so the result is always empty and Skipped never skips. The skip in test_cheatsheet.py:223 and the importorskip on pyptr modules in test_gateway.py:832, 839 and 840 are also dead.",
   "better_fix": "Do not delete contract_names(): test_public.py:48 uses it for the live check that the contract and the exports agree. Move it into test_public.py, its only real user. Delete unbuilt, Skipped and OPTIONS from conftest and their uses in test_docs.py, test_northstar.py:43-44 and test_cheatsheet.py. In test_cheatsheet.py also drop the `\"export\" in skipped.names or` and `if \"team\" in ns` guards and the skip at :223. In test_docs.py public_names() becomes set(pyptr.__all__). In test_gateway.py delete the three importorskip lines.",
   "ruling": "Delete the dead machinery and keep the one live function. tests/conftest.py: delete `OPTIONS`, `unbuilt()` and `Skipped`; keep `contract_names()`, which tests/test_public.py:48 uses. Remove their uses: tests/test_docs.py:197-204, and `public_names()` at line 77 becomes `set(pyptr.__all__)`; tests/test_cheatsheet.py:221-223 and 255-269, including `\"export\" in skipped.names or` and `if \"team\" in ns`; tests/test_northstar.py:44. The three `pytest.importorskip(\"pyptr._...\")` in tests/test_gateway.py (lines 832, 839, 840) become plain imports. After this a missing module fails its test.",
-  "ruling_why": "Verified by me, since the finding was unverified: `contract_names() - set(pyptr.__all__)` is empty, so `unbuilt()` is always empty and `Skipped` never skips; the tests that use them run with 0 skips. The machinery is dead, and its only possible effect is to turn a missing module into a skip that nobody reads (1, 10). The finding's own fix would also delete `contract_names()`, which a live test needs; that is the only difference."
+  "ruling_why": "Verified by me, since the finding was unverified: `contract_names() - set(pyptr.__all__)` is empty, so `unbuilt()` is always empty and `Skipped` never skips; the tests that use them run with 0 skips. The machinery is dead, and its only possible effect is to turn a missing module into a skip that nobody reads (1, 10). The finding's own fix would also delete `contract_names()`, which a live test needs; that is the only difference.",
+  "ruling_files": [
+   "tests/conftest.py",
+   "tests/test_docs.py",
+   "tests/test_cheatsheet.py",
+   "tests/test_northstar.py",
+   "tests/test_gateway.py"
+  ]
  },
  {
   "id": "PLAT-1",
@@ -277,7 +321,14 @@
   "check": "In the scratch copy with visible types, reveal_type(count) after @pyptr.tool is still Any, because tool() is annotated -> Any. Session.__call__ is annotated -> Session, and s('Which?', x, choices=..., model=<decision>) returned a Choice. mode is `str | None`. This has an effect only after finding 2.",
   "better_fix": "Smaller: overloads for the decorators that return the function unchanged, a Literal type for mode, scope and thinking defined once, and Session.__call__ annotated -> Any, like Peter.__call__. Leave out the overloads of __call__: whether the result is a Decision depends on the model and the settings, so they would be wrong in some cases and add much text.",
   "ruling": "The check's smaller fix, exactly. (1) Two `@overload` signatures for each registering decorator in `src/pyptr/_registry.py`: `tool`, `hook`, `command`, `provider`, `router`, `prompt_block`. With the function given, the result is the function's own type; without it, a decorator that keeps the type. For `tool`: `def tool[F: Callable[..., Any]](fn: F, /) -> F` and `def tool[F: Callable[..., Any]](fn: None = None, *, name=..., description=..., schema=..., model_facing=..., readonly=...) -> Callable[[F], F]`. For the five that take a name or an event first, for example: `def hook[F: Callable[..., Any]](event: str, fn: F, *, matcher: Matcher = None) -> F` and `def hook[F: Callable[..., Any]](event: str, fn: None = None, *, matcher: Matcher = None) -> Callable[[F], F]`. The bodies stay. (2) `Session.__call__` is annotated `-> Any`, as `Peter.__call__` is; contract line 422 gets `-> Any`. (3) In `Peter.__call__` (`src/pyptr/_gateway.py`): `mode: Literal['plan', 'manual', 'edits', 'auto', 'yolo'] | None = None` and `thinking: Literal['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] | None = None`; the contract signature of `Peter.__call__` gets the same. `scope=` stays `str`: each function has its own scopes, named in its docstring. `typed()` stays `-> Any`. No overloads of `__call__`. (4) Add to `tests/typed_use.py` of API-2: a function under `@pyptr.tool(readonly=True)` called with a wrong argument, `# type: ignore[arg-type]`, and `peter('x', mode='atuo')  # type: ignore[arg-type]`.",
-  "ruling_why": "Once API-2 lets a checker see the types, three of them were wrong or empty: a decorator returned Any, so the person's own function lost its type; `Session.__call__` promised a Session where it returns a Choice with `choices=`; `mode` took any text. Probe on a patched copy: the decorated function keeps `(table: str) -> int`, the wrong mode and level are reported, and mypy on the package stays clean. One Literal for all scopes would be wrong, since the sets differ by function. A precise type for `typed()` gave 14 errors inside the package for a function that takes any object, so it stays (principle 1). Overloads of `__call__` would be wrong in some cases: the kind of result depends on the model and the settings."
+  "ruling_why": "Once API-2 lets a checker see the types, three of them were wrong or empty: a decorator returned Any, so the person's own function lost its type; `Session.__call__` promised a Session where it returns a Choice with `choices=`; `mode` took any text. Probe on a patched copy: the decorated function keeps `(table: str) -> int`, the wrong mode and level are reported, and mypy on the package stays clean. One Literal for all scopes would be wrong, since the sets differ by function. A precise type for `typed()` gave 14 errors inside the package for a function that takes any object, so it stays (principle 1). Overloads of `__call__` would be wrong in some cases: the kind of result depends on the model and the settings.",
+  "ruling_files": [
+   "src/pyptr/_registry.py",
+   "src/pyptr/_session.py",
+   "src/pyptr/_gateway.py",
+   "dev/CONTRACT.md",
+   "tests/typed_use.py"
+  ]
  },
  {
   "id": "API-22",
@@ -291,7 +342,11 @@
   "check": "Ran it: len(repr(pyptr.Image(b'x'*100000))) is 100,039.",
   "better_fix": "Only `data: bytes = field(repr=False)`. It is one line and cures the defect. _repr_mimebundle_ is a new feature, and _types.py is meant to hold plain records without behaviour.",
   "ruling": "The check's fix: in `src/pyptr/_types.py`, `class Image`: `data: bytes = field(repr=False)`. No `__repr__` of its own and no `_repr_mimebundle_`. Test: `len(repr(pyptr.Image(b'x' * 100000))) < 100`.",
-  "ruling_why": "The repr of an Image printed all its bytes, so `session.messages` at the prompt, or a logged Message, printed whole pictures. One line cures it. A picture display in Jupyter is a new feature, and `_types.py` holds plain records without behaviour (principle 1)."
+  "ruling_why": "The repr of an Image printed all its bytes, so `session.messages` at the prompt, or a logged Message, printed whole pictures. One line cures it. A picture display in Jupyter is a new feature, and `_types.py` holds plain records without behaviour (principle 1).",
+  "ruling_files": [
+   "src/pyptr/_types.py",
+   "tests/test_public.py"
+  ]
  },
  {
   "id": "API-24",
@@ -305,7 +360,14 @@
   "check": "Checked __doc__ of every name in __all__. Exactly the seven classes named have only the generated constructor line: Text, Image, ToolCall, Message, EvalResult, Answer, Question. The properties such as Message.text, Usage.total and ModelInfo.ref have none in _types.py. Contract rule 5.1 asks for docstrings on public names.",
   "better_fix": "",
   "ruling": "As proposed. (1) One sentence and an `Attributes:` list, made from the comments that are there, for `Text`, `Image`, `ToolCall`, `Message`, `EvalResult`, `Answer` and `Question` in `src/pyptr/_types.py`. (2) One line for each public property and method without a docstring: `Message.text`, `Message.tool_calls`, `Usage.total`, `ModelInfo.ref`, `ToolResult.of`, `ToolResult.text`, `Provider.stream`, `Provider.models`, the methods of `UI`, `Harness.args`, `.rules`, `.coaching`, `.history`, `Team.value`, `Team.__getitem__`. (3) `Args:` and an example for `describer`, which is `register` inside `_typed.typed`. (4) A test in `tests/test_public.py`: every name in `pyptr.__all__` has a docstring that does not begin with its own name and an opening bracket.",
-  "ruling_why": "Contract rule 5.1 asks for a docstring on public names. `help()` of seven public classes showed only the constructor line that dataclass makes, and the meaning of the fields was in comments a person never sees. The test keeps the rule for names added later."
+  "ruling_why": "Contract rule 5.1 asks for a docstring on public names. `help()` of seven public classes showed only the constructor line that dataclass makes, and the meaning of the fields was in comments a person never sees. The test keeps the rule for names added later.",
+  "ruling_files": [
+   "src/pyptr/_types.py",
+   "src/pyptr/_harness.py",
+   "src/pyptr/_team.py",
+   "src/pyptr/_typed.py",
+   "tests/test_public.py"
+  ]
  },
  {
   "id": "PARITY-9",
@@ -319,7 +381,11 @@
   "check": "dev/PARITY.md prints '606 rows (... 54 missing ...)' next to '173 gaps, of which 160 are closed'. All 13 rows that the report names still say missing. /retry, /tools, /env, /context and /checkpoints exist in src/pyptr/_console/commands.py. dev/parity.py prints each row's status from the audit JSON and never joins it with the fix reports. docs/guide/mcp.md:306 has 'Connect an agent'. The README now says that a client in manual mode can read objects and add names, so line 615 is closed. CONTRACT R23 does name this file as the list of dropped features. It is a file for developers and does not ship.",
   "better_fix": "Take the first, smaller option: one sentence in dev/parity.py that Status is the state at the audit and that the Gaps lists are the present state, and 'Rows at the audit: ...'. Then generate the file again. Close lines 614 and 615 by a parity_lines entry in a report under dev/reports, since the file is generated and must not be edited by hand.",
   "ruling": "dev/parity.py: (1) the head says: \"Status is the state at the audit. The lists of gaps below each area show the present state.\" (2) The count line reads \"Rows at the audit: N (...)\". (3) In the report of the fix under dev/reports/ add `parity_lines`: the gaps at lines 614 and 615 of dev/PARITY.md (\"needs D\") as `<gap title> | done ...` with what closed them; the gaps at lines 181 and 800 as `<gap title> | left: not in 0.1.0; <reason>` (181: see PARITY-6; 800: a plugin that does not load is reported by `pyptr.plugins()` in its `state` and `error` columns, and gptr's own plan reduces `gptr_check()`). (4) Regenerate dev/PARITY.md; do not edit it by hand.",
-  "ruling_why": "Contract R23 points to dev/PARITY.md for what pyptr leaves out. It calls closed capabilities missing or partial, so the document is false, in pyptr's disfavour (5). Rewriting the status of every row is churn; saying that Status is the audit's state and that the gap lists are current is the smaller true statement (1)."
+  "ruling_why": "Contract R23 points to dev/PARITY.md for what pyptr leaves out. It calls closed capabilities missing or partial, so the document is false, in pyptr's disfavour (5). Rewriting the status of every row is churn; saying that Status is the audit's state and that the gap lists are current is the smaller true statement (1).",
+  "ruling_files": [
+   "dev/parity.py",
+   "dev/PARITY.md"
+  ]
  },
  {
   "id": "PKG-2",

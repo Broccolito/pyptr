@@ -1,0 +1,50 @@
+[
+ {
+  "kind": "new",
+  "found_by": "the tester of F1b.1",
+  "title": "Pydantic models in a list or dict are shown as <U> without their values, a consequence of the ruling of STATE-14",
+  "where": "src/pyptr/_describe.py, _Repr.repr_instance()",
+  "how_to_see": "class U(pydantic.BaseModel): id: int; describe([U(id=1)]) gives `[<U>]`, before `[U(id=1)]`. pydantic.BaseModel defines __iter__, so the ruled condition holds although all its data is in memory. A list of such records is common, and the ruling keeps dataclass instances readable for the same reason. The same happens to scikit-learn ensembles and pipelines, which define __len__. It needs a word from the ruler, as the rule is binding. A possible rule is to require __len__ only: pydantic would keep its text, and the class shaped like a QuerySet and the DuckDB relation, both with __len__, would still be hidden. I did not test that rule.",
+  "severity": "should"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F1b.2",
+  "title": "A list of pydantic models is described as [<User>, <User>]: the fields are gone (side effect of the STATE-14 ruling)",
+  "where": "src/pyptr/_describe.py, _Repr.repr_instance",
+  "how_to_see": "class User(pydantic.BaseModel): id: int; name: str. pyptr.describe([User(id=1, name='Ann')]) gives 'list of 1: User\\n[<User>]'; at HEAD it gave \"[User(id=1, name='Ann')]\". BaseModel defines __iter__, so the ruled test takes it for a lazy collection, though it is in memory. The same happens to any in-memory record class of a package that defines __iter__ (tried with a stand-in Row class); rows of a sqlalchemy result probably too (not installed, not run). Proposal, which needs a word from the ruler because the ruling names the test exactly: tell shape_of about them, as for the other in-memory classes: @shape_of.register(\"pydantic.BaseModel\") returning \"\". I tried this and the fields are back, with describe(User(...)) still right. Add a test with pydantic.",
+  "severity": "should"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F1b.2",
+  "title": "describe() of a DataFrame whose object column holds lazy collections calls their __repr__",
+  "where": "src/pyptr/_describe.py, DataFrame describer (x.iloc[:3, :12].to_string())",
+  "how_to_see": "pyptr.describe(pd.DataFrame({'a': [q, q]})) with a q that counts calls: 2 calls of __repr__. A Series or a numpy object array of the same objects calls none. At most 3 rows and rare in practice; can be left.",
+  "severity": "nice"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F9a.3",
+  "title": "'... 1 more lines' when one line is left out of a description",
+  "where": "src/pyptr/_describe.py:374, _fit",
+  "how_to_see": "from pyptr._describe import _fit; print(_fit(['a b c d']*3+['x '*50], 20)) ends with '... 1 more lines'",
+  "severity": "nice"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F13.1",
+  "title": "pyptr.describe, pyptr.describer and pyptr.preimage are still Any for a type checker",
+  "where": "src/pyptr/_typed.py",
+  "how_to_see": "mypy --strict on a file with reveal_type(pyptr.describe), reveal_type(pyptr.describer) and reveal_type(pyptr.preimage): each is \"Any\"; they are the only three of pyptr.__all__. The cause is `def typed(default: Callable[..., Any]) -> Any` at line 11. pyptr.describe(x, budgt=3) passes without an error.",
+  "severity": "nice"
+ },
+ {
+  "kind": "need",
+  "from": "F1a",
+  "item": "CI-2",
+  "file": "tests/test_describe.py",
+  "what": "Close the connection given to describe(sqlite3.connect(':memory:')) (near line 519): keep it in a variable and close() it after the assertion.",
+  "why": "An unclosed connection is collected during a later test and fails tests that watch for ResourceWarning, as test_no_file_stays_open did on CI (CI-2)."
+ }
+]

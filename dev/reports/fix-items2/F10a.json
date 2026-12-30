@@ -1,0 +1,90 @@
+[
+ {
+  "kind": "new",
+  "found_by": "the tester of F1b.1",
+  "title": "Listing exists twice",
+  "where": "src/pyptr/_mcp/namespace.py:327 (copy of src/pyptr/_text.py)",
+  "how_to_see": "grep -rn 'Listing' src/pyptr: _providers and _app use the one in _text; _plugins, _skills, _team, _console/commands and _mcp/namespace still use the old one. It has to go once those lanes have switched.",
+  "severity": "nice"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F10a.1",
+  "title": "Images and files beside structured content that is a list or a number are still lost without a hint",
+  "where": "src/pyptr/_mcp/client.py, Result.value",
+  "how_to_see": "client._result({'content': [text, image], 'structuredContent': [1, 2]}).value is the plain list [1, 2]. The protocol versions up to 2025-11-25 ask for an object there as far as I know, so this is rare.",
+  "severity": "nice"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F10a.1",
+  "title": "Pictures beside structured content that is not an object are lost without a word",
+  "where": "src/pyptr/_mcp/client.py, Result.value (lane F10a)",
+  "how_to_see": "_result({'content': [an image block], 'structuredContent': [1, 2]}).value is a plain [1, 2]: no .images, and the model sees only '[1, 2]'. This is what the approved patch does (only str and dict carry pictures). I left it, because a list subclass would be one more special case; a sentence in the guide would be enough.",
+  "severity": "nice"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F10a.2",
+  "title": "A server's notice that its tools changed is lost when the listing after it fails once",
+  "where": "src/pyptr/_mcp/client.py, Connection.tools()",
+  "how_to_see": "With an open server set connection._stale = True, let _request raise NoReply once, call direct_tools(): _stale is False afterwards, so the old list counts until it expires (up to 24 h) or a missing name is asked for. The order is older than this batch. Setting the flag again after a failure would make a server whose listing always fails refuse calls through peter.mcp too, so I left it.",
+  "severity": "nice"
+ },
+ {
+  "kind": "need",
+  "from": "F13",
+  "item": "H7-1",
+  "file": "tests/test_mcp_client.py",
+  "what": "The server fixture now has the option \"quiet\" (ttlMs 0 and no list_changed notice). Add the three tests of dev/reports/hands-on/H7-review/02-new-tools.diff: test_a_tool_that_a_running_server_adds, test_a_direct_tool_that_a_running_server_adds (both with options [] and [\"modern\", \"quiet\"]) and test_direct_tools_do_not_wait_for_a_call_and_outlast_a_failure.",
+  "why": "They pass on 3.13 and 3.12 against the present client.py and namespace.py (run from a scratch file), and nothing in the repository uses the new option yet."
+ },
+ {
+  "kind": "need",
+  "from": "F3c",
+  "item": "X1-7",
+  "file": "src/pyptr/_mcp/namespace.py",
+  "what": "Once _tools/files.py has accepted_image() (request F3c-X1-7 to F5) and Run._answer_call uses it (request to F3a): delete _accepted_image and its use for direct tools.",
+  "why": "The same check would run twice."
+ },
+ {
+  "id": "X2-7",
+  "severity": "should",
+  "kind": "late",
+  "title": "A key in the address of an MCP server is written in clear to the wire log",
+  "where": "src/pyptr/_mcp/client.py:197-203 (HTTP transport __init__); src/pyptr/_providers/_http.py:231",
+  "evidence": "Many hosted MCP servers take their key in the address. Probe mcpp.py: a Claude Code configuration with {\"type\":\"http\",\"url\":\"http://127.0.0.1:<port>/mcp?api_key=<value>\",\"headers\":{\"X-Api-Key\":...}}, imported through mcp.import. After one call with wire_log=True, ~/.pyptr/cache/wire.jsonl held the api_key value in clear in its 'url' field. The header value was not there: the transport registers header values with a secret name, and stdio registers env values, but the query of the url and the args ('--token', value) are never registered. configuration.md:227 says of the log 'with known secrets replaced'. The same gap means that a server which prints its --token value or address to its log would show it to the model through _last(); I did not run that part. mcp_add() already finds such values with _refuse_secrets(), but imported files do not pass it.",
+  "fix": "When a server is opened, register the values that _refuse_secrets() would refuse, after expansion: query parameters and 'name=value' arguments whose name names_secret() accepts, and the argument that follows such a flag. Put the search for these pairs into one helper that both use. In _write_log() write the address without its query. Test: wire.jsonl after a call to a server with ?api_key=.",
+  "verdict": "confirmed",
+  "check": "Own probe (p8.py) with servers imported from a Claude Code configuration. After one call with wire_log on, wire.jsonl held the api_key of the address in clear. I also ran the part that the reviewer did not. A stdio server started with '--token <value>' that printed its arguments and stopped showed the value in clear to the model ('Its last output: bad start <value>'), and it was written to the session .jsonl. So this also reaches the provider, not only a debug log.",
+  "better_fix": "Register the values, with one helper that _refuse_secrets() also uses; that is the root and it covers the wire log, the error texts and the output of the server. Leave out the second part (address without its query in _write_log): once the value is registered it is not needed, and the log would lose harmless parameters. Test both: wire.jsonl for ?api_key=, and the text the model gets from a server that prints its --token.",
+  "ruling": "Register the named values of the address; leave command arguments as SEC2-9 ruled; leave `_write_log()` alone.\n(1) `src/pyptr/_mcp/config.py`: new `def query_secrets(url: str) -> None`, docstring `Let redaction know the values in an address whose parameter has a secret-looking name, as in ?api_key=...`. Body: `for name, value in parse_qsl(urlsplit(url).query): if is_secret_name(name): register_secret(name, value)`.\n(2) `load()`, in the loop that SEC2-9 adds for startable specs: `if spec.url and \"${\" not in spec.url: query_secrets(spec.url)`. This covers a literal key in a file of another agent before any server is opened.\n(3) `src/pyptr/_mcp/client.py`, `_Http.__init__`: after `self._url = expand(spec.url or \"\")`: `query_secrets(self._url)`. This covers a placeholder whose variable has an ordinary name.\n(4) No guessing of `--token value` or `--key=value` arguments, and no address without its query in the wire log.\n(5) Tests: tests/test_mcp_config.py: after `load()`, `redact()` replaces a literal `api_key` of an imported address; a project file without trust registers nothing. tests/test_mcp_client.py: after one call with `wire_log` on, `wire.jsonl` holds no key of the address, and a harmless parameter such as `profile=lab` is still there.\n(6) Documents: none beyond the sentence SEC2-9 gives for docs/guide/mcp.md.",
+  "ruling_why": "configuration.md says the wire log has known secrets replaced, and a key in the address was written in clear (principle 5). A query parameter is a named value, the same class as a header or an `env` entry, so this extends the rule of SEC2-9 by one place and guesses nothing. Probe (p_query.py): `api_key`, `exaApiKey`, `tavilyApiKey` and `token` are secret names, `profile` and `session_id` are not, and after registration `redact()` replaced the value in the address, also in its percent-coded form. Once the value is known, the log, error texts and the server's own output are all covered, so cutting the query in `_write_log()` would only lose harmless parameters (the check). SEC2-9 (R3b) ruled out arguments and states that limit in mcp.md; a ruling here must not ask for the opposite. The check ran that case: a server that prints its `--token` shows the value to the model. I report it in the notes.",
+  "ruling_files": [
+   "src/pyptr/_mcp/config.py",
+   "src/pyptr/_mcp/client.py",
+   "tests/test_mcp_config.py",
+   "tests/test_mcp_client.py"
+  ],
+  "was": "security"
+ },
+ {
+  "id": "X6-12",
+  "severity": "nice",
+  "kind": "late",
+  "title": "mcp.json: an exposure that this version does not know is dropped without a word, so a hidden or limited tool becomes visible",
+  "where": "src/pyptr/_mcp/config.py:225",
+  "evidence": "Probe cut/newer.py: {\"exposure\": \"locked\", \"toolExposure\": {\"rm\": \"never\"}} in ~/.pyptr/mcp.json loads as exposure None and tool_exposure {}, with no warning. So the server and its tool rm get the default, python. The same happens with a typing error such as \"hiden\". settings.json warns about each such value; mcp.json has neither a version stamp nor a warning.",
+  "fix": "For pyptr's own files, warn about an unknown exposure in _exposure() and read it as 'hidden', the strictest one.",
+  "verdict": "confirmed",
+  "check": "Reran newer.py: exposure 'locked' and toolExposure {'rm': 'never'} in ~/.pyptr/mcp.json load as None and {}. The only warnings shown were about settings.json. ServerSpec.exposed() then falls back to the setting mcp.exposure. mcp_add() does check the value, so only a file edited by hand or written by a newer version is affected. Exposure decides what the model is shown; the permission gate still applies to the call.",
+  "better_fix": "Apply it only when a value is present: a missing exposure must stay None, so that mcp.exposure is used. Apply it only to source.agent == 'pyptr', the defaults block included.",
+  "ruling": "As proposed, with the two limits of the check. `src/pyptr/_mcp/config.py`: `_exposure(value: Any, source: _Source) -> str | None`. `\"r\"` is `\"python\"` as today. None, or a value in `EXPOSURES`, is returned as it is, so a missing exposure stays None and the setting `mcp.exposure` counts. Any other value in a file of another agent gives None, as today. In pyptr's own files (`source.agent == \"pyptr\"`, the `defaults` block included): `warn(f'{source.path}: the exposure {str(value)[:40]!r} is not one of {\", \".join(EXPOSURES)}; it is read as \"hidden\".')` with the `warn()` of API-16, and return `\"hidden\"`. `_spec()` passes `source` at both uses, also for the entries of `toolExposure`, which today drop an unknown value. `_parse()` is cached per file version, so the warning comes once. tests/test_mcp_config.py: `{\"exposure\": \"locked\", \"toolExposure\": {\"rm\": \"never\"}}` in `~/.pyptr/mcp.json` loads as hidden for the server and for `rm`, with one warning each; a server without `exposure` is None; the same values in a Claude Code file give None and no warning.",
+  "ruling_why": "A typing error such as \"hiden\", or a value of a later version, silently gave the tool the loosest default, python (principle 5: the check stops accidents). settings.json warns about each unknown value, mcp.json did not (principle 3: an inconsistency the person meets). The strictest reading with a warning is the conservative rule; the permission gate applies to the call either way. Only present values and only pyptr's own files, so that a field of the same name in another agent's file changes nothing. Touches R3a lightly: exposure decides what the model is shown, not what it may do.",
+  "ruling_files": [
+   "src/pyptr/_mcp/config.py",
+   "tests/test_mcp_config.py"
+  ],
+  "was": "security"
+ }
+]

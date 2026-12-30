@@ -1,0 +1,62 @@
+[
+ {
+  "kind": "new",
+  "found_by": "the tester of F3a.3",
+  "title": "A prompt refused at the start stays queued with peter.aio(session=s) and background=True, and is sent with the next one",
+  "where": "src/pyptr/_gateway.py, Call.aio() and Call.start(), with undone(); the refusal comes on the background thread after undone() has ended",
+  "how_to_see": "s = new_session(ns={}, model=fake('ok')); change into a folder and remove it; peter('one', session=s, background=True).wait() raises ConfigError; os.chdir() to a good folder; s('two') sends 'one' and 'two'. The same with asyncio.run(peter.aio('one', session=s)). It needs a session that has not run yet.",
+  "severity": "nice"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F3b.3",
+  "title": "A second lookup of the IPython shell in _errors.py",
+  "where": "src/pyptr/_errors.py:47",
+  "how_to_see": "grep -rn get_ipython src/pyptr: _errors.py imports get_ipython from IPython itself, while SIMPLE-22 rules that the lookups go through _workspace.shell(). I did not check whether there is a reason for it.",
+  "severity": "nice"
+ },
+ {
+  "kind": "open",
+  "id": "D2-1",
+  "wrong": "partly",
+  "how_to_see": "The Ledger part is right: list(s.usage) == s.usage.rows, len() works, repr is 'Ledger(4 requests, 4.9k tokens, $0.00)'. I searched src for truth tests of a Ledger and found none. The two ruled sentences of the Session docstring are missing: _session.py:150 still says 'The model requests, one row each.' The engineer wrote no request for it, so I wrote needs/F3d/F3c-D2-1.json. Nothing is left to do in this lane's files."
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F3c.1",
+  "title": "peter.aio() and peter.stream() ignore the model= of pyptr.replay(script, live=True, model=...) and ask the model that the script names",
+  "where": "src/pyptr/_gateway.py, Call.events() and Call.aio() (only Call.start() reads model_of_replay)",
+  "how_to_see": "A script with record('r.ipynb') and m = fake(['script model']*3) makes three calls: peter('one', ns={}, model=m), asyncio.run(peter.aio('two', ns={}, model=m)) and peter.stream('three', ns={}, model=m). Run pyptr.replay('s.py', live=True, model=fake(['OTHER']*3)). peter() answers 'OTHER', aio and stream answer 'script model'. The docstring of replay() says 'The model for live, also for calls that name one.' It was so before this round. Proposal: read model_of_replay in one place that start(), events() and aio() all pass outside agent code, after the test for a System 1 question, so that decision calls keep their model.",
+  "severity": "should"
+ },
+ {
+  "kind": "need",
+  "from": "F12",
+  "item": "D2-8",
+  "file": "src/pyptr/_gateway.py",
+  "what": "In asking(), replace the line that sets `given` by (ruff format wraps it so):\n        given = [\n            name for name, x in options.items() if name not in _FOR_ANSWERS and x is not (name in (\"run\", \"record\"))\n        ]\nThen record=False is refused with ConfigError 'record= does not go with a System 1 question', like the other options, and record=True, the default, passes. Test in tests/test_gateway.py: peter('Q?', 't', model=<decision model>, record=False) raises ConfigError matching '^record= does not go with a System 1 question'; record=True answers. Tried by F12 on a copy of src/: record=False gives the ConfigError, record=True goes on to the model, and tests/test_gateway.py passes (117, Python 3.13).",
+  "why": "docs/reference/ask-peter.md says that any other option raises ConfigError, but record=False is silently ignored although the answer is still kept in the cache; the checker of D2-8 chose the code change."
+ },
+ {
+  "id": "X6-4",
+  "severity": "should",
+  "kind": "late",
+  "title": "The session file has no format number, and a reader that meets something newer silently drops messages, or the whole conversation",
+  "where": "src/pyptr/_store.py:149",
+  "evidence": "The header holds only 'pyptr': version, and nothing reads it. Probe cut/newer.py changed a session file as a later version might and resumed it. (1) One unknown field in each message: resume() gives a session with messages [] and status done, without a word. The next prompt was sent alone, and would be appended to the same file as turn 1. (2) One more field in usage, such as cache_write_1h: all assistant messages vanish, and tool results stay without their calls. (3) One unknown block type in a tool message: that tool result vanishes and its call stays. (4) An unknown entry type is skipped; if it is a new kind of rewind or compaction, the conversation is wrong. The cause is the suppress(AttributeError, KeyError, TypeError, ValueError) around _apply(). 0.1.0 is the reader that every later file will meet, so this can only be fixed now.",
+  "fix": "Write 'format': 1 in the header. In read(), raise ConfigError when the number is higher than 1: 'This session was written by pyptr X; update pyptr to resume it.' Check it in _Recorder's file and record() in the same way (that part is already on the list from C3). In message_from_json() and Usage ignore unknown keys, so that a later version can add a field without a new number. Count entries that could not be read apart from the last line, and tell the person.",
+  "verdict": "confirmed",
+  "check": "Reran newer.py. One unknown field in each message: resume() gives messages [] and turns 0, and the next request holds only the new prompt. One more field in usage: all assistant messages are gone while tool results stay, and the roles sent are user, user, user. An unknown block type: that tool result is gone and its call stays. An unknown entry type is skipped. No message in any case. The causes are Usage(**d) and Message(**d) in message_from_json(), and the suppress() around _apply() in _store.read().",
+  "better_fix": "The part that must be in 0.1.0 is the reader: treat a header without 'format' as 1, raise ConfigError above 1, ignore unknown keys in messages and usage, and tell the person when a line other than the last could not be read.",
+  "ruling": "As proposed, in the form the check calls necessary for 0.1.0, plus the number in the header.\n(1) `src/pyptr/_session.py`, where the header entry is made: add `\"format\": 1` beside `\"pyptr\"`.\n(2) `src/pyptr/_store.py`, `read()`, after the header is found: `n = header.get(\"format\", 1)`; `if isinstance(n, int) and n > 1: raise ConfigError(f\"{path} was written by a newer pyptr (format {n}).\", hint=\"Update pyptr to resume it.\")`. A header without the number is format 1. `_row()` is not changed, so such a session is still listed.\n(3) `src/pyptr/_types.py`: one helper, `def build[T](cls: type[T], d: Mapping[str, Any]) -> T`, docstring `A record from the fields this version knows; a later one may have written more.`, body `return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})`. Use it for the block in `block_from_json()`, for `Usage` and `Message` in `message_from_json()`, and for `Usage(**row)` in `_store._apply()`. An unknown block type still fails; it is counted, see (4).\n(4) `Stored` gets `unread: int = 0`. In `read()`, the `suppress(...)` around `_apply()` becomes `try/except (AttributeError, KeyError, TypeError, ValueError): found.unread += 1`. A line cut by a crash is no JSON and never reaches `_apply()`, so it is not counted. `Session.restored()`: when `stored.unread`, `warn(f\"{stored.unread} entries of {stored.path.name} could not be read and are left out.\")` with the `warn()` of API-16.\n(5) dev/CONTRACT.md, at `read` of `_store`: \"Raises ConfigError for a file whose header has a format greater than 1. Unknown fields of a message or of usage are ignored.\" R10, after the file name of the session: \"Its header holds `format: 1`.\"\n(6) tests/test_store.py: a header with format 2 is refused by `resume()` and still listed by `sessions()`; a file without the number loads; one more field in each message and in usage changes nothing; an unknown block type gives the warning with the count and the other messages are there.",
+  "ruling_why": "0.1.0 is the reader that every later session file meets, so this can only be done before the release (principle 3). Reproduced by the check: one unknown field gives an empty conversation without a word, and the next prompt is sent alone into the same file (principle 7: lost without being told). The number lets a later version stop an old reader plainly; ignoring unknown fields lets it add a field without locking old readers out; the count ends the silent loss for whatever remains. The header writes the number because this reader checks it, as C3-11 (R1) ruled for the notebook, with the same form of message. Touches R1: two contract sentences.",
+  "ruling_files": [
+   "src/pyptr/_store.py",
+   "src/pyptr/_types.py",
+   "src/pyptr/_session.py",
+   "tests/test_store.py",
+   "dev/CONTRACT.md"
+  ],
+  "was": "contract"
+ }
+]

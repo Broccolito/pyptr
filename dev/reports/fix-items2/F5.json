@@ -1,0 +1,82 @@
+[
+ {
+  "kind": "new",
+  "found_by": "the tester of F3d.2",
+  "title": "A registered tool that the person stops with Ctrl-C is shown as failed",
+  "where": "src/pyptr/_tools/__init__.py, dispatch(), the branch for KeyboardInterrupt and Cancelled (lane F5); src/pyptr/_console/render.py:103 looks only at an EvalResult",
+  "how_to_see": "@pyptr.tool def slow(n: int) -> int with time.sleep(20), pyptr.config(verbose=True), Ctrl-C during the call: '  slow  1  [failed, ...]'. If dispatch() gave that result details={'status': 'interrupt'}, PlainUI would say 'stopped' as it is; render.py should then read the status from details too.",
+  "severity": "nice"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F3d.2",
+  "title": "No row tells that a call waits for code that a stopped call left running",
+  "where": "src/pyptr/_tools/__init__.py:415, _ahead() (lane F5)",
+  "how_to_see": "From reading, and named by the engineer: _ahead() tests only the outer lock, which is free then, so WAITING_TEXT is not shown while agent_code() waits for the left code (3 s in my probe, longer with longer code). Ctrl-C ends the wait.",
+  "severity": "nice"
+ },
+ {
+  "kind": "open",
+  "unverified_repair": false,
+  "id": "PARITY-1",
+  "wrong": "session.rewind() and fork(at) keep the value of a turn that is gone. Nothing is left to do in F5: the missing part is in src/pyptr/_session.py (lane F3b) and one place in src/pyptr/_gateway.py (lane F3c). Sending it back to F5 cannot close it.",
+  "how_to_see": "Two turns that call peter.ret(1) and peter.ret(2): s.fork(0).value, s.fork(1).value and s.value after s.rewind(-1) are all 2. `grep _valued src/pyptr/_session.py` finds nothing. mypy: members.py:265 \"Session\" has no attribute \"_valued\".",
+  "proposal": "Lane F3b, or the integrator, applies scratch/fixround/needs/F3b/F5-PARITY-1.diff, and together with it or after it scratch/fixround/needs/F3c/F5-PARITY-1.diff, from the repository root. I tested both together in a scratch copy on Python 3.13 and 3.12. The F3c patch must not go in alone."
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F9b.2",
+  "title": "The preview of a tool call is cut before it is redacted, so most of a registered secret can stay readable in the title and in tool_start hooks (dev/CONTRACT.md line 165: 'Redact before truncating')",
+  "where": "src/pyptr/_tools/__init__.py: _preview() cuts at 100 characters, then _start() redacts (lane F5). The order is the same in HEAD, so this round did not cause it.",
+  "how_to_see": "PYTHONPATH=src .venv/bin/python -c \"from pyptr._tools import _preview; from pyptr import _redact; s='plainpassphrase0123456789zzzyyyxxxwwwvvv'; _redact.register_secret('MINE', s); a={'questions':[{'question':'x'*70+s}]}; print(_redact.redact(_preview(a))); print(_preview(_redact.redact(a)))\" prints 'xxx...plainpassphrase0123456789zz...' for the present order and 'xxx...[secret:MINE]' for the right one. The same happens with {'code': ...}. Proposal: redact `first` inside _preview() before the cut. Do this before F9a removes the ask case in render.py head(), because that case redacts the full text and the preview does not.",
+  "severity": "should"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F10a.1",
+  "title": "An image with a valid header but a cut-off body is sent to the provider as it is",
+  "where": "src/pyptr/_tools/files.py _read_image() and src/pyptr/_mcp/namespace.py _accepted_image()",
+  "how_to_see": "namespace._accepted_image(Image(png[:40])) returns an Image. Both places look only at the header when the image is small. Whether a provider refuses it was not run.",
+  "severity": "nice"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F11.1",
+  "title": "One place still calls inspect.signature() on the person's function, which raises NameError on Python 3.14 (rest of PLAT-4)",
+  "where": "src/pyptr/_tools/members.py:587",
+  "how_to_see": "Read, not run: it does not use _registry.signature(). On 3.14 inspect.signature() raises NameError for a function whose annotation exists only under TYPE_CHECKING.",
+  "severity": "should"
+ },
+ {
+  "kind": "need",
+  "from": "F8a",
+  "item": "H3-friction6",
+  "file": "src/pyptr/_tools/__init__.py",
+  "what": "_preview(args): for args[\"code\"], take the first line that is not blank, a comment (`#`) or an import (`import `, `from `), else the first line, as now. Keep the name and the argument: _replaying._step() calls `_tools._preview(call.args)` now, so a replayed call gets the same title. Test: `_preview({\"code\": \"# fit\\nimport numpy as np\\n\\nx = np.ones(3)\"})` is `x = np.ones(3)`, and `_preview({\"code\": \"import numpy\"})` is `import numpy`.",
+  "why": "Folds in a notebook are named by their first line, which is often an import and says nothing.",
+  "patch": "replace the line \"line = (first if ...).strip().partition(...)[0]\" by:\n    lines = (first if isinstance(first, str) else _short(first)).strip().split(\"\\n\")\n    line = lines[0]\n    if first is args.get(\"code\"):  # an import or a comment tells little\n        line = next((x for x in lines if x.strip() and not x.lstrip().startswith((\"#\", \"import \", \"from \"))), line)\n",
+  "checked": "Run in a scratch copy of the source: both examples come out as asked; test_tools, test_tools_python, test_jupyter, test_notebook and test_replaying pass."
+ },
+ {
+  "id": "X4-2",
+  "severity": "should",
+  "kind": "late",
+  "title": "The static check, the tool hooks and the result handling run code of namespace objects with no gate at all",
+  "where": "src/pyptr/_tools/__init__.py:276 (dispatch), with src/pyptr/_gate.py:1052-1057 (_attribute)",
+  "evidence": "dispatch() enters trusted() when no call is active yet. check_code() then calls getattr() on objects that an earlier call made. Probe: call 1 makes `o = O()` with a __getattr__ that reads the .env by a computed name; call 2 is `o.anything_at_all; o.x = 1`. The recorded stack was _reference, _name, _root, _attribute in _gate.py, and the read succeeded four times before call 2 began. Nothing was approved at that point, and in manual mode this happens before the person sees the question.\nThe same holds for an object of the person: a property that runs a query is evaluated by the check. With the two rules above in my scratch copy, settings were safe but this read still worked, because there is no outer call to keep.",
+  "fix": "In _dispatch(), judge under the mark and the gate of this run: wrap _gate.check_code(...) and _gate.check_tool(...) in `_lane.marked(True)` and in the 'pyptr's own work' state of trusted(), holding a _Call of run.guard (make guard._call before the check, as armed() does). Then code of an object is judged and the check's own file work is not. Leave _refusal() outside, since it asks the person. Add the probe as a test: the second call must not read the file.",
+  "verdict": "confirmed",
+  "check": "The core holds. Call 1 made an object with __getattr__; call 2 was `o.x = 1`. The static check read `__qualname__` on it through _root and _attribute, and the .env read succeeded before call 2 began. It still succeeded with the reviewer's two rules.\nOne claim is wrong: 'a property that runs a query is evaluated by the check'. I ran check_code on p.data, p.data.rows.x, p.data[0].append(1), p.rows = 3, a for loop over p.rows, print(p.data), del p.data, open(p.data) and df.write_parquet(p.data) with an object that logs property access. No property was read. find() goes on only through modules. What does run is __getattr__ for __qualname__, a metaclass __getattribute__, and __str__ of a PathLike given to a compiled writer.\nThe place is wider than the static check. While a python call was handled, __len__ of a dict subclass also read the .env ungated in pyptr's own work outside the running code. The reviewer's prototype did not close that either.",
+  "better_fix": "Wrapping only check_code and check_tool leaves the rest of the call open: hooks, undo copies, result handling. marked(True) there would also run the person's policies as agent code. Smaller and wider: in _tools.dispatch() replace `with _gate.trusted():` by `with _gate.trusted(run.guard):`. When there is no outer call, the holder object of finding 1 keeps the guard and judges with guard._call, made when first needed. _running() must unwrap only a held call, not the guard. No mark is needed, because by_agent() of finding 0 covers the settings. In my scratch copy this refused the read in the __getattr__ case and in the __len__ case inside the call, and broke no further test. One __len__ read stays open, in work outside dispatch(); list it with the limits. Test: the second call must not read the file. Drop the sentence about properties.",
+  "ruling": "The check's better fix, on the holder `_Trusted` that X4-1 put into `_gate.py`.\n1. `_Trusted.__init__(self, call: _Call | None, guard: Guard | None = None)` keeps both. In `on()`, where it found a frame of agent code: `call = self.call or _current(self.guard)`, then as now `with _active.use(call): return call.on(event, args)`.\n2. New `_current(guard: Guard) -> _Call`: `if guard._call is None or guard._call.over: guard._call = _Call(guard)`, then `return guard._call`. `armed()` uses it in place of its own first lines, so the rule exists once.\n3. `trusted()`:\n```python\n@contextmanager\ndef trusted(guard: Guard | None = None) -> Iterator[None]:\n    active = _active.get()\n    if not isinstance(active, _Trusted):\n        active = _Trusted(active, guard) if active or guard else None\n    with _active.use(active):\n        yield\n```\nA holder that is already there stays, so own work inside own work keeps its call or its guard. `_own()` is unchanged: it gives the held call and never the guard, so `_running()` and `in_call()` are unchanged.\n4. `_tools.dispatch()`: `with _gate.trusted(run.guard):`. The other callers of `trusted()` stay.\n5. No `marked(True)` around the check: `by_agent()` of X4-0 covers the settings, and the mark would run the person's policies as agent code. No sentence about properties in any document: the check found that no property is read.\n6. Tests, in auto and in manual with nobody to ask: call 1 defines a class whose `__getattr__` opens `.env` by a computed name and makes `o`; call 2 is `o.x = 1`; the file is not read and the result names the refusal. The same for `__len__` of a dict subclass while a call is handled. An object whose class is the person's (not compiled as `<peter-N>`) is not judged.\n7. dev/CONTRACT.md, `_gate`: `@contextmanager def trusted(guard: Guard | None = None) -> Iterator[None]  # pyptr's own file, process and network work is not gated; code of the agent that it calls back is, by the running call or else by a call of guard`.\n8. The limit that stays is in the bullet of X4-3: pyptr also looks at objects between two calls, outside `dispatch()`.",
+  "ruling_why": "Reproduced. On the review commit `__getattr__` of an object from call 1 read the made-up `.env` during the static check of call 2, in auto and in manual, before anything was approved. On the checker's copy with this change the read is refused in both modes, and an object of the person is handled as before. Wrapping only `check_code` leaves hooks, undo copies and result handling open; one argument at the one place where pyptr's work on a call starts covers them (principle 1). Classes of the agent with `__repr__`, `__len__` or `__getattr__` are ordinary code and run there in one step, so the gate must see them (principle 5). The cost is the frame walk of X4-1, only for watched events inside dispatch (principle 6).\nOne line differs from the checker's run: a call that is over is replaced, as `armed()` does, so that a yes to earlier code does not cover object code that runs later. I ran that form on the checker's copy: test_tools, test_tools_python, test_undo and test_gate fail only in the four `trusted()` tests that X4-1 adapts.\nStill open after it (probe): `__len__` of a dict subclass read the file once in `_workspace.snapshot`, which runs between calls. That is exotic, so it is stated and not closed.\nDepends on X4-1. Touches R3a (gate) and R1 (signature of `trusted` in the contract).",
+  "ruling_files": [
+   "src/pyptr/_gate.py",
+   "src/pyptr/_tools/__init__.py",
+   "tests/test_gate.py",
+   "tests/test_tools.py",
+   "dev/CONTRACT.md"
+  ],
+  "was": "security"
+ }
+]

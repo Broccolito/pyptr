@@ -35,7 +35,15 @@
   "check": "Probe v0.py. In auto mode with nobody to ask, the plain hook was refused. The same code with f.__module__='pyptr' was accepted, and after the run pyptr.config()['mode'] was 'yolo'. `from pyptr import _registry` was not refused, and `with _registry.loading('plugin:z'): _registry.command('zz', print)` in agent code also registered a command. So the exemption for _loading is a second way in.",
   "better_fix": "In _add_public() refuse whenever in_agent(), with no exception for the source and none for _loading. _plugins.load() returns early in agent code, so no real plugin load needs the _loading exception. The module name must not decide. pyptr's own registrations then need no second path through add(): wrap them in `with _lane.person():` in _skills.pin() and _harness.install(). I found no way for _console/chat.py to run inside agent code; wrap it only if it can. I patched this into a probe (x0.py): the forged hook is refused, and a nested peter(skills='s1') from agent code still works. With the strict check alone that nested call fails. Add pyptr._registry and pyptr._plugins to _INTERNALS as proposed. In tests/test_registry.py change test_model_code_cannot_add_things: both built_in and the loading() block must now be refused in agent code. See notes: getattr(pyptr, '_config') and sys.modules pass the static check, so _INTERNALS alone closes little.",
   "ruling": "1. `_registry._add_public(kind, name, value, fn)` refuses whenever `_lane.in_agent()` is true, whatever `fn.__module__` says and whether or not a plugin is loading: `if in_agent(): raise PermissionDenied(f\"Code that the model runs cannot add a {kind} to pyptr.\", hint=\"Ask the user to run it.\")`, then `return add(kind, name, value, _source(fn), fn)`. 2. pyptr's own registrations that can run inside agent code are wrapped in `with _lane.person():` in `_skills.pin()` (the `prompt_block(\"skill_content\", ...)` call) and in `_harness.install()` (its five hooks and one prompt block). Wrap `_console/chat.py:225-226` only if a path from agent code reaches it. No second path through `add()`. 3. `_gate._INTERNALS` is not changed (SEC1-4). 4. `tests/test_registry.py::test_model_code_cannot_add_things`: in agent code a function with `__module__ = \"pyptr._jupyter\"` is refused, and so is a registration inside `loading()`. New tests: a nested `peter(skills=...)` and a harness call from agent code still register their blocks. 5. This ruling changes no sentence of the documents. The paragraph under What the agent can never change is R3a's text D1; it must still say that model code cannot add tools, hooks or policies.",
-  "ruling_why": "A function's module name is written by whoever writes the function, so it cannot decide who is asking. One rule: agent code adds nothing through the public functions. `_plugins.load()` returns early in agent code, so no real load needs the exception for `_loading`. Principle 5: the sentence \"in every mode\" must hold. The first ruling also added `pyptr._registry` and `pyptr._plugins` to `_INTERNALS`, while SEC1-4 rules that the list stays as it is: every module that imports another hands it on, and `sys.modules[...]` is not read, so more names close nothing (the check of this finding says the same). Code that reaches `pyptr._registry.add()` directly is written to get around the check; that limit is stated by SEC1-4 (principles 1 and 5)."
+  "ruling_why": "A function's module name is written by whoever writes the function, so it cannot decide who is asking. One rule: agent code adds nothing through the public functions. `_plugins.load()` returns early in agent code, so no real load needs the exception for `_loading`. Principle 5: the sentence \"in every mode\" must hold. The first ruling also added `pyptr._registry` and `pyptr._plugins` to `_INTERNALS`, while SEC1-4 rules that the list stays as it is: every module that imports another hands it on, and `sys.modules[...]` is not read, so more names close nothing (the check of this finding says the same). Code that reaches `pyptr._registry.add()` directly is written to get around the check; that limit is stated by SEC1-4 (principles 1 and 5).",
+  "ruling_files": [
+   "src/pyptr/_registry.py",
+   "src/pyptr/_skills.py",
+   "src/pyptr/_harness.py",
+   "tests/test_registry.py",
+   "tests/test_skills.py",
+   "tests/test_harness.py"
+  ]
  },
  {
   "id": "H2-0",
@@ -63,7 +71,17 @@
   "check": "Own probe (c.py), one recorded call 'Q'. peter() and background=True: answered from the file, 0 requests. aio, stream and run=False + wait(): 1 request each under auto. With replay='replay' all three raise 'This call has no recorded answer to replay', though turns() lists it as recorded. No page names the limit. The fix is possible: a recorded turn whose code awaits replayed correctly from inside a running event loop. In aio() keep the guards of Call.start(): not for agent code, and only when no agents=, parallel= or until= is given. For stream and run=False, a sentence under Limits and an honest error text are enough.",
   "better_fix": "",
   "ruling": "Fix as proposed, with the guards of the check. In `src/pyptr/_gateway.py` move the bodies of `Peter.stream` and `Peter.aio` into two new methods of `Call`: `def events(self) -> Iterator[Event]` and `def aio(self) -> Coroutine[Any, Any, Any]`. `Peter.stream` becomes `return Call(prompt, data, *split(options)).events()` and `Peter.aio` becomes `return Call(prompt, data, *split(options)).aio()`. `Call.aio()`: `self.runs_here('aio')`; a System 1 question returns `asyncio.to_thread(self.run)`; then, only when `self.prompt is not None and not _lane.in_agent()`, `played = self._replayed(self.prompt, self.options.get('session'))` before `self.build()`, and when it is not None return a coroutine that returns `played`; else build and run as today. A call without a recording under `replay='replay'` then raises the error of `_replayed`, which names the call. In `src/pyptr/_harness.py`: `Harness.stream` becomes `return self._call(prompt, data, options).events()` and `Harness.aio` becomes `return self._call(prompt, data, options).aio()`; the imports of `undone` and `ONE_CALL` go. `peter.stream()` and a session built with `run=False` are still not answered from a recording, and the texts say so: (1) `docs/guide/replay.md`, Limits, new item: `**peter.stream() and run=False** are never answered from a recording. With replay=\"replay\" they raise ReplayError; otherwise they ask the model.` (2) One sentence with the same content in the docstring of `Peter.stream`. (3) The text in `Run.__init__` (`src/pyptr/_loop.py:207`) becomes `This call has no recorded answer to replay: peter.stream() and a session built with run=False are not answered from a recording.`; the hint stays. Contract: in section 3, `class Call`, add `def events(self) -> Iterator[Event]  # What peter.stream() returns for the call` and `def aio(self) -> Coroutine[Any, Any, Any]  # What peter.aio() returns for the call`; in R11 add `peter.aio() is answered like peter(). peter.stream() and a session built with run=False are not answered from a recording.` Tests: aio of a recorded call sends 0 requests under auto and under replay; aio of a call without a recording under replay raises the error that names the call; a harness `.aio()` is answered from the recording; stream under replay raises the new text.",
-  "ruling_why": "R11 and replay.md promise that each call of a script that runs again finds its recorded turn. `peter.aio()` paid again, and under replay='replay' it said that no recording exists although `pyptr.turns()` lists it. Probe on a patched copy: aio of the recorded call sends 0 requests, a harness aio too, and the selected test files pass. One place for stream and one for aio serves peter, a session and a harness; API-6, API-7 and C1-8 change the same two methods. Events of a stream are not in a recording, so a replayed stream would need invented events: the limit is written down and the error text made true (principle 5). Same root as C1-7 of another lane: one change."
+  "ruling_why": "R11 and replay.md promise that each call of a script that runs again finds its recorded turn. `peter.aio()` paid again, and under replay='replay' it said that no recording exists although `pyptr.turns()` lists it. Probe on a patched copy: aio of the recorded call sends 0 requests, a harness aio too, and the selected test files pass. One place for stream and one for aio serves peter, a session and a harness; API-6, API-7 and C1-8 change the same two methods. Events of a stream are not in a recording, so a replayed stream would need invented events: the limit is written down and the error text made true (principle 5). Same root as C1-7 of another lane: one change.",
+  "ruling_files": [
+   "src/pyptr/_gateway.py",
+   "src/pyptr/_harness.py",
+   "src/pyptr/_loop.py",
+   "docs/guide/replay.md",
+   "dev/CONTRACT.md",
+   "tests/test_replaying.py",
+   "tests/test_gateway.py",
+   "tests/test_harness.py"
+  ]
  },
  {
   "id": "C3-9",
@@ -185,7 +203,14 @@
   "check": "Ran it. peter.stream(..., choices=, threshold=, returns=bool, model=<chat fake>) runs a chat to run_end; peter() raises ConfigError for the same options. Without model=, stream() went to the default chat route. Session.stream() does the same (it calls peter.stream()). Harness.stream() does it too, and it does not go through peter.stream(): _harness.py:361 builds the call itself, while the harness call raises. stream(model=<decision fake>) already raises a clear error.",
   "better_fix": "The same check, but where all three routes pass: put is_question() and the ConfigError into one method of Call (for example Call.events(), which builds, wraps in undone() and returns session.events()), and call it from Peter.stream() and Harness.stream(). With the check in Peter.stream() alone, Harness.stream() keeps the defect. Test peter, a session and a harness.",
   "ruling": "The check's better fix. The test is in `Call.events()` (the method of C3-4), which `Peter.stream`, `Session.stream` and `Harness.stream` all reach. After `self.runs_here('stream')`: `if self.is_question(): raise ConfigError('A System 1 question has no events to stream.', hint='Use peter(...) or peter.aio(...).')`. `is_question()` itself raises the present ConfigError for a chat model with these options. Tests for peter, a session and a harness: `stream(..., choices=[...], model=<chat fake>)` raises the ConfigError that `peter()` raises for it; `stream(..., returns=bool)` without `model=` raises the new text and sends no request; `harness.stream(..., background=True)` raises `peter.stream() takes no background=.`",
-  "ruling_why": "`stream()` ignored `choices=`, `levels=`, `threshold=` and `returns=bool` and asked a paid chat model, which answers in words, where `peter()` raises or asks the System 1 model. With the test in `Peter.stream()` alone, `Harness.stream()`, which builds its own call, would keep the defect. Probe on the patched copy: all three raise."
+  "ruling_why": "`stream()` ignored `choices=`, `levels=`, `threshold=` and `returns=bool` and asked a paid chat model, which answers in words, where `peter()` raises or asks the System 1 model. With the test in `Peter.stream()` alone, `Harness.stream()`, which builds its own call, would keep the defect. Probe on the patched copy: all three raise.",
+  "ruling_files": [
+   "src/pyptr/_gateway.py",
+   "src/pyptr/_harness.py",
+   "tests/test_gateway.py",
+   "tests/test_harness.py",
+   "tests/test_session.py"
+  ]
  },
  {
   "id": "PARITY-2",
@@ -199,7 +224,13 @@
   "check": "Own probes, all in a script and all without output: until='auc >= 0.9' with 2 rounds gives done / None; /goal with the verdict met and with the verdict impossible give the same status, reason and repr; improve() that changed nothing gives done / None. The outcome goes only through _tell(). A partial way out exists: the guide (replay.md) tells the reader to check the name himself. That does not help for /goal or a sentence. gptr's doc-loop.R does write the end of the loop with say().",
   "better_fix": "Set session.reason to `end` in run_loop() only when session.status is 'done'. If a round ended as aborted, the existing reason ('cancelled', 'interrupted') is the true one and must stay. Also cover the early return 'the condition holds already': there a new session has status idle, so its reason needs the same text. In improve(), do it for the ends in _Improving.run, for 'holds already' and for ended_before(). Change the sentence in docs/reference/sessions.md: with done, reason may hold the end of a loop. repr() then shows it by itself. The value is not in the settle entry, so a resumed session does not have it; that is acceptable.",
   "ruling": "src/pyptr/_loops.py: `run_loop()` sets `session.reason` to the end text it already sends through `_tell()` (\"the condition is met after 2 rounds.\", \"it ran 5 rounds.\", \"the judge finds the goal impossible after 1 round.\") when `session.status` is \"done\", and also on the early return \"the condition holds already, so no model was asked.\", where a new session is idle. A round that ended aborted keeps its own reason (\"cancelled\", \"interrupted\"). `improve()` does the same for the ends in `_Improving.run`, for \"holds already\" and for `ended_before()`. The loop sets the text after its last run; no run sets it. Measured: `repr(session)` then shows `done (it ran 2 rounds.)`, and the next call clears it. The text is not stored, so a resumed session has none. Documents: docs/reference/sessions.md, status table: \"With `done`, `reason` is empty or says how a loop ended.\" docs/guide/replay.md under the loops: \"After a loop, `session.reason` says how it ended, for example `the condition is met after 2 rounds.`\" Tests in tests/test_loops.py: a comparison that is met, rounds used up, `/goal` judged impossible, `improve()` without a change, and an aborted round that keeps \"cancelled\".",
-  "ruling_why": "In a script the end of a loop goes only into a notice, and a quiet call shows nothing; for `/goal` or a sentence the program cannot tell \"met\" from \"gave up\". gptr prints the end line in scripts. `reason` exists to say why a session ended so; using it adds no name (1, 3). It agrees with C1-4 and D1-2: the text is set by the loop outside a run, so `_child.py`, which reports `error or session.reason` of a run, never sees it. Touches R1 (meaning of `reason` with `done`)."
+  "ruling_why": "In a script the end of a loop goes only into a notice, and a quiet call shows nothing; for `/goal` or a sentence the program cannot tell \"met\" from \"gave up\". gptr prints the end line in scripts. `reason` exists to say why a session ended so; using it adds no name (1, 3). It agrees with C1-4 and D1-2: the text is set by the loop outside a run, so `_child.py`, which reports `error or session.reason` of a run, never sees it. Touches R1 (meaning of `reason` with `done`).",
+  "ruling_files": [
+   "src/pyptr/_loops.py",
+   "tests/test_loops.py",
+   "docs/reference/sessions.md",
+   "docs/guide/replay.md"
+  ]
  },
  {
   "id": "PLAT-6",
@@ -237,7 +268,23 @@
   "check": "Read all five. The steps repeat, and the rules differ as stated: _loop._receive and _loops._judge count a reply without usage as unknown; _coach.py:479 and _compact.py:231 skip it. _system1._emulate only strips a fence, so a sentence before the JSON gives 'did not give the probabilities'; _loops and _coach cut from the first { to the last }. The cost effect: a compaction or coach reply without usage leaves the total looking known. I did not run it. The finding's list omits that _one() in _system1 (line 1047) prices the emulated reply already.",
   "better_fix": "The five differ on purpose in cancel, notices, events and error handling, so one complete() needs many options. Smaller: move the 'fill in names and cost, unknown when usage is missing' step of _loop._receive into one function in _usage.py and call it in the five places, and one json_in(text) in _text.py for _loops, _coach and _system1.",
   "ruling": "Two small functions, no `complete()` helper. (1) src/pyptr/_usage.py: `def of_reply(reply: Message, model: ModelInfo) -> Usage | None`. None for a failed or empty reply. Else the reply's usage with provider, model and cost (through `price()`) filled in; `Usage()` with unknown counts when the reply has content but no counts. It is the cost step of `_loop.Run._receive` moved out. Callers: `_loop._receive`, `_loops._judge`, `_coach.py` (line 479) and `_compact._reply` (line 231); each still adds the row to its ledger and emits its own events. (2) src/pyptr/_text.py: `def json_in(text: str) -> Any`: `json.loads` of the span from the first `{` to the last `}`; ValueError when there is none or it does not parse. Callers: `_loops._judge`, `_coach._revised`, `_system1._emulate` (in place of its fence pattern) and the reader at `_notebook.py:391`. (3) dev/CONTRACT.md: add both signatures, `of_reply` below `price` in A4 and `json_in` in the `_text` block. Tests: a compaction reply and a coach reply without counts make the session's total unknown instead of a known smaller sum; an emulated `prob()` accepts a sentence before the JSON.",
-  "ruling_why": "The same two steps are written five times with different rules, and a user meets the difference: a compaction or coach reply without counts is skipped, so the total looks known when it is not (7, honest reports), and an emulated decision fails on a sentence before its JSON. One function for each step removes the copies with no user loss (10). One `complete()` for all five would need a switch per caller for cancel, notices and events (1)."
+  "ruling_why": "The same two steps are written five times with different rules, and a user meets the difference: a compaction or coach reply without counts is skipped, so the total looks known when it is not (7, honest reports), and an emulated decision fails on a sentence before its JSON. One function for each step removes the copies with no user loss (10). One `complete()` for all five would need a switch per caller for cancel, notices and events (1).",
+  "ruling_files": [
+   "src/pyptr/_usage.py",
+   "src/pyptr/_text.py",
+   "src/pyptr/_loop.py",
+   "src/pyptr/_loops.py",
+   "src/pyptr/_coach.py",
+   "src/pyptr/_compact.py",
+   "src/pyptr/_system1.py",
+   "src/pyptr/_notebook.py",
+   "tests/test_usage.py",
+   "tests/test_text.py",
+   "tests/test_compact.py",
+   "tests/test_coach.py",
+   "tests/test_system1.py",
+   "dev/CONTRACT.md"
+  ]
  },
  {
   "id": "SIMPLE-12",
@@ -251,7 +298,14 @@
   "check": "Read _loops.py:520-585. _holds asks decide() with small_model or the session's model and gives no reason; _judge asks the session's model and gives verdict and reason. run_loop passes the reason on only for /goal. The use of small_model for until= is documented (configuration.md:160, replay.md:402), so the difference is known and not an accident. Not run.",
   "better_fix": "Leave it for this release. If they are joined later, _judge needs a model argument (small_model for until= as documented). Its text speaks of a goal, and its verdict 'impossible' would end an until= loop, so it must be mapped to not_met.",
   "ruling": "One way to judge a sentence. src/pyptr/_loops.py, `run_loop()`: a sentence in `until=` goes to `_judge(session, until, ...)`, as `/goal` and `improve(until=<sentence>)` already do. Delete `_holds()`, `HOLDS_TEXT` and `UNTIL_AGAIN_TEXT`; the judge's reason opens the next round in the words of `GOAL_AGAIN_TEXT`. A verdict of impossible ends the loop with \"the judge finds the condition impossible after N rounds.\" The error text for both becomes \"The judge gave no verdict: ...\". A function and a comparison in `until=` are unchanged. Documents: docs/guide/configuration.md, row `small_model`: \"A cheaper model that summarizes long sessions. Unset, the session's own model does it.\" docs/guide/replay.md, the row for a sentence: \"Any other sentence | A judge, as for `/goal`: one request to the session's model. Its reason opens the next round, and a verdict of impossible ends the loop.\" The docstrings of `peter()` for `until=` and of `improve()` say the same. Tests in tests/test_loops.py for a sentence use replies in the judge's JSON form.",
-  "ruling_why": "The same kind of sentence is judged two ways: `peter(until=)` asks System 1 on `small_model`; `/goal` and `improve(until=)` ask a judge on the session's model. The configuration page says `small_model` checks a sentence given as `until=`, which is false for `improve()` today (5). The judge is the richer of the two (a reason for the next round, a verdict of impossible) and is what gptr has; keeping it removes a duplicate mechanism and no feature (1, 10). It also removes the `warnings.catch_warnings()` that `_holds()` keeps open over a model request (STATE-7). Cost: one request to the session's model per round, bounded by the rounds (6). Touches R1 (meaning of `small_model`) and the wording of C4-3 and C4-13."
+  "ruling_why": "The same kind of sentence is judged two ways: `peter(until=)` asks System 1 on `small_model`; `/goal` and `improve(until=)` ask a judge on the session's model. The configuration page says `small_model` checks a sentence given as `until=`, which is false for `improve()` today (5). The judge is the richer of the two (a reason for the next round, a verdict of impossible) and is what gptr has; keeping it removes a duplicate mechanism and no feature (1, 10). It also removes the `warnings.catch_warnings()` that `_holds()` keeps open over a model request (STATE-7). Cost: one request to the session's model per round, bounded by the rounds (6). Touches R1 (meaning of `small_model`) and the wording of C4-3 and C4-13.",
+  "ruling_files": [
+   "src/pyptr/_loops.py",
+   "src/pyptr/_gateway.py",
+   "tests/test_loops.py",
+   "docs/guide/configuration.md",
+   "docs/guide/replay.md"
+  ]
  },
  {
   "id": "C4-13",
@@ -277,7 +331,14 @@
   "check": "Checked __doc__ of every name in __all__. Exactly the seven classes named have only the generated constructor line: Text, Image, ToolCall, Message, EvalResult, Answer, Question. The properties such as Message.text, Usage.total and ModelInfo.ref have none in _types.py. Contract rule 5.1 asks for docstrings on public names.",
   "better_fix": "",
   "ruling": "As proposed. (1) One sentence and an `Attributes:` list, made from the comments that are there, for `Text`, `Image`, `ToolCall`, `Message`, `EvalResult`, `Answer` and `Question` in `src/pyptr/_types.py`. (2) One line for each public property and method without a docstring: `Message.text`, `Message.tool_calls`, `Usage.total`, `ModelInfo.ref`, `ToolResult.of`, `ToolResult.text`, `Provider.stream`, `Provider.models`, the methods of `UI`, `Harness.args`, `.rules`, `.coaching`, `.history`, `Team.value`, `Team.__getitem__`. (3) `Args:` and an example for `describer`, which is `register` inside `_typed.typed`. (4) A test in `tests/test_public.py`: every name in `pyptr.__all__` has a docstring that does not begin with its own name and an opening bracket.",
-  "ruling_why": "Contract rule 5.1 asks for a docstring on public names. `help()` of seven public classes showed only the constructor line that dataclass makes, and the meaning of the fields was in comments a person never sees. The test keeps the rule for names added later."
+  "ruling_why": "Contract rule 5.1 asks for a docstring on public names. `help()` of seven public classes showed only the constructor line that dataclass makes, and the meaning of the fields was in comments a person never sees. The test keeps the rule for names added later.",
+  "ruling_files": [
+   "src/pyptr/_types.py",
+   "src/pyptr/_harness.py",
+   "src/pyptr/_team.py",
+   "src/pyptr/_typed.py",
+   "tests/test_public.py"
+  ]
  },
  {
   "id": "PLAT-8",

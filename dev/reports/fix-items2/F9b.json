@@ -1,0 +1,66 @@
+[
+ {
+  "kind": "new",
+  "found_by": "the tester of F2a.3",
+  "title": "test_the_stop_button_in_the_console[positron] fails",
+  "where": "tests/test_jupyter.py line 832 (lane F9b; perhaps _jupyter.py or _ui.py)",
+  "how_to_see": "PYTHONPATH=src .venv/bin/python -m pytest tests/test_jupyter.py -k stop_button_in_the_console -o addopts=\"\" -q: failed in two runs, one of them alone. The assertion about 'stopped · the session is kept' in the output, or about no question having been asked, does not hold. I did not look for the cause; the test is about the stop button and not about a permission text, so I take it to be another lane's work in progress.",
+  "severity": "should"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F9a.3",
+  "title": "A test still expects the old text of a stopped single call",
+  "where": "tests/test_jupyter.py:832, test_the_stop_button_in_the_console[positron] (lane F9b)",
+  "how_to_see": "pytest tests/test_jupyter.py -k stop_button: 1 failed, 1 passed. Expected text becomes 'stopped · pyptr.last() has the session'. The source is right.",
+  "severity": "should"
+ },
+ {
+  "kind": "open",
+  "unverified_repair": false,
+  "id": "H3-3",
+  "wrong": "The answer of a replayed follow-up is shown twice in a cell. File: src/pyptr/_session.py, Session.follow() (lane F3b); nothing is left to do in _jupyter.py.",
+  "how_to_see": "tests/test_jupyter.py::test_a_replayed_cell_shows_what_the_first_run_showed fails on both Pythons.",
+  "proposal": "In follow(), after self.status, self.reason, self.error = ...: if \"jupyter\" in turn.state: self.state[\"jupyter\"] = turn.state[\"jupyter\"][0], self.turns. Checked in a private copy."
+ },
+ {
+  "kind": "open",
+  "unverified_repair": false,
+  "id": "H3-4",
+  "wrong": "After a replayed follow-up pyptr.last() is the loose one-turn session of the replay, not the conversation the person holds. File: src/pyptr/_session.py, Session.follow() (lane F3b).",
+  "how_to_see": "record('kept.ipynb'); s = peter('Go', model=fake(['1','2']))('More'); run both lines again so that they replay: pyptr.last() is s gives False, with last().turns 1 and s.turns 2.",
+  "proposal": "_store.remember(self) as the first line of follow(), with a test that pyptr.last() is s. In a private copy it gives True and 2 turns."
+ },
+ {
+  "kind": "open",
+  "unverified_repair": false,
+  "id": "H3-6",
+  "wrong": "A session shown as last value still sends prices as a formula. File: src/pyptr/_session.py, Session._ipython_display_() (lane F3b).",
+  "how_to_see": "In a kernel: a = peter('p', model=fake('$5 and $6'), quiet=True); then a in a later cell. text/markdown is '$5 and $6'.",
+  "proposal": "data[\"text/markdown\"] = attempt(\"_jupyter\", \"priced\", safe) or safe, with a test. In a private copy both dollars come in spans."
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F13.2",
+  "title": "The stop button test expects the old text",
+  "where": "tests/test_jupyter.py:832",
+  "how_to_see": "pytest tests/test_jupyter.py fails test_the_stop_button_in_the_console[positron] on both Pythons: the output now ends with '... has the session'. A request F9a-H2-friction12.json waits in needs/F9b.",
+  "severity": "should"
+ },
+ {
+  "kind": "need",
+  "from": "F2a",
+  "item": "H3-friction7",
+  "file": "src/pyptr/_jupyter.py",
+  "what": "NotebookUI._approve: leave out the row \"  python: <summary>\" that UI._approve (_ui.py, first self._line of _approve) prints, since the title of the fold just above says it. The base method has no seam for it: either the first line and the rows of detail move into a method of UI that NotebookUI overrides with nothing (_ui.py is of lane F3d), or NotebookUI drops the first row of self._asked. The prefix \"[2 object]\" is gone from the summary by the change in _gate.py; tests/test_jupyter.py line 244 can lose it as well.",
+  "why": "The same summary stands twice in the approval question of a notebook."
+ },
+ {
+  "kind": "need",
+  "from": "F9a",
+  "item": "H2-friction12",
+  "file": "tests/test_jupyter.py",
+  "what": "In test_the_stop_button_in_the_console, the expected text 'stopped · the session is kept' becomes 'stopped · pyptr.last() has the session'. ConsoleUI needs no change: Renderer(how=\"\") is a single call.",
+  "why": "After a single call the status row now says where the session is; only the chat of the terminal keeps the old text."
+ }
+]

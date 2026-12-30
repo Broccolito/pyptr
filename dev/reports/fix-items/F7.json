@@ -47,7 +47,12 @@
   "check": "Ran it. With a plain Enum: a == C.RED False, a in (C.RED,) False, {C.RED: 1}.get(a) None, match does not match, while a.member is C.RED is True. IntEnum and Literal[1, 2] are also False. A str Enum is True. The pandas Series compares True only with the label. The guide (system-one.md:244) recommends `an Enum or a Literal your code already has` and does not name .member; only docs/reference/results.md:53 does.",
   "better_fix": "Do not add the __eq__. Equal objects must have equal hashes: with str's hash, a == C.RED would be True while a in {C.RED} and {C.RED: 1}[a] still fail, and hashing by member would break a in {'red'}. R9 fixes Choice as a str. Document it where people meet it: in system-one.md at lines 244 and 309, and in the returns= and choices= text of peter(), say `the answer is the label, a str; compare answer.member with the Enum member or the Literal value; a Series holds labels`. Add one tested example with `if answer.member is Tissue.LUNG`.",
   "ruling": "The check's fix: no `__eq__`; documents only. `docs/guide/system-one.md`, after the sentence on `choices=` (line 244) and after the sentence on `returns=` (line 309): `With an Enum or a Literal the answer is still the label, a str, and it is not equal to the Enum member. answer.member is the member or the Literal value: write \"if answer.member is Tissue.LUNG\". A Series holds labels.` Add one example there that the docs tests run and that uses `if answer.member is Tissue.LUNG`. The same content in one sentence in the `choices=` and `returns=` entries of the docstring of `Peter.__call__`. Contract R9, after `Choice (str subclass)`: `; with an Enum or a Literal the answer is the label and .member the member or value, and the answer is not equal to the member`.",
-  "ruling_why": "`if answer == Color.RED` silently takes the wrong branch, and the guide recommends an Enum without a word on it. An `__eq__` cannot cure this: equal objects must have equal hashes, so `in` on a set, a dict key and a pandas comparison would still fail, and hashing by member would break `answer in {'red'}`. R9 fixes Choice as a str. So the texts must say what holds, where people meet it (principles 2 and 5)."
+  "ruling_why": "`if answer == Color.RED` silently takes the wrong branch, and the guide recommends an Enum without a word on it. An `__eq__` cannot cure this: equal objects must have equal hashes, so `in` on a set, a dict key and a pandas comparison would still fail, and hashing by member would break `answer in {'red'}`. R9 fixes Choice as a str. So the texts must say what holds, where people meet it (principles 2 and 5).",
+  "ruling_files": [
+   "docs/guide/system-one.md",
+   "src/pyptr/_gateway.py",
+   "dev/CONTRACT.md"
+  ]
  },
  {
   "id": "API-13",
@@ -61,7 +66,13 @@
   "check": "Ran it: f-string and csv give `True (p=0.94)` and `1.60 (confidence 0.40)`, a Choice gives `red`. json.dumps and format(score, '.2f') are right. docs/guide/system-one.md:77 says a yes or no `prints as True or False`, which is false today. Lists and the prompt use repr and do not change. One test asserts the present text on purpose: tests/test_system1.py:167 (repr == str).",
   "better_fix": "",
   "ruling": "As proposed. In `src/pyptr/_system1.py`: `YesNo.__str__` returns `str(bool(self))` and `Score.__str__` returns `float.__repr__(self)`. `__repr__` stays, so lists and the prompt look as before. `tests/test_system1.py:167` becomes `repr(answer) == 'True (p=0.94)' and str(answer) == 'True'`; add `f'{score}'` and `float(str(score))`. Run the docs tests and correct printed outputs that change. Contract R9: `str() of a yes or no is True or False and of a score its number; repr() adds the probability.`",
-  "ruling_why": "An f-string, `print` and csv wrote `True (p=0.94)` and `1.60 (confidence 0.40)` where the values are documented as an int and a float, a Choice gave the plain label, and `float(str(score))` failed. `docs/guide/system-one.md:77` already says a yes or no prints as True or False, which was false (principle 5). NumPy scalars keep str and repr apart in the same way (principle 2)."
+  "ruling_why": "An f-string, `print` and csv wrote `True (p=0.94)` and `1.60 (confidence 0.40)` where the values are documented as an int and a float, a Choice gave the plain label, and `float(str(score))` failed. `docs/guide/system-one.md:77` already says a yes or no prints as True or False, which was false (principle 5). NumPy scalars keep str and repr apart in the same way (principle 2).",
+  "ruling_files": [
+   "src/pyptr/_system1.py",
+   "tests/test_system1.py",
+   "dev/CONTRACT.md",
+   "docs/guide/system-one.md"
+  ]
  },
  {
   "id": "C7-4",
@@ -75,7 +86,18 @@
   "check": "Probe v4.py. With a comma too many, with null in permissions.deny, and with mode 'plan ', the model's write succeeded and only a UserWarning appeared. The correct file refused the write. Probe w4.py shows the same for other protections: context 'non' gives 'summary', budget {'costs': 1} gives no budget, and one bad provider name drops local_only of openai.",
   "better_fix": "Use one rule instead of a list of keys. When the settings.json of the user, or of a trusted project, cannot be read, or holds a value that _checked() refuses for a known key, the start of a run raises ConfigError with that message. This also covers context, budget and providers.local_only, which the proposal leaves open. Unknown names stay a warning, so files of a later version still work (test_files_keep_what_pyptr_does_not_know). Do not add the salvage of single list or provider entries: the run stops anyway. get(), config() and setup() keep the warning, so the tests in test_config.py stay valid. Let _gate.rules() raise in the same way for an invalid deny or ask rule from these layers (see finding 11).",
   "ruling": "One rule, with no list of keys and no difference by trust: when the settings file of the user or of the project exists and cannot be read as a JSON object, or holds a value that pyptr refuses for a known setting, no run starts. (a) `_config._parse_settings()` keeps those problems beside the settings; unknown names are not among them. (b) New `_config.check_files() -> None`. It raises `ConfigError` with the first problem: the text of today's warning without its last sentence (`Cannot read <path>: ...` or `<path>: <what is wrong>`), and `hint=\"Correct or remove the file. pyptr starts no run with settings it cannot read, because a rule in them would be lost.\"` (c) Callers: `_gate.rules()` when `scope is None` (every real guard is built from it: `Run.__init__`, `gated()` without a run, `_app`), and `_system1` before the first request of a question, for `providers.<id>.local_only` and `budget`. (d) Unknown names stay a warning, so a file of a later version works. `get()`, `config()` and `setup()` keep their warnings. No salvage of single list or provider entries. (e) A rule text that `_gate.Rule` refuses is such a value too, for deny, ask and allow alike. It is found in `_gate.rules()`, not in `_checked()`: the branch `except ConfigError: warnings.warn(...)` (`_gate.py:301`) goes, and `rules()` raises `ConfigError(f\"The {action} rule {text!r} in the {layer} settings is not a rule.\", hint=<the hint of (b)>)`. That line then leaves the list of API-16. Rule texts that a caller sets are checked in `_config._changed()` by the plain fix of C7-11, so only a file can still hold such a text; C7-11 adds no second rule for files. A rule with `{` or `[` in its path (SIMPLE-2) is such a text. (f) Tests: tests/test_config.py stays valid. Add: a project file with a comma too many, one with `null` in `permissions.deny`, and one with `wriet(data/**)` in `permissions.deny` raise `ConfigError` at `peter()`, also in a project that was never trusted, and the first two for a System 1 question; an unknown name only warns. (g) docs/guide/configuration.md, after \"The files are plain JSON and may be edited by hand.\": \"A file that cannot be read, or that holds a value pyptr refuses for a setting it knows, stops the next run with a `ConfigError` that names the file, because a rule in it would otherwise be lost. A name that pyptr does not know only gives a warning.\" (h) dev/CONTRACT.md, A1 `_config`, new line: `def check_files() -> None  # Raise ConfigError when a settings file of the user or the project cannot be read or holds a value that is not valid`.",
-  "ruling_why": "Probe of R3b (p_c74.py): in a project that was never trusted, the person's own rule `deny write(**)` in `.pyptr/settings.json` stopped a write. After one comma too many in that file, or a `null` in the list, the same run wrote the file and only warned. So the limit to \"the user or a trusted project\" in the check's fix leaves this case open: a project file tightens also without trust. Failing closed with one rule meets principles 1 and 5. The cost per guard is two stats and a cached parse. The editor made (e) exact: it pointed to a ruling on C7-11, and there is none; C7-11 is a plain fix whose check asks for the same stop. It also settles the conflict with SIMPLE-2, which gave such a rule in a file only a warning."
+  "ruling_why": "Probe of R3b (p_c74.py): in a project that was never trusted, the person's own rule `deny write(**)` in `.pyptr/settings.json` stopped a write. After one comma too many in that file, or a `null` in the list, the same run wrote the file and only warned. So the limit to \"the user or a trusted project\" in the check's fix leaves this case open: a project file tightens also without trust. Failing closed with one rule meets principles 1 and 5. The cost per guard is two stats and a cached parse. The editor made (e) exact: it pointed to a ruling on C7-11, and there is none; C7-11 is a plain fix whose check asks for the same stop. It also settles the conflict with SIMPLE-2, which gave such a rule in a file only a warning.",
+  "ruling_files": [
+   "src/pyptr/_config.py",
+   "src/pyptr/_gate.py",
+   "src/pyptr/_system1.py",
+   "tests/test_config.py",
+   "tests/test_gate.py",
+   "tests/test_loop.py",
+   "tests/test_system1.py",
+   "docs/guide/configuration.md",
+   "dev/CONTRACT.md"
+  ]
  },
  {
   "id": "X7-0",
@@ -115,7 +137,23 @@
   "check": "Read all five. The steps repeat, and the rules differ as stated: _loop._receive and _loops._judge count a reply without usage as unknown; _coach.py:479 and _compact.py:231 skip it. _system1._emulate only strips a fence, so a sentence before the JSON gives 'did not give the probabilities'; _loops and _coach cut from the first { to the last }. The cost effect: a compaction or coach reply without usage leaves the total looking known. I did not run it. The finding's list omits that _one() in _system1 (line 1047) prices the emulated reply already.",
   "better_fix": "The five differ on purpose in cancel, notices, events and error handling, so one complete() needs many options. Smaller: move the 'fill in names and cost, unknown when usage is missing' step of _loop._receive into one function in _usage.py and call it in the five places, and one json_in(text) in _text.py for _loops, _coach and _system1.",
   "ruling": "Two small functions, no `complete()` helper. (1) src/pyptr/_usage.py: `def of_reply(reply: Message, model: ModelInfo) -> Usage | None`. None for a failed or empty reply. Else the reply's usage with provider, model and cost (through `price()`) filled in; `Usage()` with unknown counts when the reply has content but no counts. It is the cost step of `_loop.Run._receive` moved out. Callers: `_loop._receive`, `_loops._judge`, `_coach.py` (line 479) and `_compact._reply` (line 231); each still adds the row to its ledger and emits its own events. (2) src/pyptr/_text.py: `def json_in(text: str) -> Any`: `json.loads` of the span from the first `{` to the last `}`; ValueError when there is none or it does not parse. Callers: `_loops._judge`, `_coach._revised`, `_system1._emulate` (in place of its fence pattern) and the reader at `_notebook.py:391`. (3) dev/CONTRACT.md: add both signatures, `of_reply` below `price` in A4 and `json_in` in the `_text` block. Tests: a compaction reply and a coach reply without counts make the session's total unknown instead of a known smaller sum; an emulated `prob()` accepts a sentence before the JSON.",
-  "ruling_why": "The same two steps are written five times with different rules, and a user meets the difference: a compaction or coach reply without counts is skipped, so the total looks known when it is not (7, honest reports), and an emulated decision fails on a sentence before its JSON. One function for each step removes the copies with no user loss (10). One `complete()` for all five would need a switch per caller for cancel, notices and events (1)."
+  "ruling_why": "The same two steps are written five times with different rules, and a user meets the difference: a compaction or coach reply without counts is skipped, so the total looks known when it is not (7, honest reports), and an emulated decision fails on a sentence before its JSON. One function for each step removes the copies with no user loss (10). One `complete()` for all five would need a switch per caller for cancel, notices and events (1).",
+  "ruling_files": [
+   "src/pyptr/_usage.py",
+   "src/pyptr/_text.py",
+   "src/pyptr/_loop.py",
+   "src/pyptr/_loops.py",
+   "src/pyptr/_coach.py",
+   "src/pyptr/_compact.py",
+   "src/pyptr/_system1.py",
+   "src/pyptr/_notebook.py",
+   "tests/test_usage.py",
+   "tests/test_text.py",
+   "tests/test_compact.py",
+   "tests/test_coach.py",
+   "tests/test_system1.py",
+   "dev/CONTRACT.md"
+  ]
  },
  {
   "id": "SIMPLE-11",
@@ -129,7 +167,11 @@
   "check": "Read both. _cli.answer and _mcp/server.dispatch both answer initialize, tools/list and ping. codex.ToolServer reads the whole body by Content-Length before it checks the token, has no limit, and does not check Host; _Handler does all three. The token (32 random bytes) and the refusal of an Origin header still protect the calls, so I see no hole, only a weaker copy. I did not run it.",
   "better_fix": "Joining the two before the release is not the smallest change: dispatch sends the instructions of the public server, answers other protocol versions, needs readonly on ToolSpec (it has only name, description, schema), and has to be checked with real Codex and Claude Code. For this release, in ToolServer.do_POST check the token first, then refuse a missing or too large Content-Length before reading. Join the servers later.",
   "ruling": "Keep the two servers. In src/pyptr/_providers/codex.py, `ToolServer.do_POST`, use the order of `_mcp/server._Handler`: check the token and the Host first; then answer 413 without reading when `Content-Length` is missing, is not a decimal number, or is above the limit; only then read the body. Take the limit from `_mcp.server.BODY` (64 MiB) with a local import, not a second constant. Test in tests/test_codex.py: a POST without the token and with `Content-Length: 1000000000000` is refused at once and nothing is read; a POST with the token and a wrong Host is refused.",
-  "ruling_why": "Joining the two servers saves few lines and ties a provider route to the MCP server's session handling; before release that is taste, not a clear gain (3). The real fault is narrow: the route's server reads a body of any size before it knows the caller. The order of checks the other server already has closes it and keeps the cost bounded (5, 6). Touches R3b (local servers)."
+  "ruling_why": "Joining the two servers saves few lines and ties a provider route to the MCP server's session handling; before release that is taste, not a clear gain (3). The real fault is narrow: the route's server reads a body of any size before it knows the caller. The order of checks the other server already has closes it and keeps the cost bounded (5, 6). Touches R3b (local servers).",
+  "ruling_files": [
+   "src/pyptr/_providers/codex.py",
+   "tests/test_codex.py"
+  ]
  },
  {
   "id": "W2-6",
@@ -203,7 +245,24 @@
   "check": "Read the calls, and saw one: the warning of permissions() names src/pyptr/_gate.py:356 as its place, not the user's line. All use UserWarning except _session.py:67. No page says what may change between releases. I count a few more calls than 13. A PyptrWarning(UserWarning) could also be added later without a break, so only the wrong place and the missing sentences matter now.",
   "better_fix": "",
   "ruling": "No warning class. (1) One helper in `src/pyptr/_errors.py`: `def warn(text: str, category: type[Warning] = UserWarning) -> None`, docstring `A warning at the line of the person's code that called pyptr.`, body `warnings.warn(text, category, stacklevel=2, skip_file_prefixes=(os.path.dirname(__file__),))`. Replace `_gateway._warn` and every direct `warnings.warn(...)` in `src/pyptr` by it: `_gate.py:301`, `_redact.py:144`, `_session.py:67` (with `RuntimeWarning`), `_system1.py:1214` and `1217`, `_mcp/config.py:208` and `479`, `_mcp/namespace.py:374` and `468`, `_config.py:443`, `453`, `643` and `814`, `_setup.py:829`, and the fallback `warnings.warn` in `_providers/_cli.py:445` and `_providers/openai.py:654`. The `stacklevel` numbers go. Contract section 3, `_errors`: add the line of `warn`. Test: the warning of `pyptr.permissions()` for an allow rule in a project that is not trusted names the test's own file. (2) `docs/changelog.md`, under 0.1.0, a short part `What is public`: `Public are the names in pyptr.__all__, the members of peter, and what the reference pages describe, with the files they describe. Names that begin with an underscore, the modules pyptr._*, and attributes that the reference does not list are internal and can change in any release.` No sentence on deprecation.",
-  "ruling_why": "About fourteen warnings named a line inside pyptr, so a person could not see which call caused them, and Python's rule of one warning per line did not work for their own line. One helper with `skip_file_prefixes` (Python 3.12, the floor) replaces the guessed stack levels: one rule and less code (principle 1). As the check says, a `PyptrWarning` can be added later without breaking anyone, so it is not added. The sentence on what is public is needed before the freeze (principle 3) and serves API-11. A promise on deprecation is a policy that nobody has decided, and a promise in the documents must hold (principle 5): it is left out."
+  "ruling_why": "About fourteen warnings named a line inside pyptr, so a person could not see which call caused them, and Python's rule of one warning per line did not work for their own line. One helper with `skip_file_prefixes` (Python 3.12, the floor) replaces the guessed stack levels: one rule and less code (principle 1). As the check says, a `PyptrWarning` can be added later without breaking anyone, so it is not added. The sentence on what is public is needed before the freeze (principle 3) and serves API-11. A promise on deprecation is a policy that nobody has decided, and a promise in the documents must hold (principle 5): it is left out.",
+  "ruling_files": [
+   "src/pyptr/_errors.py",
+   "src/pyptr/_gateway.py",
+   "src/pyptr/_gate.py",
+   "src/pyptr/_redact.py",
+   "src/pyptr/_session.py",
+   "src/pyptr/_system1.py",
+   "src/pyptr/_mcp/config.py",
+   "src/pyptr/_mcp/namespace.py",
+   "src/pyptr/_config.py",
+   "src/pyptr/_setup.py",
+   "src/pyptr/_providers/_cli.py",
+   "src/pyptr/_providers/openai.py",
+   "dev/CONTRACT.md",
+   "docs/changelog.md",
+   "tests/test_gate.py"
+  ]
  },
  {
   "id": "API-23",
@@ -217,7 +276,15 @@
   "check": "Ran it: pl.Series(answers) and pa.array(answers) give int64 1 and 0; numpy and pandas give bool. With one NoAnswer pyarrow raises ArrowInvalid, and polars did not fail here but made an object Series, so that detail is wrong. answers.kind is 'noul', and the word is in the fake's error text and in the public `decision` event. A polars Series as input already gives a boolean Series back.",
   "better_fix": "Add to_polars() beside to_pandas() (_series already handles polars) and name both in the class docstring. For the word: rename Decisions.kind to a private attribute (it is not in the documented Attributes; used in _system1.py at lines 145 to 279 and 1221), and write 'yes_no' for 'noul' only where people see it: the `decision` event and the fake's error text. Leave the wire format and q.kind alone, because cached answers and server replies use it.",
   "ruling": "The check's better fix. In `src/pyptr/_system1.py`: (1) `Decisions.to_polars(self) -> Any` beside `to_pandas()`: `import polars  # noqa: F401` and `return _series('polars', self)`, docstring `The plain values as a polars Series: Boolean, Enum or Float64.` The class docstring names both: `As a filter of a pandas or polars table, give answers.to_pandas(), answers.to_polars() or answers.to_numpy()`. (2) Rename the attribute `Decisions.kind` to `_kind` (class default, the uses at lines 145 to 162 and 244, and the update at line 1221). (3) In the `decision` event (line 1237) send `'yes_no'` where the kind is `'noul'`; in `_providers/fake.py:150` write `a yes or no question` for that kind. The wire format and `q.kind` stay. Contract: line 592 gets `_kind: str` and the method `to_polars`; R9 gets `.to_polars()` beside `.to_pandas()`; the comment of the `decision` event in `_types.py:309` says `kind (yes_no, choice or score)`. Tests: `to_polars()` of yes and no with one NoAnswer is a Boolean Series with a null; `tests/test_system1.py:642` expects `yes_no`.",
-  "ruling_why": "`pl.Series(answers)` gives the integers 1 and 0 without a word where numpy and pandas give bool, and the docs name only the pandas and numpy forms; `_series` handles polars already, so the method is one line (principle 3). `noul` is a word of one server's wire format and showed in an attribute, a public event and an error text of the fake; it is translated only where a person sees it, and the wire format and the cache keep it (principle 2). `kind` is not in the documented attributes, so making it private takes nothing from a user."
+  "ruling_why": "`pl.Series(answers)` gives the integers 1 and 0 without a word where numpy and pandas give bool, and the docs name only the pandas and numpy forms; `_series` handles polars already, so the method is one line (principle 3). `noul` is a word of one server's wire format and showed in an attribute, a public event and an error text of the fake; it is translated only where a person sees it, and the wire format and the cache keep it (principle 2). `kind` is not in the documented attributes, so making it private takes nothing from a user.",
+  "ruling_files": [
+   "src/pyptr/_system1.py",
+   "src/pyptr/_providers/fake.py",
+   "src/pyptr/_types.py",
+   "dev/CONTRACT.md",
+   "tests/test_system1.py",
+   "tests/test_fake.py"
+  ]
  },
  {
   "id": "X6-8",

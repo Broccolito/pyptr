@@ -1,0 +1,62 @@
+[
+ {
+  "kind": "need",
+  "from": "F12",
+  "item": "W2-9",
+  "file": "src/pyptr/_providers/codex.py",
+  "what": "Replace the comment above OFF, `# everything Codex can do by itself`, by `# what Codex can do by itself and lets us switch off; newer models still call our tools from JavaScript that it runs`",
+  "why": "Newer Codex models run in code mode, which OFF does not and cannot remove, so the comment is false."
+ },
+ {
+  "id": "X2-3",
+  "severity": "should",
+  "kind": "late",
+  "title": "System 1 sends the keys of a dict in clear, also when they are known secrets",
+  "where": "src/pyptr/_system1.py:439 (_plain)",
+  "evidence": "_plain() returns {str(name): _plain(value)}: values are redacted, keys are not. Probe wire.py: agent code called peter('Is it a dict key?', cfg, returns=bool, model='typesafe/jev-latest') with cfg = {<value of DEMO_SERVICE_TOKEN>: 1, ...}. The body for /v1/systemone was {\"model\":\"jev-latest\",\"state\":{\"input\":{\"<the secret in clear>\":1,...; the values of the same dict were replaced. The same with model='emulate:mistral/...' for {T: 1} and {'a': {T: 1}} (probe emu.py), so a chat provider gets it too. Text, list, table cell, bytes and exception inputs were clean. The limits in system-one.md say 'Labels and column names are sent as they are'; they do not name dict keys, and security.md does not mention any of it. A table with tokens as an index turned into a dict is an ordinary input. The chat routes redact keys.",
+  "fix": "return {redact(str(name)): _plain(value, depth + 1) ...}. Do the same for the column names in _records() and for the labels of the inputs, and then delete the sentence 'Labels and column names are sent as they are' or limit it to personal data. Add the dict key to the redaction test of System 1.",
+  "verdict": "confirmed",
+  "check": "Own probe (p3.py), with emulate:mistral and with typesafe/jev-latest. A dict key that is a known secret was in clear in the body on both routes; the value of the same kind of dict was replaced. The label of a named input (peter(..., **{T: 'v'})) was in clear on both. The chat route redacted the key. Not probed: column names in _records(); my table call sent no request. By reading, they are used as they are (str(name) at _system1.py:388). The table rows become dicts and pass _plain(), so the same change covers them there.",
+  "better_fix": "Right, with one limit. Redact keys in _plain(), which also covers table rows (each row is a dict). Do not redact inside _records(): two columns could become the same name after its duplicate check, and a value would be lost. For the same reason two secret keys of one dict must not fall onto one marker without notice. For the labels, redact in the last step of _states(). Then limit the sentence in system-one.md to personal data.",
+  "ruling": "The check's better fix, in this form. `src/pyptr/_system1.py`:\n(1) `_plain()`, the branch for `Mapping | list | tuple`: a list or tuple as today. For a Mapping: `names = redact([str(name) for name in x])` (one call for the whole dict); when `len(set(names)) == len(names)` return `{name: _plain(value, depth + 1) for name, value in zip(names, x.values(), strict=True)}`; otherwise fall through to `return redact(describe(x))`. So two keys that became one text lose nothing: the description shows both entries. Table rows are dicts and pass here; nothing changes in `_records()`.\n(2) `_states()`: the label of a named input is `re.sub(r\"[^A-Za-z0-9_]\", \"_\", redact(name))[:60]`. The loop that keeps labels apart stays.\n(3) docs/guide/system-one.md, Limits, first item: \"The inputs are sent, not described. Everything in a row or a text goes to the provider, with its labels, column names and dict keys. API keys and other secrets that pyptr recognizes are replaced, in names as in values. Remove what identifies a person, or use Clef.\"\n(4) tests/test_system1.py, in the redaction test: a dict key and a nested dict key that are known secrets, a secret as the name of a keyword input, and a dict with two keys in the format of a key, of which both values must still be sent.",
+  "ruling_why": "security.md promises that text which goes to a model is searched for known values; the chat route does it, System 1 skipped the keys (principles 5 and 8). Probe (p_keys.py): `_plain({T: 1, \"a\": {T: 2}})` returned the token as it is. `redact()` of a dict with two key-format keys kept one entry of two, so a plain `redact(str(name))` per key would lose a value without a word; `describe()` of the same dict showed both. One list call per dict cost 65 ms for 1000 rows of 20 columns, a call per key 344 ms, beside 432 ms that the cells cost today (principle 6: it grows with what is sent, not with the person's data). This is not the subject of SEC2-5 and D1-3: they leave values under secret-looking names alone; here the key itself is a known value. Touches R3b.",
+  "ruling_files": [
+   "src/pyptr/_system1.py",
+   "tests/test_system1.py",
+   "docs/guide/system-one.md"
+  ],
+  "was": "security"
+ },
+ {
+  "id": "X2-9",
+  "severity": "nice",
+  "kind": "late",
+  "title": "An emulated typed decision through Claude Code puts the question on the command line, where other users can read it",
+  "where": "src/pyptr/_providers/claude_code.py:80 (--json-schema); src/pyptr/_system1.py:774 (_schema)",
+  "evidence": "Probe argv.py with the stand-in claude command: peter('Does patient Ann Lee have sepsis?', 'text', returns=bool, model='emulate:claude-code/x'). The logged argv held the whole question in the --json-schema value, because _schema() puts the question and the criteria into the descriptions. The inputs go over standard input and were not there. codex.py says about its own settings 'a command line can be read by other users' and keeps logins off it, and the system prompt goes in a file for the same route.",
+  "fix": "Put the question into the message for this route: let _emulate() send the question and criteria in the user text (or the system prompt) and keep only the structure in the schema. That also shortens the schema for all routes. Check the effect on answers with the emulate tests.",
+  "verdict": "confirmed",
+  "check": "I ran the reviewer's probe again with the stand-in claude command: 'Ann Lee' from the question was in the argv, in the --json-schema value. The code agrees: _schema() puts the question and the criteria into the descriptions, and claude_code.py:80 puts the whole schema on the command line. The document itself goes over stdin.",
+  "better_fix": "The proposed fix changes the prompt of every emulated route, and with it the answers and tests/test_system1.py:1091-1093, for a fault of one route. It is not needed: _cli.py:432-433 already sends the whole schema with its descriptions in the message, over stdin, on this route. So only leave the 'description' entries out of the schema that claude_code.py puts on the command line. This also covers schemas of the person's own returns= classes. Take care to remove the keyword only, not a property that is named 'description'. Names of choices stay on the command line; the CLI needs them.",
+  "ruling": "The check's better fix: the command line carries the structure of a schema, never its texts. `src/pyptr/_providers/claude_code.py`: `_NAMED = (\"properties\", \"$defs\", \"definitions\", \"patternProperties\")  # their keys are names, not keywords` and `def _bare(schema: Any, names: bool = False) -> Any`, docstring `A schema without its descriptions. They hold the question and go with the message; other users can read a command line.` Body: for a dict, `{key: _bare(value, key in _NAMED and not names) for key, value in schema.items() if names or key != \"description\"}`; for a list, `[_bare(item) for item in schema]`; else the value. In `ClaudeTurn.start()`: `(\"--json-schema\", json.dumps(_bare(self.request.schema)))`. Nothing changes in `_system1._schema()` or in the prompt of any route: `Turn.prompt()` in `_cli.py` already sends the whole schema with its descriptions in the message, over standard input. tests/test_claude_code.py: the arguments of an emulated decision through the stand-in command hold neither the question nor a criterion; a property that is named `description` stays; the message holds the question.",
+  "ruling_why": "Confirmed by the reviewer and the check with the stand-in command: the whole question is in the value of `--json-schema`. The code already holds this rule for the same route: the system prompt goes in a file, and codex.py keeps logins off the command line because other users can read it (principles 3 and 8: an inconsistency the person cannot see). The first proposal would change the prompt of every emulated route and its tests for the fault of one route. One small function closes the class: questions, criteria and the descriptions of a person's own `returns=` class (principle 5). Names of choices stay; the command needs them.",
+  "ruling_files": [
+   "src/pyptr/_providers/claude_code.py",
+   "tests/test_claude_code.py"
+  ],
+  "was": "privacy"
+ },
+ {
+  "id": "X8-24",
+  "severity": "nice",
+  "kind": "late",
+  "title": "fake_codex says that every tool call was completed, also when the tool failed",
+  "where": "tests/fixtures/fake_codex.py:84",
+  "evidence": "Read, not run. The line has a fixed status='completed', also when pyptr's server answered with isError or the call was refused. All items have the id item_0. The stand-in never asks for the resource lists by itself, which the real program does; the live run found that defect (codex.py now has LISTINGS for it) and no test had seen it.",
+  "fix": "Take the status from the answer: failed when it has isError or there is none, as dev/reports/live-codex.json records it. Count the item ids. Let one default run ask for list_mcp_resources and list_mcp_resource_templates with server 'codex'.",
+  "verdict": "confirmed",
+  "check": "The fixed status and the fixed id item_0 are there. They hide nothing: _providers/codex.py reads the status only for file_change (tested with 'failed'), never for mcp_tool_call, and it never reads item ids. The part about the resource lists is out of date: test_a_look_at_mcp_resources_is_no_foreign_call in the working tree's tests/test_codex.py covers both names with server 'codex' (I did not find it under that name in f1d02f5).",
+  "better_fix": "At most one line in fake_codex.py: status 'failed' when there is no answer or its result has isError, else 'completed'. Leave the ids, and add no default run that asks for the resource lists.",
+  "was": "test"
+ }
+]

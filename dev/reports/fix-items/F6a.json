@@ -23,7 +23,13 @@
   "check": "Own probe: requests to openai/gpt-5.5 and openai/gpt-5.2 carry prompt_cache_options {'mode':'implicit'} and prompt_cache_breakpoint {'mode':'explicit'} on the system prompt. The API reference says prompt_cache_options is 'Supported for gpt-5.6 and later models' and that mode 'Defaults to implicit'. The caching guide's table says explicit breakpoints are 'Not supported' for GPT-5.5 and earlier. The official pages do not say whether the API refuses the fields. One post in OpenAI's community forum (thread 1387507) reports that a breakpoint makes gpt-5.5 return an error; I could not check this. If true, seven catalog models fail on every call, so one live call to gpt-5.5 should be made before the release.",
   "better_fix": "I checked the catalog values: price_cache_write is None for all seven models from gpt-5.2 to gpt-5.5-pro, and set for GPT-5.6 and later except gpt-6-astra-healthcare and gpt-6.1-sol-healthcare. Those two and unknown models only lose the extra breakpoint and keep the implicit one, which is harmless. The chat adapter already uses the same condition for cache_control. The expected body in the Responses body test loses prompt_cache_options.",
   "ruling": "The check's better fix. In `OpenAIResponses.body()` (`src/pyptr/_providers/openai.py:397`): `explicit = self.record.extra.get('explicit_cache_mode', False) and model.price_cache_write is not None`. Delete the two lines that set `body['prompt_cache_options'] = {'mode': 'implicit'}`; implicit is the documented default. The `prompt_cache_breakpoint` on the system prompt stays under `explicit`. Tests in `tests/test_openai.py`: the expected body (lines 244 to 262) loses `prompt_cache_options`; add that a request to `gpt-5.5` carries neither field and a request to a GPT-5.6 model carries the breakpoint. Update the lines that name the two fields in `dev/briefs/05-providers.md` (198, 231, 235) and `dev/briefs/03-prompt.md` (239).",
-  "ruling_why": "The two fields are for GPT-5.6 and later, and pyptr sent them to the seven older models of its catalog (gpt-5.2 to gpt-5.5-pro). The catalog already tells the groups apart: my probe shows `price_cache_write` is None for exactly these seven and set from GPT-5.6 on, except two healthcare models, which only lose the extra breakpoint. The chat adapter uses the same condition, so this is one rule and no new table (principle 1). Tests stay offline (principle 9); whether the API refuses the fields on gpt-5.5 can only be seen in a live call, which is the maintainer's."
+  "ruling_why": "The two fields are for GPT-5.6 and later, and pyptr sent them to the seven older models of its catalog (gpt-5.2 to gpt-5.5-pro). The catalog already tells the groups apart: my probe shows `price_cache_write` is None for exactly these seven and set from GPT-5.6 on, except two healthcare models, which only lose the extra breakpoint. The chat adapter uses the same condition, so this is one rule and no new table (principle 1). Tests stay offline (principle 9); whether the API refuses the fields on gpt-5.5 can only be seen in a live call, which is the maintainer's.",
+  "ruling_files": [
+   "src/pyptr/_providers/openai.py",
+   "tests/test_openai.py",
+   "dev/briefs/05-providers.md",
+   "dev/briefs/03-prompt.md"
+  ]
  },
  {
   "id": "W2-5",
@@ -73,7 +79,18 @@
   "check": "Own probe: a server that always answers 500 with x-should-retry: false got 12 requests in 15.6 s. With max_attempts=1 a persistent 529 still got 3 requests in 6.1 s, so the setting does not limit the number. docs/guide/models.md:411 says 'up to four times in all'; docs/guide/configuration.md:223 calls max_attempts the tries of a request. platform.claude.com/docs/en/api/errors says 'Without the SDK, follow x-should-retry and retry-after'. The two layers are deliberate in the code (_loop.py:53, 'after those of the adapter'), so the documentation and the code disagree.",
   "better_fix": "Use the flag of finding 1: the adapter reports retryable=False when its own attempts are used up, and the loop obeys it. test_passing_errors_are_tried_again and test_third_failure_ends_the_run use the fake provider without a flag and keep passing. In status_error() let x-should-retry replace only the status test; keep the FINAL text test and the max_retry_delay limit after it. Note the cost: a run then gives up on an overloaded provider after about 3.5 s instead of 15 s unless the server sends retry-after. If that is too short for unattended runs, raise the default of max_attempts and the sentence in models.md together.",
   "ruling": "One flag, set by the adapter and obeyed by the loop. This ruling now holds the whole change for W1-4, SIMPLE-0 and W1-1. (1) `status_error()` in `src/pyptr/_providers/_http.py`: `told = {'true': True, 'false': False}.get(headers.get('x-should-retry', '').lower())`; `again = (status in (408, 409, 429) or status >= 500) if told is None else told`; then `again = again and not FINAL.search(raw)`. The `max_retry_delay` rule after it stays. (2) `Adapter.stream()` in `src/pyptr/_providers/openai.py`: `begun = False` before the `try`; inside it `events = with_retries(attempt, cancel=request.cancel, on_retry=request.options.get('on_retry'))`, then `begun = True`, then `yield from events`. `with_retries()` returns only when the stream has yielded its first item, so `begun` says that the reply had begun. In `except ProviderError as error:` after `message = reply.failed(error)`: `message.meta['retryable'] = error.retryable and begun`. So an error on which `with_retries()` gave up is final, and a reply that broke off later keeps the error's own flag. (3) `src/pyptr/_loop.py:520`: `if failures == RETRIES or not reply.meta.get('retryable', retryable(text)):`. The text test and `RETRIES` stay for replies without the flag: the Claude Code and Codex routes, the fake, plugin providers and an error event inside a stream. The run-level loop is not removed and no `final` mark is added. `max_attempts` stays 4. (4) Documents, two sentences that say the same. `docs/guide/models.md:411`: `Requests that fail for a passing reason, such as a rate limit, are tried again first, up to four times in all (max_attempts). A reply that breaks off part-way is asked for again, up to twice.` `docs/guide/configuration.md`, row `max_attempts`: `Tries of a request that fails for a passing reason before its reply begins. A reply that breaks off later is asked for again up to two times.` (5) Contract, one text only, in section 3 after line 330: `The failed Message of an HTTP adapter carries meta[\"retryable\"]: False when with_retries() gave up, else the flag of the error that cut the reply. The loop repeats a request at most twice, and only when the flag is True, or, without the flag, when retryable(text) says so. status_error() obeys the header x-should-retry.` No second sentence at the `with_retries` line of A4. (6) Tests: a 500 with `x-should-retry: false` gets 1 request; a 503 that stays gets exactly `max_attempts` requests; a 429 with `retry-after: 3600` gets 1; a reply cut after its first event is asked again, at most twice; the retry tests with the fake in `tests/test_loop.py` stay as they are.",
-  "ruling_why": "A refused request was sent 12 times, the product of two layers (4 in `with_retries()` times 3 in the loop), where models.md says `up to four times in all` and configuration.md calls `max_attempts` the tries of a request; with `max_attempts=1` it was still 3. The sentence and the setting must hold (principle 5), and one count replaces two (principle 1). The provider's own page asks clients to follow `x-should-retry`. R1 and R2 ruled the same mark for W1-4 and SIMPLE-0 but gave two contract texts and disagreed on models.md (one changed it, one said it stays). This is the one text for each place. `begun` is taken in R2's exact form. The cost: a run gives up on an overloaded provider sooner."
+  "ruling_why": "A refused request was sent 12 times, the product of two layers (4 in `with_retries()` times 3 in the loop), where models.md says `up to four times in all` and configuration.md calls `max_attempts` the tries of a request; with `max_attempts=1` it was still 3. The sentence and the setting must hold (principle 5), and one count replaces two (principle 1). The provider's own page asks clients to follow `x-should-retry`. R1 and R2 ruled the same mark for W1-4 and SIMPLE-0 but gave two contract texts and disagreed on models.md (one changed it, one said it stays). This is the one text for each place. `begun` is taken in R2's exact form. The cost: a run gives up on an overloaded provider sooner.",
+  "ruling_files": [
+   "src/pyptr/_providers/_http.py",
+   "src/pyptr/_providers/openai.py",
+   "src/pyptr/_loop.py",
+   "docs/guide/models.md",
+   "docs/guide/configuration.md",
+   "dev/CONTRACT.md",
+   "tests/test_http.py",
+   "tests/test_loop.py",
+   "tests/test_openai.py"
+  ]
  },
  {
   "id": "W1-8",
@@ -171,7 +188,11 @@
   "check": "grep over src, tests, docs and dev/*.md finds supports_tool_choice only in src/pyptr/data/providers.json:133 and in a comment at tests/test_openai.py:1003. No code reads it and no request sends tool_choice.",
   "better_fix": "Delete the key and only the trailing comment in the test. The assertion '\"tool_choice\" not in body' may stay.",
   "ruling": "Delete the key `\"supports_tool_choice\": false` and the comma before it in src/pyptr/data/providers.json (line 133). Delete the trailing comment `# supports_tool_choice` in tests/test_openai.py (line 1002); the assertion stays.",
-  "ruling_why": "No code reads the key: it appears once in the table and once in a test comment. A switch that does nothing misleads whoever edits the table and is dead data (1, 10)."
+  "ruling_why": "No code reads the key: it appears once in the table and once in a test comment. A switch that does nothing misleads whoever edits the table and is dead data (1, 10).",
+  "ruling_files": [
+   "src/pyptr/data/providers.json",
+   "tests/test_openai.py"
+  ]
  },
  {
   "id": "W2-12",
@@ -197,7 +218,24 @@
   "check": "Read the calls, and saw one: the warning of permissions() names src/pyptr/_gate.py:356 as its place, not the user's line. All use UserWarning except _session.py:67. No page says what may change between releases. I count a few more calls than 13. A PyptrWarning(UserWarning) could also be added later without a break, so only the wrong place and the missing sentences matter now.",
   "better_fix": "",
   "ruling": "No warning class. (1) One helper in `src/pyptr/_errors.py`: `def warn(text: str, category: type[Warning] = UserWarning) -> None`, docstring `A warning at the line of the person's code that called pyptr.`, body `warnings.warn(text, category, stacklevel=2, skip_file_prefixes=(os.path.dirname(__file__),))`. Replace `_gateway._warn` and every direct `warnings.warn(...)` in `src/pyptr` by it: `_gate.py:301`, `_redact.py:144`, `_session.py:67` (with `RuntimeWarning`), `_system1.py:1214` and `1217`, `_mcp/config.py:208` and `479`, `_mcp/namespace.py:374` and `468`, `_config.py:443`, `453`, `643` and `814`, `_setup.py:829`, and the fallback `warnings.warn` in `_providers/_cli.py:445` and `_providers/openai.py:654`. The `stacklevel` numbers go. Contract section 3, `_errors`: add the line of `warn`. Test: the warning of `pyptr.permissions()` for an allow rule in a project that is not trusted names the test's own file. (2) `docs/changelog.md`, under 0.1.0, a short part `What is public`: `Public are the names in pyptr.__all__, the members of peter, and what the reference pages describe, with the files they describe. Names that begin with an underscore, the modules pyptr._*, and attributes that the reference does not list are internal and can change in any release.` No sentence on deprecation.",
-  "ruling_why": "About fourteen warnings named a line inside pyptr, so a person could not see which call caused them, and Python's rule of one warning per line did not work for their own line. One helper with `skip_file_prefixes` (Python 3.12, the floor) replaces the guessed stack levels: one rule and less code (principle 1). As the check says, a `PyptrWarning` can be added later without breaking anyone, so it is not added. The sentence on what is public is needed before the freeze (principle 3) and serves API-11. A promise on deprecation is a policy that nobody has decided, and a promise in the documents must hold (principle 5): it is left out."
+  "ruling_why": "About fourteen warnings named a line inside pyptr, so a person could not see which call caused them, and Python's rule of one warning per line did not work for their own line. One helper with `skip_file_prefixes` (Python 3.12, the floor) replaces the guessed stack levels: one rule and less code (principle 1). As the check says, a `PyptrWarning` can be added later without breaking anyone, so it is not added. The sentence on what is public is needed before the freeze (principle 3) and serves API-11. A promise on deprecation is a policy that nobody has decided, and a promise in the documents must hold (principle 5): it is left out.",
+  "ruling_files": [
+   "src/pyptr/_errors.py",
+   "src/pyptr/_gateway.py",
+   "src/pyptr/_gate.py",
+   "src/pyptr/_redact.py",
+   "src/pyptr/_session.py",
+   "src/pyptr/_system1.py",
+   "src/pyptr/_mcp/config.py",
+   "src/pyptr/_mcp/namespace.py",
+   "src/pyptr/_config.py",
+   "src/pyptr/_setup.py",
+   "src/pyptr/_providers/_cli.py",
+   "src/pyptr/_providers/openai.py",
+   "dev/CONTRACT.md",
+   "docs/changelog.md",
+   "tests/test_gate.py"
+  ]
  },
  {
   "id": "API-23",
@@ -211,7 +249,15 @@
   "check": "Ran it: pl.Series(answers) and pa.array(answers) give int64 1 and 0; numpy and pandas give bool. With one NoAnswer pyarrow raises ArrowInvalid, and polars did not fail here but made an object Series, so that detail is wrong. answers.kind is 'noul', and the word is in the fake's error text and in the public `decision` event. A polars Series as input already gives a boolean Series back.",
   "better_fix": "Add to_polars() beside to_pandas() (_series already handles polars) and name both in the class docstring. For the word: rename Decisions.kind to a private attribute (it is not in the documented Attributes; used in _system1.py at lines 145 to 279 and 1221), and write 'yes_no' for 'noul' only where people see it: the `decision` event and the fake's error text. Leave the wire format and q.kind alone, because cached answers and server replies use it.",
   "ruling": "The check's better fix. In `src/pyptr/_system1.py`: (1) `Decisions.to_polars(self) -> Any` beside `to_pandas()`: `import polars  # noqa: F401` and `return _series('polars', self)`, docstring `The plain values as a polars Series: Boolean, Enum or Float64.` The class docstring names both: `As a filter of a pandas or polars table, give answers.to_pandas(), answers.to_polars() or answers.to_numpy()`. (2) Rename the attribute `Decisions.kind` to `_kind` (class default, the uses at lines 145 to 162 and 244, and the update at line 1221). (3) In the `decision` event (line 1237) send `'yes_no'` where the kind is `'noul'`; in `_providers/fake.py:150` write `a yes or no question` for that kind. The wire format and `q.kind` stay. Contract: line 592 gets `_kind: str` and the method `to_polars`; R9 gets `.to_polars()` beside `.to_pandas()`; the comment of the `decision` event in `_types.py:309` says `kind (yes_no, choice or score)`. Tests: `to_polars()` of yes and no with one NoAnswer is a Boolean Series with a null; `tests/test_system1.py:642` expects `yes_no`.",
-  "ruling_why": "`pl.Series(answers)` gives the integers 1 and 0 without a word where numpy and pandas give bool, and the docs name only the pandas and numpy forms; `_series` handles polars already, so the method is one line (principle 3). `noul` is a word of one server's wire format and showed in an attribute, a public event and an error text of the fake; it is translated only where a person sees it, and the wire format and the cache keep it (principle 2). `kind` is not in the documented attributes, so making it private takes nothing from a user."
+  "ruling_why": "`pl.Series(answers)` gives the integers 1 and 0 without a word where numpy and pandas give bool, and the docs name only the pandas and numpy forms; `_series` handles polars already, so the method is one line (principle 3). `noul` is a word of one server's wire format and showed in an attribute, a public event and an error text of the fake; it is translated only where a person sees it, and the wire format and the cache keep it (principle 2). `kind` is not in the documented attributes, so making it private takes nothing from a user.",
+  "ruling_files": [
+   "src/pyptr/_system1.py",
+   "src/pyptr/_providers/fake.py",
+   "src/pyptr/_types.py",
+   "dev/CONTRACT.md",
+   "tests/test_system1.py",
+   "tests/test_fake.py"
+  ]
  },
  {
   "id": "W1-9",

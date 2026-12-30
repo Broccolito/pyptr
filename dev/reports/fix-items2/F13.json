@@ -1,0 +1,99 @@
+[
+ {
+  "kind": "new",
+  "found_by": "the tester of F3c.3",
+  "title": "The guard test that API-24 rules (every name in pyptr.__all__ has a docstring that does not begin with its own signature) does not exist",
+  "where": "tests/test_public.py",
+  "how_to_see": "grep -n '__doc__' tests/test_public.py finds nothing. My own script over pyptr.__all__ passes today, so only the guard is missing.",
+  "severity": "nice"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F3c.3",
+  "title": "The two checks that API-15 rules for tests/typed_use.py are missing: a function under @pyptr.tool(readonly=True) called with a wrong argument, and peter('x', mode='atuo'), both with type: ignore[arg-type]",
+  "where": "tests/typed_use.py",
+  "how_to_see": "grep -n 'atuo\\|arg-type' tests/typed_use.py finds nothing. The file has only a bare @pyptr.tool and a correct call.",
+  "severity": "nice"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F6b.2",
+  "title": "REVIEWED lacks the facts of W1-13 and W1-14, so the next rebuild of the catalog would undo both. Lane F13; still open when I finished.",
+  "where": "dev/catalog.py, REVIEWED['google'] and REVIEWED['anthropic']['claude-mythos-5-2']",
+  "how_to_see": "Compare catalog.REVIEWED with json.loads(gzip.decompress(models.json.gz))['reviewed']: they differ in exactly these places. Add gemma-4-31b-it and gemma-4-26b-a4b-it with {'levels': ['minimal', 'high']}; give claude-mythos-5-2 'prices': [['', 0, 8, 40, 0.2, 10]] and 'structured': True. Do not rebuild the data file. Afterwards the two must be equal.",
+  "severity": "should"
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F10c.1",
+  "title": "The release check of the wheel closes the input of `pyptr mcp` at once, so a cold start has only 2 s to answer",
+  "where": ".github/workflows/release.yml, step 'The wheel starts the MCP server in a clean environment'",
+  "how_to_see": "Read, not run. The step pipes one echo into `uvx ... pyptr mcp | grep setup_guide`. The bridge gives open calls LAST = 2 s after the end of the input. test_bundle failed for that reason with a python call; tools/list does less work, so this step may be fast enough. Proposal: keep the input open for some seconds, for example `(echo '...'; sleep 20) | ...`.",
+  "severity": "nice"
+ },
+ {
+  "kind": "open",
+  "unverified_repair": false,
+  "id": "PARITY-9",
+  "wrong": "dev/PARITY.md is not generated again, and the four parity_lines of the ruling are in no report. The files are closed to lane F13.",
+  "how_to_see": "grep -n '^Rows' dev/PARITY.md prints 'Rows: 606'; lines 181, 614, 615 and 800 still say needs K2, needs D or needs P5.",
+  "proposal": "Integrator: put the four strings of the engineer's request under the key \"parity_lines\" in the JSON object of this round's report in dev/reports/, then run python3 dev/parity.py. Tried in a scratch copy: exactly the ruled lines change."
+ },
+ {
+  "kind": "open",
+  "unverified_repair": false,
+  "id": "PKG-7",
+  "wrong": "The PyPI files of 0.1.0 would get no attestations, and they cannot be added afterwards.",
+  "how_to_see": "The last line of .github/workflows/release.yml is uv publish --trusted-publishing always dist/*.whl dist/*.tar.gz.",
+  "proposal": "Integrator, with network access and before the first publish: look up the full commit id of pypa/gh-action-pypi-publish v1.14.3 on GitHub. In the job pypi remove the setup-uv step, replace the uv publish line by `rm dist/pyptr.brxt dist/SHA256SUMS`, and add the step `uses: pypa/gh-action-pypi-publish@<commit id>  # v1.14.3`."
+ },
+ {
+  "kind": "open",
+  "unverified_repair": false,
+  "id": "L-68",
+  "wrong": "The file .python-version is missing and is in no lane's file list.",
+  "how_to_see": "ls .python-version. In a folder without it, uv python find --offline on this machine gives python3.15t.",
+  "proposal": "Integrator: add it with the one line 3.13. UV_PYTHON wins over the file for uv sync and uv run (tried with uv 0.14.0); look at the Python version that pytest prints in the 3.12, 3.14 and 3.15 jobs of the first CI run to confirm it for setup-uv."
+ },
+ {
+  "kind": "new",
+  "found_by": "the tester of F13.2",
+  "title": "A probe file lies in the repository",
+  "where": "dev/reports/x8/test_u8.py",
+  "how_to_see": "git status shows dev/reports/x8/ as untracked; ruff check dev reports many errors in it. It should not be committed.",
+  "severity": "nice"
+ },
+ {
+  "id": "PKG-0",
+  "severity": "should",
+  "kind": "late",
+  "title": "The name pyptr is unclaimed on PyPI while public manifests and the README already run it: whoever registers it first runs code on users' machines",
+  "where": "plugins/pyptr/.claude-plugin/plugin.json:13",
+  "evidence": "Worse than recorded in docs-rulings.json, which says only that the plugins cannot start before the PyPI release. Checked: https://pypi.org/pypi/pyptr/json answers 'Not Found'. The GitHub repository is PUBLIC (gh repo view), and .claude-plugin/marketplace.json and .agents/plugins/marketplace.json are on main. So `claude plugin marketplace add Broccolito/pyptr` works today and installs a plugin that starts `uvx pyptr@0.1.0 mcp`. README.md:28 also shows `pip install pyptr` above the 'not on PyPI yet' note. Today both fail. If a stranger registers pyptr 0.1.0, both run the stranger's code with the user's rights. A PyPI 'pending publisher' does not reserve the name (docs.pypi.org, 'Creating a PyPI project with a trusted publisher'). The hijack was reasoned from these facts, not tried.",
+  "fix": "Maintainer: make the first PyPI upload before any announcement, since only an upload claims the name. Until then, either take the two marketplace files off main, or let the manifests start `uvx --from git+https://github.com/Broccolito/pyptr pyptr mcp`. In README.md put the status note before `pip install pyptr`, or remove that line until the release.",
+  "verdict": "confirmed",
+  "check": "pypi.org/pypi/pyptr/json returns 404. `uvx pyptr@0.1.0 --version` says pyptr was not found in the registry. The GitHub API says the repository is public, with no tags or releases. Both marketplace files are tracked at this commit, and both plugin.json files start `uvx pyptr@0.1.0 mcp`. PyPI's documentation says a pending publisher does not reserve the name. The hijack itself is reasoned, not tried. It is not a defect of the 0.1.0 artifact: the first upload closes it. So I rank it 'should', but it is urgent for the maintainer and must come before any announcement. The plugin part is already in docs-rulings.json; the hijack risk is new.",
+  "better_fix": "The root fix is the first PyPI upload, by the maintainer, before any announcement. In the repository change only README.md: until the release, put the status note before `pip install pyptr`, or drop that line. Do not change the manifests. `uvx --from git+...` breaks test_manifests in tests/test_mcp_bridge.py, which requires `uvx pyptr@<version> mcp`. dev/plugins.py also writes the version by matching `pyptr@`, and the command would run an unpinned main. Taking the marketplace files off main breaks test_the_repository_has_the_current_plugin_files and `dev/plugins.py --check` in release.yml. If the upload must wait long, the maintainer can accept that second change together with its test.",
+  "ruling": "The maintainer decided (29 Dec 2026): 0.1.0 is published to PyPI before anybody is told about the repository; the upload is the maintainer's own step, and until then nobody is told to add the marketplace. For the engineers: move the status note above the install command: in README.md the section `status` goes before the `pip install pyptr` block, and in docs/guide/getting-started.md and docs/guide/jupyter.md the include line goes before the command. Do not change the manifests to `uvx --from git+...`.",
+  "ruling_why": "The name is free on PyPI, the repository is public, and its plugin files start `uvx pyptr@0.1.0 mcp`. Whoever registers the name first runs code on the machines of people who follow the README or add the plugin. The closing act is an upload that only the maintainer can make, and taking the marketplace files off main removes something users can see (principle 10).",
+  "ruling_files": [
+   "README.md",
+   "docs/guide/getting-started.md",
+   "docs/guide/jupyter.md"
+  ],
+  "was": "security"
+ },
+ {
+  "id": "X8-23",
+  "severity": "nice",
+  "kind": "late",
+  "title": "fake_claude asks for its tools later than the real program does",
+  "where": "tests/fixtures/fake_claude.py (the `early` option)",
+  "evidence": "Read against dev/reports/live-claude-code.json, not run. The real program asks pyptr's tool server while the message is still arriving. The stand-in asks after the message has ended, unless a test sets `early`. So most tests run an order of events that does not happen, and the live run lost an interrupted call. The stand-in also never sends whole assistant lines or rate-limit lines unless a script holds them.",
+  "fix": "Make the early order the default and give the late one a name. Send one rate-limit line and the whole assistant line in every run, as the recorded events have them.",
+  "verdict": "confirmed",
+  "check": "True as a description: `early` is off by default. But both orders are tested. test_tool_calls_run_on_the_calling_thread runs with early False and True, test_a_call_that_ran_before_the_turn_broke_off_is_told uses early, and the interrupted call has its own test in the loop tests. Rate-limit lines have tests of their own. I made early the default: 67 of 68 tests of test_claude_code.py pass and test_a_kernel_that_stops_at_a_message_stops_its_calls fails, because its count of calls depends on the late order. So no hidden defect of the source came out.",
+  "better_fix": "Make early the default with step.get('early', True), give that one test \"early\": False or a new expected count, and keep the parametrized test for both orders. Do not add rate-limit and whole assistant lines to every run: the tests that need them send them already.",
+  "was": "test"
+ }
+]
