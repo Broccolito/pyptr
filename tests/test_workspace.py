@@ -21,6 +21,7 @@ from pyptr._workspace import (
     caller_frame,
     diff,
     environment_block,
+    has_locals,
     of_frame,
     snapshot,
     user_ran,
@@ -53,6 +54,27 @@ def test_caller_frame_when_every_caller_is_a_package(monkeypatch):
 def test_of_frame_at_the_top_is_the_real_namespace():
     exec("import sys; ns = of(sys._getframe()); ns['made'] = 1", g := {"of": of_frame})
     assert g["made"] == 1 and g["ns"] is g
+
+
+@pytest.mark.parametrize("code", ["[work() for x in 'ab']", "{x: work() for x in 'ab'}", "{work() for x in 'ab'}"])
+def test_a_comprehension_at_module_level_has_the_namespace_of_the_module(code):
+    def work():
+        frame = sys._getframe(1)
+        assert not has_locals(frame)
+        evaluate("count += 1; made = 41", of_frame(frame))
+
+    exec(code, g := {"work": work, "count": 0})
+    assert (g["count"], g["made"]) == (2, 41)
+
+
+def test_what_has_variables_of_its_own():
+    look = {"has": has_locals, "of": of_frame, "frame": sys._getframe}
+    exec("class A:\n    mine = 1\n    seen = has(frame()), of(frame())", g := dict(look))
+    assert g["A"].seen[0] and g["A"].seen[1]["mine"] == 1
+    exec("seen = has(frame()), of(frame())", dict(look), mine := {"mine": 2})  # as at the prompt of pdb
+    assert mine["seen"][0] and mine["seen"][1]["mine"] == 2
+    assert all(has_locals(sys._getframe()) for _ in "ab")
+    assert [(has_locals(sys._getframe()), of_frame(sys._getframe())["g"] is g) for _ in "a"] == [(True, True)]
 
 
 def test_function_caller():
@@ -136,6 +158,36 @@ def test_layer_keeps_what_decorated_functions_use():
     assert (child.ns["f"](), child.ns["h"]()) == (2, 6) and "unused" not in child.ns
 
 
+def test_layer_keeps_what_functions_inside_other_objects_use():
+    names = dict.fromkeys("abcdefghi", 1)
+    child = Layer({"__name__": "__main__", **names, "unused": 3, "rows": [0] * 1_000_000})
+    code = """
+import functools
+def twice(g):
+    def run(): return 2 * g()
+    return run
+in_dict = {"f": lambda: a}
+in_list = [({"f": [lambda: b]},)]
+@twice
+def decorated(): return c
+def default(f=lambda: d, *, g=lambda: e): return f() + g()
+def add(f, x, *, g): return f() + x + g() + h
+partial = functools.partial(add, lambda: f, 1, g=lambda: g)
+def outer():
+    def inner(): return i if True else late
+    return inner
+    late = 1
+closed = outer()
+del add
+own = rows
+"""
+    evaluate(code, child.ns)
+    child.trim()
+    ns = child.ns
+    assert (ns["in_dict"]["f"](), ns["in_list"][0][0]["f"][0](), ns["decorated"](), ns["default"]()) == (1, 1, 2, 2)
+    assert (ns["partial"](), ns["closed"]()) == (4, 1) and "unused" not in ns
+
+
 class Anything:
     """Answers to any attribute with a new object, as `mock.call` and XML-RPC proxies do."""
 
@@ -172,12 +224,24 @@ def changes(before_code, code):
     return found.added, sorted(found.modified), found.removed
 
 
+@pytest.mark.skipif(sys.version_info < (3, 15), reason="`lazy import` is new in 3.15")
+def test_a_lazy_import_is_a_module_and_not_an_object():
+    ns = {"__name__": "__main__"}
+    exec("lazy import colorsys as c", ns)
+    before = snapshot(ns)
+    assert not before.rows and 'objects="0"' in workspace_block(ns)
+    exec("c.rgb_to_hsv", ns)
+    assert not diff(before, snapshot(ns))
+
+
 def test_diff():
     before = "x = 1\ny = [1, 2]\nz = 'a'\nf = len\nd = {}"
     assert changes(before, "import os\n_p = 1\nw = 5\ny.append(3)\ndel z\nd['k'] = 1") == (["w"], ["d", "y"], ["z"])
     assert changes(before, "x\ny\nlen(d)") == ([], [], [])
     assert changes("x = 1.5", "x = x + 1; x = x + 1") == ([], ["x"], [])
     assert changes("l = [3, 1, 2]", "l.sort()") == ([], ["l"], [])
+    for same in ("n = 1", "for n in (0, 1): pass", "n = 1 / 0", "with open('/no/file') as n: pass"):
+        assert changes("n = 1", same) == ([], [], []), same
     assert changes("class A: pass\na = A(); a.v = 1", "a.v = 2") == ([], ["a"], [])
     assert changes("class A:\n    def fit(self): self.w = 1\na = A()", "a.fit()") == ([], ["a"], [])
 
@@ -250,6 +314,14 @@ def test_edits_of_arrays_and_frames_between_prompts():
     apart["b"] = [2]
     assert not edited(apart, lambda x: x._consolidate_inplace())  # pandas does this when it reads
     assert edited(pd.DataFrame(np.zeros((3, 20_000))), lambda x: x.iloc.__setitem__((slice(None), slice(None)), 1))
+
+
+def test_a_series_is_read_once():
+    np, pd = pytest.importorskip("numpy"), pytest.importorskip("pandas")
+    text = [f"row {i}" for i in range(10_000)]
+    for x in (pd.Series(text), pd.Series(text, dtype=object), pd.Series(np.arange(10_000.0))):
+        assert len(snapshot({"x": x}).rows["x"][2][-1]) == 1  # not once for each row, which took a minute
+        assert edited(x, lambda x: x.iloc.__setitem__(1, x.iloc[2]))
 
 
 def test_edits_of_other_objects_between_prompts():
@@ -448,6 +520,23 @@ def test_user_ran(monkeypatch):
     assert len(user_ran(0)) == 1 and "sk-" not in user_ran(0)[0]
     monkeypatch.setattr(_workspace, "_cells", lambda: [f"x = {i}" for i in range(50)])
     assert len(user_ran(0)) == 20 and user_ran(49) == ["x = 49"]
+
+
+@pytest.mark.parametrize(
+    "statement, told",
+    [
+        ("password='swordfish99'", "password = [a secret]"),
+        ("db_password: str = b'swordfish99'", "db_password: str = [a secret]"),
+        ("cfg.api_key = 'swordfish99'", "cfg.api_key = [a secret]"),
+        ("con = connect(host='db', password='swordfish99')", "con = connect(host='db', password=[a secret])"),
+        ("df.sort_values('a',  key=len)", "df.sort_values('a', key=len)"),
+        ("cfg = {'password':'x'}", "cfg = {'password':'x'}"),
+        ("max_tokens=9; primary_key = 3", "max_tokens=9"),
+    ],
+)
+def test_user_ran_hides_texts_under_secret_names(monkeypatch, statement, told):
+    monkeypatch.setattr(_workspace, "_cells", lambda: [statement])
+    assert user_ran(0)[0] == told
 
 
 # ---------------------------------------------------------------- in a session

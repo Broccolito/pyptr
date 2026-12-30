@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import warnings
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from pyptr import _config, _lane, _mcp
+from pyptr import _config, _lane, _mcp, _redact
 from pyptr._errors import ConfigError, McpError, PermissionDenied
 from pyptr._mcp.config import current, expand, load
 
@@ -54,7 +55,24 @@ def test_placeholders(monkeypatch, isolated):
     assert expand("${env:B}${UNSET}!") == "wrong!"
     assert expand("${userHome}/x") == f"{Path.home()}/x"
     assert expand("${B:-other} ${UNSET:-{}} ${UNSET:-a{b}") == "wrong {} ${UNSET:-a{b}"
+    unset = []
+    assert expand("${UNSET}${NOR_THIS:-}${B:-${NOR_THAT}}${ALSO:-${UNSET2}}${workspaceFolder}", unset)
+    assert unset == ["UNSET", "UNSET2"]
     assert expand("${input:key} $B {B}") == "${input:key} $B {B}"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="it finds the home folder in another way")
+@pytest.mark.parametrize("ask", [load, lambda: expand("${userHome}")])
+def test_without_a_home_folder_the_error_says_what_to_set(monkeypatch, ask):
+    import pwd
+
+    def unknown(uid):
+        raise KeyError(uid)
+
+    monkeypatch.delenv("HOME")
+    monkeypatch.setattr(pwd, "getpwuid", unknown)
+    with pytest.raises(ConfigError, match=r"^There is no home folder\.\nSet HOME to a folder\.$"):
+        ask()
 
 
 # ---- reading
@@ -148,6 +166,39 @@ def test_a_project_needs_trust(isolated):
     assert current("team").command == "team"
 
 
+def test_keys_written_in_the_files_are_known_to_redaction(isolated):
+    put(
+        _config.home() / "mcp.json", servers(a={"command": "a", "env": {"DB_PASS": "two words 1", "MODE": "ordinary1"}})
+    )
+    put(
+        Path.home() / ".cursor/mcp.json",
+        servers(b={"url": "http://x", "headers": {"X-Api-Key": "q8Vtq8Vt", "Authorization": "Lab m4Kpm4Kp"}}),
+    )
+    put(".mcp.json", servers(c={"command": "c", "env": {"API_KEY": "treatment", "B_TOKEN": "${B:-placeholder}"}}))
+    load()
+    shown = _redact.redact("two words 1, ordinary1, q8Vtq8Vt, m4Kpm4Kp, Lab, treatment, placeholder")
+    assert shown == (
+        "[secret:DB_PASS], ordinary1, [secret:X-Api-Key], [secret:Authorization], Lab, treatment, placeholder"
+    )  # a project without trust cannot have words replaced
+    _config.trust()
+    load()
+    assert _redact.redact("treatment, ${B:-placeholder}") == "[secret:API_KEY], ${B:-placeholder}"
+
+
+def test_keys_in_an_address_are_known_to_redaction(isolated):
+    url = "http://x/mcp?profile=ordinary1&api_key={}&exaApiKey=m4K%2Fp+m4Kp&empty#top"
+    put(Path.home() / ".claude.json", servers(a={"url": url.format("q8Vtq8Vt")}, b={"url": "http://[broken?token="}))
+    put(".mcp.json", servers(c={"url": url.format("treatment")}, d={"url": "http://x?token=${T:-placeholder}"}))
+    load()
+    assert _redact.redact(f"{url.format('q8Vtq8Vt')} m4K/p+m4Kp treatment") == (
+        "http://x/mcp?profile=ordinary1&api_key=[secret:api_key]&exaApiKey=[secret:exaApiKey]&empty#top "
+        "[secret:exaApiKey] treatment"
+    )  # a project without trust cannot have words replaced
+    _config.trust()
+    load()
+    assert _redact.redact("treatment placeholder") == "[secret:api_key] placeholder"
+
+
 def test_servers_of_plugins(isolated):
     lab = _config.home() / "plugins/lab"
     script = {"command": "${CLAUDE_PLUGIN_ROOT}/serve", "args": ["--db", "${DB}"], "env": {"K": "${K}"}}
@@ -175,7 +226,7 @@ def test_what_cannot_be_used():
         "old": {"type": "sse", "url": "http://x/sse"},
         "asks": {"command": "x", "env": {"K": "${input:key}"}},
         "empty": {},
-        "odd": {"command": "x", "args": "no list", "env": ["no"], "protocol": "x", "exposure": "x", "toolExposure": 1},
+        "odd": {"command": "x", "args": "no list", "env": ["no"], "protocol": "x", "toolExposure": 1},
     }
     put(_config.home() / "mcp.json", servers(**entries, text="no object"))
     found = load()
@@ -190,6 +241,25 @@ def test_what_cannot_be_used():
     }
     assert "Streamable HTTP endpoint" in found["old"].problem[1]
     assert (found["odd"].args, found["odd"].protocol, found["odd"].exposure) == ((), "auto", None)
+
+
+def test_an_unknown_exposure_is_read_as_hidden():
+    file, locked = _config.home() / "mcp.json", {"command": "a", "exposure": "locked", "toolExposure": {"rm": "never"}}
+    put(file, servers(s=locked, plain={"command": "b"}))
+    put(Path.home() / ".claude.json", servers(other=locked | {"command": "c"}))
+    with pytest.warns(UserWarning) as seen:
+        found = load()
+        load()  # the file is as it was
+    assert [str(each.message) for each in seen] == [
+        f'{file}: the exposure {word!r} is not one of python, direct, deferred, hidden; it is read as "hidden".'
+        for word in ("locked", "never")
+    ]
+    assert (found["s"].exposure, found["s"].tool_exposure) == ("hidden", {"rm": "hidden"})
+    assert found["plain"].exposure is None
+    assert (found["other"].exposure, found["other"].tool_exposure) == (None, {})
+    put(file, servers(plain={"command": "b"}) | {"defaults": {"exposure": "hiden"}})
+    with pytest.warns(UserWarning, match="'hiden' is not one of"):
+        assert load()["plain"].exposure == "hidden"
 
 
 def test_defaults_count_in_own_files_only():
@@ -223,7 +293,7 @@ def test_a_broken_file_is_a_warning():
     put(_config.home() / "mcp.json", servers(a={"command": "a"}))
     with pytest.warns(UserWarning, match="are not used") as seen:
         assert list(load()) == ["a"]
-    assert len(seen) == 2
+    assert [each.filename for each in seen] == [__file__] * 2  # the warnings point at the call
 
 
 def test_a_changed_file_is_read_again():
@@ -248,6 +318,34 @@ def test_add_and_remove():
     assert _mcp.mcp_remove("web") is True
     assert _mcp.mcp_remove("web") is False
     assert list(load()) == ["a"]
+
+
+def test_adding_again_keeps_what_has_no_argument():
+    file = _config.home() / "mcp.json"
+    kept = {"toolExposure": {"die": "hidden"}, "cwd": "/data", "protocol": "legacy", "oauth": {"clientId": "x"}}
+    put(file, servers(s={"command": "a", "enabled": False, "trusted": True, "env": {"A": "1"}} | kept))
+    spec = _mcp.mcp_add("s", "a", timeout=30)
+    assert spec == load()["s"] and spec.trusted and spec.enabled and spec.timeout == 30
+    assert spec.exposed("die") == "hidden" and (spec.cwd, spec.protocol) == ("/data", "legacy") and not spec.env
+    spec = _mcp.mcp_add("s", "a", ["--other"])  # another program: the person has not vouched for it
+    assert spec == load()["s"] and not spec.trusted and spec.exposed("die") == "hidden"
+
+
+def test_options_are_given_by_name():
+    with pytest.raises(TypeError):
+        _mcp.mcp_add("a", "a", [], "http://x")
+    with pytest.raises(TypeError):
+        _mcp.mcp_remove("a", "project")
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="the folder would be writable")
+def test_a_project_that_cannot_be_written(isolated):
+    isolated.chmod(0o500)
+    try:
+        with pytest.raises(ConfigError, match=r"^Cannot write .*mcp\.json: Permission denied\.$"):
+            _mcp.mcp_add("lab", "lab-server", scope="project")
+    finally:
+        isolated.chmod(0o700)
 
 
 def test_adding_to_a_project_keeps_its_trust():

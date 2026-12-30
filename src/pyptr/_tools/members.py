@@ -41,7 +41,7 @@ A chat model gets your prompt and the conversation, the project's instruction fi
 A System 1 model gets each input itself, such as the whole text or row.
 An MCP server or a web service gets what the code sends it.
 
-pyptr.prompt("...", x) shows what a call would send, without sending it. context="names" or context="none" says less about the objects. Known secrets are replaced by [secret:NAME]; a copy that code changed, such as a reversed one, is not recognised. A provider is used only after you agreed to it once. A model in Ollama keeps all of it on this computer, unless the provider's local_only was turned off.
+pyptr.prompt("...", x) shows what a call would send, without sending it. context="names" or context="none" says less about the objects. Known secrets are replaced by [secret:NAME]; a copy that code changed, such as a reversed one, is not recognized. A provider is used only after you agreed to it once. A model in Ollama keeps all of it on this computer, unless the provider's local_only was turned off.
 
 Sessions are kept in .pyptr/sessions with the output that was printed, in plain text. record=False turns that off."""
 SECURITY_TEXT = """Security: what the permission check does and does not cover. In this order:
@@ -55,6 +55,19 @@ SETTINGS_TEXT = """Settings: those in force and where each comes from. A person 
 
 {settings}"""
 _TOPICS = {"data": DATA_TEXT, "security": SECURITY_TEXT, "settings": SETTINGS_TEXT}  # of `help`
+METHODS = (
+    "stream",
+    "aio",
+    "step",
+    "wait",
+    "steer",
+    "cancel",
+    "fork",
+    "rewind",
+    "redo",
+    "compact",
+    "on",
+)  # public, of Session
 
 
 # ---------------------------------------------------------------- results
@@ -107,7 +120,8 @@ def read(path: str, *, offset: int | None = None, limit: int | None = None) -> F
         limit: Most lines to return. At most 2000 lines, 50 KB or 12,000 tokens come back in one call.
 
     Returns:
-        A result that prints as the text, with a notice when there is more. `.value` is the text alone.
+        A result that prints as the text, with a notice when there is more. `.value` is the text shown,
+        without the notices and the last line break. To change a file use `peter.edit()`.
 
     Raises:
         PyptrError: The file cannot be read.
@@ -203,7 +217,7 @@ def plot(figure: Any = None, path: str | os.PathLike[str] | None = None) -> Any:
         PyptrError: There is no open figure, or none with that number, or its image does not fit the file name.
 
     Examples:
-        >>> peter.plot(path="figures/volcano.png")
+        >>> peter.plot(path="volcano.png")
     """
     if isinstance(figure, numbers.Integral):
         return _stored(int(figure), path)
@@ -262,7 +276,7 @@ def ret(value: Any) -> Any:
     if wanted is not None and (problem := _mismatch(value, wanted, "the value")):
         run.session.state["unmet"] = problem  # for the notice of a run that ends without a value
         raise TypeError(f"peter.ret(): the caller asked for {_name_of(wanted)}, but {problem}.")
-    run.session.value = value
+    run.session.value, run.session._valued = value, len(run.session.messages)
     run.session.state.pop("unmet", None)
     name = next((name for name, x in list(run.session.ns.items()) if x is value and name[0] != "_"), None)
     run.session.append({"type": "value", "name": name, "class": type(value).__name__})
@@ -331,8 +345,8 @@ def sql(query: str, source: Any = None, **tables: Any) -> Any:
         **tables: More tables, by the names they have in the query.
 
     Returns:
-        The rows as a pandas or polars frame, whichever is in use, else as a list of dicts. For a statement of SQLite
-        that gives no rows, the number of rows it changed.
+        The rows as a pandas or polars frame, whichever is in use, else as a list of dicts. A second column `v` is
+        named `v_1`. For a statement of SQLite that gives no rows, the number of rows it changed.
 
     Raises:
         PyptrError: DuckDB is needed and not installed.
@@ -415,12 +429,17 @@ def _rows(cursor: Any, frames: dict[str, Any]) -> Any:
     """The result in the library of the tables, or in the one that is loaded."""
     if cursor.description is None:
         return cursor.rowcount if cursor.rowcount >= 0 else None
-    names = [column[0] for column in cursor.description]
+    names: dict[str, None] = {}  # each once, as DuckDB's df() makes them
+    for column in cursor.description:
+        name, n = column[0], 0
+        while name in names:
+            name, n = f"{column[0]}_{n + 1}", n + 1
+        names[name] = None
     pandas, polars = sys.modules.get("pandas"), sys.modules.get("polars")
     if polars and (pandas is None or any(type(x).__module__.startswith("polars") for x in frames.values())):
-        return polars.DataFrame(cursor.fetchall(), schema=names, orient="row", infer_schema_length=None)
+        return polars.DataFrame(cursor.fetchall(), schema=list(names), orient="row", infer_schema_length=None)
     if pandas:
-        return cursor.df() if hasattr(cursor, "df") else pandas.DataFrame(cursor.fetchall(), columns=names)
+        return cursor.df() if hasattr(cursor, "df") else pandas.DataFrame(cursor.fetchall(), columns=list(names))
     return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
 
 
@@ -496,8 +515,16 @@ class AskThrough:
         return answers[0] if answers else None
 
     def choose(self, title: str, options: Sequence[str]) -> int | None:
+        from .._auth import typed
+        from .._console.grammar import choices
+
         answer = self.text(title, options)
-        return options.index(answer) if answer in options else None
+        while (answer := choices(typed(answer or ""), list(options))) and answer not in options:
+            # a long list would push this line off the screen
+            answer = self.text(
+                f"{answer!r} is none of these. A name, or a number from 1 to {len(options)}; blank cancels:"
+            )
+        return options.index(answer) if answer else None
 
 
 # ---------------------------------------------------------------- finding things
@@ -506,7 +533,7 @@ _STOP = re.compile(r"an?|and|are|as|at|be|by|for|from|in|is|it|of|on|or|that|the
 
 
 def search(words: str, limit: int = 8) -> Found:
-    """Find members of `peter`, functions of pyptr, tools, skills and MCP tools by words.
+    """Find members of `peter`, functions of pyptr, methods of a session, tools, skills and MCP tools by words.
 
     Args:
         words: What it is about, such as "mcp server".
@@ -519,7 +546,8 @@ def search(words: str, limit: int = 8) -> Found:
         >>> peter.search("run a program in the background")
     """
     entries = list(_entries())
-    docs = [Counter(_words(f"{call.partition('(')[0]} " * 3 + text)) for call, text in entries]
+    names = [call.partition("(")[0].removeprefix("peter.mcp.") for call, _ in entries]
+    docs = [Counter(_words(f"{name} " * 3 + text)) for name, (_, text) in zip(names, entries, strict=True)]
     mean = sum(doc.total() for doc in docs) / len(docs)
     scores = [0.0] * len(docs)
     for word in set(_words(words)):  # BM25
@@ -545,44 +573,57 @@ def _entries() -> Iterator[tuple[str, str]]:
     """The call and the text of everything that `search` looks through."""
     import pyptr
 
-    from .._mcp.client import known_tools
-    from .._mcp.config import load
+    from .._gateway import peter
+    from .._mcp.namespace import _names_of, _visible, make_tool, namespace
     from .._session import attempt
 
     for name, text in _TOPICS.items():
         yield f'peter.help("{name}")', text.partition("\n")[0]
-    peter = Members()
+    added = _registry.members()
     for name in dir(peter):
-        yield _entry(f"peter.{name}", getattr(peter, name))
-    for name, factory in _registry.members().items():
-        yield f"peter.{name}", inspect.getdoc(factory) or ""
+        if name in added:  # not made for a search
+            yield f"peter.{name}", inspect.getdoc(added[name]) or ""
+        else:
+            yield _entry(f"peter.{name}", getattr(peter, name))
+    for label, method in _methods().items():
+        yield _entry(label, method)
     for name in getattr(pyptr, "__all__", ()):
         if name != "peter" and (found := getattr(pyptr, name, None)) is not None:
             yield _entry(f"pyptr.{name}", found)
     for row in attempt("_skills", "skills") or ():
         yield f'peter.read("skill:{row["name"]}/SKILL.md")', f"{row['name']}. {row['description']}"
-    for spec in load().values():
-        for tool in () if spec.problem else known_tools(spec) or ():
-            if spec.exposed(tool["name"]) != "hidden":
-                yield f"{spec.name}/{tool['name']}", str(tool["description"])
+    servers = namespace()._found()
+    for server, label in _names_of(servers).items():
+        tools = _visible(servers[server]) or []
+        names = _names_of(tool["name"] for tool in tools)
+        for tool in tools:
+            found = make_tool(servers[server], tool, f"peter.mcp.{label}.{names[tool['name']]}")
+            yield _entry(found.__qualname__, found)[0], tool["description"]
+
+
+def _methods() -> dict[str, Any]:
+    """The public methods of a session, bound so that `self` is not shown."""
+    from .._session import Session
+
+    return {f"session.{name}": getattr(Session, name).__get__(Session) for name in METHODS}
 
 
 def _entry(label: str, x: Any) -> tuple[str, str]:
     """How to call something, without type annotations, and its docstring."""
     if callable(x):
         with suppress(TypeError, ValueError):
-            signature, empty = inspect.signature(x), inspect.Parameter.empty
+            signature, empty = _registry.signature(x), inspect.Parameter.empty
             parameters = [p.replace(annotation=empty) for p in signature.parameters.values()]
             label += str(signature.replace(parameters=parameters, return_annotation=empty))
     return label, inspect.getdoc(x) or ""
 
 
 def help(name: str | None = None) -> str:
-    """How to use a function of `peter` or pyptr, a tool, a skill or an MCP tool.
+    """How to use a function of `peter` or pyptr, a method of a session, an added tool, a skill or an MCP tool.
 
     Args:
-        name: `"sql"`, `"pyptr.setup"`, `"skill:<name>/SKILL.md"` or `"<server>/<tool>"`; `"security"`, `"data"` (what
-            is sent to a provider) or `"settings"`. Without it, an overview of all that `peter` can do.
+        name: `"sql"`, `"pyptr.setup"`, `"session.rewind"`, `"skill:<name>/SKILL.md"` or `"<server>/<tool>"`;
+            `"security"`, `"data"` (what is sent to a provider) or `"settings"`. Without it, an overview of all that `peter` can do.
 
     Raises:
         LookupError: There is nothing of that name.
@@ -607,11 +648,12 @@ def help(name: str | None = None) -> str:
         return Page(f"{call}\n\n{text}\n\nSchema: {json.dumps(found.schema, ensure_ascii=False)}")
     import pyptr
 
-    peter = Members()
+    from .._gateway import peter
+
     if short in dir(peter) and not name.startswith("pyptr."):
         call, text = _entry(f"peter.{short}", getattr(peter, short))
-    elif factory := _registry.members().get(short):
-        call, text = _entry(f"peter.{short}", factory())
+    elif method := _methods().get(short.replace("Session.", "session.")):
+        call, text = _entry(f"session.{method.__name__}", method)
     elif short in getattr(pyptr, "__all__", ()):
         call, text = _entry(f"pyptr.{short}", getattr(pyptr, short))
     else:

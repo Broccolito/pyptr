@@ -9,14 +9,15 @@ description = "A coding agent that lives inside your Python session: live object
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE"]
+license-files = ["LICENSE", "NOTICE", "src/pyptr/data/COPYRIGHTS"]
 authors = [{ name = "Wanjun Gu", email = "wanjun.gu@ucsf.edu" }]
 keywords = ["agents", "llm", "jupyter", "mcp", "claude", "openai", "gemini", "ollama", "reproducible-research"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Science/Research",
   "Intended Audience :: Developers",
-  "Operating System :: OS Independent",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
@@ -30,7 +31,7 @@ dependencies = [
   "httpx2>=2.12",
   "markdown-it-py>=3.0",
   "prompt_toolkit>=3.0.43",
-  "pyyaml>=6.0",
+  "pyyaml>=6.0.1",
   "rich>=13.7",
 ]
 
@@ -38,7 +39,7 @@ dependencies = [
 jupyter = ["ipykernel>=6.29", "nbformat>=5.9"]
 app = ["shiny>=1.0"]
 keyring = ["keyring>=24"]
-images = ["pillow>=10"]
+images = ["pillow>=11"]
 
 [project.urls]
 Homepage = "https://broccolito.github.io/pyptr/"
@@ -84,6 +85,7 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 timeout = 120
+timeout_method = "thread"  # ends the process: the signal is an exception, which code under test can catch
 addopts = "-q -p no:cacheprovider"
 markers = ["live: needs PYPTR_LIVE_TESTS=1 and a configured model"]
 
@@ -99,7 +101,7 @@ ignore = ["E501", "SIM108", "RUF012"]
 
 [tool.mypy]
 python_version = "3.12"
-files = ["src/pyptr"]
+files = ["src/pyptr", "tests/typed_use.py"]
 warn_unused_ignores = true
 check_untyped_defs = true
 ignore_missing_imports = true

@@ -18,7 +18,6 @@ from .openai import (
     count,
     fresh,
     grouped,
-    reported,
     schema_text,
     split,
     wire_id,
@@ -29,8 +28,17 @@ TOOL_IMAGES_TEXT = "Tool result image:"
 FINISH = {
     "STOP": "stop",
     "MAX_TOKENS": "length",
+    "CONTINUATION": "length",
     **dict.fromkeys(("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY"), "refusal"),
 }
+FAULTS = {  # a call that went wrong, and whether it can be right the next time
+    "MALFORMED_FUNCTION_CALL": True,
+    "MALFORMED_RESPONSE": True,
+    "UNEXPECTED_TOOL_CALL": True,
+    "TOO_MANY_TOOL_CALLS": False,
+    "MISSING_THOUGHT_SIGNATURE": False,
+}
+CACHED_FROM = 4096  # prompt tokens from which Google caches by itself
 
 
 class Google(Adapter):
@@ -73,6 +81,8 @@ class Google(Adapter):
                 settings |= {"responseMimeType": "application/json", "responseJsonSchema": _schema(request.schema)}
             else:
                 contents.append({"role": "user", "parts": [{"text": schema_text(request.schema)}]})
+        if named:
+            _vouch(contents)
         if settings:
             body["generationConfig"] = settings
         body["contents"] = contents
@@ -80,27 +90,31 @@ class Google(Adapter):
 
     def read(self, events: Iterator[dict[str, Any]], reply: Reply) -> Iterator[Delta]:
         for event in events:
-            if event.get("error"):
-                raise reported(event["error"])
             reply.id = reply.id or event.get("responseId")
             if (report := event.get("usageMetadata")) and isinstance(report, dict):
                 cached = count(report, "cachedContentTokenCount")
-                written, thought = count(report, "candidatesTokenCount"), count(report, "thoughtsTokenCount")
-                output = None if written is None or thought is None else written + thought
-                reply.counts = Usage(fresh(count(report, "promptTokenCount"), cached), output, cached, 0)
-            if not event.get("candidates"):
-                if reason := (event.get("promptFeedback") or {}).get("blockReason"):
-                    reply.stop, reply.note = "refusal", f"The provider blocked the prompt: {reason}."
-                continue
-            answer = event["candidates"][0]
+                said, thought = count(report, "candidatesTokenCount"), count(report, "thoughtsTokenCount")
+                output = None if said is None or thought is None else said + thought
+                prompt = count(report, "promptTokenCount")
+                input, written = fresh(prompt, cached), 0
+                # Google does not count what it writes to the cache: where that has a price, all that is new may be
+                if (prompt or 0) >= CACHED_FROM and _catalog.rates(reply.request.model, prompt or 0)[3] is not None:
+                    input, written = 0, input
+                reply.counts = Usage(input, output, cached, written)
+            if reason := (event.get("promptFeedback") or {}).get("blockReason"):
+                reply.stop, reply.note = "refusal", f"The provider blocked the prompt: {reason}."
+            answer = (event.get("candidates") or [{}])[0]
             for part in (answer.get("content") or {}).get("parts") or []:
                 yield from _read(part, reply)
             if reason := answer.get("finishReason"):
-                stop, more = FINISH.get(reason), answer.get("finishMessage")
+                more = answer.get("finishMessage")
                 note = f"The provider stopped the reply: {reason}{f' ({more})' if more else ''}."
-                if stop is None:
-                    raise ProviderError(note)
-                reply.stop, reply.note = stop, note if stop == "refusal" else None
+                if reason in FAULTS:
+                    raise ProviderError(note, retryable=FAULTS[reason])
+                reply.stop = reply.ended(reason, FINISH)
+                reply.note = note if reply.stop == "refusal" else None
+            if reply.stop and report:  # nothing comes after them, and some servers keep the connection open
+                return
 
 
 def _read(sent: dict[str, Any], reply: Reply) -> Iterator[Delta]:
@@ -151,6 +165,18 @@ def _content(message: Message) -> dict[str, Any] | None:
             parts.append(_part(block))
         signature = None
     return {"role": "model" if message.role == "assistant" else "user", "parts": parts} if parts else None
+
+
+def _vouch(contents: list[dict[str, Any]]) -> None:
+    """Models with thinking levels refuse the current turn when the first call of a step has no signature. A call of
+    another model gets the value Google names for that."""
+    for content in reversed(contents):
+        parts = content["parts"]
+        if content["role"] == "user":
+            if not any("functionResponse" in part for part in parts):
+                return
+        elif call := next((part for part in parts if "functionCall" in part), None):
+            call.setdefault("thoughtSignature", "skip_thought_signature_validator")
 
 
 def _signed(signature: Any) -> bool:

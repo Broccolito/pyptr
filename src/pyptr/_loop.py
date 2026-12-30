@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import contextvars
-import inspect
 import itertools
 import math
+import os
 import re
 import threading
+import traceback
+import typing
 from collections import deque
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
@@ -16,12 +18,26 @@ from datetime import date
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from . import _config, _gate, _lane, _plugins, _prompt, _providers, _redact, _store, _text, _tools
+from . import (
+    _config,
+    _gate,
+    _lane,
+    _plugins,
+    _prompt,
+    _providers,
+    _redact,
+    _registry,
+    _store,
+    _text,
+    _tools,
+    _workspace,
+)
 from ._errors import (
     BudgetExceeded,
     Cancelled,
     ConfigError,
     MaxTurns,
+    NobodyToAsk,
     PermissionDenied,
     ProviderError,
     PyptrError,
@@ -29,12 +45,13 @@ from ._errors import (
     SetupError,
 )
 from ._providers import _catalog
-from ._providers._http import retryable
-from ._session import Input, Session, is_answer, stricter
+from ._providers._http import FINAL, retryable
+from ._session import Input, Session, stricter
 from ._types import (
     Block,
     Delta,
     Event,
+    Image,
     Message,
     ModelInfo,
     Provider,
@@ -45,7 +62,7 @@ from ._types import (
     ToolResult,
     Usage,
 )
-from ._usage import Ledger, price
+from ._usage import Ledger, of_reply
 
 if TYPE_CHECKING:
     from ._types import UI
@@ -60,12 +77,18 @@ REMINDER_TEXT = (
 RETURN_TEXT = "When you are done, pass the result to peter.ret(x). It has to be of this type: {}."
 RETURN_AGAIN_TEXT = "No result was passed to peter.ret(). Pass it now; it has to be of this type: {}."
 UNRUN_TEXT = "Tool call not executed: the response stopped ({}) before the call was complete."
+TOO_LARGE_TEXT = "the context is still too large"
+EMPTY_TEXT = "The model sent no text and no tool call."
 CUT_TEXT = "The reply stopped at the model's output limit, so it may be incomplete."
 SECRET_TEXT = "A secret in the prompt was replaced by its name before it was sent."
 SECRET_ASK = "The prompt holds a secret. Send it with the secret replaced by its name?"
 UNPRICED_TEXT = (
     "The cost budget of this call ({}) is not enforced: {} has no prices, so its cost is unknown; tokens and turns "
     "limits still apply."
+)
+LATE_COST_TEXT = (
+    "The cost budget of this call ({}) cannot stop it halfway: {} reports a cost only after the answer, if at all. "
+    "Limits on tokens and turns still apply."
 )
 UNLISTED_TEXT = "{} is not in pyptr's list of models: its limits and prices are not known."
 LEVEL_TEXT = "{} has no thinking level {}: {}."
@@ -87,9 +110,12 @@ _TOO_LONG = re.compile(
 )
 _REFUSED = re.compile(r"HTTP 40[13]\b")
 _NO_MODEL = re.compile(r"HTTP 404\b|\bmodel\b.*(?:identifier is invalid|not found|does not exist)", re.IGNORECASE)
-_NOT_TOO_LONG = re.compile(r"^(?:Throttling error|Service unavailable):|rate limit|too many requests", re.IGNORECASE)
+_NO_DEMAND = re.compile(r"on-demand throughput", re.IGNORECASE)
+_REJECTED = re.compile(r"HTTP (?!408|409|424|429)4\d\d\b")  # the same request fails again
+_NOT_TOO_LONG = re.compile(r"^(?:HTTP 429\b|throttlingException:)|rate limit|too many requests", re.IGNORECASE)
 
 _current: contextvars.ContextVar[Run | None] = contextvars.ContextVar("pyptr_run", default=None)
+_stopped: contextvars.ContextVar[threading.Event | None] = contextvars.ContextVar("pyptr_stopped", default=None)
 
 
 def current_run() -> Run | None:
@@ -147,9 +173,9 @@ def run_call(
             session.open()
             session.emit("run_start")
             messages = session.messages
-            if not messages or is_answer(messages[-1]):  # what a later prompt to this session builds on
+            if session.answered():  # what a later prompt to this session builds on
                 with run.active():
-                    blocks = [*(() if messages else _prompt.first_blocks(run)), *_prompt.turn_blocks(run)]
+                    blocks = run._context()
                 session._starts.append(len(messages))
                 run._add(Message("user", [*blocks, Text(note)], meta={"kind": "operator"}))
             session.checkpoints.position = len(messages)
@@ -202,9 +228,14 @@ class Run:
         self.returned = False  # peter.ret() was called
         self.new: deque[Event] = deque()
         self._notices: list[str] = []
+        self._warnings: list[str] = []
         outer = current_run() if _lane.in_agent() else None
         if outer is None and (settings.get("replay") or _config.get("replay")) == "replay":
-            raise ReplayError("This call has no recorded answer to replay.", hint='To ask the model: replay="live".')
+            raise ReplayError(
+                "This call has no recorded answer to replay: peter.stream() and a session built with run=False are not "
+                "answered from a recording.",
+                hint='To ask the model: replay="live".',
+            )
         self._notices += _prompt.settle_trust(session, self.ui)
         self.provider, self.model, self.thinking = route or self._route()
         consent(self.provider, self.model, self.ui)
@@ -233,15 +264,10 @@ class Run:
         if not isinstance(route, tuple):
             try:
                 route = _providers.resolve(route)
-            except SetupError:
+            except SetupError as error:
                 if route is not None or not ui.can_ask or self.session.parent is not None or _lane.in_agent():
                     raise
-                from ._setup import setup
-                from ._tools.members import AskThrough
-
-                if not setup(ask=AskThrough(ui)):
-                    raise
-                route = _providers.resolve()
+                route = self._set_up(str(error))
             provider, model, _ = route
             keeps = getattr(provider, "runs_tools", False)  # to the limits, itself
             if not (keeps or model.local or model.context_window or _catalog.facts(model)):
@@ -263,10 +289,27 @@ class Run:
             self._notices.append(UNTHOUGHT_TEXT)
         return provider, model, thinking
 
+    def _set_up(self, why: str) -> tuple[Provider, ModelInfo, str | None]:
+        """Let the person set up a model now, and tell them what came of it."""
+        from ._setup import setup
+        from ._tools.members import AskThrough
+
+        result = setup(ask=AskThrough(self.ui))
+        if result:
+            with suppress(SetupError):  # it may be a System 1 model, or no model was named
+                route = _providers.resolve()
+                self._notices.append(result.message)
+                return route
+        raise SetupError(result.message, hint=why)
+
     def _check_input(self) -> None:
-        limit = (self.budget or {}).get("cost")
+        limit, state = (self.budget or {}).get("cost"), self.session.state
         if limit is not None and self.model.price_in is None:
-            self._notices.append(UNPRICED_TEXT.format(_text.money(limit), self.model.ref))
+            text = LATE_COST_TEXT if getattr(self.provider, "runs_tools", False) else UNPRICED_TEXT
+            text = text.format(_text.money(limit), self.model.ref)
+            if state.get("unpriced") != text:  # once is enough
+                state["unpriced"] = text
+                self._warnings.append(text)
         waiting = list(self.session._queue)
         if any(item.images for item in waiting) and not self.model.images:
             raise ConfigError(f"{self.model.ref} does not take images.")
@@ -300,17 +343,19 @@ class Run:
     def begin(self) -> None:
         """Take the session. From here on everything is recorded."""
         session = self.session
-        if not session._queue and (not session.messages or is_answer(session.messages[-1])):
+        if not session._queue and session.answered():
             raise ConfigError("There is nothing to run: give a prompt.")
         session.claim(self)
-        session.runs += 1
         session.use((self.provider, self.model, self.thinking))
         session.status, session.reason, session.error = "running", None, None
         if session.parent is None:
             _store.remember(session)
         elif session not in session.parent.children:
             session.parent.children.append(session)
+        if (stopped := _stopped.get()) and stopped.is_set():  # a thread of code that was stopped starts it
+            self.cancel.set()
         session.open()
+        session.runs += 1  # a call that fails before is taken back
         old, new = session.told, session.facts()
         if old and old[:2] != new[:2]:
             session.append({"type": "model", "value": self.model.ref, "thinking": self.thinking})
@@ -323,6 +368,8 @@ class Run:
         session.emit("run_start")
         for text in self._notices:
             session._notice(text, "info")
+        for text in self._warnings:
+            session._notice(text)
 
     def events(self) -> Generator[Event, None, None]:
         """The run. Its generator has to be read to the end, or closed."""
@@ -367,15 +414,20 @@ class Run:
             session.emit("queue", op="drop", kind=item.kind, text=item.text)
         if session.layer:
             session.layer.trim()
-        rows = session.usage.rows
-        about = {"status": status, "reason": reason, "turn": session.turns, "model": session.model}
         try:
-            if session.root._opened:  # not when that is what failed
-                session.append({"type": "settle", **about, "usage": rows[session.billed :]})
-            session.billed = len(rows)
+            self._book(status, reason)
             session.emit("run_end", status=status, reason=reason)
         finally:
             session._run, session.used = None, _store.now()
+            self.guard._call = None  # they hold each other, and the session
+
+    def _book(self, status: str, reason: str | None) -> None:
+        """Record how the session stands, and what it used since the last time."""
+        session, rows = self.session, self.session.usage.rows
+        about = {"status": status, "reason": reason, "turn": session.turns, "model": session.model}
+        if session.root._opened:  # not when that is what failed
+            session.append({"type": "settle", **about, "usage": rows[session.billed :]})
+        session.billed = len(rows)
 
     def _news(self) -> Iterator[Event]:
         while self.new:
@@ -384,26 +436,39 @@ class Run:
     def _work(self) -> Generator[Event, None, str]:
         """Prompt after prompt, step after step, until there is nothing left to do. Returns the status."""
         session = self.session
-        self._deliver(session.take(idle=True))
-        yield from self._news()
+        items = session.take(idle=True)
+        paused = session.state.pop("paused", None)  # by step()
         more, reminded = True, False  # whether the model has to be asked
+        if paused and all(item.kind != "prompt" for item in items):  # the same call goes on
+            self.returned, reminded = paused
+        self._deliver(items)
+        yield from self._news()
         while True:
             if not more:
                 if "returns" in session.settings and not self.returned and not reminded:
                     reminded = more = True
-                    self._remind(RETURN_AGAIN_TEXT.format(_type_name(session.settings["returns"])))
+                    self._remind(RETURN_AGAIN_TEXT.format(_with_fields(session.settings["returns"])))
                 elif not session._queue:
                     self._close()
+                    yield from self._compact("user")
                     return "done"
             self._may_ask()
             if self.steps is not None and self.turn >= self.steps:
+                session.state["paused"] = self.returned, reminded
+                yield from self._compact("agent")
                 return "idle"
             if self.turn:  # nothing leaves the queue when no more may be sent
                 if self.told != self.guard.mode:  # it changed since the prompt
                     self._remind(_prompt.mode_block(self))
                 self._deliver(session.take(idle=not more))
             self.told = self.guard.mode
-            reply = yield from self._answer()
+            try:
+                reply = yield from self._answer()
+            except (KeyboardInterrupt, Cancelled, GeneratorExit, _Stopped):
+                last = session.messages[-1]
+                if last.role == "user" or last.stop_reason == "error":  # it compacts, or waits to ask again
+                    self._break_off("aborted", "aborted (interrupted)", [])
+                raise
             more = yield from self._act(reply)
             session.emit("turn_end")
             yield from self._news()
@@ -416,7 +481,8 @@ class Run:
             if why := session.state.pop("unmet", None):
                 text += f" What it gave last does not fit: {why}."
             session._notice(text)
-        if self.guard.mode == "plan" and session._store and "<proposed_plan>" in session.text and session.plan:
+        planned = self.guard.mode == "plan" and "<proposed_plan>" in session.messages[-1].text
+        if planned and session._store and session.plan:
             self._keep(_redact.redact(session.plan) + "\n")
 
     def _keep(self, plan: str) -> None:
@@ -426,12 +492,12 @@ class Run:
         with suppress(OSError):
             if (folder := _config.project_dir(create=True)) is None:
                 return
-            (folder / "plans").mkdir(exist_ok=True)
+            plans = _config._private_dir(folder / "plans")
             for n in itertools.count(1):
-                path = folder / "plans" / f"{date.today()}-{name}{f'-{n}' if n > 1 else ''}.md"
+                path = plans / f"{date.today()}-{name}{f'-{n}' if n > 1 else ''}.md"
                 if not path.exists():
                     path.write_bytes(text)
-                    self.session._notice(PLAN_TEXT.format(path), "info")
+                    self.session._notice(PLAN_TEXT.format(path.relative_to(folder.parent)), "info")
                 if path.read_bytes() == text:
                     return
 
@@ -440,8 +506,8 @@ class Run:
         self._check()
         if self.turn >= self.most:
             raise MaxTurns(
-                f"The run stopped after its maximum number of turns ({self.most}).",
-                hint='To go on: session("Go on"). To allow more: max_turns=...',
+                f"The run stopped after its maximum number of model requests ({self.most}).",
+                hint='To go on: pyptr.last()("Go on"). To allow more: max_turns=...',
             )
 
     def _check(self) -> None:
@@ -466,14 +532,24 @@ class Run:
             content: list[Block] = []
             working = self.turn > 0 and item.kind != "follow_up"
             if not working and n == 0:
-                if not session.messages:
-                    content += _prompt.first_blocks(self)
-                content += _prompt.turn_blocks(self)
+                content += self._context()
                 session._starts.append(len(session.messages))
                 if "returns" in session.settings:
                     content.append(Text(RETURN_TEXT.format(_with_fields(session.settings["returns"]))))
             content += [Text(_worded(item, working)), *item.images]
             self._add(Message("user", content, meta={"kind": item.kind}))
+
+    def _context(self) -> list[Text]:
+        """The blocks that a turn starts with. The first ones are also missing when all turns so far were replayed."""
+        texts = (
+            block.text
+            for message in _prompt.visible(self.session.messages)
+            if message.role == "user"
+            for block in message.content
+            if isinstance(block, Text)
+        )
+        first = [] if any(_prompt.tag_of(text) == "environment" for text in texts) else _prompt.first_blocks(self)
+        return [*first, *(block for block in _prompt.turn_blocks(self) if block not in first)]
 
     def _pass(self, item: Input) -> None:
         """Let hooks change what is about to be sent, or stop it."""
@@ -491,6 +567,16 @@ class Run:
 
     # ---- one request
 
+    def _compact(self, reason: str) -> Iterator[Event]:
+        """Compact now when somebody asked for it during the last step."""
+        from . import _compact
+
+        if self.compact_soon:
+            focus, self.compact_soon, self.focus = self.focus, False, None
+            with self.active():
+                _compact.compact(self, reason=reason, focus=focus)
+            yield from self._news()
+
     def _answer(self) -> Generator[Event, None, Message]:
         """The model's next message. Failures that may pass are tried again."""
         from . import _compact
@@ -498,11 +584,10 @@ class Run:
         failures, compacted, reminded = 0, False, False
         while True:
             self._check()
-            if self.compact_soon or _compact.due(self):
-                reason, focus = "agent" if self.compact_soon else "auto", self.focus
-                self.compact_soon, self.focus = False, None
+            yield from self._compact("agent")
+            if _compact.due(self):
                 with self.active():
-                    _compact.compact(self, reason=reason, focus=focus)
+                    _compact.compact(self, reason="auto")
                 yield from self._news()
             reply = yield from self._ask()
             text = reply.error or ""
@@ -516,11 +601,11 @@ class Run:
                         _compact.compact(self, reason="overflow")
                 if compacted or len(self.session.messages) == size:
                     after = " after one compaction and retry" if compacted else ""
-                    raise self._failure(f"the context is still too large{after}: {text}")
+                    raise self._failure(f"{TOO_LARGE_TEXT}{after}: {text}")
                 compacted = True
                 self.session.emit("retry", attempt=1, delay=0.0, reason=text)
             elif reply.stop_reason == "error":
-                if failures == RETRIES or not retryable(text):
+                if failures == RETRIES or not reply.meta.get("retryable", retryable(text)):
                     raise self._failure(text)
                 failures += 1
                 delay = 2.0**failures
@@ -542,6 +627,15 @@ class Run:
             hint = f'The key is wrong or may not use {self.model.ref}. To set another: pyptr.setup("{name}")'
         elif _NO_MODEL.search(text):
             hint = f'Check the name {self.model.ref}: pyptr.models("{name}") lists the models that pyptr knows.'
+        elif _NO_DEMAND.search(text):
+            hint = (
+                "Put us. or global. in front of the model id, as in bedrock/global.<id>. "
+                'pyptr.models("bedrock") lists the ids.'
+            )
+        elif text.startswith(TOO_LARGE_TEXT):
+            hint = 'To go on with a model that has a larger context window: pyptr.last()("Go on", model=...)'
+        elif not (_REJECTED.search(text) or FINAL.search(text)):
+            hint = 'To try again: pyptr.last()("Go on")'
         return ProviderError(f"The model call failed: {text}", provider=name, model=self.model.id, hint=hint)
 
     def _ask(self) -> Generator[Event, None, Message]:
@@ -556,9 +650,14 @@ class Run:
         with self.active():
             request = _prompt.request(self)
         ran: list[tuple[ToolCall, ToolResult]] = []  # by a route that runs the tools itself
+        shown = _Shown(session)
+
+        def call_tool(call: ToolCall) -> ToolResult:
+            shown.end()  # the message of the call may not have ended
+            return self._call(call, lambda *both: ran.append(both))
 
         request.options |= {
-            "call_tool": lambda call: self._call(call, lambda *both: ran.append(both)),
+            "call_tool": call_tool,
             "notice": lambda text: session._notice(text, "info"),
             "on_retry": lambda attempt, delay, error: session.emit(
                 "retry", attempt=attempt, delay=delay, reason=_redact.redact(str(error))
@@ -569,7 +668,6 @@ class Run:
             "request", provider=self.provider.name, model=self.model.id, tokens_est=last.total if last else None
         )
         yield from self._news()
-        shown = _Shown(session)
         reply: Message | None = None
         stepped = False  # the results of a step were appended, and the reply goes on
         stream = self.provider.stream(request)
@@ -589,13 +687,14 @@ class Run:
                     stepped = item.role == "tool"
                 yield from self._news()
         except (KeyboardInterrupt, Cancelled, GeneratorExit):
+            shown.end()  # before the message that it belongs to
             told = session.messages[begun:]  # the route had no chance to pass on the rest
             known = {call.id for message in told for call in message.tool_calls}
             answered = {message.tool_call_id for message in told}
             if calls := [call for call, _ in ran if call.id not in known]:
                 content = [*shown.partial, *calls]
                 self._receive(Message("assistant", content, self.model.provider, self.model.id, stop_reason="tool_use"))
-            elif shown.partial:
+            elif shown.partial or not told:  # also before the first word: it ends the prompt
                 self._break_off("aborted", "aborted (interrupted)", shown.partial)
             for call, result in ran:
                 if call.id not in answered:
@@ -604,7 +703,12 @@ class Run:
         except (PyptrError, _Stopped):
             raise
         except Exception as error:  # the provider itself is faulty
-            reply = self._break_off("error", f"{type(error).__name__}: {error}", shown.partial)
+            shown.end()
+            text = f"{type(error).__name__}: {error}"
+            frames = [f for f in traceback.extract_tb(error.__traceback__) if _workspace.place(f.filename) == "user"]
+            where = f" ({os.path.basename(frames[-1].filename)}, line {frames[-1].lineno})" if frames else ""
+            again = {"retryable": retryable(text)}  # a line number is no HTTP status
+            reply = self._break_off("error", text + where, shown.partial, again)
         finally:
             shown.end()
             if close := getattr(stream, "close", None):
@@ -619,9 +723,10 @@ class Run:
         yield from self._news()
         return reply
 
-    def _break_off(self, stop: str, error: str, partial: list[Block]) -> Message:
+    def _break_off(self, stop: str, error: str, partial: list[Block], meta: dict[str, Any] | None = None) -> Message:
         """Append what there is of a reply that has no end."""
-        reply = Message("assistant", partial, self.model.provider, self.model.id, stop_reason=stop, error=error)
+        provider, model = self.model.provider, self.model.id
+        reply = Message("assistant", partial, provider, model, stop_reason=stop, error=error, meta=meta or {})
         self._receive(reply)
         return reply
 
@@ -630,15 +735,8 @@ class Run:
         if message.role != "assistant":
             self._add(message)
             return
-        usage = message.usage
-        if usage is None and message.stop_reason != "error" and message.content:
-            usage = Usage()  # it may be billed: unknown
-        if usage:
-            usage = message.usage = replace(
-                usage, provider=usage.provider or self.model.provider, model=usage.model or self.model.id
-            )
-            if usage.cost is None:
-                usage.cost = price(usage, self.model)
+        if usage := of_reply(message, self.model):
+            message.usage = usage
             self.session.usage.add(usage)
         self._add(message)
         self.session.emit("message", message=message)
@@ -652,8 +750,11 @@ class Run:
         calls, stop = reply.tool_calls, reply.stop_reason
         if getattr(self.provider, "runs_tools", False):
             calls = []  # they ran while it answered
-        elif stop == "length" and reply.text.strip() and not calls:
-            self.session._notice(CUT_TEXT)
+        elif stop != "refusal" and not calls:
+            if not (reply.text.strip() or self.returned):
+                self.session._notice(EMPTY_TEXT)
+            elif stop == "length":
+                self.session._notice(CUT_TEXT)
         if stop == "refusal":
             self.session._notice(f"The model declined to answer{f': {reply.error}' if reply.error else '.'}")
         results: list[ToolResult] = []
@@ -665,30 +766,40 @@ class Run:
                 self._answer_call(call, results[-1])
             yield from self._news()
         if self.guard.blocked:
-            raise PermissionDenied(
+            raise NobodyToAsk(
                 "The run stopped because an action needs approval and nobody can answer.",
-                hint=f"It is {self.guard.blocked}. Run it where a person can answer, allow it with "
-                'pyptr.permissions(), or use mode="auto".',
+                hint=f"It is {self.guard.blocked}. Run it where a person can answer, or allow it with "
+                "pyptr.permissions().",
             )
         return bool(results) and stop != "refusal" and not all(result.terminate for result in results)
 
     def _call(self, call: ToolCall, keep: Callable[[ToolCall, ToolResult], None]) -> ToolResult:
         """Run a call, and hand its result to `keep`: also the one that a Ctrl-C leaves, which goes on."""
         self.nested = 0
+        if type(self.lane) is _lane.Lane:  # not a member's, which is its team's
+            self.lane = _lane.Lane()  # the events may be read on another thread by now
         if self.session.layer:
             self.session.layer.refresh()
+        stopped, whole = threading.Event(), False
+        token = _stopped.set(stopped)
         try:
             with self.active():
                 result = _tools.dispatch(self, call)
+            whole = result.details.get("status") not in ("timeout", "interrupt")
         except KeyboardInterrupt as error:
             if isinstance(found := getattr(error, "result", None), ToolResult):
                 keep(call, found)
             raise
+        finally:
+            _stopped.reset(token)
+            if not whole:  # threads of the code may still run sub-agents, and start more
+                stopped.set()
+                _stop_agents(self.session)
         keep(call, result)
         return result
 
     def _answer_call(self, call: ToolCall, result: ToolResult) -> None:
-        content: list[Block] = list(result.content)
+        content: list[Block] = [_tools.files.accepted_image(x) if isinstance(x, Image) else x for x in result.content]
         self._add(Message("tool", content, tool_call_id=call.id, tool_name=call.name, is_error=result.is_error))
 
     # ---- without a prompt
@@ -704,6 +815,17 @@ class Run:
                 _compact.compact(self, reason="user", focus=focus)
         finally:
             session._run, session.status = None, status
+            if status in ("done", "idle") and len(session.usage.rows) > session.billed:  # else the notebook tells the
+                self._book(status, session.reason)  # failure again; the next run records the cost
+
+
+def _stop_agents(session: Session) -> None:
+    """Cancel the sub-agents below a session, but no background session: a Ctrl-C does not reach it."""
+    for child in list(session.children):
+        if child._thread is None:
+            if run := child._run:
+                run.cancel.set()
+            _stop_agents(child)
 
 
 class _Shown:
@@ -711,7 +833,8 @@ class _Shown:
 
     def __init__(self, session: Session) -> None:
         self.session = session
-        self.partial: list[Block] = []
+        self.partial: list[Block] = []  # the text of the last one is there from end() on
+        self.pieces: list[str] = []
         self.at: tuple[str, int] | None = None
         self.redactor = _redact.Redactor()
 
@@ -720,13 +843,16 @@ class _Shown:
             return
         if self.at != (delta.kind, delta.index):
             self.end()
-            self.at = delta.kind, delta.index
+            self.pieces = []
             self.partial.append(Text("") if delta.kind == "text" else Thinking())
-        self.partial[-1].text += delta.text  # type: ignore[union-attr]
+            self.at = delta.kind, delta.index
+        self.pieces.append(delta.text)
         self._send(self.redactor.feed(delta.text))
 
     def end(self) -> None:
         self._send(self.redactor.flush())
+        if self.at:
+            self.partial[-1].text = "".join(self.pieces)  # type: ignore[union-attr]
         self.at = None
 
     def _send(self, text: str) -> None:
@@ -748,11 +874,25 @@ def _type_name(kind: Any) -> str:
 
 
 def _with_fields(kind: Any) -> str:
-    """A type as the model is told it: a record with its fields, which the name alone does not give."""
+    """A type as the model is told it: with the fields of the records in it, which their names alone do not give."""
+    found = " and ".join(dict.fromkeys(_records(kind)))
+    return found if found and not typing.get_args(kind) else _type_name(kind) + (f", with {found}" if found else "")
+
+
+def _records(kind: Any) -> Iterator[str]:
     if isinstance(kind, type) and any(hasattr(kind, x) for x in ("__dataclass_fields__", "_fields", "model_fields")):
         with suppress(ValueError, TypeError):
-            return f"the user's class {kind.__name__}{inspect.signature(kind)}".removesuffix(" -> None")
-    return _type_name(kind)
+            yield f"the user's class {kind.__name__}{_registry.signature(kind)}".removesuffix(" -> None")
+    elif typing.is_typeddict(kind):
+        with suppress(NameError, TypeError):  # a field of a type that its module does not have
+            fields = []
+            for name, hint in typing.get_type_hints(kind, include_extras=True).items():
+                text = _type_name(hint).replace("typing.", "")
+                loose = name in kind.__optional_keys__ and not text.startswith(("NotRequired[", "Required["))
+                fields.append(f"{name}: {f'NotRequired[{text}]' if loose else text}")
+            yield f"a dict {kind.__name__}({', '.join(fields)})"
+    for part in typing.get_args(kind):
+        yield from _records(part)
 
 
 # ---------------------------------------------------------------- consent
@@ -767,13 +907,18 @@ def consent(provider: Provider, model: ModelInfo, ui: UI) -> None:
     name = provider.name
     if model.local or _config.consent(name):
         return
-    label = name
+    label, hint = name, f"To allow it, run in a terminal: pyptr setup {name} --ack"
     with suppress(PyptrError):
-        label = _providers.record(name).label
+        record = _providers.record(name)
+        label = record.label
+        if record.api == "custom":  # a terminal does not know it
+            hint = f'To allow it: pyptr.setup("{name}", ack=True)'
+            if record.local:
+                hint = "Set local=True on its ModelInfo too."
     if not ui.can_ask:
         raise SetupError(
             f"Sending prompts and session context to {label} has not been allowed yet.",
-            hint=f"To allow it, run in a terminal: pyptr setup {name} --ack",
+            hint=hint,
         )
     if not yes(ui, f"Prompts and session context will go to {label}. Allow this from now on?"):
         raise SetupError(f"Nothing was sent to {label}: you did not allow it.")

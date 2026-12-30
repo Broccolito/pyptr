@@ -442,7 +442,7 @@ changed, frame.values()
 ([9, 2, 3], [1, 2, 3])
 ```
 
-Without the copier, the buffer keeps the 9, and the report of `rewind()` does not mention it, because pyptr sees no change. Return `None` for an object that
+Without the copier, the buffer keeps the 9, and the report of `rewind()` says that it may have changed. Return `None` for an object that
 cannot be copied or never changes.
 
 ## Models

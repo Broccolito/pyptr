@@ -255,6 +255,19 @@ def test_reasoning_in_the_kept_part_is_left_out_where_it_would_be_refused():
     assert calls == {"c": False, "d": False, "e": True}
 
 
+def test_the_type_of_the_result_stays_known_in_a_run():
+    def after(reason, returned=False):
+        session = long_session()
+        session.settings["returns"] = float
+        run = make_run(session)
+        run.returned = returned
+        _compact.compact(run, reason=reason)
+        return "peter.ret(x). It has to be of this type: float." in session.messages[-1].text
+
+    assert after("auto") and after("agent") and after("overflow")
+    assert not after("user") and not after("auto", returned=True)
+
+
 def test_the_focus_reaches_the_model_that_writes_the_summary():
     session = long_session()
     run = make_run(session)
@@ -452,6 +465,19 @@ def test_a_reply_that_is_no_summary_is_asked_for_once_more():
     before = list(session.messages)
     _compact.compact(make_run(session, " "))
     assert unchanged(session, before) and _compact.NO_SUMMARY_TEXT in session.told("notice")[-1].text
+
+
+def test_a_summary_without_counts_makes_the_total_unknown():
+    session = long_session()
+    session.usage.add(Usage(input=10, output=5, cost=0.1))
+    unknown = Message("assistant", [Text("short summary")], stop_reason="stop")
+    run = make_run(session)
+    run.model = ModelInfo("p", "m", context_window=200_000)  # the scripted one is free
+    run.provider.stream = lambda request: iter([unknown])
+    _compact.compact(run)
+    assert session.entries[0]["summary"] == "short summary"
+    total = session.usage.totals()
+    assert (total.input, total.output, total.cost) == (None, None, None) and len(session.told("usage")) == 1
 
 
 def test_a_stop_ends_it_without_a_word():

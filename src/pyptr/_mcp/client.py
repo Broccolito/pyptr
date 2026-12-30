@@ -21,9 +21,10 @@ from typing import IO, Any
 
 from .. import _config
 from .._errors import Cancelled, ConfigError, McpError, ProviderError, PyptrError
-from .._redact import redact, register_secret
+from .._redact import is_secret_name, redact, register_secret
+from .._text import _printable
 from .._types import Image
-from .config import ServerSpec, expand, names_secret, ours
+from .config import ServerSpec, expand, ours, query_secrets
 
 MODERN = "2026-07-28"
 LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -42,7 +43,7 @@ class _Refused(McpError):
     """The server answered with an error (a JSON-RPC `code`, or an HTTP `status`) or cannot be reached."""
 
     def __init__(self, message: str, *, code: Any = None, status: int | None = None, data: Any = None) -> None:
-        super().__init__(message)
+        super().__init__(_printable(message))
         self.code, self.status, self.data = code, status, data
 
 
@@ -85,7 +86,8 @@ class _Stdio:
         from .._auth import lookup
         from .._tools.proc import spawn
 
-        env = {}
+        env: dict[str, str] = {}
+        unset: list[str] = []
         for name, value in spec.env.items():
             stored = lookup(f"mcp:{spec.name}:env:{name}")
             if stored and stored.get("binding") != spec.key:
@@ -93,17 +95,18 @@ class _Stdio:
                     f"MCP server {spec.name} has changed since its {name} was stored. "
                     f'Run pyptr.login("mcp:{spec.name}", slot="{name}") again.'
                 )
-            env[name] = stored["key"] if stored else expand(value)
-            if names_secret(name):
+            env[name] = stored["key"] if stored else expand(value, unset)
+            if is_secret_name(name):
                 register_secret(name, env[name])
-        command = [expand(spec.command or ""), *map(expand, spec.args)]
-        cwd = expand(spec.cwd) if spec.cwd else None
+        command = [expand(text, unset) for text in (spec.command or "", *spec.args)]
+        cwd = expand(spec.cwd, unset) if spec.cwd else None
+        self._unset = _not_set(unset)
         pipe = subprocess.PIPE
         try:
             self._process = spawn(command, cwd, env, stdin=pipe, stdout=pipe, stderr=pipe)
         except (OSError, ValueError) as error:
-            raise McpError(f"MCP server {spec.name} cannot be started: {error}") from None
-        self.alive = True
+            raise McpError(f"MCP server {spec.name} cannot be started: {error}{self._unset}") from None
+        self._reading = True  # its output is open
         self._name, self._handle = spec.name, handle
         self._end = 0.0  # when it is killed, once it was asked to end
         self._answers: queue.SimpleQueue[Message | None] = queue.SimpleQueue()  # None: the process has ended
@@ -134,11 +137,17 @@ class _Stdio:
                     for message in messages or ():
                         if "method" in message:
                             self._handle(self, message)
-                        elif "id" in message:  # else a server that logs JSON would fill the memory
+                        elif message.get("id") is not None:
                             self._answers.put(message)
+                        else:
+                            self._handle(self, message)
         finally:
-            self.alive = False
+            self._reading = False
             self._answers.put(None)
+
+    @property
+    def alive(self) -> bool:  # a child of it can keep its output open after its end
+        return self._reading and self._process.poll() is None
 
     def _drain(self) -> None:
         with self._process.stderr as stderr:  # type: ignore[union-attr]
@@ -149,10 +158,13 @@ class _Stdio:
         """Send a request and wait for its answer, in short steps so that Ctrl-C works everywhere."""
         self.send(message, headers)
         while not clock.is_set():
+            ended = not self.alive
             try:
-                answer = self._answers.get(timeout=0.1)
+                answer = self._answers.get(timeout=0.2 if ended else 0.1)
             except queue.Empty:
-                continue
+                if not ended:
+                    continue
+                answer = None
             if answer is None:
                 self._answers.put(None)
                 raise _Exited(self._ending())
@@ -170,7 +182,7 @@ class _Stdio:
             self._process.wait(1)
         code = self._process.returncode
         ended = f" with exit code {code}" if code is not None else ""
-        return f"MCP server {self._name} has stopped{ended}. {_last(self.said)}".strip()
+        return f"MCP server {self._name} has stopped{ended}. {_last(self.said)}".strip() + self._unset
 
     def hang_up(self) -> None:
         self._end = self._end or time.monotonic() + GRACE
@@ -195,12 +207,15 @@ class _Http:
         self.session: str | None = None
         self.said: deque[bytes] = deque(maxlen=50)  # its log messages
         self._name, self._handle = spec.name, handle
-        self._url = expand(spec.url or "")
+        unset: list[str] = []
+        self._url = expand(spec.url or "", unset)
+        query_secrets(self._url)
         self._headers = {}
         for name, value in spec.headers.items():
-            self._headers[name.lower()] = text = expand(value).strip()
-            if names_secret(name):
+            self._headers[name.lower()] = text = expand(value, unset).strip()
+            if is_secret_name(name):
                 register_secret(name, text.rpartition(" ")[2])
+        self._unset = _not_set(unset)
 
     def _token(self, *, refused: bool = False) -> str | None:
         """The token of the sign-in; a new one when the server has `refused` it."""
@@ -211,7 +226,7 @@ class _Http:
         try:
             return oauth_token(f"mcp:{self._name}", self._url, challenge="Bearer" if refused else None)
         except PyptrError as error:
-            raise McpError(f"The sign-in to MCP server {self._name} failed: {error.message}") from None
+            raise McpError(f"The sign-in to MCP server {self._name} failed: {_printable(error.message)}") from None
 
     def _all_headers(self, headers: Mapping[str, str]) -> dict[str, str]:
         ready = {"accept": "application/json, text/event-stream", "content-type": "application/json", **headers}
@@ -242,7 +257,9 @@ class _Http:
                     if "method" not in each and each.get("id") == message["id"]:
                         return each
                     self._handle(self, each)
-            raise ProviderError(f"{message['method']} got no JSON-RPC answer.")
+            what = message["method"]
+            ran = "; the tool may have run" if what == "tools/call" else ""
+            raise ProviderError(f"it ended its reply to {what} without a result{ran}. {_last(self.said)}".strip())
         except ProviderError as error:
             failure = error
         if failure.status != 401 or last or not self._token(refused=True):
@@ -255,11 +272,10 @@ class _Http:
     def _failure(self, error: ProviderError, clock: _Clock) -> McpError:
         if error.status == 401:
             self.alive = False  # the next use reads the configuration and the variables in it again
+            why = f'needs a sign-in. Run pyptr.login("mcp:{self._name}"), then retry.'
             if "authorization" in self._headers:
-                return McpError(f"MCP server {self._name} refused the Authorization header of its configuration (401).")
-            return McpError(
-                f'MCP server {self._name} needs a sign-in. Run pyptr.login("mcp:{self._name}"), then retry.'
-            )
+                why = "refused the Authorization header of its configuration (401)."
+            return McpError(f"MCP server {self._name} {why}{self._unset}")
         if error.status is None and clock.is_set():
             return NoReply("")
         return _Refused(f"MCP server {self._name}: {error.message}", status=error.status)
@@ -286,8 +302,13 @@ class _Http:
 
 
 def _last(said: deque[bytes]) -> str:
-    text = redact(b"".join(said.copy()).decode("utf-8", "replace")).strip()[-4000:]
+    text = _printable(redact(b"".join(said.copy()).decode("utf-8", "replace"))).strip()[-4000:]
     return f"Its last output:\n{text}" if text else ""
+
+
+def _not_set(names: list[str]) -> str:
+    """The line of an error for the variables of a configuration that are not set."""
+    return f"\nNot set: {', '.join(dict.fromkeys(names))} (pyptr.load_env() loads a file)." if names else ""
 
 
 def encoded(message: Message) -> bytes:
@@ -321,9 +342,18 @@ def _messages(chunks: Iterator[bytes]) -> Iterator[Message]:
 
 
 class TextResult(str):
-    """The text of a tool result that also holds images."""
+    """The text of a tool result that also holds images or files."""
 
     images: list[Image]
+    files: list[bytes]
+
+
+class DictResult(dict[str, Any]):
+    """The structured content of a tool result that also holds images or files."""
+
+    images: list[Image]
+    files: list[bytes]
+    text: str
 
 
 @dataclass(slots=True)
@@ -333,42 +363,63 @@ class Result:
     text: str = ""
     structured: Any = None
     images: list[Image] = field(default_factory=list)
+    files: list[bytes] = field(default_factory=list)
     is_error: bool = False
 
     @property
     def value(self) -> Any:
-        """The structured content, else the text, else the images. A text with images has them in `.images`."""
-        if self.structured is not None:
-            return self.structured
-        if not self.images:
-            return self.text
-        if not self.text:
+        """The structured content, else the text, else the images. A dict or text that came with images or files has
+        them in `.images` and `.files`, and such a dict has the text in `.text`."""
+        value = self.text if self.structured is None else self.structured
+        if not (self.images or self.files) or not isinstance(value, str | dict):
+            return value
+        if value == "":
             return self.images
-        text = TextResult(self.text)
-        text.images = self.images
-        return text
+        if isinstance(value, str):
+            held: TextResult | DictResult = TextResult(value)
+        else:
+            held = DictResult(value)
+            held.text = self.text
+        held.images, held.files = self.images, self.files
+        return held
 
 
 def _result(reply: Message) -> Result:
     result = Result(structured=reply.get("structuredContent"), is_error=reply.get("isError") is True)
     texts = []
+
+    def note(label: str, data: Any) -> None:
+        """A line for a block that is no text, with the place of its bytes."""
+        if (file := _bytes(data)) is not None:
+            label += f": .files[{len(result.files)}]"
+            result.files.append(file)
+        texts.append(f"[{label}]")
+
     content = reply.get("content")
     for block in content if isinstance(content, list) else ():
         kind = block.get("type") if isinstance(block, dict) else None
         if kind == "text":
             texts.append(str(block.get("text", "")))
         elif kind == "image":
-            with suppress(ValueError, TypeError):
-                data = base64.b64decode(block["data"])
+            if (data := _bytes(block.get("data"))) is not None:
                 result.images.append(Image(data, str(block.get("mimeType") or "image/png")))
         elif kind == "resource" and isinstance(resource := block.get("resource"), dict):
-            texts.append(str(resource.get("text") or f"[resource {resource.get('uri')}]"))
+            if text := resource.get("text"):
+                texts.append(str(text))
+            else:
+                note(f"resource {resource.get('uri')}", resource.get("blob"))
         elif kind == "resource_link":
             texts.append(f"[resource_link {block.get('uri')}]")
         elif kind:
-            texts.append(f"[{kind} {block.get('mimeType', '')}]")
+            note(f"{kind} {block.get('mimeType', '')}", block.get("data"))
     result.text = "\n".join(texts)
     return result
+
+
+def _bytes(data: Any) -> bytes | None:
+    with suppress(ValueError, TypeError):
+        return base64.b64decode(data)
+    return None
 
 
 # ---------------------------------------------------------------- connections
@@ -437,7 +488,14 @@ class Connection:
                 raise McpError(f"MCP server {self.spec.name} did not answer as a {MODERN} server.")
         if self.version is None:
             try:
-                self._initialize()
+                try:
+                    self._initialize()
+                except _Exited:
+                    if not silent:
+                        raise
+                    self._link.close()  # it was still starting, and has now stopped at the first question
+                    self._link = self._open()
+                    self._initialize()
             except _Refused:
                 if self._assumed:
                     self._handshake(cached=False)
@@ -462,7 +520,9 @@ class Connection:
         hello = {"protocolVersion": LEGACY[0], "capabilities": {}, "clientInfo": client_info()}
         version = self._exchange("initialize", hello).get("protocolVersion")
         if version not in LEGACY:
-            raise McpError(f"MCP server {self.spec.name} speaks protocol version {version}, which pyptr does not.")
+            raise McpError(
+                f"MCP server {self.spec.name} speaks protocol version {_printable(str(version))}, which pyptr does not."
+            )
         self.version, self._assumed = version, False
         self._link.send({"jsonrpc": "2.0", "method": "notifications/initialized"}, self._headers())
 
@@ -515,7 +575,11 @@ class Connection:
             answer = self._link.exchange(message, clock, sent)
         except NoReply:
             self._cancel(message, "timeout")
-            raise NoReply(f"MCP server {self.spec.name} did not answer {method} within {timeout:g} s.") from None
+            what, advice = method, ""
+            if method == "tools/call":
+                what, advice = _printable(params["name"]), "Raise it with timeout= in pyptr.mcp_add(). "
+            why = f"MCP server {self.spec.name} did not answer {what} within {timeout:g} s. {advice}{self.said()}"
+            raise NoReply(why.strip()) from None
         except (KeyboardInterrupt, Cancelled):
             self._cancel(message, "user interrupt")
             raise
@@ -542,11 +606,12 @@ class Connection:
     def _handle(self, link: _Stdio | _Http, message: Message) -> None:
         """What a server sends besides answers. A stdio server's messages come on the thread that reads them."""
         method, params = message.get("method"), message.get("params")
-        if "id" in message:
-            if method:  # sampling, roots, elicitation: a server gets no use of the model, the files or the person
-                refusal = {"code": -32601, "message": f"Method not supported by pyptr: {method}"}
-                answer: Message = {"result": {}} if method == "ping" else {"error": refusal}
-                link.send({"jsonrpc": "2.0", "id": message["id"], **answer}, self._headers())
+        if method and "id" in message:  # sampling, roots, elicitation: no use of the model, the files or the person
+            refusal = {"code": -32601, "message": f"Method not supported by pyptr: {method}"}
+            answer: Message = {"result": {}} if method == "ping" else {"error": refusal}
+            link.send({"jsonrpc": "2.0", "id": message["id"], **answer}, self._headers())
+        elif message.get("id") is None and "error" in message:  # it could not read a request, or wants no notification
+            link.said.append(json.dumps(message).encode()[-65536:] + b"\n")
         elif method == "notifications/tools/list_changed":
             self._stale = True
         elif method == "notifications/message" and isinstance(params, dict):
@@ -561,10 +626,11 @@ class Connection:
     # ---- tools
 
     def tools(self, *, refresh: bool = False) -> list[dict[str, Any]]:
-        """The server's tools: `name`, `description`, `schema` and `annotations` of each."""
+        """The server's tools: `name`, `description`, `schema`, `annotations` and `returns` (keys) of each."""
         with held(self._lock), ours():
             if self.known is None or self._stale or refresh:
                 self._stale = False
+                self._cache["tools_until"] = 0  # the list is old until this one is complete
                 found: list[Any] = []
                 fresh = TOOLS_FRESH
                 params: Message = {}
@@ -580,6 +646,18 @@ class Connection:
                 self.known = [tool for each in found if (tool := _tool(each, headed=headed))]
                 self._remember(tools=self.known, tools_until=time.time() + fresh)
             return self.known
+
+    def renewed(self) -> list[dict[str, Any]]:
+        """The tools, asked for again when the list may be old. While a call runs, those known."""
+        if self.known is None:
+            return self.tools()
+        old = self._stale or time.time() > self._cache.get("tools_until", 0)
+        if not old or not self._lock.acquire(blocking=False):
+            return self.known
+        try:
+            return self.tools(refresh=True)
+        finally:
+            self._lock.release()
 
     def call(self, name: str, arguments: Mapping[str, Any]) -> Result:
         """Run a tool. The arguments are JSON values."""
@@ -618,6 +696,7 @@ def _tool(raw: Any, *, headed: bool) -> dict[str, Any] | None:
     required = schema["required"] if isinstance(schema.get("required"), list) else []
     required = [name for name in required if isinstance(name, str)]
     properties = properties | {name: {} for name in required if name not in properties}
+    output = raw["outputSchema"].get("properties") if isinstance(raw.get("outputSchema"), dict) else None
     labels = [p["x-mcp-header"] for p in properties.values() if isinstance(p, dict) and "x-mcp-header" in p]
     if headed and not all(isinstance(label, str) and re.fullmatch(r"[A-Za-z0-9-]+", label) for label in labels):
         return None
@@ -626,6 +705,7 @@ def _tool(raw: Any, *, headed: bool) -> dict[str, Any] | None:
         "description": str(raw.get("description") or raw.get("title") or ""),
         "schema": {**schema, "type": "object", "properties": properties, "required": required},
         "annotations": raw["annotations"] if isinstance(raw.get("annotations"), dict) else {},
+        "returns": list(output) if isinstance(output, dict) else [],
     }
 
 
@@ -659,7 +739,8 @@ def known_tools(spec: ServerSpec, *, fresh: bool = False) -> list[dict[str, Any]
     """The tools of a server without asking it; None when it was never asked. `fresh`: only a list still valid."""
     connection = opened(spec)
     if connection and connection.known is not None:
-        return None if fresh and connection._stale else connection.known
+        ended = not connection.alive and time.time() > connection._cache.get("tools_until", 0)
+        return None if fresh and (connection._stale or ended) else connection.known
     cache = read_cache(spec)
     return None if fresh and time.time() > cache.get("tools_until", 0) else cache.get("tools")
 

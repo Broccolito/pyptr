@@ -1,11 +1,17 @@
 # A version tag builds the wheel, the sdist, the Biorouter extension pyptr.brxt and SHA256SUMS and attaches them to the
-# GitHub release of that tag. A tag that was moved to a fix replaces them. Before a new tag: set the version in
-# pyproject.toml, src/pyptr/__init__.py and CITATION.cff, run `uv lock` and `uv run dev/plugins.py`, and commit.
+# GitHub release of that tag. A tag that was moved to a fix replaces them, but only until the version is on PyPI, which
+# never takes other files for it: after that a fix needs a new version. Before a new tag: set the version in
+# pyproject.toml, src/pyptr/__init__.py and CITATION.cff, empty the section between the two status marks of README.md
+# (keep the marks: three guides include it), run `uv lock` and `uv run dev/plugins.py`, and commit.
 #
 # PyPI is a separate step that never starts by itself: run this workflow by hand (Actions, release, Run workflow) with
-# the tag. It publishes the files of that GitHub release, byte for byte. The maintainer sets it up once:
-# 1. on GitHub, Settings, Environments: an environment `pypi` with a required reviewer;
-# 2. on pypi.org, a trusted publisher for the project pyptr: owner Broccolito, repository pyptr, workflow release.yml,
+# the tag. It publishes the files of that GitHub release, byte for byte. The maintainer sets it up once, in this
+# order and before the first tag:
+# 1. on GitHub, Settings, Environments: an environment `pypi` with a required reviewer, for tags `v*` and main only. A
+#    run that names an environment that does not exist makes one without a reviewer;
+# 2. Settings, Rules: a tag ruleset for `v*` that lets only the maintainer create, move or delete them;
+# 3. Settings, Pages: the source "GitHub Actions", then one run of the docs workflow: the PyPI page links to the site;
+# 4. on pypi.org, a trusted publisher for the project pyptr: owner Broccolito, repository pyptr, workflow release.yml,
 #    environment pypi. No token is stored anywhere.
 name: release
 on:
@@ -20,23 +26,27 @@ concurrency:
   group: release
 permissions:
   contents: read
-env:
-  GH_TOKEN: ${{ github.token }}
-  GH_REPO: ${{ github.repository }}
 jobs:
-  github:
+  build:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: write
+      contents: read
     steps:
-      - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v6
-      - name: The tag, the package and the plugins have one version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.13"
+          version: "0.14.0"  # it is written into the wheel: another one makes other bytes
+          enable-cache: false
+      - name: The tag, the package and the plugins have one version, and the README is that of a release
         run: |
           test "$GITHUB_REF_NAME" = "v$(uv version --short)"
           uv run --no-project dev/plugins.py --check
+          if grep "not on PyPI yet" README.md; then exit 1; fi
       - run: uv sync --locked
       - run: uv run pytest
       - run: uv build
@@ -46,8 +56,33 @@ jobs:
         run: |
           echo '{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}' |
             uvx --from dist/*.whl pyptr mcp | grep setup_guide
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+  github:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist/
       - name: Attach the files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          answer=$(curl -s -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/pyptr/${GITHUB_REF_NAME#v}/json" || true)
+          if [ "$answer" != 404 ]; then
+            echo "::error::PyPI has this version already, or did not say (HTTP $answer). A fix needs a new version."
+            exit 1
+          fi
           gh release view "$GITHUB_REF_NAME" ||
             gh release create "$GITHUB_REF_NAME" --verify-tag --title "pyptr ${GITHUB_REF_NAME#v}" --generate-notes
           gh release upload "$GITHUB_REF_NAME" dist/* --clobber
@@ -60,8 +95,13 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
       - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
         run: |
           gh release download "$TAG" --dir dist

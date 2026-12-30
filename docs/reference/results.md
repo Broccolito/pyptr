@@ -50,7 +50,10 @@ tissue == "lung", tissue.prob, tissue.probs["liver"]
     options:
       heading_level: 3
 
-A choice made from an `Enum` or a `Literal` also has `.member`, the value its label stands for.
+A choice made from an `Enum` or a `Literal` also has `.member`, the value its label stands for. The answer itself is the
+label, so compare `.member`.
+
+`str()` of a yes or no is `True` or `False`, and of a score its number. `repr()` adds the probability or the confidence.
 
 ::: pyptr._system1.Decisions
     options:
@@ -108,10 +111,12 @@ the code; your mode and rules decide what then asks. See [Security and privacy](
 
 ## Errors
 
-Every error says what happened and how to go on. An error that ended a run carries the session, with
-the objects and the conversation up to that point, so a script can look at it or continue it.
+Every error says what happened and how to go on. An error that ended a run carries the session, with the
+objects and the conversation up to that point, so a script can look at it or continue it. A pickled or copied
+error has no session.
 
-- `PyptrError`: Base of every error pyptr raises.
+- `PyptrError`: Base of pyptr's own errors. A wrong argument can also raise `TypeError` or `ValueError`, and a missing
+  file `FileNotFoundError`, as in Python.
 - `ConfigError`: A setting, argument or file is wrong.
 - `SetupError`: No usable model: a key, a login or consent is missing.
 - `ProviderError`: The model call failed.
@@ -198,9 +203,6 @@ code when you ask for something that is refused, or with the setting `noninterac
     options:
       heading_level: 3
       show_signature: false
-
-The run reached a limit of `budget=`. `.kind` is `tokens`, `cost` or `turns`, `.limit` the limit and
-`.used` what was used.
 
 ::: pyptr._errors.MaxTurns
     options:

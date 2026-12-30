@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 from .. import _config
 from .._errors import ProviderError
+from .._lane import fork_safe
 from .._redact import redact
 from .._types import Block, Message, Request, Usage
 from . import LOOPBACK
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
 ERROR_BYTES = 65536
 SECRET_HEADER = re.compile(r"authorization|api-?key|token|secret|cookie", re.I)
 REQUEST_ID = ("x-request-id", "request-id", "x-amzn-requestid", "x-typesafe-request-id", "apim-request-id")
+NETWORK = ("ALL_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR")  # variables a client reads
 # spending and plan limits: waiting a few seconds does not help
 FINAL = re.compile(
     r"spend_limit|usage_limit|credit_balance|credit balance|insufficient_quota|out of budget|available balance|"
@@ -47,7 +49,7 @@ RETRY_IN = re.compile(r'(?:retryDelay"\s*:\s*"|retry in )(\d+(?:\.\d+)?)s')
 
 _client: httpx2.Client | None = None
 _client_pid = 0
-_lock = threading.Lock()
+_lock = fork_safe(threading.Lock())
 
 
 class HttpError(ProviderError):
@@ -58,7 +60,11 @@ class HttpError(ProviderError):
 
 def client() -> httpx2.Client:
     """The shared client. It follows no redirect, so a key only goes where it was sent. It keeps no cookies and
-    sends no loopback request through a proxy."""
+    sends no loopback request through a proxy.
+
+    Raises:
+        ProviderError: The proxy or certificate variables of this computer cannot be used.
+    """
     global _client, _client_pid
     with _lock:
         if _client is None or _client_pid != os.getpid():  # a forked child must not share its parent's connections
@@ -68,16 +74,33 @@ def client() -> httpx2.Client:
 
             from .. import __version__
 
-            _client = httpx2.Client(
-                timeout=httpx2.Timeout(120, connect=20),
-                follow_redirects=False,
-                headers={"user-agent": f"pyptr/{__version__}"},
-                cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
-                mounts={f"all://{host}": None for host in ("127.0.0.1", "localhost", "[::1]")},
-            )
+            try:
+                _client = httpx2.Client(
+                    timeout=httpx2.Timeout(120, connect=20),
+                    follow_redirects=False,
+                    headers={"user-agent": f"pyptr/{__version__}"},
+                    cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
+                    mounts={f"all://{host}": None for host in ("127.0.0.1", "localhost", "[::1]")},
+                )
+            except (ImportError, OSError, ValueError, httpx2.InvalidURL) as error:
+                raise _unusable(error) from None
             _client_pid = os.getpid()
             atexit.register(_close)
         return _client
+
+
+def _unusable(error: Exception) -> ProviderError:
+    """The error of a client that cannot be made. It never quotes a proxy's address, which may hold a password."""
+    if isinstance(error, ImportError):
+        reason = 'a SOCKS proxy needs one more package: pip install "httpx2[socks]"'
+    else:
+        proxy = "the address of a proxy is not valid"
+        reason = f"no certificates could be read ({error})" if isinstance(error, OSError) else proxy
+    named = ", ".join(sorted(name for name in os.environ if name.upper() in NETWORK))
+    return ProviderError(
+        f"The network settings of this computer cannot be used: {reason}.",
+        hint=f"Check {named or 'the proxy settings of the system'}.",
+    )
 
 
 def _close() -> None:
@@ -181,6 +204,7 @@ class _Reader:
     chunks: queue.SimpleQueue[bytes | ProviderError | None] = field(default_factory=queue.SimpleQueue)  # None ends it
     log: list[bytes] | None = None  # the reply, with the setting `wire_log`
     response: httpx2.Response | None = None
+    opened: Any = None  # the network stream of a connection made for this request
     stopped: bool = False
     done: threading.Event = field(default_factory=threading.Event)
 
@@ -189,6 +213,8 @@ class _Reader:
         try:
             try:
                 end = self._read()
+            except ProviderError as error:
+                end = error
             except Exception as error:
                 end = _unreachable(error, self.url, self.headers)
             if self.log is not None:
@@ -203,7 +229,8 @@ class _Reader:
 
         self.log = [] if _config.get("wire_log") else None
         limit = httpx2.Timeout(self.timeout, connect=_config.get("connect_timeout"))
-        with client().stream(self.method, self.url, headers=self.headers, content=self.body, timeout=limit) as response:
+        more: dict[str, Any] = {"timeout": limit, "extensions": {"trace": self._connected}}
+        with client().stream(self.method, self.url, headers=self.headers, content=self.body, **more) as response:
             self.response = response
             if self.stopped:  # before the headers came
                 return None
@@ -222,6 +249,13 @@ class _Reader:
             if refused:
                 return status_error(response.status_code, response.headers, problem, secrets=self.headers)
         return None
+
+    def _connected(self, event: str, info: dict[str, Any]) -> None:
+        """Keep a new connection, so that `stop()` can end it before the headers come."""
+        if event.endswith(("connect_tcp.complete", "start_tls.complete")):
+            self.opened = info["return_value"]
+            if self.stopped:
+                _shut(self.opened)
 
     def _write_log(self, error: str) -> None:
         """One line of JSON per request in `cache/wire.jsonl` of the user folder (setting `wire_log`)."""
@@ -244,13 +278,17 @@ class _Reader:
             return
         self.stopped = True
         response = self.response
-        if response is None or response.is_closed:  # a closed one may have passed its connection on
-            return
-        stream = response.extensions.get("network_stream")
-        sock = stream.get_extra_info("socket") if stream is not None else None
-        if sock is not None:
-            with contextlib.suppress(OSError):
-                socket.socket.shutdown(sock, socket.SHUT_RDWR)
+        if response is None:  # a connection that is used again is not known yet: `_read()` ends it at the headers
+            _shut(self.opened)
+        elif not response.is_closed:  # a closed one may have passed its connection on
+            _shut(response.extensions.get("network_stream"))
+
+
+def _shut(stream: Any) -> None:
+    sock = stream.get_extra_info("socket") if stream is not None else None
+    if sock is not None:
+        with contextlib.suppress(OSError):
+            socket.socket.shutdown(sock, socket.SHUT_RDWR)
 
 
 def sse_events(chunks: Iterable[bytes]) -> Iterator[tuple[str, str]]:
@@ -345,7 +383,8 @@ def with_retries[T](
             if not error.retryable or attempt >= most:
                 raise
             asked = getattr(error, "retry_after", None)
-            delay = asked if asked is not None else 0.5 * 2 ** (attempt - 1) * (1 - 0.25 * random.random())
+            longest = min(0.5 * 2 ** (attempt - 1), _config.get("max_retry_delay"))
+            delay = asked if asked is not None else longest * (1 - 0.25 * random.random())
             if on_retry:
                 on_retry(attempt, delay, error)
             if cancel.wait(delay):
@@ -379,7 +418,9 @@ def status_error(status: int, headers: Mapping[str, str], body: bytes, *, secret
         text = f"the server redirects to {headers.get('location', 'another address')}, which is not followed"
     message = f"HTTP {status}{f' {kind}' if kind else ''}: {text.strip() or 'no message'}"
     wait = _retry_after(headers, raw)
-    again = (status in (408, 409, 429) or status >= 500) and not FINAL.search(raw)
+    told = {"true": True, "false": False}.get(headers.get("x-should-retry", "").lower())
+    again = (status in (408, 409, 424, 429) or status >= 500) if told is None else told  # 424: Bedrock's model failed
+    again = again and not FINAL.search(raw)
     message = _redacted(message, secrets)[:500]
     if again and wait is not None and wait > _config.get("max_retry_delay"):
         again = False
@@ -431,6 +472,13 @@ def _unreachable(error: Exception, url: str, headers: Mapping[str, str]) -> Prov
         return ProviderError(f"The address is not usable: {_redacted(str(error), headers)}")
     parts = urlsplit(url)
     where, reason = parts.netloc.rpartition("@")[2], _redacted(str(error) or type(error).__name__, headers)
+    if isinstance(error, httpx2.ConnectError) and "certificate" in reason.lower():
+        reason = re.sub(r"""^\(['"](.*)['"],\)$""", r"\1", reason)  # the system's own check gives it as a tuple
+        return ProviderError(
+            f"{where} has a certificate that this computer does not trust: {reason}",
+            hint="If it is your institution's or your own, set SSL_CERT_FILE to a file with that certificate, which is "
+            "then used in place of the system's, and start Python again.",
+        )
     if isinstance(error, httpx2.ConnectTimeout | httpx2.ConnectError | httpx2.ProxyError):
         # nothing listens on this computer: waiting does not start it
         return ProviderError(f"Cannot reach {where}: {reason}", retryable=parts.hostname not in LOOPBACK)

@@ -23,7 +23,8 @@ lists what the check cannot see.
 
 Please report:
 
-- a way for model code to change its own permissions, settings, consent, trust or stored keys;
+- a way for model code to change its own permissions, settings, consent, trust or stored keys, unless the page above
+  lists the case as a limit;
 - an action that every mode should refuse or ask about and that runs without a question, unless the page above
   lists the case as a limit;
 - a secret that pyptr sends to a provider or writes to a session file although it knows the value;

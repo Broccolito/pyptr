@@ -11,6 +11,7 @@ from contextlib import contextmanager
 
 import pytest
 
+import pyptr
 from pyptr import _config, _gate, _redact
 from pyptr._tools import output
 
@@ -23,9 +24,9 @@ def entered(monkeypatch):
     calls, aside = [], _gate.trusted
 
     @contextmanager
-    def trusted():
+    def trusted(*guard):
         calls.append("in")
-        with aside():
+        with aside(*guard):
             yield
         calls.append("out")
 
@@ -87,6 +88,28 @@ def test_the_file_is_redacted_and_read_back():
     assert output.out(id) == f"key [secret:MY_API_KEY]\r\n{LINES}"
 
 
+def test_the_file_exists_only_for_a_recorded_session():
+    """A sub-agent has no store of its own: its parent decides."""
+    printing = {"name": "python", "args": {"code": f"print({LINES!r})"}}
+    team = {"name": "python", "args": {"code": "peter('Print it', model=inner, quiet=True)"}}
+    for record in (False, True):
+        for calls in ([printing, "ok"], [team, "ok"]):
+            output._store.clear()
+            ns = {"peter": pyptr.peter, "inner": pyptr.fake([printing, "ok"])}
+            session = pyptr.peter("Go", ns=ns, model=pyptr.fake(calls), record=record, quiet=True)
+            assert bool(session.children) == (calls[0] is team)
+            (id,) = output._store
+            assert spill_file(id).exists() == record
+            spill_file(id).unlink(missing_ok=True)
+
+
+def test_without_a_run_the_setting_decides_about_the_file():
+    with _config.override(record=False):
+        id = the_id(output.cap(LINES, 200))
+        assert not spill_file(id).exists()
+        assert output.out(id) == LINES
+
+
 def test_old_files_are_removed():
     old = spill_file("o00000000")
     old.parent.mkdir(parents=True)
@@ -126,9 +149,9 @@ def test_clean(raw, shown):
 
 
 def test_clean_is_linear():
-    start = time.perf_counter()
+    start = time.process_time()
     output.clean("x" * 1_000_000 + "\r" + "\x1b[" * 100_000)
-    assert time.perf_counter() - start < 1
+    assert time.process_time() - start < 1
 
 
 def test_cap_from_several_threads():

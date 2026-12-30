@@ -82,8 +82,10 @@ A `never` rule refuses a matching action in every mode, `yolo` included, and in 
 agent reads the refusal with your reason. It uses the [permission rules](security.md): `write(data/raw/**)`
 for files, `python(fn:NAME)` for functions, `python(category:net)` for a kind of action, `sh(git push*)`,
 `sql(DROP)`, `net(HOST)` or `mcp(SERVER.TOOL)`. A rule about files looks at the real path when the file is
-opened, so a path that the code computes does not slip past it. A rule about a function reads the code
-before it runs, and misses a function whose name the code puts together from pieces.
+opened, so a path that the code computes does not slip past it, except for files that compiled code opens
+(Polars, PyArrow, DuckDB, HDF5, and pandas when it writes Parquet) and what another program writes: see
+[What the check cannot see](security.md#not-a-sandbox). A rule about a function reads the code before it
+runs, and misses a function whose name the code puts together from pieces.
 
 ```python
 import os
@@ -213,7 +215,7 @@ want = survey.age[survey.age > 0].mean()
 def agent(request):
     if request.messages[-1].role == "tool":
         return "The mean age is in mean_age."
-    ages = "survey.age[survey.age != -9]" if "-9" in request.system else "survey.age"
+    ages = "survey.age[survey.age != -9]" if "-9 means" in request.system else "survey.age"
     return runs(f"mean_age = float({ages}.mean())")
 
 
@@ -476,7 +478,8 @@ transcripts. A call that was stopped is not recorded.
 - How much coaching helps, on which tasks and with which `k`, has not been measured. Compare the harness
   with plain `peter` on data that it was not coached on.
 - A `never` rule about a function reads code, and code can hide a call. Protect files with `write(...)`,
-  which sees the real path.
+  which sees the real path, except where [compiled code or another program](security.md#not-a-sandbox)
+  writes. Make data that must not change read-only in the file system as well.
 - Objects of your own classes reach a run when pickle, or pyptr for things defined in a notebook, can send
   them. An open connection or a lock cannot be sent, and the error names it. This holds for every
   tool, hook, policy and provider that you added, also for one that the task does not use.

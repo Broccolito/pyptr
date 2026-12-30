@@ -14,14 +14,14 @@ gitleaks (https://github.com/gitleaks/gitleaks)
 
 Copyright (c) 2019 Zachary Rice
 
-Derived material: the shapes of the regular expressions in _redact.py that recognise keys.
+Derived material: the shapes of the regular expressions in _redact.py that recognize keys.
 
 models.dev (https://github.com/anomalyco/models.dev)
 ----------------------------------------------------
 
 Copyright (c) 2025 models.dev
 
-Derived material: the pruned model catalogue in models.json.gz.
+Derived material: the pruned model catalog in models.json.gz.
 
 system-one-adapter-python (https://github.com/typesafe-ai/system-one-adapter-python)
 -------------------------------------------------------------------------------------

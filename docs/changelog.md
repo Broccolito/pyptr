@@ -64,6 +64,12 @@ It contains:
   Claude Code, Codex and Biorouter work on your live objects through `pyptr mcp`.
 - Skills, agent files and plugins, and decorators for tools, hooks, commands, providers and describers.
 
+### What is public
+
+Public are the names in `pyptr.__all__`, the members of `peter`, and what the reference pages describe, with the files
+they describe. Names that begin with an underscore, the modules `pyptr._*`, and attributes that the reference does not
+list are internal and can change in any release.
+
 ### Known limits
 
 - The permission check is advisory and not a sandbox.

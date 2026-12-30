@@ -3,20 +3,23 @@
 from __future__ import annotations
 
 import ast
+import builtins
 import hashlib
 import json
 import operator
 import os
 import re
 import secrets
-import warnings
-from collections.abc import Callable, Mapping, Sequence
+import symtable
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
+from itertools import zip_longest
+from numbers import Number
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
-from . import _config, _lane, _notebook, _text
+from . import _config, _lane, _notebook, _text, _workspace
 from ._errors import BudgetExceeded, ConfigError, PermissionDenied, ProviderError, ReplayError
 from ._redact import redact
 from ._types import Message, Request, Text, ToolCall, Usage
@@ -94,7 +97,6 @@ round {round} of {most}
 # Tool calls and results of the rounds so far
 {calls}
 </evidence>"""
-HOLDS_TEXT = "Does this condition hold, judged only by the answer and the tool results given? {}"
 
 _TEXTS = {
     "goal": (GOAL_TEXT, GOAL_AGAIN_TEXT),
@@ -109,6 +111,9 @@ _BETTER: dict[type[ast.cmpop], tuple[Callable[[Any, Any], Any], int]] = {
     ast.Eq: (operator.eq, 0),  # nothing between yes and no: there is no score
     ast.NotEq: (operator.ne, 0),
 }
+_HOLDS = "the condition holds"
+_EXITS = ("sys.exit", "exit", "quit", "SystemExit")
+_ELSEWHERE = re.compile(r"import\s*\*|\b(exec|globals)\(|_magic\('run'")  # its text does not tell what this binds
 _VERDICTS = ("met", "not_met", "impossible")
 _SCHEMA = {
     "type": "object",
@@ -121,13 +126,13 @@ _SCHEMA = {
 def run_loop(kind: str, prompt: str, *, until: Any = None, options: Mapping[str, Any]) -> Session:
     """Send a prompt in rounds, each a turn of one session, and return that, also after a Ctrl-C.
 
-    A PyptrError says that a round did not end well, or that no judgement was possible.
+    A PyptrError says that a round did not end well, or that no judgment was possible.
 
     Args:
         kind: `until`; `goal`: until a judge says that the prompt is met; or `loop`: until a round calls no tool.
         prompt: The task. After /loop it may start with a number of rounds: "/loop 3x tidy one file".
-        until: A function of the session; a comparison of values in its namespace, such as "auc >= 0.85"; or a sentence
-            that a model judges.
+        until: A function of the session; a comparison of values in its namespace, such as "auc >= 0.85", or several
+            joined by `and`, `or` and `not`; or a sentence that a model judges.
         options: The `session`, and the options that count for each round. A budget is for the whole loop; its `runs` is
             the most rounds.
     """
@@ -145,17 +150,16 @@ def run_loop(kind: str, prompt: str, *, until: Any = None, options: Mapping[str,
     if not prompt or most < 1:
         raise ConfigError(f"Usage: /{kind} <{'condition' if kind == 'goal' else 'prompt'}>." if most else "No rounds.")
     if rule and rule.look(session.ns)[0]:
-        _tell(session, f"peter({what}): the condition holds already, so no model was asked.")
+        _end(session, f"peter({what})", "the condition holds already, so no model was asked.")
         return session
     condition = f": {until}" if isinstance(until, str) else ""
     first, again = _TEXTS[kind]
     text = first.format(text=prompt, most=most, condition=condition)
     began, rows = len(session.messages), len(session.usage.rows)
     round, end = 0, f"it ran {_count(most)}."
-    ends = {
-        "met": f"the {'goal' if kind == 'goal' else 'condition'} is met",
-        "impossible": "the judge finds the goal impossible",
-    }
+    aim = "goal" if kind == "goal" else "condition"
+    ends = {"met": f"the {aim} is met", "impossible": f"the judge finds the {aim} impossible"}
+    asks = kind != "loop" and not rule and not callable(until)  # a judge
     try:
         for round in range(1, most + 1):
             here = len(session.messages)
@@ -176,15 +180,12 @@ def run_loop(kind: str, prompt: str, *, until: Any = None, options: Mapping[str,
                 verdict, reason = replayed
             else:
                 with _config.override(replay=options.get("replay")):  # it counts for the judge too
-                    if kind == "goal":
-                        verdict, reason = _judge(session, prompt, began, round, most)
-                    else:
-                        verdict, reason = _holds(session, until, began), ""
-            says = "the judge says " if kind == "goal" else "the condition is "
+                    verdict, reason = _judge(session, until or prompt, began, round, most)
+            says = "the judge says " if asks else "the condition is "
             judged = f"; {says}{verdict.replace('_', ' ')}{f' ({reason})' if reason else ''}" if verdict else ""
             line = f"Round {round} of {most}: done{judged}."
             _tell(session, f"peter({what}): {line}")
-            if verdict and replayed is None and not rule and not callable(until):
+            if asks and replayed is None:
                 session.append(
                     {"type": "verdict", "turn": session.turns, "verdict": verdict, "reason": reason, "text": line}
                 )
@@ -195,11 +196,20 @@ def run_loop(kind: str, prompt: str, *, until: Any = None, options: Mapping[str,
                 end = f"round {round} called no tool."
                 break
             known = f"{condition} ({reason})" if rule else condition
-            text = again.format(text=prompt, most=most, condition=known, round=round, next=round + 1, reason=reason)
+            text = (GOAL_AGAIN_TEXT if asks else again).format(
+                text=prompt, most=most, condition=known, round=round, next=round + 1, reason=reason
+            )
     except KeyboardInterrupt:
         end = f"you stopped it in round {round}."
-    _tell(session, f"peter({what}): {end}")
+    _end(session, f"peter({what})", end)
     return session
+
+
+def _end(session: Session, what: str, end: str) -> None:
+    """Say how a loop ended, also as the reason of the session: a script shows no notices."""
+    _tell(session, f"{what}: {end}")
+    if session.status in ("idle", "done"):  # else it has a reason of its own
+        session.reason = end
 
 
 def _count(rounds: int) -> str:
@@ -213,25 +223,59 @@ def _rounds(budget: Mapping[str, float] | None) -> tuple[dict[str, float], int]:
 
 
 class _Rule:
-    """A comparison such as "auc >= 0.85". Its left side is the score, unless it is for == or !=."""
+    """A condition such as "auc >= 0.85", read by Python.
 
-    def __init__(self, node: ast.Compare) -> None:
-        self.left, self.right = ast.unparse(node.left), ast.unparse(node.comparators[0])
-        self.holds, self.sign = _BETTER[type(node.ops[0])]
+    The left side of one comparison is the score, unless it is for == or !=. Several comparisons have none.
+    """
+
+    def __init__(self, node: ast.expr) -> None:
+        self.text = self.left = ast.unparse(node)
+        self.parts, self.sign = None, 0
+        names = _names_in(node)
+        if isinstance(node, ast.Compare) and len(node.ops) == 1 and (score := _names_in(node.left)):
+            holds, self.sign = _BETTER[type(node.ops[0])]
+            self.left, names = ast.unparse(node.left), score
+            self.parts = holds, self.left, ast.unparse(node.comparators[0])
+        self.names = names - vars(builtins).keys()  # of the values it is about
 
     def look(self, ns: Mapping[str, Any]) -> tuple[bool, float | None, str]:
-        """Whether it holds, the score, and the score in words."""
+        """Whether it holds, the score, and the values in words."""
+        score = None
         try:
-            left, right = (eval(side, dict(ns)) for side in (self.left, self.right))
-            met, score = bool(self.holds(left, right)), float(left) if self.sign else None
-            value = _text.middle(repr(left), 30)[0] if score is None else f"{score:.4g}"
+            if self.parts:
+                holds, *sides = self.parts
+                left, right = (eval(side, dict(ns)) for side in sides)
+                met, score = bool(holds(left, right)), float(left) if self.sign else None
+                said = f"{self.left} = {_shown(left) if score is None else f'{score:.4g}'}"
+            else:
+                met = bool(eval(self.text, dict(ns)))
+                there = {name: ns[name] for name in sorted(self.names & ns.keys())}
+                short = [f"{name} = {_shown(x)}" for name, x in there.items() if isinstance(x, str | Number)]
+                said = ", ".join(short) or f"{self.text} is {met}"
         except Exception as error:
             return False, None, f"{self.left} is not known: {type(error).__name__}: {error}"
-        return met, None if score != score else score, f"{self.left} = {value}"
+        return met, None if score != score else score, said
+
+
+def _names_in(node: ast.AST) -> set[str]:
+    return {x.id for x in ast.walk(node) if isinstance(x, ast.Name)}
+
+
+def _shown(x: Any) -> str:
+    return _text.middle(repr(x), 30)[0]
+
+
+def _comparisons(node: ast.expr) -> Iterator[ast.Compare]:
+    """The comparisons that `and`, `or` and `not` join."""
+    if isinstance(node, ast.Compare):
+        yield node
+    elif isinstance(node, ast.BoolOp | ast.UnaryOp):
+        for part in node.values if isinstance(node, ast.BoolOp) else [node.operand]:
+            yield from _comparisons(part)
 
 
 def _rule(until: Any) -> _Rule | None:
-    """The comparison in `until=`, if it is one. Model code gets none: it would run without a permission check.
+    """The comparisons in `until=`, if it is made of them. Model code gets none: they would run without a check.
 
     Raises:
         ConfigError: It is nothing that `until=` takes.
@@ -242,13 +286,13 @@ def _rule(until: Any) -> _Rule | None:
         raise ConfigError('until= takes a function of the session, a comparison such as "auc >= 0.85", or a sentence.')
     with suppress(SyntaxError, ValueError, RecursionError):
         node = ast.parse(until.strip(), mode="eval").body
-        if isinstance(node, ast.Compare) and [type(op) in _BETTER for op in node.ops] == [True]:
+        if any(type(op) in _BETTER for one in _comparisons(node) for op in one.ops):  # "it is good" is a sentence
             return None if _lane.in_agent() else _Rule(node)
     return None
 
 
 def _round(session: Session, text: str, options: Mapping[str, Any]) -> tuple[str, str] | None:
-    """Run one round. Returns the recorded judgement when the round was replayed and has one."""
+    """Run one round. Returns the recorded judgment when the round was replayed and has one."""
     from . import _replaying
 
     token = _replaying.played.set(None)
@@ -307,30 +351,36 @@ def improve(
     with its permission checks. A round that fails or does not improve the score is undone: the best version is written
     back and runs again. Other files that a round changed stay as they are.
 
-    Its statements that use `peter` or `pyptr` are left out: they would ask a model again.
+    Its statements that use `peter` or `pyptr` are left out: they would ask a model again. So is the exit at the end of
+    a script: `sys.exit(main())` runs as `main()`. A notebook that is kept loses the outputs from the first cell that
+    changed on, since they are those of the old code.
 
     The loop stops when `until` holds, after five rounds, after two rounds in a row that were undone, or after a round
-    that leaves the file unchanged. No model is asked when `until` holds at the start. Nor is one when this loop ended
-    before and the file is still as it left it, unless `until` is a function; `replay="live"` starts again. While a
-    script is replayed, the document only runs.
+    that leaves the file unchanged. When a comparison or a function holds at the start, no model is asked; a sentence
+    needs one request to the judge. No model is asked either when this loop ended before and the file is still as it left
+    it, unless `until` is a function, or a comparison that no longer holds; `replay="live"` starts again. While a script
+    is replayed, the document only runs.
 
     Args:
         path: The document: .py, .ipynb or .qmd. It cannot be the script or notebook that makes the call.
         prompt: What to improve, and what to leave alone.
-        until: A comparison of values that the document computes, such as "auc >= 0.85": its left side is the score. Or a
-            sentence, which a judge rules on from what the document prints; or a function of the session.
+        until: A comparison of values that the document computes, such as "auc >= 0.85": its left side is the score.
+            Several, joined by `and`, `or` and `not`, have no score, so every version that runs is kept. Or a sentence,
+            which a judge, one request to the session's model, rules on from what the document prints; its verdict
+            "impossible" ends the loop. Or a function of the session.
         budget: Limits for the whole loop. `runs` is the most rounds.
         **options: Objects by name, and the options of `peter()` for a session, such as `model`, `mode` and `ns`.
 
     Returns:
-        The session of the agent.
+        The session of the agent. Its `reason` says how the loop ended.
 
     Raises:
         ConfigError: The file or an option does not fit.
         PyptrError: A round did not end well. The best version is in the file.
 
     Examples:
-        >>> pyptr.improve("credit.py", "Raise the validation AUC. Keep the data split.", until="auc >= 0.85")
+        >>> task = "Raise the validation AUC. Keep the data split."
+        >>> pyptr.improve("credit.py", task, until="auc >= 0.85")
     """
     from . import _replaying
     from ._gateway import Call, split
@@ -358,14 +408,13 @@ def improve(
     with session._at_home(frame), _config.override(replay=replay):
         if replay == "replay":
             _replaying.replay(file, session.ns)
-            loop.say(f"{rule.look(session.ns)[2] if rule else 'the document ran'}; no model was asked.")
+            loop.end(f"{rule.look(session.ns)[2] if rule else 'the document ran'}; no model was asked.")
             return session
         with _config.override(replay="live"):
             try:
-                if replay != "auto" or not loop.ended_before():
-                    loop.run(budget, again)
+                loop.run(budget, again, "" if replay == "live" else loop.ended_before())
             except KeyboardInterrupt:
-                loop.say("you stopped it. The best version is in the file.")
+                loop.end("you stopped it. The best version is in the file.")
             finally:
                 loop.restore()
     return session
@@ -380,11 +429,12 @@ class _Improving:
         self.sign = rule.sign if rule else 0  # 0: there is no score, so a round is kept when the document runs
         self.best, self.printed, self.ran = file.read_bytes(), "", False
         self.score: float | None = None
+        self.bound: set[str] = set()  # names that some version of the document gives a value
         self.known = _config.home() / "cache/improve.json"  # how each loop ended, and the hash of the file it left
         self.key = _hash(repr((str(file), prompt, str(until), most)).encode())
 
     def changed(self) -> bool:
-        return not self.file.is_file() or self.file.read_bytes() != self.best
+        return not os.path.isfile(self.file) or self.file.read_bytes() != self.best
 
     def restore(self) -> None:
         if self.changed():
@@ -393,22 +443,31 @@ class _Improving:
     def say(self, text: str) -> None:
         _tell(self.session, f"improve({self.file.name}): {text}")
 
-    def ended_before(self) -> bool:
-        """Whether this loop left the file as it is now. Then the document only runs."""
-        hash, _, end = str(_config.read_object(self.known).get(self.key, "")).partition(" ")
-        if hash != _hash(self.best) or callable(self.until):  # a function may be another one now
-            return False
-        problem = self.execute()
-        ended = f'it has not changed since this loop ended, so no model was asked: {end} To go on: replay="live".'
-        self.say(f"it does not run: {problem}" if problem else ended)
-        return True
+    def end(self, text: str) -> None:
+        _end(self.session, f"improve({self.file.name})", text)
 
-    def run(self, budget: Mapping[str, float], options: dict[str, Any]) -> None:
+    def ended_before(self) -> str:
+        """How this loop ended when it left the file as it is now, or an empty text."""
+        try:
+            hash, _, end = str(_config.read_object(self.known).get(self.key, "")).partition(" ")
+        except ConfigError:  # a damaged cache knows nothing
+            return ""
+        return end if hash == _hash(self.best) and not callable(self.until) else ""  # a function may be another one
+
+    def run(self, budget: Mapping[str, float], options: dict[str, Any], ended: str) -> None:
+        """Go round by round. `ended`: how the same loop ended before; a model is asked only if that is out of date."""
         rows = len(self.session.usage.rows)
-        verdict, self.score, now = self.look(0)
+        verdict, self.score, now = self.look(0, judge=not ended)
         if verdict == "met":
-            self.say(f"the condition holds already{f' ({now})' if self.rule else ''}, so the file stays as it is.")
+            self.end(f"{_HOLDS} already{f' ({now})' if self.rule else ''}, so the file stays as it is.")
             return
+        if ended and not (self.rule and self.ran and ended == _HOLDS):
+            said = f"{ended}; {now}" if self.ran else now
+            again = 'To go on: replay="live".'
+            self.end(f"it has not changed since this loop ended, so no model was asked: {said}. {again}")
+            return
+        if not self.ran:
+            self.say(f"{now}.")
         goal = f"The goal: {self.until}." if isinstance(self.until, str) else ""
         notebook = NOTEBOOK_TEXT if self.file.suffix == ".ipynb" else ""
         text = IMPROVE_TEXT.format(
@@ -430,37 +489,62 @@ class _Improving:
             line = f"Round {round} of {self.most}: {now}; {'kept' if kept else 'undone'}."
             self.say(line)
             if kept:
-                self.best, self.score, undone = self.file.read_bytes(), score, 0
+                new = self.file.read_bytes()
+                if self.file.suffix == ".ipynb" and (cleared := _cleared(new, self.best)) != new:
+                    self.file.write_bytes(new := cleared)
+                self.best, self.score, undone = new, score, 0
             else:
                 undone += 1
                 self.restore()
                 self.execute()  # so that your objects are those of the best version
             if verdict != "not_met" or undone == 2:
-                ends = {"met": "the condition holds", "impossible": "the judge finds the condition impossible"}
+                ends = {"met": _HOLDS, "impossible": "the judge finds the condition impossible"}
                 end = ends.get(verdict, "two rounds in a row were undone")
                 break
             go_on = "Go on" if kept else "Try another change"
             text = IMPROVE_AGAIN_TEXT.format(line=line, go_on=go_on, next=round + 1, most=self.most)
-        end += f"; {self.rule.left} = {self.score:.4g}." if self.rule and self.score is not None else "."
-        self.say(end)
+        self.end(f"{end}; {self.rule.left} = {self.score:.4g}." if self.rule and self.score is not None else f"{end}.")
         with suppress(OSError, ConfigError):  # then the next run asks again
             _config.update_object(self.known, lambda all: all.update({self.key: f"{_hash(self.best)} {end}"}))
 
-    def look(self, round: int) -> tuple[str, float | None, str]:
+    def look(self, round: int, *, judge: bool = True) -> tuple[str, float | None, str]:
         """Run the document. The verdict about the condition, the score, and what there is to say."""
         problem = self.execute()
         self.ran, verdict, score, now = not problem, "not_met", None, "it ran"
         if problem:
             now = f"it does not run: {problem}"
+        elif self.rule and (lost := self.lost(self.rule)):
+            self.ran, now = False, f"the document does not compute {lost}"
         elif self.rule:
             met, score, now = self.rule.look(self.session.ns)
             verdict = "met" if met else verdict
         elif callable(self.until):
             verdict = "met" if self.until(self.session) else verdict
-        elif self.until:
+        elif self.until and judge:
             verdict, reason = _judge(self.session, self.until, 0, round, self.most, self.printed)
             now = f'the judge says {verdict.replace("_", " ")} ("{reason}")'
         return verdict, score, now
+
+    def lost(self, rule: _Rule) -> str:
+        """The names of a condition that this version leaves to what is there: an old value would pass for a new one."""
+        codes = [code for code, _ in self.cells()]
+        if any(map(_ELSEWHERE.search, codes)):
+            return ""
+        used, bound = _globals(codes)
+        self.bound |= bound
+        if lost := rule.names & self.bound - bound:
+            return ", ".join(sorted(lost))
+        ns = self.session.ns
+        values = {name for name in rule.names if not callable(x := ns.get(name)) and not isinstance(x, ModuleType)}
+        return "" if not values or values & used else rule.left
+
+    def cells(self) -> list[tuple[str, bool]]:
+        """The code of the document as it runs here, cell by cell, and whether a cell may fail."""
+        cells = [cell for cell in _notebook.read(self.file) if cell["cell_type"] == "code" and cell["source"].strip()]
+        codes = [_python(cell["source"]) for cell in cells]
+        names = _pyptr_names(codes)
+        codes = [_own(code, names, last=n == len(codes)) for n, code in enumerate(codes, 1)]
+        return [(code, _notebook.failed(cell)) for code, cell in zip(codes, cells, strict=True)]
 
     def execute(self) -> str:
         """Run the document as code of the agent. Returns why it did not run to its end, or an empty text."""
@@ -469,34 +553,108 @@ class _Improving:
 
         run, self.printed = Run(self.session), ""
         try:
-            cells = _notebook.read(self.file)
+            cells = self.cells()
         except (ConfigError, UnicodeDecodeError) as error:
             return str(error)
         with run.active(), _replaying.as_document(self.file, self.session.ns):
-            for cell in cells:
-                code = _own(cell["source"]) if cell["cell_type"] == "code" else ""
-                if not code.strip():
-                    continue
+            for code, may_fail in cells:
                 id = f"document_{secrets.token_hex(4)}"
                 result = _tools.dispatch(run, ToolCall(id, "python", {"code": code}))
                 self.printed += f"{getattr(result.value, 'output', '')}\n"
-                if result.is_error and not _notebook.failed(cell):
+                if result.is_error and not may_fail:
                     return " ".join(result.text.split())[-500:]
         return ""
 
 
-def _own(code: str) -> str:
-    """Code of a document without its statements that use `peter` or `pyptr`, line by line as it was."""
+def _tree(code: str) -> ast.Module | None:
     with suppress(SyntaxError, ValueError, RecursionError):
-        lines = [line.encode() for line in _notebook.text_lines(code)]  # an offset counts bytes
-        for node in reversed(ast.parse(code).body):
-            if any(isinstance(x, ast.Name) and x.id in ("peter", "pyptr") for x in ast.walk(node)):
-                first = min([node.lineno, *(x.lineno for x in getattr(node, "decorator_list", ()))])
-                end = node.end_lineno or first
-                kept = lines[first - 1][: node.col_offset] + b"pass" + lines[end - 1][node.end_col_offset :]
-                lines[first - 1 : end] = [kept, *[b""] * (end - first)]
-        return b"\n".join(lines).decode()
-    return code
+        return ast.parse(code)
+    return None
+
+
+def _python(code: str) -> str:
+    """The code of a cell without IPython's own syntax."""
+    shell = _workspace.shell()
+    return code if shell is None or _tree(code) else shell.transform_cell(code)
+
+
+def _pyptr_names(codes: Iterable[str]) -> set[str]:
+    """The names under which this code has pyptr or something of it."""
+    names = {"peter", "pyptr"}
+    for node in (node for tree in filter(None, map(_tree, codes)) for node in ast.walk(tree)):
+        if isinstance(node, ast.Import):
+            names |= {a.asname for a in node.names if a.asname and a.name.partition(".")[0] == "pyptr"}
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").partition(".")[0] == "pyptr":
+            names |= {a.asname or a.name for a in node.names if a.name != "*"}
+    return names
+
+
+def _own(code: str, names: Iterable[str] = ("peter", "pyptr"), *, last: bool = False) -> str:
+    """Code of a document without its statements that use pyptr, line by line as it was.
+
+    `last`: the document ends with it, so the exit of a script, `sys.exit(main())`, is only `main()`.
+    """
+    if (tree := _tree(code)) is None:
+        return code
+    word = re.compile(rf"\b({'|'.join(names)})\b")
+
+    def asks(node: ast.stmt) -> bool:
+        used = _names_in(node)
+        magic = "get_ipython" in used and word.search(ast.unparse(node))  # its code is a text
+        return bool(magic) or not used.isdisjoint(names)
+
+    changes: list[tuple[ast.stmt, str]] = [(node, "pass") for node in tree.body if asks(node)]
+    if last and tree.body and not asks(tree.body[-1]):
+        changes += _exits(tree.body)
+    lines = [line.encode() for line in _notebook.text_lines(code)]  # an offset counts bytes
+    for node, text in reversed(changes):
+        first = min([node.lineno, *(x.lineno for x in getattr(node, "decorator_list", ()))])
+        end = node.end_lineno or first
+        kept = lines[first - 1][: node.col_offset] + text.encode() + lines[end - 1][node.end_col_offset :]
+        lines[first - 1 : end] = [kept, *[b""] * (end - first)]
+    return b"\n".join(lines).decode() if changes else code
+
+
+def _exits(body: list[ast.stmt]) -> Iterator[tuple[ast.stmt, str]]:
+    """The statements that end Python as the last step of this code, each with the code of its status."""
+    node = body[-1] if body else None
+    if isinstance(node, ast.If):
+        yield from _exits(node.body)
+        yield from _exits(node.orelse)
+    elif isinstance(node, ast.Expr | ast.Raise):
+        given = node.value if isinstance(node, ast.Expr) else node.exc
+        call = given.func if isinstance(given, ast.Call) else given if isinstance(node, ast.Raise) else None
+        if call and ast.unparse(call) in _EXITS:
+            yield node, ast.unparse(given.args[0]) if isinstance(given, ast.Call) and given.args else "pass"
+
+
+def _globals(codes: Iterable[str]) -> tuple[set[str], set[str]]:
+    """The global names that this code uses, and those that it gives a value, also under a magic such as %%time."""
+    used, bound, codes = set(), set(), list(codes)
+    for code in codes:
+        with suppress(SyntaxError, ValueError, RecursionError):
+            tables = [symtable.symtable(code, "document", "exec")]
+            for table in tables:
+                tables += table.get_children()
+                own = [x for x in table.get_symbols() if table is tables[0] or x.is_global()]
+                used |= {x.get_name() for x in own}
+                bound |= {x.get_name() for x in own if x.is_assigned() or x.is_imported() or x.is_namespace()}
+            for x in ast.walk(ast.parse(code)):
+                if isinstance(x, ast.Call) and ast.unparse(x.func).endswith(("run_cell_magic", "run_line_magic")):
+                    codes += [_python(str(last.value)) for last in x.args[-1:] if isinstance(last, ast.Constant)]
+    return used, bound
+
+
+def _cleared(new: bytes, old: bytes) -> bytes:
+    """A notebook without the outputs of its first cell that changed and of those after it: they are of the old code."""
+    book = json.loads(new)
+    cells, before = ([x for x in b["cells"] if x["cell_type"] == "code"] for b in (book, json.loads(old)))
+    sources = [["".join(cell["source"]) for cell in group] for group in (cells, before)]
+    at = next((n for n, (one, other) in enumerate(zip_longest(*sources)) if one != other), len(cells))
+    stale = [cell for cell in cells[at:] if cell.get("outputs") or cell.get("execution_count")]
+    for cell in stale:
+        cell |= {"outputs": [], "execution_count": None}
+    return (_notebook._json(book) + "\n").encode() if stale else new
 
 
 def _hash(data: bytes) -> str:
@@ -517,34 +675,14 @@ def _calls(session: Session, began: int, printed: str = "") -> str:
     return _text.middle("\n".join(lines), 20_000, head=0)[0] or "none"
 
 
-def _holds(session: Session, sentence: str, began: int) -> str:
-    """Whether a sentence is true, by the small model: the setting `small_model`, or the model of the session."""
-    from ._system1 import decide
-    from ._usage import Ledger
-
-    small = _config.get("small_model")
-    model: Any = f"emulate:{small or session.model}"
-    if not small and isinstance(session.route, tuple):  # its provider may have no name that is known
-        model = session.route
-    evidence = {"answer": _text.middle(session.text, 10_000)[0], "tool_results": _calls(session, began)}
-    payer: Any = SimpleNamespace(usage=Ledger(session.usage), settings={}, emit=session.emit)
-    nothing: dict[str, Any] = dict.fromkeys(("choices", "levels", "threshold", "min_confidence", "uncertain"))
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")  # that the probabilities are not calibrated
-        answer = decide(
-            HOLDS_TEXT.format(redact(sentence)), (), evidence, model=model, returns=bool, session=payer, **nothing
-        )
-    return "met" if answer else "not_met"
-
-
 def _judge(session: Session, condition: str, began: int, round: int, most: int, printed: str = "") -> tuple[str, str]:
-    """Ask the model of the session, without tools, whether the goal is met."""
+    """Ask the model of the session, without tools, whether the condition is met."""
     from ._loop import consent
     from ._providers import resolve
-    from ._usage import price
+    from ._usage import of_reply
 
     if _config.get("replay") == "replay":
-        raise ReplayError("The recording has no judgement of this round.", hint='To ask the model: replay="live".')
+        raise ReplayError("The recording has no judgment of this round.", hint='To ask the model: replay="live".')
     provider, model, thinking = session.route if isinstance(session.route, tuple) else resolve(session.route)
     consent(provider, model, session.front_end())
     evidence = EVIDENCE_TEXT.format(
@@ -566,19 +704,17 @@ def _judge(session: Session, condition: str, began: int, round: int, most: int, 
     for item in provider.stream(request):
         if isinstance(item, Message) and item.role == "assistant":
             reply = item
-    usage = reply.usage or Usage(provider=model.provider, model=model.id)
-    if usage.cost is None:
-        usage.cost = price(usage, model)
-    session.usage.add(usage)
+    if usage := of_reply(reply, model):
+        session.usage.add(usage)
     try:
-        found = json.loads(reply.text[reply.text.index("{") : reply.text.rindex("}") + 1])
+        found = _text.json_in(reply.text)
         verdict, reason = found["verdict"], " ".join(str(found.get("reason", "")).split())[:300].rstrip(".")
         if verdict in _VERDICTS:
             return verdict, reason
     except (ValueError, LookupError, TypeError):
         pass
     raise ProviderError(
-        f"The judge of /goal gave no verdict: {reply.error or _text.middle(reply.text, 50)[0] or 'an empty reply'}",
+        f"The judge gave no verdict: {reply.error or _text.middle(reply.text, 50)[0] or 'an empty reply'}",
         provider=provider.name,
         model=model.id,
         session=session,

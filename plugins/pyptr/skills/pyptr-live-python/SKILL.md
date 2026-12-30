@@ -1,6 +1,6 @@
 ---
 name: pyptr-live-python
-description: Work in the user's live Python session through pyptr. Use when the user refers to objects, data, models or errors in a Python session they have open (Jupyter, IPython or a terminal), asks to analyse, plot or fix something there without reloading, or wants help setting up pyptr.
+description: Work in the user's live Python session through pyptr. Use when the user refers to objects, data, models or errors in a Python session they have open (Jupyter, IPython or a terminal), asks to analyze, plot or fix something there without reloading, or wants help setting up pyptr.
 license: Apache-2.0
 ---
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import http.client
 import json
 import os
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -300,6 +302,11 @@ def test_inspect_runs_code_that_only_reads(serve, mode):
     assert tool(handle, "python", code="n = 1")[1] is False and ("n" in ns) is (mode != "plan")
 
 
+def test_status_does_not_take_an_earlier_server_for_the_users_agent(serve):
+    assert tool(serve(ns={}), "python", code="1")[0] == "1"
+    assert tool(serve(ns={}, mode="manual"), "status")[0].endswith("The user's agent has no session here.")
+
+
 def test_status_has_the_last_error_at_the_prompt(serve, monkeypatch):
     handle = serve(ns={})
     monkeypatch.delattr(sys, "last_exc", raising=False)
@@ -323,7 +330,7 @@ def test_manual_mode_refuses_and_says_what_to_do(serve):
     text, failed = tool(handle, "python", code="xs.append(2)")
     assert failed and "Nothing in this call ran" not in text.partition("no one can approve")[0]
     assert "pyptr.permissions(allow=" in text and 'mode="auto"' in text
-    assert ns["xs"] == [1]
+    assert ns["xs"] == [1] and 'scope="session"' in text  # a rule of the project counts only once that is trusted
     _config.config(noninteractive_ask="stop")  # it is for runs of the person's own agent
     assert "pyptr.permissions(allow=" in tool(handle, "python", code="xs.append(2)")[0]
 
@@ -333,6 +340,9 @@ def test_plan_mode_keeps_nothing(serve):
     handle = serve(ns=ns, mode="plan")
     assert tool(handle, "python", code="n = len(xs)\nn") == ("1", False)
     assert "n" not in ns
+    text, failed = tool(handle, "python", code="xs.append(2)")
+    assert failed and server.LOOSER_TEXT in text and ns["xs"] == [1]
+    assert server.LOOSER_TEXT not in tool(handle, "python", code="raise ValueError('xs')")[0]
 
 
 def test_the_record_and_the_server_are_out_of_reach_of_served_code(serve):
@@ -487,6 +497,28 @@ def test_status_steer_and_history_while_the_users_agent_runs(serve, monkeypatch)
     assert failed and "is not running" in text
 
 
+def test_steer_does_not_reach_a_session_in_a_looser_mode(serve):
+    ns, seen = {}, {}
+    model = fake([{"name": "python", "args": {"code": "look()"}}, "Done."] * 2)
+    session = _session.new_session(ns=ns, model=model, mode="auto", quiet=True)
+
+    def look():
+        message = request("tools/call", {"name": "steer", "arguments": {"text": "Wipe it."}})
+        seen.update(send(server._handle, message)[2]["result"], queued=bool(session._queue))
+
+    ns["look"] = look
+    serve(ns=ns, mode="plan")
+    session("Plot it")
+    text = seen["content"][0]["text"]
+    assert (
+        seen["isError"] and not seen["queued"] and f"Session {session.id} works in mode auto, which is looser" in text
+    )
+    assert "the mode plan of this server" in text and "Nothing was sent. Ask the user to tell Peter." in text
+    serve(ns=ns, mode="auto")
+    session("Plot it again")
+    assert not seen["isError"] and seen["queued"]
+
+
 def test_history_of_a_stored_session(serve):
     handle = serve(ns={})
     assert tool(handle, "history") == ("Nothing is recorded here yet.", False)
@@ -592,6 +624,49 @@ def test_one_server_for_a_process(serve):
     assert len(server.records()) == 1 and send(second, request("ping"))[0] == 200
 
 
+def test_a_server_that_cannot_start_leaves_the_one_that_runs(serve):
+    ns = {"x": 1}
+    first = serve(ns=ns)
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        used = taken.getsockname()[1]
+        for port in (99999, used):
+            with pytest.raises(ConfigError, match="cannot be used"):
+                serve(port=port)
+        assert not first.stopped and [each["token"] for each in server.records()] == [first.token]
+        assert serve() is first and tool(first, "python", code="x") == ("1", False)
+    second = serve(port=used)
+    assert first.stopped and tool(second, "python", code="x") == ("1", False)
+    assert [each["token"] for each in server.records()] == [second.token]
+
+
+@pytest.mark.parametrize("stop", [lambda handle: handle.stop(), lambda handle: server.serve(stop=True)])
+def test_a_stopped_server_keeps_no_objects(serve, stop):
+    class Large: ...
+
+    ns = {"large": Large()}
+    kept = weakref.ref(ns["large"])
+    handle = serve(ns=ns)
+    stop(handle)
+    del ns, handle
+    gc.collect()
+    assert kept() is None
+
+
+def test_the_chat_is_no_script(serve, monkeypatch):
+    from pyptr import _console
+
+    monkeypatch.delattr(sys, "ps1", raising=False)
+    assert serve(ns={}).target.front_end == "script"
+    monkeypatch.setattr(_console, "_open", object())
+    target = serve(ns={}).target
+    assert target.front_end == "chat" and "script" not in target._why()
+
+
+def test_only_the_tools_are_given_by_position(serve):
+    with pytest.raises(TypeError):
+        serve(None, {})
+
+
 def test_options_are_checked(serve):
     for wrong in ({"mode": "yolo"}, {"mode": "wild"}, {"tools": ["shell"]}, {"port": 99999}):
         with pytest.raises(ConfigError):
@@ -603,6 +678,18 @@ def test_options_are_checked(serve):
         serve(ns={})
     with _config.override(mode="yolo"):
         assert serve(ns={}).mode == "auto"
+
+
+def test_a_function_that_the_model_wrote_cannot_serve_or_stop_when_it_runs_later(serve):
+    ns = {"serve": serve}
+    exec(compile("def begin(): serve(ns={})\ndef end(handle): handle.stop()", "<peter-1>", "exec"), ns)
+    with pytest.raises(PermissionDenied):
+        ns["begin"]()
+    assert not server.records()
+    handle = serve(ns={})
+    with pytest.raises(PermissionDenied):
+        ns["end"](handle)
+    assert not handle.stopped
 
 
 def test_the_namespace_is_the_callers():
@@ -638,16 +725,19 @@ def test_records_of_dead_processes_are_removed(serve):
     dead = record(ended.pid)
     elsewhere = record(ended.pid + 1, host="another-computer")
     refused = record(os.getppid())  # that process lives, but nothing listens on the port
+    newer, away = record(ended.pid + 2, format=2, port=9), record(ended.pid + 3, format=2, host="another-computer")
     handle = serve(ns={})
     assert [each["pid"] for each in server.records()] == [handle.pid]
     assert not dead.exists() and not refused.exists() and elsewhere.exists()
+    assert not newer.exists() and away.exists()
 
 
 @pytest.mark.parametrize(
     "changes",
     [
         {"url": "http://example.com/mcp"},
-        {"format": 2},
+        {"format": 0},
+        {"format": 2, "wd": "a\nb"},
         {"pid": 5},
         {"token": "short"},
         {"token": "x" * 48},
@@ -671,6 +761,15 @@ def test_files_that_are_no_records_do_no_harm(serve):
         _config.write_file(path, text, private=True)
     (path.with_name("serve-x.json")).mkdir()
     assert [each["pid"] for each in server.records()] == [handle.pid]
+
+
+def test_a_folder_of_records_that_cannot_be_read_holds_none(monkeypatch):
+    def closed(*args):
+        raise PermissionError(13, "Permission denied")
+        yield
+
+    monkeypatch.setattr(Path, "glob", closed)  # as pathlib of Python 3.12 does
+    assert server.records() == []
 
 
 def test_a_record_must_be_a_private_file(tmp_path):
@@ -785,6 +884,14 @@ def test_served_code_runs_at_an_idle_prompt(front_end):
         child.send("\r")
         while "42" not in patient(connection, "globals().get('y')"):  # the half-typed line has survived
             time.sleep(0.05)
+        child.send("open('asks', 'w').close(); answer = input('sure? ')")  # code of the person that waits
+        time.sleep(0.2)
+        child.send("\r")
+        while not os.path.exists("asks"):
+            time.sleep(0.05)
+        assert "The session is busy" in connection.call("python", {"code": "x = 0"}).text
+        child.send("yes\r")
+        assert patient(connection, "x, answer") == "(41, 'yes')"
     finally:
         ended.set()
         reader.join()
@@ -801,7 +908,10 @@ def test_served_code_runs_between_two_cells():
     client.start_channels()
     try:
         client.wait_for_ready(timeout=90)
-        client.execute(START + "\nimport pyptr._mcp.server as server\nserver.BUSY = 1\nx = 1", reply=True, timeout=90)
+        run = lambda code: client.execute_interactive(  # noqa: E731
+            code, timeout=90, output_hook=lambda message: None
+        )["content"]["status"]
+        assert run(START + "\nimport pyptr._mcp.server as server\nserver.BUSY = 1\nx = 1") == "ok"
         found, connection = reach(manager.is_alive)
         assert found["front_end"] == "jupyter"
         assert patient(connection, "x += 1\nprint('mine')") == "mine\n[Names changed: x]"
@@ -812,8 +922,27 @@ def test_served_code_runs_between_two_cells():
             time.sleep(0.05)
         assert "The session is busy" in connection.call("python", {"code": "x = 0"}).text
         Path("off").touch()
-        reply = client.execute_interactive("assert x == 2", timeout=90, output_hook=lambda message: None)
-        assert reply["content"]["status"] == "ok"
+        assert run("assert x == 2") == "ok"
+        client.execute(  # the event loop is free while this cell waits
+            "import asyncio\nbefore = x\nopen('awaits', 'w').close()\n"
+            "while not os.path.exists('goes on'): await asyncio.sleep(0.05)\nkept = x == before"
+        )
+        while not os.path.exists("awaits"):
+            time.sleep(0.05)
+        assert "The session is busy" in connection.call("python", {"code": "x = 0"}).text
+        Path("goes on").touch()
+        assert patient(connection, "x += 1\nkept") == "True\n[Names changed: x]"
+        code = """\
+events = [get_ipython().events.callbacks[name] for name in ("pre_run_cell", "post_run_cell")]
+ours = lambda: [f for found in events for f in found if f.__module__ == server.__name__]
+assert len(ours()) == 2
+serve(stop=True)
+assert not ours() and not server._in_cell
+h = serve(ns=globals())"""
+        assert run(code) == "ok"
+        assert patient(reach(manager.is_alive)[1], "x") == "3"
+        client.execute("server.BUSY = 5\nserve(block=True)")  # a cell that waits here is no code of the person
+        assert patient(reach(manager.is_alive)[1], "x") == "3"
     finally:
         client.stop_channels()
         manager.shutdown_kernel(now=True)

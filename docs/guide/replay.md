@@ -133,7 +133,7 @@ all its cells: the code is plain Python and does not need pyptr, unless the agen
 
 | What happened | In the notebook |
 |---|---|
-| Code ran | A code cell with its output, tables and figures. Texts keep at most 200 lines (`record_outputs`). |
+| Code ran | A code cell with its output, tables and figures. Texts keep at most 200 lines (`record_outputs`). Plain HTML tables stay; scripts, SVG and other HTML of an output are left out, and its text stays. |
 | Code failed | A code cell tagged `raises-exception`, so that running all cells goes on, as the session did. |
 | Code was refused, stopped or not valid Python | Text. It never runs again; the statements that finished before a stop do. |
 | You steered the agent or queued a follow-up | Text, at the point where the agent read it. |
@@ -143,18 +143,19 @@ all its cells: the code is plain Python and does not need pyptr, unless the agen
 | You ran code with `!` in the chat | A code cell. |
 | The conversation was compacted | The summary. The cells above it stay: a recording is never shortened. |
 
-Known secrets are replaced before anything is written, HTML in a model's text is shown and not run, and
-images that a model links from the network become plain links. The conversation itself is kept beside the
+Known secrets are replaced before anything is written, HTML in a model's text is shown and not run,
+images that a model links from the network become plain links, and an output of code is recorded without
+scripts, SVG or HTML that could run or fetch something. The conversation itself is kept beside the
 notebook as a `.jsonl` file, which `pyptr.resume()` reads.
 
 `peter(..., name="growth")` names a session, which makes it easy to find in `pyptr.sessions()`.
 `pyptr.recordings()` lists the notebooks of the project, newest first. The agent can search them too:
 it knows where its own notebook is, so it finds details that a [compaction](tokens.md) left out.
 
-The folder is ignored by Git. In your home folder, which is never a project, sessions are kept in a
-temporary folder that is removed when Python ends. Record to a file of your choice, as in the next section,
-to keep an analysis with your project. To record nothing, use `peter(..., record=False)` for one new session or
-`pyptr.config(record=False)`.
+The folder is ignored by Git, unless the project's own `.pyptr/.gitignore` says otherwise. In your home
+folder, which is never a project, sessions are kept in a temporary folder that is removed when Python
+ends. Record to a file of your choice, as in the next section, to keep an analysis with your project. To
+record nothing, use `peter(..., record=False)` for one new session or `pyptr.config(record=False)`.
 
 ## Record to a chosen file
 
@@ -399,12 +400,13 @@ print(session.turns, "rounds;", session.text, r2 > 0.99)
 |---|---|
 | A comparison such as `"r2 > 0.99"` | Python, from the names in your namespace. When it holds already, no model is asked. |
 | A function of the session, such as `lambda s: s.value is not None` | Your code. |
-| Any other sentence | A model: the setting `small_model`, or the model of the session. |
+| Any other sentence | A judge, as for `/goal`: one request to the session's model. Its reason opens the next round, and a verdict of impossible ends the loop. |
 
 Use a comparison or a function wherever you can: code does not talk itself into a result. The loop stops
 when the condition holds or after five rounds; `budget={"runs": n}` sets another number, and the other
 limits of `budget` count for the whole loop. Check `r2`, not only that the call returned: a loop that
-runs out of rounds returns its session too.
+runs out of rounds returns its session too. After a loop, `session.reason` says how it ended, for example
+`the condition is met after 2 rounds.`
 
 A target invites overfitting. Score on data that the agent is told not to touch, and look at the final
 code, not only at the number.
@@ -590,6 +592,11 @@ It is model text, so check it against the notebook. The mode stays for the next 
 - **A replay repeats side effects.** It writes files, starts programs and calls the network as the
   recorded code did, without a permission check. Read a recording from somebody else before you run it,
   as you would read their script.
+- **The agent can change a recording.** In `auto` the agent may change any file of the project, your scripts and
+  recordings included. A replay or a later run executes what is in them without the permission check, so look at the
+  diff first.
+- **`peter.stream()` and `run=False`** are never answered from a recording. With `replay="replay"` they raise
+  `ReplayError`; otherwise they ask the model.
 - **Not in a recording:** objects you made yourself, files written with the file tools, package
   versions, environment variables and external data. A replay checks none of them.
 - **Same code is not same bits.** Unseeded random numbers, clocks, thread scheduling and new package
@@ -604,8 +611,9 @@ It is model text, so check it against the notebook. The mode stays for the next 
 - **`replay(live=True)` of a recording** refuses one that holds calls of a harness or a team. Run the
   script that made the calls instead.
 - **Exports of loops, teams and harness calls** with `format="peter"` are plain prompts.
-- **System 1 answers** come from the cache in `.pyptr/cache/`, not from the recording. A reader without
-  that cache needs a model for them; keep the answers in an object or a file if they matter.
+- **System 1 answers** come from the cache in `.pyptr/cache/`, not from the recording. The recording does
+  not show that a decision model was asked. A reader without that cache needs a model for them; keep the
+  answers in an object or a file if they matter.
 
 See [`record`, `replay`, `turns` and `export`](../reference/recording.md) for every argument, and
 [Sessions](../reference/sessions.md) for stored sessions.

@@ -8,8 +8,8 @@ import pytest
 
 from pyptr._errors import BudgetExceeded, ConfigError
 from pyptr._providers import _catalog
-from pyptr._types import ModelInfo, Usage
-from pyptr._usage import Ledger, price
+from pyptr._types import Message, ModelInfo, Text, Usage
+from pyptr._usage import Ledger, of_reply, price
 
 
 def usage(input=10, output=5, cache_read=0, cache_write=0, cost=0.01):
@@ -32,6 +32,20 @@ def test_unknown_stays_unknown():
     ledger.add(Usage(output=3))
     total = ledger.totals()
     assert (total.input, total.output, total.cost) == (None, 8, None)
+
+
+def test_a_ledger_is_its_rows():
+    ledger = Ledger()
+    assert list(ledger) == [] and len(ledger) == 0 and repr(ledger) == "Ledger(0 requests, 0 tokens, $0.00)"
+    rows = [usage(input=12_000, cost=1.5)]
+    ledger.add(rows[0])
+    assert repr(ledger) == "Ledger(1 request, 12k tokens, $1.50)"
+    rows.append(Usage())
+    ledger.add(rows[1])
+    assert list(ledger) == rows and len(ledger) == 2
+    for _ in ledger:  # over a copy: a run may add rows meanwhile
+        ledger.add(usage())
+    assert len(ledger) == 4 and repr(ledger).endswith("cost unknown)")
 
 
 def test_children_add_to_parents_once():
@@ -88,7 +102,50 @@ def test_budget_counts_what_is_known():
         ledger.check({"tokens": 1})
 
 
+def test_budget_counts_rows_that_come_after_a_check():
+    ledger = Ledger()
+    limits = {"tokens": 46, "cost": 0.031, "turns": 4}
+    for _ in range(3):
+        ledger.add(usage())
+        ledger.check(limits)
+        ledger.check(limits)
+    ledger.rows += [Usage(input=1)]
+    for kind, limit, used in (("tokens", 46, 46), ("turns", 4, 4), ("cost", 0.03, 0.03)):
+        with pytest.raises(BudgetExceeded) as error:
+            ledger.check({kind: limit})
+        assert error.value.used == pytest.approx(used)
+
+
+def test_a_budget_check_does_not_read_the_rows_again():
+    class Row(Usage):
+        reads = 0
+
+        @property
+        def total(self):
+            Row.reads += 1
+            return 1
+
+    ledger = Ledger()
+    for _ in range(50):
+        ledger.add(Row())
+        ledger.check({"cost": 1})
+    assert Row.reads == 50
+
+
 MODEL = ModelInfo("mine", "m", price_in=2.0, price_out=10.0)
+
+
+def test_the_usage_of_a_reply():
+    text = [Text("Hi.")]
+    given = Usage(1_000_000, 0, 0, 0)
+    used = of_reply(Message("assistant", text, usage=given), MODEL)
+    assert used == Usage(1_000_000, 0, 0, 0, 2.0, "mine", "m") and given.cost is None
+    told = Usage(1, 1, 0, 0, 0.5, "router", "other")
+    assert of_reply(Message("assistant", text, usage=told), MODEL) == told
+    assert of_reply(Message("assistant", text), MODEL) == Usage(provider="mine", model="m")  # it may be billed: unknown
+    assert of_reply(Message("assistant"), MODEL) is None
+    assert of_reply(Message("assistant", text, stop_reason="error", error="x"), MODEL) is None
+    assert of_reply(Message("assistant", stop_reason="error", usage=given), MODEL).cost == 2.0  # what is told counts
 
 
 def test_price():

@@ -6,16 +6,17 @@ import json
 import os
 import re
 import sys
+import time
 import types
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from pyptr import _config, _store
+from pyptr import _config, _lane, _store
 from pyptr._errors import ConfigError
 from pyptr._gateway import peter
 from pyptr._providers.fake import fake
-from pyptr._types import Message, Text, Usage
+from pyptr._types import Message, Text, Usage, message_from_json
 
 KEY = "sk-ant-api03-" + "a1b2c3d4" * 5  # not a real one
 
@@ -69,9 +70,38 @@ def test_opaque_values_are_written_as_they_are():
     assert block["signature"] == KEY and block["text"] != KEY
 
 
+def test_the_words_that_opaque_thinking_repeats_are_cleaned():
+    def data(value):
+        entry = {"type": "message", "message": {"content": [{"type": "thinking", "text": "", "data": value}]}}
+        return _store.clean(entry)["message"]["content"][0]["data"]
+
+    summary = {"type": "reasoning", "summary": [{"type": "summary_text", "text": f"k {KEY}"}], "encrypted_content": "x"}
+    for repeated in (summary, [{"type": "reasoning.text", "text": f"k {KEY}", "signature": "s"}]):
+        assert json.loads(data(json.dumps(repeated))) == json.loads(
+            json.dumps(repeated).replace(KEY, "[secret:anthropic-key]")
+        )
+    assert data(KEY) == KEY  # sealed: only the provider can read it
+
+
+@pytest.mark.parametrize("name", ["openai", "openrouter"])
+def test_thinking_that_was_cleaned_is_not_sent_after_a_resume(name):
+    from pyptr._providers import openai, record
+    from pyptr._types import ModelInfo, Request, Thinking, ToolCall, to_json
+
+    kept = {"type": "reasoning", "summary": [{"type": "summary_text", "text": f"musing {KEY}"}]}
+    said = [
+        Thinking("", None, json.dumps(kept if name == "openai" else [kept])),
+        ToolCall("c", "python", {"code": "1"}),
+    ]
+    message = message_from_json(_store.clean(to_json(Message("assistant", said, provider=name, model="m"))))
+    adapter = (openai.OpenAIResponses if name == "openai" else openai.OpenAIChat)(record(name))
+    sent = json.dumps(adapter.body(Request(ModelInfo(name, "m"), "", [message])))
+    assert "python" in sent and "musing" not in sent
+
+
 def test_text_that_is_not_valid_unicode(tmp_path):
     store = _store.Store(tmp_path / "x.jsonl")
-    store.append({"type": "message", "text": "a\udc80b\n\u2028"})
+    store.append({"type": "header", "text": "a\udc80b\n\u2028"})
     lines = (tmp_path / "x.jsonl").read_bytes().split(b"\n")
     assert len(lines) == 2 and json.loads(lines[0])["text"] == "a\udc80b\n\u2028"
 
@@ -218,6 +248,53 @@ def test_resume_of_a_session_that_is_still_here():
     other = _store.resume(s.file)
     assert other is not s and other.id == s.id and other.text == "A" and other.mode == "manual"
     assert _store.resume(s.file) is other
+
+
+def test_a_listing_after_a_rewind():
+    s = peter("One", ns={}, model=fake("A"))
+    s("Two", model=fake("B", name="other"))
+    s.rewind(1)
+    forget(s)
+    row = _store.sessions()[0]
+    assert (row["turns"], row["status"], row["model"]) == (1, "idle", s.model)
+
+
+def test_a_session_file_that_was_deleted_is_not_started_again():
+    s, notices = peter("One", ns={}, model=fake("ok")), []
+    s.on("notice", lambda event: notices.append(event.text))
+    path = s.file
+    path.unlink()
+    assert s("Two", model=fake("ok")).text == "ok" and not path.exists()
+    assert len(notices) == 1 and "The session is not recorded" in notices[0]
+
+
+def test_listings_print_as_a_table():
+    s = peter("Look", ns={}, model=fake("ok"))
+    assert repr(_store.sessions()).splitlines()[0].split()[:3] == ["id", "file", "created"]
+    s("More", model=fake("ok"), background=True)
+    assert repr(_store.jobs()).splitlines()[0].split() == ["kind", "id", "name", "status"]
+    s.wait()
+
+
+def test_a_folder_that_cannot_be_looked_into(monkeypatch):
+    def closed(self, **options):
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr("pathlib.Path.stat", closed)
+    monkeypatch.setattr("pathlib.Path.is_file", closed)
+    with pytest.raises(ConfigError, match="No stored session matches"):
+        _store.find("/closed/x.jsonl")
+
+
+def test_the_next_magic_goes_on_with_a_session_that_the_person_resumed(monkeypatch):
+    from pyptr import _jupyter
+
+    monkeypatch.setattr(_jupyter, "_current", None)
+    s, other = peter("Go", ns={}, model=fake("A")), peter("Other", ns={}, model=fake("B"))
+    assert _store.resume(s.id) is s is _jupyter._current
+    with _lane.agent_code():
+        assert _store.resume(other.id) is other
+    assert _jupyter._current is s
 
 
 def test_without_recording():
@@ -386,6 +463,65 @@ def test_a_damaged_file():
     assert back.text == "A" and len(back.messages) == len(s.messages)
 
 
+def rewrite(path, change):
+    """Change the entries of a file, as another version of pyptr would have written them."""
+    rows = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+    path.write_text("".join(json.dumps(change(row) or row) + "\n" for row in rows), "utf-8")
+
+
+def test_a_file_of_a_newer_format_is_refused_and_listed():
+    s = peter("a", ns={}, model=fake("A"))
+    path = forget(s)
+    rewrite(path, lambda row: row | {"format": 2} if row["type"] == "header" else None)
+    with pytest.raises(ConfigError, match=r"was written by a newer pyptr \(format 2\)") as raised:
+        _store.resume(s.id, ns={})
+    assert raised.value.hint == "Update pyptr to resume it."
+    assert [row["id"] for row in _store.sessions()] == [s.id]
+
+
+def test_the_format_is_written_and_a_file_without_it_loads():
+    s = peter("a", ns={}, model=fake("A"))
+    assert entries(s)[0]["format"] == 1
+    path = forget(s)
+    rewrite(path, lambda row: {key: value for key, value in row.items() if key != "format"})
+    assert _store.resume(s.id, ns={}).text == "A"
+
+
+def test_a_field_that_a_later_version_added_changes_nothing(recwarn):
+    s = peter("a", ns={}, model=fake([code("x = 1"), "A"]))
+    path = forget(s)
+
+    def later(row):
+        for message in [row["message"]] if "message" in row else []:
+            message["later"] = 1
+            for block in message["content"]:
+                block["later"] = 1
+        for usage in (row.get("message", {}).get("usage"), *row.get("usage", ())):
+            if usage:
+                usage["cache_write_1h"] = 5
+
+    rewrite(path, later)
+    back = _store.resume(s.id, ns={})
+    assert back.messages == s.messages and _store.usage(back) == _store.usage(s)
+    assert not recwarn
+
+
+def test_what_could_not_be_read_is_told():
+    s = peter("a", ns={}, model=fake([code("x = 1"), "A"]))
+    path = forget(s)
+
+    def later(row):
+        if row.get("message", {}).get("role") == "tool":
+            row["message"]["content"].append({"type": "hologram"})
+
+    rewrite(path, later)
+    with open(path, "a") as file:
+        file.write('{"type":"mess')  # cut by a crash: that is no entry
+    with pytest.warns(UserWarning, match=f"1 entries of {re.escape(path.name)} could not be read and are left out"):
+        back = _store.resume(s.id, ns={})
+    assert [m.role for m in back.messages] == ["user", "assistant", "assistant"]
+
+
 @pytest.mark.parametrize("kind", ["header", "message", "settle"])
 @pytest.mark.parametrize("when", ["before", "after"])
 def test_ctrl_c_while_an_entry_is_written(monkeypatch, kind, when):
@@ -450,3 +586,45 @@ def test_a_project_that_cannot_be_written(monkeypatch):
     s.on("notice", lambda event: notices.append(event.text))
     assert s.wait().text == "ok" and s("More", model=fake("ok")).text == "ok" and s.file is None
     assert len(notices) == 1 and "not recorded" in notices[0]
+
+
+def test_a_run_is_told_when_another_process_goes_on_with_its_session():
+    def reply(request):
+        if len(model.requests) == 1:  # while the first request is open
+            _store.Store(s.file, last=_store.read(s.file).last).append({"type": "theirs"})
+        return code("1 + 1") if len(model.requests) == 1 else "ok"
+
+    model, notices = fake(reply), []
+    s = peter("Go", ns={}, model=model, run=False)
+    s.on("notice", lambda event: notices.append(event.text))
+    s.wait()
+    assert s.status == "done" and [row["type"] for row in entries(s)].count("message") == 4  # nothing is lost
+    assert len(notices) == 1 and "Another Python process went on with session" in notices[0]
+    with pytest.raises(ConfigError, match="Another Python process"):
+        s("More")
+    assert _store.resume(s.id, ns={}) is not s and s.fork()("More", model=fake("ok")).status == "done"
+
+
+def test_a_scrubbed_file_is_not_the_work_of_another_process():
+    s = peter("Go", ns={}, model=fake("ok"))
+    s.file.write_bytes(s.file.read_bytes().replace(b"Go", b"[gone]"))
+    notices = []
+    s.on("notice", lambda event: notices.append(event.text))
+    s.append({"type": "mine"})
+    assert not notices and s("More", model=fake("ok")).status == "done"
+
+
+def test_an_entry_waits_while_scrub_replaces_the_file(tmp_path, monkeypatch):
+    from pyptr import _notebook
+
+    store, real = _store.Store(tmp_path / "x.jsonl"), _config.locked
+    with ThreadPoolExecutor(1) as pool:
+        with _notebook._alone(store.path):
+            entry = pool.submit(store.append, {"type": "header"})
+            time.sleep(0.05)
+            assert not store.path.exists()
+        assert entry.result()["type"] == "header"
+    monkeypatch.setattr(_config, "locked", lambda path: real(path, timeout=0.05))
+    with _notebook._alone(store.path):
+        store.append({"type": "mine"})  # a lock that is never free loses no entry
+    assert len(store.path.read_bytes().splitlines()) == 2

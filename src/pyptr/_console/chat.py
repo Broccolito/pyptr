@@ -6,6 +6,7 @@ import builtins
 import codecs
 import contextlib
 import os
+import re
 import select
 import sys
 import threading
@@ -19,10 +20,12 @@ from .._describe import shape_of, size_text
 from .._errors import MaxTurns, SetupError
 from .._redact import redact
 from .._tools.output import clean as printed
+from .._ui import safe
+from .._workspace import _public
 from . import draws
 from .grammar import choices, mentions, parse
-from .markdown import PLAN, Text, clean, render
-from .render import Renderer, save_images
+from .markdown import Text, render
+from .render import CTRL_O, Renderer, save_images
 
 if TYPE_CHECKING:
     from .._session import Session
@@ -37,7 +40,7 @@ YOLO_TEXT = (
     "before a secret goes over the network or the project is deleted. The gate reads code; it is not a sandbox."
 )
 _AT_WORK = "running", "waiting"
-_HIDDEN = (type(sys), type, type(lambda: 0), type(len))  # modules, classes and functions are not listed as objects
+_HIDDEN = (type, type(lambda: 0), type(len))  # classes and functions are not listed as objects
 _MODES = {"a": "auto", "e": "edits", "m": "manual"}
 
 
@@ -62,7 +65,7 @@ class Printed:
 
     @staticmethod
     def _row(row: str) -> str:
-        return ("    " + clean(printed(row))).rstrip()
+        return ("    " + safe(printed(row))).rstrip()
 
 
 @contextmanager
@@ -207,36 +210,42 @@ class Chat:
     """
 
     def __init__(self, session: Session, *, plain: bool = False) -> None:
+        from .._session import ONE_CALL
         from .commands import names
 
         self.term: Any
         if plain or not draws() or not _is_terminal():
             from .plain import Plain
 
-            self.term = Plain()
+            self.term, how = Plain(), "/calls shows all"
         else:
             from .complete import TriggerCompleter
             from .composer import Composer, SafeHistory
 
             completer = TriggerCompleter(lambda: self.session.ns, names, skills)
-            self.term = Composer(completer, SafeHistory(str(_config.home() / "history")))
-        self.renderer = Renderer(self.term)
+            self.term, how = Composer(completer, SafeHistory(str(_config.home() / "history"))), CTRL_O
+        self.renderer = Renderer(self.term, how=how)
         self.term.more = self.renderer.whole
         _registry.prompt_block("user_ran", _ran, when="turn")
         _registry.prompt_block("user_skills", _wanted, when="turn")
         self.left = False  # /quit
         self._off: Callable[[], None] = lambda: None
+        self.unrecorded: list[dict[str, Any]] = []  # code of the person, until the session has a file
+        self.session = session
         self.begin(session)
+        # The options of the call that opens the chat are for its first prompt.
+        self.first: dict[str, Any] = {key: session.settings[key] for key in ONE_CALL if key in session.settings}
 
     def begin(self, session: Session) -> None:
         """Start with a session, or change to another one."""
-        from .._session import ONE_CALL
-
         self._off()
+        if ran := self.session.state.pop("ran", None):  # the next prompt tells of it, whichever session gets it
+            session.state["ran"] = [*session.state.get("ran", []), *ran]
         self.session = session
         self._off = session.on("run_start", lambda event: self._started())
-        self.unrecorded: list[dict[str, Any]] = []  # code of the person, until the session has a file
-        self.first = {key: session.settings[key] for key in ONE_CALL if key in session.settings}  # for one prompt
+        for entry in self.unrecorded:
+            entry["turn"] = session.turns
+        self.first = {}
 
     # ---- what a command uses
 
@@ -256,6 +265,7 @@ class Chat:
         with self.term, captured(self.term), debugging(self.term):
             self.term.label = self._label()
             self._work(self._welcome)
+            self.term.write("\n")
             while not self.left:
                 self.term.label = self._label()
                 if (text := self.term.read(self._idle)) is None:
@@ -267,8 +277,11 @@ class Chat:
             at_work = [
                 f"{row['kind']} {row['name'] or row['id']}" for row in _store.jobs() if row["status"] in _AT_WORK
             ]
+            self.renderer.kind = ""  # a blank row is there
             if at_work:
                 self.renderer.say(f"still running: {', '.join(at_work)} · pyptr.jobs() lists them")
+            if self.session.turns and self.session.file:
+                self.renderer.say(f"session {self.session.id} · /resume {self.session.id} goes on with it")
         return self.session if self.session.turns else None
 
     def _label(self) -> str:
@@ -289,7 +302,22 @@ class Chat:
         except (Exception, SystemExit) as error:  # a command may be the entry point of a program
             if not isinstance(error, MaxTurns):
                 self.term.keep()
-            renderer.error(redact(str(error) or type(error).__name__))
+            renderer.error(redact(self._typed_here(error) or type(error).__name__))
+
+    def _typed_here(self, error: BaseException) -> str:
+        """The text of an error. A call of pyptr in its hint becomes what is typed here: the command, else code."""
+        from .commands import names
+
+        text, hint = str(error), getattr(error, "hint", None)
+        if not hint:
+            return text
+
+        def typed(call: re.Match[str]) -> str:
+            if call[3] and call[1] in names():
+                return f"/{call[1]} {call[2] or ''}".rstrip()
+            return ("!" if "pyptr" in self.session.ns else "!import pyptr; ") + call[0]
+
+        return text.removesuffix(hint) + re.sub(r'\bpyptr\.(\w+)\((?:(?:"([^"]*)")?(\)))?', typed, hint)
 
     def take(self, text: str) -> None:
         """Do what one input says."""
@@ -300,6 +328,8 @@ class Chat:
             command(self, entry.text, entry.args)
         elif not entry.text.strip():
             return
+        elif entry.text.strip() in ("exit", "quit", "exit()", "quit()"):
+            self.renderer.say("/quit leaves the chat")
         elif entry.kind == "prompt":
             self.prompt(entry.text)
         else:
@@ -321,16 +351,14 @@ class Chat:
 
         session, folder = self.session, _config.project_dir()
         mode = session.mode if session.mode != "auto" else ""
-        project = ".pyptr/ found" if folder and folder.is_dir() else "no .pyptr/"
+        project = ".pyptr/ found" if folder and os.path.isdir(folder) else "no .pyptr/"
         rows = [" · ".join(filter(None, [f"pyptr {pyptr.__version__}", self.model(), mode, project]))]
-        names = [name for name, x in session.ns.items() if name[:1] != "_" and not isinstance(x, _HIDDEN)]
-        if names := [name for name in names if name not in ("peter", "In", "Out")]:  # of IPython
+        if names := [name for name, x in _public(session.ns) if not isinstance(x, _HIDDEN)]:
             rows.append(f"objects: {', '.join(names[:6])}" + (f" (+ {len(names) - 6} more)" if len(names) > 6 else ""))
         rows.append("/help lists commands · tab completes after / @ $ · ctrl-c twice leaves")
         if session.mode == "yolo":
             rows += ["", YOLO_TEXT]
         self.renderer.say("\n".join(rows))
-        self.term.write("\n")
         if self.term.person:
             self.ready()
 
@@ -394,7 +422,7 @@ class Chat:
         finally:
             if session.runs > runs:
                 self.first = {}
-        planned = session.mode == "plan" and session.status == "done" and PLAN[0] in session.text
+        planned = session.mode == "plan" and session.status == "done" and session.plan and session.plan in session.text
         if planned and self.term.person and not self.term.queued():
             self._after_plan()
 
@@ -449,7 +477,7 @@ class Chat:
         self.term.state = "python"
         interrupt = None
         try:
-            result = evaluate(code, session.ns, on_output=rows.add)
+            result = evaluate(code, session.ns, on_output=rows.add, prefix=_lane.PERSON_PREFIX)
         except KeyboardInterrupt as error:
             if not hasattr(error, "result"):  # it did not come from the code
                 raise

@@ -11,11 +11,12 @@ import signal
 import threading
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 import pyptr
 from pyptr import _config, _gate, _lane, _registry, _text
-from pyptr._types import Image, Text
+from pyptr._types import Changes, Image, Text
 from test_tools import Person, call, clean, make_run, python  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("clean")
@@ -117,15 +118,25 @@ def test_what_cannot_be_undone_is_told(make_run, monkeypatch):
     run = make_run()
     seen = []
 
-    def after(ns, *, spawned=False):
-        seen.append(spawned)
+    def after(ns, *, changes=None, spawned=False):
+        seen.append((spawned, changes.added))
         return ["note: big cannot be undone."]
 
     monkeypatch.setattr(run.session.checkpoints, "after", after)
-    assert python(run, "import subprocess\nsubprocess.run(['touch', 'b.txt'])").text.endswith(
+    assert python(run, "import subprocess\nx = subprocess.run(['touch', 'b.txt']).args").text.endswith(
         "\nnote: big cannot be undone."
     )
-    assert seen == [True]
+    assert seen == [(True, ["x"])]
+
+
+def test_plan_mode_tells_what_changed_in_place(make_run):
+    run = make_run("plan")
+    run.session.ns["d"] = np.array([4.0, 9.0])
+    result = python(run, "import numpy as np\nr = np.sqrt(d, d)")
+    assert run.session.ns["d"].tolist() == [2, 3]
+    assert result.details["changes"] == Changes(modified=["d"])
+    assert "[Names changed: d]" in result.text
+    assert "d was modified without an undo copy (plan mode keeps none)." in result.text
 
 
 def test_plan_mode_throws_assignments_away(make_run):

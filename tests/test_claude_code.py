@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+import pyptr
 from pyptr import _config, _gate, _lane, _providers
 from pyptr._errors import ProviderError, SetupError
 from pyptr._providers import _cli
@@ -372,6 +373,34 @@ def test_the_cli_holds_the_answer_to_the_schema(claude):
     assert json.loads(option(argv, "--json-schema")) == schema and "--no-session-persistence" in argv
 
 
+@pytest.mark.filterwarnings("ignore:claude-code/x states:UserWarning", "ignore:The claude-code route:UserWarning")
+def test_the_question_of_a_decision_is_not_on_the_command_line(claude, monkeypatch):
+    """Other users of the computer can read a command line."""
+    monkeypatch.setattr(_config, "consent", lambda name: True)
+    claude.plays([{"result": {"structured_output": {"answers": {"answer": {"sepsis": 0.9, "none": 0.1}}}}}])
+    choices = {"sepsis": "as the ward defines it", "none": None}
+    answer = pyptr.peter("Has Ann Lee sepsis?", "text", choices=choices, model="emulate:claude-code/x")
+    assert answer == "sepsis"
+    [argv], [content] = claude.log("argv"), told(claude)
+    assert "Ann Lee" not in str(argv) and "ward" not in str(argv)
+    assert "Ann Lee" in str(content) and "ward" in str(content)
+    options = json.loads(option(argv, "--json-schema"))["properties"]["answers"]["properties"]["answer"]
+    assert options["properties"] == {"sepsis": {"type": "number"}, "none": {"type": "number"}}
+
+
+def test_a_property_named_description_stays_in_the_schema(claude):
+    text = {"type": "string", "description": "private"}
+    names = {"description": text, "properties": text, "list": {"anyOf": [text, {"$ref": "#/$defs/description"}]}}
+    part = {"type": "object", "description": "private", "properties": names, "required": ["description"]}
+    claude.plays([{"write": "{}"}, {"result": {}}])
+    claude.turn(schema=part | {"$defs": {"description": part}})
+    [argv] = claude.log("argv")
+    bare = {"type": "string"}
+    names = {"description": bare, "properties": bare, "list": {"anyOf": [bare, {"$ref": "#/$defs/description"}]}}
+    part = {"type": "object", "properties": names, "required": ["description"]}
+    assert json.loads(option(argv, "--json-schema")) == part | {"$defs": {"description": part}}
+
+
 def test_a_result_without_a_stream(claude):
     claude.plays([{"raw": "not json"}, {"result": {"result": "All in one", "usage": None, "total_cost_usd": None}}])
     delta, message = claude.turn()
@@ -396,6 +425,33 @@ def test_the_next_turn_resumes_and_costs_only_what_it_added(claude):
         *["11111111-1111-4111-8111-111111111111"] * 2,
     ]
     assert told(claude) == [[{"type": "text", "text": text}] for text in ("first", "second", "third")]
+
+
+def test_a_prompt_after_a_stop_is_apart_from_the_results(claude):
+    """Next to each other, the model took the prompt for a part of the tool's output and refused to follow it."""
+    claude.plays([{"write": "ok"}, {"result": {}}])
+    claude.messages = [
+        Message("user", [Text("wait")]),
+        Message("assistant", [ToolCall("c1", "python", {})], provider="claude-code", model="m"),
+        Message("tool", [Text("[Interrupted after 3 s.]")], tool_call_id="c1", tool_name="python", is_error=True),
+    ]
+    claude.turn("ask me")
+    history, prompt = [part["text"] for part in told(claude)[0]]
+    assert history.endswith("Tool result (python): [Interrupted after 3 s.]\n</conversation_history>")
+    assert prompt == "ask me"
+
+
+def test_results_without_a_prompt_stay_together(claude):
+    """As when the request is sent again after the connection broke."""
+    claude.plays([{"write": "ok"}, {"result": {}}])
+    claude.messages = [
+        Message("user", [Text("go")]),
+        Message("assistant", [ToolCall("c1", "python", {}), ToolCall("c2", "python", {})], "claude-code", "m"),
+        Message("tool", [Text("1")], tool_call_id="c1", tool_name="python"),
+    ]
+    claude.turn(Message("tool", [Text("2")], tool_call_id="c2", tool_name="python"))
+    history, *results = [part["text"] for part in told(claude)[0]]
+    assert "Tool result" not in history and results == ["Tool result (python): 1", "Tool result (python): 2"]
 
 
 def test_what_another_model_did_is_told_once(claude):
@@ -643,6 +699,18 @@ def test_another_failure_keeps_its_usage(claude):
     assert last.error == "Claude Code reported an error: overloaded" and last.usage.cost == 0.1
 
 
+@pytest.mark.parametrize("said", ["", "I can't help with that."])
+def test_a_model_that_declines_is_no_error_of_the_cli(claude, said):
+    claude.plays([{"result": {"is_error": True, "stop_reason": "refusal", "result": said}}])
+    last = claude.turn()[-1]
+    assert (last.stop_reason, last.error, last.text) == ("refusal", "The model declined to answer.", said)
+
+
+def test_an_error_without_a_reason_is_not_called_success(claude):
+    claude.plays([{"result": {"is_error": True}}])
+    assert claude.turn()[-1].error == "Claude Code reported an error: no reason given"
+
+
 def test_a_turn_the_cli_broke_off_itself(claude):
     aborted = {"subtype": "error_during_execution", "is_error": True, "terminal_reason": "aborted_streaming"}
     claude.plays([{"write": "half"}, {"result": aborted}])
@@ -667,6 +735,7 @@ def test_the_environment(claude, monkeypatch):
     )
     assert env["CLAUDE_CONFIG_DIR"] == "/somewhere" and env["CLAUDE_CODE_OAUTH_TOKEN"].startswith("sk-ant-oat")
     assert env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] == "1"
+    assert env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"  # the model waits for the result of a long call
     assert env["PATH"].startswith(os.environ["PATH"]) and str(Path.home() / ".local/bin") in env["PATH"]
     route, removed = claude.notices
     assert route.startswith("The claude-code route is experimental: pyptr drives your own claude CLI")
@@ -674,10 +743,19 @@ def test_the_environment(claude, monkeypatch):
     assert "CLAUDECODE" not in removed
 
 
+def test_the_persons_certificates_reach_the_cli(monkeypatch):
+    names = [f"CLAUDE_CODE_{name}" for name in ("CLIENT_CERT", "CLIENT_KEY", "CLIENT_KEY_PASSPHRASE", "CERT_STORE")]
+    for name in names:
+        monkeypatch.setenv(name, "value-of-" + name)
+    env = CLAUDE.environment()
+    assert [env.get(name) for name in names] == ["value-of-" + name for name in names]
+
+
 def test_notices_without_a_front_end(claude):
     claude.plays([{"write": "ok"}, {"result": {}}])
-    with pytest.warns(UserWarning, match="experimental"):
+    with pytest.warns(UserWarning, match="experimental") as said:
         claude.turn(options={"notice": None})
+    assert said[0].filename == __file__
 
 
 def test_the_cli_is_found_outside_path(monkeypatch):

@@ -12,7 +12,6 @@ import subprocess
 import tempfile
 import threading
 import time
-import warnings
 import weakref
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import suppress
@@ -21,7 +20,7 @@ from pathlib import Path
 from typing import IO, Any, ClassVar
 
 from .. import __version__, _config
-from .._errors import ProviderError, PyptrError, SetupError
+from .._errors import ProviderError, PyptrError, SetupError, warn
 from .._gate import trusted
 from .._redact import child_env, redact
 from .._tools import proc
@@ -419,6 +418,9 @@ class Turn:
         messages, name = self.request.messages, self.request.model.provider
         answers = [i for i, m in enumerate(messages) if m.role == "assistant"]
         new = answers[-1] + 1 if answers else 0
+        # After a stop the results are of the past: next to a prompt, the model takes it for more of their text.
+        if messages and messages[-1].role != "tool":
+            new = max((i + 1 for i in range(new, len(messages)) if messages[i].role == "tool"), default=new)
         seen = max(i for i in answers if messages[i].provider == name) + 1 if self.before else 0
         parts: list[str | Image] = []
         if history := transcript(messages[seen:new]):
@@ -442,7 +444,7 @@ class Turn:
         """Tell the person something, once per process."""
         if text not in _told:
             _told.add(text)
-            (self.request.options.get("notice") or warnings.warn)(text)
+            (self.request.options.get("notice") or warn)(text)
 
 
 _told: set[str] = set()

@@ -24,7 +24,9 @@ from urllib.parse import urlsplit
 
 from .. import _config
 from .._errors import ConfigError, ProviderError, PyptrError, SetupError
+from .._lane import fork_safe
 from .._redact import register_secret
+from .._text import Listing
 from .._types import ModelInfo, Provider
 from . import _catalog
 
@@ -72,7 +74,7 @@ class _Registered:
 
 
 registered: dict[str, _Registered] = {}
-_lock = threading.RLock()  # a factory may use other providers
+_lock = fork_safe(threading.RLock())  # a factory may use other providers
 _origins: dict[int, str] = {}  # hash of a key to the first origin it was handed out for
 
 
@@ -107,7 +109,10 @@ def record(name: str) -> ProviderRecord:
     if row is None:
         if not settings.get("base_url"):
             near = difflib.get_close_matches(name, names(), 3)
-            raise SetupError(f"Unknown provider {name!r}." + (f" Did you mean {', '.join(near)}?" if near else ""))
+            raise SetupError(
+                f"Unknown provider {name!r}." + (f" Did you mean {', '.join(near)}?" if near else ""),
+                hint="pyptr.providers() lists them.",
+            )
         row = {**COMPATIBLE, "local": True}
     base = _base_url(row, settings.get("base_url"))
     headers = {**row.get("headers", {}), **settings.get("headers", {})}
@@ -154,11 +159,9 @@ def key_for(provider: str) -> str | None:
     if key is None:
         return None
     register_secret(source, key)
-    scheme, host, port = origin_of(rec.base_url)
-    if not host:  # no address yet, so nothing to bind it to
+    if not origin_of(rec.base_url)[1]:  # no address yet, so nothing to bind it to
         return key
-    domain = rec.extra.get("key_domain")  # one key serves every region of a cloud
-    origin = domain if domain and host.endswith(domain) else f"{scheme}://{host}:{port}"
+    origin = key_origin(rec, rec.base_url)
     known = _origins.setdefault(hash(key), origin)
     if known != origin:
         raise SetupError(
@@ -166,6 +169,13 @@ def key_for(provider: str) -> str | None:
             hint=f'Run pyptr.setup("{provider}") in a new Python process to use the new address.',
         )
     return key
+
+
+def key_origin(rec: ProviderRecord, url: str | None) -> str:
+    """What a key used at an address belongs to: the origin, or the provider when one key serves all its regions."""
+    scheme, host, port = origin_of(url)
+    origin = f"{scheme}://{host}:{port}"
+    return rec.label if re.fullmatch(rec.extra.get("key_domain", ""), origin) else origin
 
 
 def _credential(rec: ProviderRecord) -> tuple[str | None, str]:
@@ -177,10 +187,11 @@ def _credential(rec: ProviderRecord) -> tuple[str | None, str]:
             why = f'{name} holds a Claude subscription token, which the API refuses. Use an API key, or model="claude-code".'
         elif value:
             return value, name
-    from .._auth import stored_key
+    from .._auth import stored_key, unreadable
 
-    key = stored_key(rec.name)
-    return (key, f"{rec.name} key") if key else (None, why)
+    if key := stored_key(rec.name):
+        return key, f"{rec.name} key"
+    return None, why or unreadable()
 
 
 def status(rec: ProviderRecord) -> tuple[bool, str]:
@@ -188,14 +199,14 @@ def status(rec: ProviderRecord) -> tuple[bool, str]:
     setup = f'pyptr.setup("{rec.extra.get("setup", rec.name)}")'
     if rec.extra.get("enabled") is False:
         return False, f"{rec.label} is turned off in the settings (providers.{rec.name}.enabled)."
-    if command := rec.extra.get("command"):
+    if rec.api not in ADAPTERS and rec.name not in registered:
+        return False, f"providers.{rec.name}.api is {rec.api!r}. Use one of {', '.join(ADAPTERS)}."
+    if "command" in rec.extra:
         try:
             cli_command(rec)
         except SetupError as error:
             return False, f"{error.message} Run {setup}."
-        return True, f"{command} command"
-    if rec.api not in (*ADAPTERS, "custom"):
-        return False, f"providers.{rec.name}.api is {rec.api!r}. Use one of {', '.join(ADAPTERS)}."
+        return True, "installed; sign-in not checked"
     if rec.api != "custom" and rec.base_url is None:
         return False, f"No address for {rec.label}. Set {rec.extra['url_env'][0]} or run {setup}."
     if rec.base_url and not origin_of(rec.base_url)[1]:
@@ -354,7 +365,9 @@ def _unlisted(rec: ProviderRecord, provider: Provider, id: str) -> ModelInfo:
             offered = provider.models()
         except ProviderError as error:
             if error.status is None:
-                raise SetupError(f"{rec.label} does not answer at {rec.base_url}. Start it first.") from error
+                if not _listening(rec.base_url or ""):
+                    raise SetupError(f"{rec.label} does not answer at {rec.base_url}. Start it first.") from None
+                raise SetupError(error.message, hint=error.hint) from None
             offered = []
         for model in offered:
             if model.id.removesuffix(":latest") == id.removesuffix(":latest"):
@@ -390,19 +403,25 @@ def _default(kind: str, ready: bool = True) -> str:
 
 
 def _provider(rec: ProviderRecord, model: ModelInfo | str) -> Provider:
-    """The adapter that serves a model."""
+    """The adapter that serves a model.
+
+    Raises:
+        SetupError: The settings name an unknown wire format.
+    """
     decides = isinstance(model, ModelInfo) and model.kind == "decision"
     if entry := registered.get(rec.name):
         with _lock:
             if entry.provider is None:
                 entry.provider = entry.factory()
         return entry.provider
+    if rec.api not in ADAPTERS:
+        raise SetupError(status(rec)[1])
     module, _, name = ADAPTERS["system-one" if decides else rec.api].partition(":")
     return getattr(importlib.import_module(module), name)(rec)
 
 
 def providers(*, check: bool = False) -> list[dict[str, Any]]:
-    """Every provider and whether it can be used. No request leaves this computer.
+    """Every provider and whether it can be used. Without `check`, no request leaves this computer.
 
     Args:
         check: Also ask each provider that has a key whether it takes the key, and Claude Code and Codex whether you
@@ -416,7 +435,7 @@ def providers(*, check: bool = False) -> list[dict[str, Any]]:
         >>> [p["name"] for p in pyptr.providers() if p["ready"]]
         >>> pyptr.providers(check=True)
     """
-    rows = []
+    rows = Listing()
     for name in names():
         row = {"name": name, "label": name, "ready": False, "why": "", "models": 0}
         try:
@@ -435,6 +454,19 @@ def providers(*, check: bool = False) -> list[dict[str, Any]]:
             row["ready"], row["why"] = False, str(error)
         rows.append(row)
     return rows
+
+
+class _Models(list[ModelInfo]):
+    """Models. Prints as a table of the first 40."""
+
+    def __repr__(self) -> str:
+        rows = Listing(
+            {"model": m.ref, "kind": m.kind, "window": m.context_window, "in": m.price_in, "out": m.price_out}
+            for m in self[:40]
+        )
+        if len(self) > 40:
+            rows.footer = f'and {len(self) - 40} more: name a provider, as in pyptr.models("openai")'
+        return repr(rows)
 
 
 def models(provider: str | None = None, *, kind: str | None = None, refresh: bool = False) -> list[ModelInfo]:
@@ -470,7 +502,7 @@ def models(provider: str | None = None, *, kind: str | None = None, refresh: boo
             _catalog.refresh()
         text = (provider or "").lower()
         found = [m for name in names() for m in offline(record(name)) if text in f"{m.ref} {m.name}".lower()]
-    return [m for m in found if kind in (None, m.kind)]
+    return _Models(m for m in found if kind in (None, m.kind))
 
 
 def _offered(rec: ProviderRecord) -> list[ModelInfo]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import sys
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
@@ -46,13 +47,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stdout.flush()
         return code
     except PyptrError as error:
-        print(error, file=sys.stderr)
+        print(_in_shell(str(error)), file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130
     except BrokenPipeError:  # `| head` has read enough
         os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
         return 0
+
+
+def _in_shell(text: str) -> str:
+    """A message for Python with the command of the shell: `pyptr.setup("groq", ack=True)` is `pyptr setup groq --ack`."""
+
+    def command(call: re.Match[str]) -> str:
+        words = re.sub(r"(\w+)=(True)?", r"--\1 ", call[2]).replace(",", " ").replace('"', "")
+        return " ".join(["pyptr", call[1], *words.split()])
+
+    return re.sub(r"pyptr\.(setup|models|providers)\(([^()]*)\)", command, text)
 
 
 def _parser() -> Any:
@@ -127,21 +138,24 @@ def _setup(given: Namespace) -> int:
     from ._setup import setup
 
     result = setup(given.provider, key=given.key and Path(given.key), url=given.url, ack=given.ack)
-    print(result)
+    print(_in_shell(str(result)))
     return 0 if result else 1
 
 
 def _models(given: Namespace) -> int:
     from ._providers import models
 
-    for model in models(given.provider, refresh=given.refresh):
+    found = models(given.provider, refresh=given.refresh)
+    for model in found:
         print(model.ref)
-    return 0
+    if not found:
+        print(f"No model found for {given.provider}. The providers: pyptr providers", file=sys.stderr)
+    return 0 if found else 1
 
 
 def _providers(given: Namespace) -> int:
     from ._providers import providers
 
     for row in providers(check=given.check):
-        print(f"{row['name']:<14} {'ready' if row['ready'] else '-':<6} {row['why']}")
+        print(f"{row['name']:<14} {'ready' if row['ready'] else '-':<6} {_in_shell(row['why'])}")
     return 0

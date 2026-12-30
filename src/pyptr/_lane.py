@@ -8,8 +8,11 @@ session waits for the lane itself, except while agent code waits for that sessio
 from __future__ import annotations
 
 import contextvars
+import os
 import queue
+import sys
 import threading
+import weakref
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from typing import Any, TypeVar
@@ -18,7 +21,33 @@ from ._errors import Cancelled
 
 T = TypeVar("T")
 
-EXEC_LOCK = threading.RLock()
+CODE_PREFIX = "<peter-"  # code that the agent wrote is compiled as "<peter-N>"
+PERSON_PREFIX = "<cell-"  # code of the person that pyptr runs for them, in the chat and in a replay
+
+_forked: weakref.WeakSet[Any] = weakref.WeakSet()  # the locks and marks to put right in a forked process
+
+
+def fork_safe[L: (threading.Lock, threading.RLock)](lock: L) -> L:
+    """The lock itself. In a forked process it is free when a thread held it that did not come along."""
+    _forked.add(lock)
+    return lock
+
+
+def _after_fork() -> None:
+    for x in list(_forked):
+        if isinstance(x, Mark):
+            x.keep_this_thread()
+        elif x.acquire(blocking=False):  # free, or held by the thread that forked, which still releases it
+            x.release()
+        else:
+            x._at_fork_reinit()
+
+
+if hasattr(os, "register_at_fork"):  # not on Windows
+    os.register_at_fork(after_in_child=_after_fork)
+
+EXEC_LOCK = fork_safe(threading.RLock())
+_left: dict[threading.RLock, list[threading.RLock]] = {}  # what a call left running, by the lock that the call held
 _POLL = 0.02  # seconds between two looks at `done` while nothing is queued, and at which lock to wait for
 
 
@@ -32,8 +61,13 @@ class Turns:
         while True:
             lock = self._locks[-1]
             if lock.acquire(timeout=_POLL):  # without a timeout, Windows ignores Ctrl-C
-                if lock is self._locks[-1]:
-                    return lock
+                try:
+                    if lock is self._locks[-1]:
+                        _wait_for_left(lock)
+                        return lock
+                except BaseException:  # Ctrl-C
+                    lock.release()
+                    raise
                 lock.release()  # it changed meanwhile
 
     @contextmanager
@@ -65,6 +99,17 @@ class Turns:
             self._locks.remove(lock)
 
 
+def _wait_for_left(lock: threading.RLock) -> None:
+    """Wait for the code that earlier calls with this lock left running."""
+    while left := _left.get(lock):
+        while not left[-1].acquire(timeout=_POLL):
+            pass
+        last = left.pop()
+        left += _left.pop(last, [])  # what that code left itself
+        last.release()
+    _left.pop(lock, None)
+
+
 class Mark[T]:
     """A context variable that holds for the thread too, when code there runs in a context made empty.
 
@@ -75,6 +120,12 @@ class Mark[T]:
         self._var: contextvars.ContextVar[T] = contextvars.ContextVar(name)
         self._default, self._threads = default, dict[int, T]()
         self._here = threading.get_ident  # kept: the gate asks also while Python shuts down
+        _forked.add(self)
+
+    def keep_this_thread(self) -> None:
+        """Forget the other threads. A forked process has only this one, and may use their numbers again."""
+        here = self._here()
+        self._threads = {here: self._threads[here]} if here in self._threads else {}
 
     def get(self) -> T:
         return self._var.get(self._threads.get(self._here(), self._default))
@@ -94,7 +145,8 @@ class Mark[T]:
                 self._threads[thread] = before
 
 
-_agent = Mark("pyptr_agent", False)
+# True: agent code runs. A frame: the function running in it acts for the person.
+_agent: Mark[Any] = Mark("pyptr_agent", False)
 turns: contextvars.ContextVar[Turns] = contextvars.ContextVar("pyptr_turns", default=Turns(EXEC_LOCK))  # noqa: B039
 
 
@@ -102,9 +154,25 @@ def in_agent() -> bool:
     """True while agent code is running in this context: on this thread, or on a thread that agent code started.
 
     The evaluator starts the threads of agent code in a copy of the starter's
-    context, so they carry it; a thread started any other way begins unmarked.
+    context, so they carry it; a thread started any other way begins unmarked, unless Python lets threads inherit the
+    context.
     """
-    return _agent.get()
+    return _agent.get() is True
+
+
+def by_agent() -> bool:
+    """Whether code that the agent wrote asks for something that only the person decides.
+
+    True while agent code runs. True also when a frame of agent code is nearer on the stack than the frame that
+    entered `person()`: a function of the agent that pyptr calls back, or that runs after its call.
+    """
+    mark = _agent.get()
+    frame = None if mark is True else sys._getframe(1)
+    while frame and frame is not mark:
+        if frame.f_code.co_filename.startswith(CODE_PREFIX):
+            return True
+        frame = frame.f_back
+    return mark is True
 
 
 def marked(agent: bool) -> AbstractContextManager[None]:
@@ -115,17 +183,25 @@ def marked(agent: bool) -> AbstractContextManager[None]:
 @contextmanager
 def agent_code() -> Iterator[None]:
     """Hold the lane and mark this thread as running agent code."""
-    lock = turns.get().acquire()
+    inner = fork_safe(threading.RLock())
+    lock = turns.get().acquire()  # last: a Ctrl-C after it would leave the lane held
     try:
-        with marked(True), Turns(threading.RLock()).use():
+        with marked(True), Turns(inner).use():
             yield
     finally:
+        if free := inner.acquire(blocking=False):
+            inner.release()
+        # Code of a session that this call waited for goes on after a time limit or Ctrl-C. The next code waits for it.
+        if left := _left.pop(inner, []) + [inner] * (not free):
+            _left.setdefault(lock, []).extend(left)
         lock.release()
 
 
 def person() -> AbstractContextManager[None]:
-    """Mark this thread as acting for the person, e.g. to store the answer to a question asked during agent code."""
-    return marked(False)
+    """Mark this thread as acting for the person, from the calling function inwards, e.g. to store the answer to a
+    question asked during agent code.
+    """
+    return _agent.use(sys._getframe(1))
 
 
 class _Call:
@@ -150,7 +226,7 @@ class _Call:
         return None
 
     def _unmarked(self) -> Any:
-        with marked(False):
+        with person():  # the frames below are the owner's, not the caller's
             return self.fn()
 
     def cancel(self) -> None:

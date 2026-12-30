@@ -8,20 +8,22 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import replace
+from datetime import datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from .. import _config, _gate, _prompt, _registry, _store, _text
 from .._errors import ConfigError, PyptrError
-from .._gateway import part, peter
+from .._gateway import peter
 from .._registry import Command
-from .._types import Block, Image, Message, Text, Tool, ToolCall, to_json
+from .._types import Block, Image, Message, Text, Tool, ToolCall, Usage, to_json
 from .._undo import RewindReport
-from .grammar import counted
+from .grammar import counted, known, uncounted
+from .markdown import WIDTH
 
 if TYPE_CHECKING:
-    from .._mcp.namespace import Listing
     from .._session import Session
+    from .._text import Listing
     from .chat import Chat
 
 _COMMANDS: dict[str, Command] = {}
@@ -75,12 +77,18 @@ def names() -> list[str]:
     return sorted(_all())
 
 
+def _named(chat: Chat, name: str) -> Command | None:
+    """The command with this name. When there is none, the person is told."""
+    commands = _all()
+    if (found := commands.get(_ALIASES.get(name, name))) is None:
+        near = _text.closest(name, [*commands, *_ALIASES])
+        chat.renderer.error(f"Unknown command /{name}. {f'Did you mean /{near}? ' if near else ''}/help lists them.")
+    return found
+
+
 def command(chat: Chat, name: str, args: str) -> None:
     """Run a command, and send the prompt it gives, if any."""
-    found = _all().get(_ALIASES.get(name, name))
-    if found is None:
-        near = _text.closest(name, [*_all(), *_ALIASES])
-        chat.renderer.error(f"Unknown command /{name}. {f'Did you mean /{near}? ' if near else ''}/help lists them.")
+    if (found := _named(chat, name)) is None:
         return
     answer = found.fn(chat, args)
     if isinstance(answer, Mapping):
@@ -93,21 +101,27 @@ def command(chat: Chat, name: str, args: str) -> None:
 
 
 @_command("help", "Commands, input and keys; /help <name> for one command")
-def _help(chat: Chat, args: str) -> str:
-    commands = _all()
+def _help(chat: Chat, args: str) -> str | None:
     if args:
-        name = args.lstrip("/")
-        found = commands.get(_ALIASES.get(name, name))
-        return f"/{found.name}  {found.help}" if found else f"No command /{name}."
+        found = _named(chat, args.lstrip("/"))
+        return f"/{found.name}  {found.help}" if found else None
+    commands = _all()
     listed = {f"/{name}": commands[name].help for name in [*_COMMANDS, *sorted(commands.keys() - _COMMANDS.keys())]}
     return "\n\n".join(
-        f"{title}\n{_table(rows)}" for title, rows in (("Commands", listed), ("Input", _INPUT), ("Keys", _KEYS))
+        f"{title}\n{_table(chat, rows)}" for title, rows in (("Commands", listed), ("Input", _INPUT), ("Keys", _KEYS))
     )
 
 
-def _table(rows: Mapping[str, Any]) -> str:
-    wide = max(map(len, rows), default=0)
-    return "\n".join(f"  {name:<{wide}}  {value}" for name, value in rows.items())
+def _table(chat: Chat, rows: Mapping[str, Any]) -> str:
+    """Names and what belongs to them, in two columns. A long text goes on in its own column."""
+    wide, width = max(map(len, rows), default=0), min(chat.term.width() - 2, WIDTH)
+    fill = textwrap.TextWrapper(max(width, 1), break_long_words=False, break_on_hyphens=False)
+    fill.subsequent_indent = " " * min(wide + 4, width // 2)
+    table = []
+    for name, value in rows.items():
+        fill.initial_indent = f"  {name:<{wide}}  "  # so that a path stays beside its name, however long it is
+        table.append(fill.fill(str(value)) or fill.initial_indent)
+    return "\n".join(table)
 
 
 @_command("quit", "Leave the chat; the session is returned")
@@ -128,7 +142,7 @@ def _model(chat: Chat, args: str) -> str:
             route = chat.session.route
             provider = (route if isinstance(route, tuple) else resolve(route))[0]
             if getattr(provider, "runs_tools", False):  # Claude Code and Codex know their models
-                lines += ["", _table({model.ref: model.name for model in models(provider.name)})]
+                lines += ["", _table(chat, {model.ref: model.name for model in models(provider.name)})]
         return "\n".join(lines)
     model = resolve(args)[1]
     if model.kind == "decision":
@@ -285,7 +299,11 @@ def _checkpoints(chat: Chat, args: str) -> str:
         lost = f" · cannot be restored: {some(point['lost'], _ITEMS)}" if point["lost"] else ""
         changed = some([*point["objects"], *point["files"]], _ITEMS) or "nothing"
         rows[f"{point['id']}  turn {point['turn']}"] = f"{changed}{lost}"
-    return f"{_table(rows)}\n\n/undo takes back the last turn, /rewind k those after turn k." if rows else "None yet."
+    return (
+        f"{_table(chat, rows)}\n\n/undo takes back the last turn, /rewind k those after turn k."
+        if rows
+        else "None yet."
+    )
 
 
 # ---------------------------------------------------------------- the session
@@ -318,7 +336,7 @@ def _context(chat: Chat, args: str) -> str:
         rows["context left"] = f"{left:>9.0%}"
     elif isinstance(session.route, tuple) and getattr(session.route[0], "runs_tools", False):
         rows["not counted"] = f"what {session.route[0].name} adds: it keeps the conversation itself"
-    return _table(rows)
+    return _table(chat, rows)
 
 
 def _kind_of(block: Block, message: Message) -> str:
@@ -354,30 +372,40 @@ def _status(chat: Chat, args: str) -> str:
         "notebook": session.notebook or "none",
         "session file": session.file or "none",
     }
-    return _table(rows)
+    return _table(chat, rows)
 
 
 @_command("usage", "Requests, tokens and cost, by model")
 def _usage(chat: Chat, args: str) -> str:
-    total = _store.usage(chat.session)
-    rows = {**total["models"], "total": total}
-    return _table({name: _spent(row) for name, row in rows.items()})
+    rows = list(chat.session.usage)
+    models: dict[str, list[Usage]] = {}
+    for row in rows:
+        models.setdefault(f"{row.provider}/{row.model}", []).append(row)
+    if len(models) != 1:
+        models["total"] = rows
+    return _table(chat, {name: _spent(of_model) for name, of_model in models.items()})
 
 
-def _spent(row: Mapping[str, Any]) -> str:
-    counts = ", ".join(f"{_text.count(row[key])} {key.replace('_', ' ')}" for key in _store.COUNTS[:-1])
-    return f"{counted(row['requests'], 'request')} · tokens: {counts} · {_text.money(row['cost'])}"
+def _spent(rows: list[Usage]) -> str:
+    sizes = {key: [getattr(row, key) for row in rows] for key in _store.COUNTS[:-1]}
+    counts = [
+        f"{known(of, _text.count)} {key.replace('_', ' ')}" for key, of in sizes.items() if any(x != 0 for x in of)
+    ]
+    cost = known([row.cost for row in rows], _text.money)
+    said = [counted(len(rows), "request"), f"tokens: {', '.join(counts) or 0}", cost, uncounted(rows)]
+    return " · ".join(filter(None, said))
 
 
 @_command("sessions", "The recorded sessions of this project")
 def _sessions(chat: Chat, args: str) -> str:
     rows = {row["id"]: _session_row(row) for row in _store.sessions()[:20]}
-    return f"{_table(rows)}\n\n/resume <id> goes on with one." if rows else "No recorded sessions."
+    return f"{_table(chat, rows)}\n\n/resume <id> goes on with one." if rows else "No recorded sessions."
 
 
 def _session_row(row: Mapping[str, Any]) -> str:
     turns = "? turns" if row["turns"] is None else counted(row["turns"], "turn")
-    return f"{str(row['updated'])[:16].replace('T', ' ')}  {turns}  {row['title']}"
+    updated = datetime.fromisoformat(row["updated"]).astimezone()  # the time of the person's clock
+    return f"{updated:%Y-%m-%d %H:%M}  {turns}  {row['title']}"
 
 
 @_command("resume", "Go on with an earlier session: /resume <id>")
@@ -433,7 +461,8 @@ def _mcp(chat: Chat, args: str) -> str:
     from .. import _mcp as servers
 
     if args == "serve":
-        serve = part("_mcp.server", "serve", "Serving a session")
+        from .._mcp.server import serve
+
         mode = "auto" if chat.session.mode == "yolo" else chat.session.mode  # nobody is asked there
         return f"{serve(ns=chat.session.ns, mode=mode)!r}\nThe chat goes on; served code runs while no answer does."
     return repr(servers.mcp(args or None))
@@ -441,28 +470,35 @@ def _mcp(chat: Chat, args: str) -> str:
 
 @_command("plugins", "List the plugins and what became of them")
 def _plugins(chat: Chat, args: str) -> str:
-    return repr(part("_plugins", "plugins", "The list of plugins")())
+    from .._plugins import plugins
+
+    return repr(plugins())
 
 
 @_command("skills", "List the skills")
 def _skills(chat: Chat, args: str) -> str:
-    return _listed(part("_skills", "skills", "The list of skills")())
+    from .._skills import skills
+
+    return _listed(chat, skills())
 
 
 @_command("agents", "List the sub-agents that Peter can start")
 def _agents(chat: Chat, args: str) -> str:
-    return _listed(part("_team", "agents", "The list of agents")())
+    from .._team import agents
+
+    return _listed(chat, agents())
 
 
-def _listed(rows: Listing) -> str:
-    table = _table({row["name"]: textwrap.shorten(row["description"], 70, placeholder="…") for row in rows})
+def _listed(chat: Chat, rows: Listing) -> str:
+    table = _table(chat, {row["name"]: textwrap.shorten(row["description"], 70, placeholder="…") for row in rows})
     return "\n".join(filter(None, [table, rows.footer])) or "None."
 
 
 def _rounds(chat: Chat, kind: str, prompt: str) -> str | None:
     if not prompt:
         return f"Usage: /{kind} <{'condition' if kind == 'goal' else 'prompt'}>."
-    run_loop = part("_loops", "run_loop", f"/{kind}")
+    from .._loops import run_loop
+
     if chat.ready():
         options = {"max_turns": _config.get("max_turns_console"), **chat.first, "session": chat.session}
         run_loop(kind, prompt, until=None, options=options)
@@ -479,14 +515,21 @@ def _loop(chat: Chat, args: str) -> str | None:
     return _rounds(chat, "loop", args)
 
 
-@_command("doc", "Show the recording, or record into a file: /doc work.ipynb")
+@_command("doc", "Show the file the session records into, record into another file, or stop: /doc [file | off]")
 def _doc(chat: Chat, args: str) -> str:
+    from .._notebook import record
+
+    if args == "off":
+        record(False)
+        return "Recording stopped."
     if args:
-        part("_notebook", "record", "Recording into a file")(args)
-        return f"Recording into {args}."
-    return f"Notebook: {chat.session.notebook or 'none'}\nSession file: {chat.session.file or 'none'}"
+        record(args)
+    file = args or record()
+    return f"Recording into {file}." if file else "Not recording."
 
 
 @_command("export", "Write the code that ran as a script: /export work.py")
 def _export(chat: Chat, args: str) -> str:
-    return f"Wrote {part('_notebook', 'export', 'Exporting a script')(chat.session, args or None)}."
+    from .._notebook import export
+
+    return f"Wrote {export(chat.session, args or None)}."

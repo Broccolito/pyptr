@@ -3,6 +3,9 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import gc
+import os
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -12,7 +15,7 @@ import pytest
 
 from pyptr import _lane
 from pyptr._errors import Cancelled
-from pyptr._lane import EXEC_LOCK, Lane, agent_code, in_agent, person
+from pyptr._lane import EXEC_LOCK, Lane, agent_code, by_agent, in_agent, person
 
 
 def start(fn):
@@ -107,9 +110,9 @@ def test_interrupt_leaves_the_pump_and_cancels_every_caller():
     late.join(5)
     assert seen[-1] == "cancelled" and waiting_result
 
-    again = []
-    thread = start(lambda: (time.sleep(0.05), again.append(lane.call(lambda: 7))))
-    lane.pump(lambda: bool(again))
+    again, pumping = [], threading.Event()
+    thread = start(lambda: (pumping.wait(), again.append(lane.call(lambda: 7))))
+    lane.pump(lambda: pumping.set() or bool(again))
     thread.join(5)
     assert again == [7]
 
@@ -218,6 +221,46 @@ def test_agent_code_marks_only_this_thread_and_nests():
     assert seen == [inherits, False]
 
 
+def written(code, **names):
+    """The function `f` of code that the agent wrote, as it is after the call that defined it."""
+    exec(compile(code, f"{_lane.CODE_PREFIX}1>", "exec"), names)
+    return names["f"]
+
+
+def test_who_asks():
+    def for_the_person(fn):
+        with person():
+            return fn()
+
+    assert not by_agent() and not for_the_person(by_agent)
+    with agent_code():
+        assert by_agent() and not for_the_person(by_agent)
+        assert for_the_person(written("def f(): return by_agent()", by_agent=by_agent))
+    assert written("def f(): return by_agent()", by_agent=by_agent)()  # it runs after its call
+    assert not written("def f(): return act(by_agent)", act=for_the_person, by_agent=by_agent)()
+    assert for_the_person(written("def f(): return by_agent()", by_agent=by_agent))  # it is called back
+
+
+def test_the_agent_asks_again_inside_a_function_that_acts_for_the_person():
+    seen = []
+
+    def setup(what):
+        seen.append(by_agent())
+        with person():
+            seen.append(by_agent())
+            what()
+
+    setup(written("def f(): setup(lambda: None)", setup=setup))
+    assert seen == [False, False, True, False]
+
+
+def test_a_call_of_another_thread_is_not_the_agents_while_the_owner_waits_in_agent_code():
+    lane, seen = Lane(), []
+    thread = threading.Thread(target=lambda: seen.append(lane.call(by_agent)))
+    written("def f(): start(); pump(done)", start=thread.start, pump=lane.pump, done=lambda: not thread.is_alive())()
+    assert seen == [False]
+
+
 def test_a_thread_started_in_a_copy_of_the_context_is_marked():
     seen = []
     with agent_code():
@@ -234,7 +277,7 @@ def test_agent_code_excludes_other_threads_and_is_released_after_an_error():
             order.append("other")
 
     with pytest.raises(ValueError), agent_code():
-        thread = start(other)
+        thread = start(lambda: contextvars.Context().run(other))  # as if it had nothing to do with the agent
         time.sleep(0.05)
         order.append("first")
         raise ValueError
@@ -242,6 +285,71 @@ def test_agent_code_excludes_other_threads_and_is_released_after_an_error():
     assert order == ["first", "other"]
     assert EXEC_LOCK.acquire(blocking=False)
     EXEC_LOCK.release()
+
+
+def test_the_next_code_waits_for_what_an_ended_call_left_running():
+    """Lent code of a session goes on when the call that waits for it is stopped, and so does what it lent itself."""
+    order, begun, over = [], threading.Event(), threading.Event()
+    session, deeper = _lane.Turns(EXEC_LOCK), _lane.Turns(EXEC_LOCK)
+
+    def last():
+        with deeper.use(), agent_code():
+            begun.set()
+            over.wait(5)
+            order.append("left")
+
+    def middle():
+        with session.use(), agent_code(), deeper.inside():
+            threads.append(start(last))
+            begun.wait(5)
+
+    def next_code():
+        with agent_code():
+            order.append("next")
+
+    threads = []
+    with pytest.raises(KeyboardInterrupt), agent_code(), session.inside():
+        threads.append(start(middle))
+        assert begun.wait(5)
+        raise KeyboardInterrupt
+    threads.append(start(next_code))
+    time.sleep(0.05)
+    assert not order  # the call ended at once, and the next one waits
+    over.set()
+    for thread in threads:
+        thread.join(5)
+    assert order == ["left", "next"] and not _lane._left
+    assert EXEC_LOCK.acquire(blocking=False)
+    EXEC_LOCK.release()
+
+
+@pytest.mark.parametrize("stop", ["timeout", "interrupt"])
+def test_agent_code_waits_for_code_of_a_session_that_a_stopped_call_waited_for(stop):
+    from pyptr._gateway import peter
+    from pyptr._providers.fake import fake
+
+    order, begun, waits, over = [], threading.Event(), threading.Event(), threading.Event()
+    ns = {"order": order, "begun": begun, "over": over, "stop": lambda: signal.raise_signal(signal.SIGINT)}
+
+    def side(request):
+        waits.wait(5)
+        work = "begun.set()\nover.wait(5)\norder.append('side')"
+        return "ok" if request.messages[-1].role == "tool" else {"name": "python", "args": {"code": work}}
+
+    def reply(request):
+        if request.messages[-1].role == "tool":
+            return "ok"
+        work = "waits.set()\nif stopped: Thread(target=lambda: (begun.wait(5), stop())).start()\njob.wait()"
+        return {"name": "python", "args": {"code": work, "timeout": 1}}
+
+    ns |= {"waits": waits, "Thread": threading.Thread, "stopped": stop == "interrupt"}
+    ns["job"] = job = peter("side", ns=ns, model=fake(side), background=True)
+    with contextlib.suppress(KeyboardInterrupt):
+        peter("go", ns=ns, model=fake(reply))
+    assert begun.is_set() and not order
+    threading.Timer(0.2, over.set).start()
+    peter("next", ns=ns, model=fake([{"name": "python", "args": {"code": "order.append('next')"}}, "ok"]))
+    assert order == ["side", "next"] and job.wait().status == "done"
 
 
 def test_a_failed_call_keeps_no_reference_to_the_callers_data():
@@ -268,3 +376,58 @@ def test_a_failed_call_keeps_no_reference_to_the_callers_data():
         assert refs[0]() is None
     finally:
         gc.enable()
+
+
+FORK = pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork")
+FORKED = """
+import os, signal, sys, threading
+from pyptr import _lane
+signal.alarm(20)  # ends a process that waits forever
+os.register_at_fork(after_in_child=lambda: signal.alarm(20))
+{body}
+"""
+
+
+def forked(body):
+    done = subprocess.run([sys.executable, "-c", FORKED.format(body=body)], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+@FORK
+def test_a_forked_process_does_not_wait_for_agent_code_of_a_thread_it_does_not_have():
+    out = forked("""
+inside, over = threading.Event(), threading.Event()
+module_lock = _lane.fork_safe(threading.Lock())
+def background():
+    with _lane.agent_code(), module_lock:
+        inside.set()
+        over.wait()
+thread = threading.Thread(target=background)
+thread.start()
+inside.wait()
+if not (pid := os.fork()):
+    assert not _lane._agent._threads
+    with _lane.agent_code(), module_lock:
+        print("ran", flush=True)
+    os._exit(0)
+code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+over.set()
+thread.join()
+sys.exit(code)
+""")
+    assert out == "ran\n"
+
+
+@FORK
+def test_agent_code_that_forks_goes_on_in_both_processes():
+    out = forked("""
+with _lane.agent_code():
+    pid = os.fork()
+    assert _lane.in_agent()
+assert not _lane.in_agent() and _lane.EXEC_LOCK.acquire(blocking=False)
+if pid:
+    sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+print("child")
+""")
+    assert out == "child\n"

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from pyptr._text import closest, count, middle, money, tokens
+from pyptr._text import Listing, closest, count, json_in, middle, money, tokens
 
 PROSE = "The model was fitted to the data of all patients, and the residuals were checked by eye afterwards. "
 CODE = "for name, group in df.groupby('site'):\n    out[name] = group['age'].mean() + offsets.get(name, 0)\n"
@@ -102,3 +102,18 @@ def test_money(x, shown):
 )
 def test_closest(word, options, found):
     assert closest(word, options) == found
+
+
+def test_json_in_finds_the_object_between_other_words():
+    assert json_in('Here it is:\n```json\n{"a": {"b": 1}}\n```\nDone.') == {"a": {"b": 1}}
+    for text in ("", "no object", "} {", "{not json}", "{ unfinished"):
+        with pytest.raises(ValueError):
+            json_in(text)
+
+
+def test_a_listing_prints_as_a_table_without_control_codes():
+    rows = Listing([{"name": "a", "on": True, "note": None}, {"name": "long", "on": False, "note": "x\x1b[31m\ny"}])
+    assert repr(rows) == "name  on   note\na     yes\nlong  no   x [31m y"
+    rows.footer = "and 3 more"
+    assert repr(rows).endswith("\nand 3 more") and repr(Listing()) == "(none)" and rows[0]["on"] is True
+    assert len(repr(Listing([{"text": "x" * 500}])).split("\n")[1]) == 100

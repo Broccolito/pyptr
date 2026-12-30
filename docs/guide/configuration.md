@@ -76,6 +76,10 @@ The files are plain JSON and may be edited by hand. Names with a dot can be nest
 }
 ```
 
+A file that cannot be read, or that holds a value pyptr refuses for a setting it knows, stops the next run with a
+`ConfigError` that names the file, because a rule in it would otherwise be lost. A name that pyptr does not know only
+gives a warning.
+
 Only you change settings. If code that the model runs calls `pyptr.config()`, `pyptr.trust()`,
 `pyptr.login()` or `pyptr.load_env()`, it gets a `PermissionDenied`, in every mode.
 
@@ -102,14 +106,16 @@ Before you trusted it, the project could lower the mode to `manual`, because tha
 its turn limit was ignored. With somebody at the keyboard, pyptr asks about trust at the first prompt in
 a project that has such files.
 
-Trust covers instructions (`AGENTS.md`, `CLAUDE.md`, `.pyptr/PETER.md`), settings, skills, agents,
-plugins, MCP servers and `.env`. It ends when a file that can change settings, start a program or run code
-is added, changed or deleted, for example by `git pull`; pyptr then names the file and asks again. In `.pyptr/` these
-are `settings.json`, `mcp.json`, `SYSTEM.md`, `.env`, `agents/` and `plugins/`, and in the project its `.env` and the
-MCP files of other agents, such as `.mcp.json`. A change to `AGENTS.md`, `PETER.md`, a skill or a prompt template does
-not end trust, so look at those after you pull. What you change through pyptr, as with `pyptr.config()` or
-`pyptr.permissions()`, keeps it. `pyptr.trust(check=True)`
-tells the state without changing it, and `pyptr.trust(revoke=True)` ends it.
+Trust covers instructions (`AGENTS.md`, `CLAUDE.md`, `.pyptr/PETER.md`), settings, skills, agents, plugins,
+MCP servers and `.env`. It ends when a file that can change settings, start a program or run code is added,
+changed or deleted, for example by `git pull`; pyptr then names the file and asks again. In `.pyptr/` these
+are `settings.json`, `mcp.json`, `SYSTEM.md`, `.env`, `agents/` and `plugins/`, and in the project its `.env`
+and the MCP files of other agents, such as `.mcp.json`. A plugin that the project's settings name in another
+folder of the project ends trust when its code (`extensions/*.py` or the one file), `plugin.json` or
+`.mcp.json` changes. A change to `AGENTS.md`, `PETER.md`, a skill or a prompt template does not end trust, so
+look at those after you pull. What you change through pyptr, as with `pyptr.config()` or
+`pyptr.permissions()`, keeps it. `pyptr.trust(check=True)` tells the state without changing it, and
+`pyptr.trust(revoke=True)` ends it.
 
 Even a trusted project cannot do three things: set the mode `yolo`, allow Ollama's remote models, or send
 a provider's requests to another address without a question of its own.
@@ -141,7 +147,7 @@ names them, and `"none"` leaves them out. It does not limit your prompt or what 
 | `PETER.md`, `skills/`, `agents/` | instructions, skills and agents | yes, after `pyptr.setup("project")` |
 | `settings.json`, `mcp.json`, `prompts/`, `plugins/`, `SYSTEM.md` | what you configure for the project | if you [add them](skills-plugins.md#share-through-git) |
 | `sessions/` | each session as `.ipynb` and `.jsonl`, long outputs, and copies for undo | no |
-| `plans/`, `artifacts/`, `cache/` | accepted plans, versions of apps, stored answers of typed decisions | no |
+| `plans/`, `artifacts/`, `cache/` | proposed plans, versions of apps, stored answers of typed decisions | no |
 | `.env` | keys for this project | never |
 
 `~/.pyptr/` holds your own `settings.json`, `mcp.json`, `AGENTS.md`, `SYSTEM.md`, `skills/`, `agents/`, `prompts/` and
@@ -157,7 +163,7 @@ Names with a dot belong to a group: `pyptr.config(undo={"turns": 50})`.
 | Setting | Default | Meaning |
 |---|---|---|
 | `model` | none | The [chat model](models.md#name-a-model) for calls that name none. `setup()` writes it. |
-| `small_model` | none | A cheaper model that summarizes long sessions and checks a sentence given as `until=`. Unset, the session's own model does both. |
+| `small_model` | none | A cheaper model that summarizes long sessions. Unset, the session's own model does it. |
 | `system1` | none | The model for [typed decisions](system-one.md). |
 | `providers` | `{}` | Addresses, key variables, headers and models of [your own servers](models.md#a-server-of-your-own). |
 | `cli_path` | `{}` | Where the `claude` and `codex` commands are, if not on your `PATH`. |
@@ -220,8 +226,8 @@ Names with a dot belong to a group: `pyptr.config(undo={"turns": 50})`.
 | `connect_timeout` | `20` | Seconds to reach a server. |
 | `first_byte_timeout` | `600` | Seconds until a reply starts. |
 | `idle_timeout` | `300` | Seconds of silence within a reply. |
-| `max_attempts` | `4` | Tries of a request that fails for a passing reason. |
-| `max_retry_delay` | `60` | Longest wait that a server may ask for, in seconds. |
+| `max_attempts` | `4` | Tries of a request that fails for a passing reason before its reply begins. A reply that breaks off later is asked for again up to two times. |
+| `max_retry_delay` | `60` | Longest wait that a server may ask for, in seconds. A request that would need a longer one fails at once. |
 | `s1_max_active` | `8` | Typed decisions asked at one time. |
 | `s1_max_elements` | `10000` | Most inputs of one typed decision. |
 | `wire_log` | `false` | Write requests and replies to `~/.pyptr/cache/wire.jsonl`, with known secrets replaced. For debugging: it holds your prompts. |
@@ -376,8 +382,8 @@ privacy](security.md#your-own-rules) lists every kind of rule and shows how to a
 
 - Modes and rules are a guard against mistakes, not a sandbox. Compiled code and programs that Python
   starts are judged by what the call says, not by what they do. For code you do not trust, use a container.
-- Secrets are recognized by the names of variables and files and by typical forms of keys. A password in
-  `config.yml`, or a file with a harmless name, is not noticed.
+- Secrets are recognized by the names of environment variables and files and by typical forms of keys. A password in
+  `config.yml`, in a file with a harmless name or in a Python variable is not noticed.
 - `pyptr.scrub()` reads UTF-8 text and passes over other files, and over `.env` files, where keys belong.
 - `login()` stores a key without testing it; `setup()` has the provider check it first.
 - pyptr makes the folder `.pyptr/` wherever you first record a session, also in a folder that has no

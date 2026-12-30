@@ -10,14 +10,15 @@ import linecache
 import os
 import re
 import typing
-import warnings
+from collections import deque
 from collections.abc import Callable, Coroutine, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from itertools import islice
+from pathlib import Path
 from types import CodeType, FrameType, SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
-from ._errors import ConfigError, NobodyToAsk
+from ._errors import ConfigError, NobodyToAsk, PyptrError, outside, warn
 
 if TYPE_CHECKING:
     from ._session import Session
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
 
 SYSTEM1 = ("choices", "levels", "threshold", "min_confidence", "uncertain")
 _FOR_ANSWERS = (*SYSTEM1, "model", "returns", "session", "budget", "replay", "images", "quiet", "harness")
+_MANY = {"agents", "parallel", "until"}  # the options that start more than one run
 _COMMANDS = ("/goal", "/loop")
 _PLAIN = (str, bytes, int, float, complex, type(None))  # equal values may be one object by chance
 _NO_PROMPT = "peter() needs a prompt: a text that says what to do."
@@ -41,7 +43,7 @@ class Peter:
         prompt: Any = None,
         *data: Any,
         model: Any = None,
-        mode: str | None = None,
+        mode: Literal["plan", "manual", "edits", "auto", "yolo"] | None = None,
         session: Session | None = None,
         ns: dict[str, Any] | None = None,
         tools: Any = None,
@@ -60,7 +62,7 @@ class Peter:
         replay: str | None = None,
         background: bool = False,
         run: bool = True,
-        thinking: str | None = None,
+        thinking: Literal["off", "minimal", "low", "medium", "high", "xhigh", "max"] | None = None,
         max_turns: int | None = None,
         context: str | None = None,
         system: str | None = None,
@@ -89,14 +91,17 @@ class Peter:
             plugins: Plugins to use.
             agents: Sub-agents: a name or `pyptr.agent()` for one session, a list or dict of them for a team.
             parallel: Do the prompt for each element of the data, this many at a time.
-            returns: The type of the result, which is then in `session.value`.
-            choices: System 1: the labels to choose from.
+            returns: The type of the result, which is then in `session.value`. Without a value of this type it is
+                None, with a warning. For an Enum or a Literal, System 1 gives the label, as with choices=.
+            choices: System 1: the labels to choose from. With an Enum or a Literal the answer is still the label, a
+                str, and not equal to the Enum member: compare `answer.member`.
             levels: System 1: the levels of a scale, from low to high.
             threshold: System 1: the probability from which an answer is yes.
             min_confidence: System 1: answers below it are uncertain.
             uncertain: System 1: what an uncertain answer becomes.
             budget: Limits for this call: {"tokens": ..., "cost": ..., "turns": ...}, and "runs", the rounds of until=.
-            until: Repeat until this is true: a function of the session, or a sentence.
+            until: Repeat until this is true: a function of the session, a comparison such as "auc >= 0.85", or a
+                sentence that the session's model judges after each round, as for /goal.
             replay: auto, replay, live or off: whether a recorded answer is used.
             background: Return at once; `session.wait()` waits for the end.
             run: False only prepares the session.
@@ -117,28 +122,34 @@ class Peter:
 
         Raises:
             PyptrError: The call was refused, or the run did not end well; then `.session` is the session.
-            TypeError: An option is misspelt.
+            TypeError: An option is misspelled.
 
         Examples:
             >>> s = peter("Fit a model of weight on diet", mice)
             >>> if peter("Is this abstract about a trial?", abstract, model="jev"): ...
         """
         given = {key: value for key, value in locals().items() if key in OPTIONS and value is not None}
-        return Call(prompt, data, named_data, given).run()
+        try:
+            return Call(prompt, data, named_data, given).run()
+        except (PyptrError, KeyboardInterrupt) as stop:
+            stop.__traceback__ = outside(stop.__traceback__)
+            raise
 
     def stream(self, /, prompt: Any, *data: Any, **options: Any) -> Iterator[Event]:
         """Like `peter()`, but gives the events while the run goes on. The last one is "run_end".
+
+        The events of a tool call come together when the call has ended; `session.on("tool_start", fn)` and
+        `session.on("tool_output", fn)` are called at once. The prompt is queued by the call itself: when the events
+        are never read, it waits and goes with the next prompt of the session.
+
+        It is never answered from a recording: with replay="replay" it raises ReplayError, otherwise it asks the model.
 
         Examples:
             >>> for event in peter.stream("Summarize the data", df):
             ...     if event.type == "text":
             ...         print(event.delta, end="")
         """
-        call = Call(prompt, data, *split(options))
-        call.runs_here("stream")
-        session, back = call.build()
-        with undone(session, back):
-            return session.events()
+        return Call(prompt, data, *split(options)).events()
 
     def aio(self, /, prompt: Any, *data: Any, **options: Any) -> Coroutine[Any, Any, Any]:
         """Like `peter()`, for `await`. The event loop goes on meanwhile, and the model's code can await on it.
@@ -146,24 +157,7 @@ class Peter:
         Examples:
             >>> session = await peter.aio("Summarize the data", df)
         """
-        import asyncio
-
-        call = Call(prompt, data, *split(options))
-        call.runs_here("aio")
-        if call.is_question():
-            return asyncio.to_thread(self, prompt, *data, **options)
-        session, back = call.build()  # now: the caller's names are known only here
-
-        async def work() -> Session:
-            with undone(session, back):
-                session.go(background=True, loop=asyncio.get_running_loop())
-            try:
-                return await session
-            except asyncio.CancelledError:
-                session.cancel()
-                raise
-
-        return work()
+        return Call(prompt, data, *split(options)).aio()
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
@@ -212,24 +206,13 @@ def split(options: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
 
 @contextmanager
 def undone(session: Session, back: Callable[[], None]) -> Iterator[None]:
-    """Take the call back when it is refused before the session ran."""
+    """Take the call back when the session did not begin to run. One in the background tells the reason later."""
     runs = session.runs
     try:
         yield
-    except BaseException:
+    finally:
         if session.runs == runs:
             back()
-        raise
-
-
-def part(module: str, name: str, what: str) -> Any:
-    """A function of a module that may not be there. ConfigError when it is not."""
-    from ._session import optional
-
-    found = optional(module, name)
-    if found is None:
-        raise ConfigError(f"{what} is not available in this version of pyptr.")
-    return found
 
 
 class Call:
@@ -245,6 +228,13 @@ class Call:
         if given and isinstance(given[0], Session) and "session" not in options:
             options["session"] = given.pop(0)
             sources.pop(0)
+        if (session := options.get("session")) is not None and not isinstance(session, Session):
+            raise TypeError(
+                f"session= takes a session, not {type(session).__name__}. For the session of an id: "
+                'pyptr.resume("s123")'
+            )
+        if (ns := options.get("ns")) is not None and not isinstance(ns, dict):
+            raise TypeError(f"ns= takes a dict such as globals(), not {type(ns).__name__}.")
         # The first text is the prompt: `df.pipe(peter, "...")` gives df before it.
         at = next((i for i, x in enumerate(given) if isinstance(x, str)), None)
         if at is None and given:
@@ -258,11 +248,11 @@ class Call:
         self._check_names()
 
     def _check_names(self) -> None:
-        """TypeError for a misspelt option, which would be taken for an object."""
+        """TypeError for a misspelled option, which would be taken for an object."""
         from ._text import closest
 
         for word in self.named:
-            near = closest(word, OPTIONS) if len(word) > 3 else None  # xs= is no misspelt ns=
+            near = closest(word, OPTIONS) if len(word) > 3 else None  # xs= is no misspelled ns=
             how = "pass it without a name"
             if near and self.is_question():  # `judge` and `level` are good names for what is judged
                 near, how = closest(word, SYSTEM1), f'pass a dict: {{"{word}": ...}}'
@@ -281,11 +271,56 @@ class Call:
                 return decide(self.prompt or "", self.data, self.named, **options)
         return self.start()
 
+    def events(self) -> Iterator[Event]:
+        """What `peter.stream()` returns for the call."""
+        self.runs_here("stream")
+        if self.is_question():
+            raise ConfigError("A System 1 question has no events to stream.", hint="Use peter(...) or peter.aio(...).")
+        session, back = self.build()
+        try:
+            return session.events()
+        except BaseException:
+            back()
+            raise
+
+    def aio(self) -> Coroutine[Any, Any, Any]:
+        """What `peter.aio()` returns for the call."""
+        import asyncio
+
+        from . import _lane
+
+        self.runs_here("aio")
+        if self.is_question():
+            return asyncio.to_thread(self.run)
+        # now, not at the await: the caller's names and the order of its calls are known only here
+        if self.prompt is not None and not _lane.in_agent() and not self.options.keys() & _MANY:
+            played = self._replayed(self.prompt, self.options.get("session"))
+            if played is not None:
+                return asyncio.sleep(0, played)
+        session, back = self.build()
+
+        async def work() -> Session:
+            with session._at_home(self.frame):
+                with undone(session, back):
+                    session.go(background=True, loop=asyncio.get_running_loop())
+                try:
+                    return await session
+                except asyncio.CancelledError:
+                    session.cancel()
+                    raise
+
+        return work()
+
     def runs_here(self, member: str) -> None:
-        """ConfigError for the options that say when to run: this member of `peter` says it already."""
+        """ConfigError for the options that say when to run, which this member of `peter` says already. A warning for
+        /goal and /loop, which it does not run."""
+        from . import _lane
+
         for name in ("background", "run"):
             if name in self.options:
                 raise ConfigError(f"peter.{member}() takes no {name}=.", hint=f"Use peter(..., {name}=...).")
+        if self.prompt is not None and self.prompt.split(maxsplit=1)[0] in _COMMANDS and not _lane.in_agent():
+            warn(f"peter.{member}() does not run /goal and /loop, so the text is an ordinary prompt. Use peter(...).")
 
     # ---- one question to System 1
 
@@ -323,7 +358,9 @@ class Call:
         for name in ("name", "context"):  # no session gets them, so they are inputs
             if name in options:
                 self.named[name] = options.pop(name)
-        given = [name for name, x in options.items() if name not in _FOR_ANSWERS and x is not (name == "run")]
+        given = [
+            name for name, x in options.items() if name not in _FOR_ANSWERS and x is not (name in ("run", "record"))
+        ]
         if given and "harness" not in options:  # what a harness fixes is for its tasks
             raise ConfigError(
                 f"{'=, '.join(given)}= {'does' if len(given) == 1 else 'do'} not go with a System 1 question: a model "
@@ -359,7 +396,7 @@ class Call:
     def start(self) -> Any:
         """Do what the call asks for: the chat, a team, a loop, a replay, or a run of a session."""
         from . import _lane
-        from ._session import ONE_CALL, attempt
+        from ._session import ONE_CALL
 
         options, prompt = self.options, self.prompt
         background, now = options.pop("background", False), options.pop("run", True)
@@ -371,27 +408,28 @@ class Call:
             session, back = self.build()
             with undone(session, back):
                 return session.go(background=background)
-        if not in_agent and (model := attempt("_replaying", "model_of_replay")) is not None:
-            options["model"] = model
-        if options.keys() & {"agents", "parallel", "until"}:
+        if options.keys() & _MANY:
             if not now:
                 raise ConfigError("run=False does not go with agents=, parallel= or until=.")
             if background:
                 options["background"] = True
         if "agents" in options or "parallel" in options:
-            run_team = part("_team", "run_team", "A team of sub-agents")
+            from ._team import run_team
+
             agents, parallel = options.pop("agents", None), options.pop("parallel", None)
             options["ns"] = self.namespace()
+            options |= _model_of_replay()
             return run_team(prompt, self.labelled(), agents=agents, parallel=parallel, options=options)
         word, *rest = prompt.split(maxsplit=1)
         command = word in _COMMANDS and self.literal and not in_agent
         if word in _COMMANDS and not (command or in_agent):
-            _warn(
+            warn(
                 f"{word} starts no rounds here, so its text is an ordinary prompt: it has to stand in the call itself, "
                 "in a file or a cell."
             )
         if "until" in options or command:
-            run_loop = part("_loops", "run_loop", "until=, /goal and /loop")
+            from ._loops import run_loop
+
             until = options.pop("until", None)
             kind, text = (word[1:], "".join(rest)) if command else ("until", prompt)
             again = {key: options[key] for key in (*ONE_CALL, "images", "background") if key in options}
@@ -422,16 +460,21 @@ class Call:
             return None
         options = {name: x for name, x in self.options.items() if name not in ("session", "ns", "images")}
         kept = {"mode": _config.get("mode")} if session is None else {**session.settings, "mode": session.mode}
-        about = {**kept, **options}
+        about = {**kept, **options, "session": session}
         where = prompt, self.frame.f_code.co_filename, about
         with _config.override(replay=replay, mode=options.get("mode"), quiet=options.get("quiet")):
             if replay == "auto":
                 recording = attempt("_replaying", "lookup", *where)
             else:
-                recording = part("_replaying", "lookup", "Replaying a recording")(*where)
+                from ._replaying import lookup
+
+                recording = lookup(*where)
             if recording is None:
                 return None
-            play, back = part("_replaying", "play", "Replaying a recording"), _nothing
+            from ._jupyter import go_on_with
+            from ._replaying import play
+
+            back = _nothing
             ns, home = (self.namespace(), self.home()) if session is None else (session.ns, session.home)
             if session is not None:
                 session.check_free()
@@ -444,10 +487,12 @@ class Call:
                 back()
                 raise
             if session is not None:
-                return session.follow(played)
-            model = played.model
-            played.configure({"mode": _config.get("mode"), **options})
-            played.model, played.home = model, home
+                played = session.follow(played)
+            else:
+                model, value = played.model, (played.value, played._valued)
+                played.configure({"mode": _config.get("mode"), **options})
+                played._model, played.home, (played.value, played._valued) = model, home, value
+        go_on_with(played)
         return played
 
     def _chat(self) -> Any:
@@ -459,9 +504,11 @@ class Call:
                 "peter() without a prompt starts the chat, which needs a person.",
                 hint='In a script, give a prompt: peter("...").',
             )
-        chat = part("_console", "run", "The chat")
-        jupyter = attempt("_jupyter", "ui", SimpleNamespace(_run=None)) and part("_jupyter", "chat", "The chat")
-        return (jupyter or chat)(self.build()[0])
+        if attempt("_jupyter", "ui", SimpleNamespace(_run=None)):
+            from ._jupyter import chat as run
+        else:
+            from ._console import run
+        return run(self.build()[0])
 
     def namespace(self) -> dict[str, Any]:
         from ._workspace import of_frame
@@ -471,10 +518,10 @@ class Call:
 
     def home(self) -> CodeType | None:
         """The function that the session works for, if a function made the call without `ns=`."""
-        from ._workspace import globals_of
+        from ._workspace import globals_of, has_locals
 
         names = globals_of(self.frame)
-        inside = "ns" not in self.options and names is self.frame.f_globals and self.frame.f_locals is not names
+        inside = "ns" not in self.options and names is self.frame.f_globals and has_locals(self.frame)
         return self.frame.f_code if inside else None
 
     def labelled(self) -> dict[str, Any]:
@@ -486,7 +533,7 @@ class Call:
         for x, source in zip(self.data, self.sources, strict=True):
             name, x = _label(x, source, ns)
             if name == "data" and isinstance(x, str):
-                _warn(
+                warn(
                     "peter() got two texts without a name: the first is the prompt, the second is context. "
                     "To make this clear, name the second: peter(prompt, notes=...)."
                 )
@@ -499,10 +546,10 @@ class Call:
         from ._session import Input, new_session
         from ._workspace import globals_of
 
-        options = {key: value for key, value in self.options.items() if key not in ("background", "run")}
+        options = {key: x for key, x in self.options.items() if key not in ("background", "run")} | _model_of_replay()
         session, ns = options.pop("session", None), options.pop("ns", None)
         images = to_images(options.pop("images", ()))
-        if special := options.keys() & {"agents", "parallel", "until"}:
+        if special := options.keys() & _MANY:
             raise ConfigError(f"{min(special)}= works only with peter(...) itself.")
         run = _loop.current_run() if _lane.in_agent() else None
         if run:
@@ -519,7 +566,7 @@ class Call:
         else:
             session.check_free()
             back = session.configure(options)
-        before = session.ns, session.layer
+        before = session.ns, session.layer, deque(session._queue), dict(session.state)
         if ns is not None:
             session.ns, session.layer = ns, None
         bound = bind(session.ns, objects)
@@ -532,7 +579,7 @@ class Call:
             back()
             for name in new:
                 session.ns.pop(name, None)
-            session.ns, session.layer = before
+            session.ns, session.layer, session._queue, session.state = before
 
         return session, undo
 
@@ -540,9 +587,13 @@ class Call:
 def _nothing() -> None: ...
 
 
-def _warn(text: str) -> None:
-    """A warning at the line that called pyptr."""
-    warnings.warn(text, stacklevel=2, skip_file_prefixes=(os.path.dirname(__file__),))
+def _model_of_replay() -> dict[str, Any]:
+    """The option `model` where `pyptr.replay(model=...)` runs a script: it goes before the one of the call."""
+    from . import _lane
+    from ._session import attempt
+
+    model = None if _lane.in_agent() else attempt("_replaying", "model_of_replay")
+    return {} if model is None else {"model": model}
 
 
 def typed(text: str | None, **options: Any) -> Any:
@@ -668,28 +719,31 @@ def _sources(frame: FrameType, n: int) -> list[Any]:
 
 
 def to_images(images: Any) -> list[Image]:
-    """Images as the model takes them, from paths, bytes, figures or images."""
+    """Images as the model takes them, from paths, bytes, figures or images. ConfigError for one that no model takes."""
     from ._types import Image
 
     found: list[Image] = []
     for x in images if isinstance(images, list | tuple) else [images]:
-        if isinstance(x, Image):
-            found.append(x)
-        elif isinstance(x, bytes):
-            from ._tools.files import sniff
+        from ._tools.files import _read_image, read, sniff
 
-            found.append(Image(x, sniff(x) or "image/png"))
-        elif isinstance(x, str | os.PathLike):
-            from ._tools.files import read
-
+        if isinstance(x, str | os.PathLike):
             blocks = [block for block in read(os.fspath(x)).content if isinstance(block, Image)]
             if not blocks:
                 raise ConfigError(f"{x} is not an image that can be read.")
             found += blocks
-        elif hasattr(x, "savefig"):
+            continue
+        if hasattr(x, "savefig"):
             file = io.BytesIO()
             x.savefig(file, format="png")
-            found.append(Image(file.getvalue()))
-        else:
+            x = file.getvalue()
+        data = x.data if isinstance(x, Image) else x
+        if not isinstance(data, bytes):
             raise ConfigError(f"images= takes paths, bytes or figures, not {type(x).__name__}.")
+        if (kind := sniff(data[:4100])) is None:
+            raise ConfigError("images= got bytes that are not a PNG, JPEG, GIF, WebP or BMP image.")
+        result = _read_image(data, kind, Path())
+        blocks = [block for block in result.content if isinstance(block, Image)]
+        if not blocks:
+            raise ConfigError("images= got an image that cannot be sent.", hint=result.text)
+        found += blocks
     return found

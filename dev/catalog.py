@@ -50,16 +50,22 @@ REVIEWED: dict[str, dict[str, dict[str, Any]]] = {
             "max_output": 128000,
             "images": True,
             "thinking": True,
-            "prices": [["", 0, 8, 40, None, None]],
+            "prices": [["", 0, 8, 40, 0.2, 10]],
             "levels": ["low", "medium", "high", "xhigh", "max"],
             "effort": True,
             "mid_system": True,
+            "structured": True,
             "owner": "anthropic",
         },
     },
     # the lower price ends with the year
     "google": {
-        "gemini-3.8-flash": {"prices": [["", 0, 0.75, 3.75, 0.075, None], ["2027-01-01", 0, 1.5, 7.5, 0.15, None]]}
+        "gemini-3.8-flash": {"prices": [["", 0, 0.75, 3.75, 0.075, None], ["2027-01-01", 0, 1.5, 7.5, 0.15, None]]},
+        # writes to the cache are billed from that day
+        "gemini-4-carbon": {"prices": [["", 0, 4, 20, 0.2, None], ["2027-01-12", 0, 4, 20, 0.2, 5]]},
+        "gemini-4-hydrogen": {"prices": [["", 0, 1.5, 7.5, 0.075, None], ["2027-01-12", 0, 1.5, 7.5, 0.075, 1.875]]},
+        "gemini-4-neon": {"prices": [["", 0, 3, 15, 0.15, None], ["2027-01-12", 0, 3, 15, 0.15, 3.75]]},
+        **{id: {"levels": ["minimal", "high"]} for id in ("gemma-4-31b-it", "gemma-4-26b-a4b-it")},
     },
     "typesafe": {
         "jev-1.13.0": {"name": "Jev 1.13", **DECISION, "context_window": 64000},

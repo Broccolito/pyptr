@@ -18,26 +18,24 @@ from contextlib import suppress
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from types import CodeType, FunctionType, ModuleType
-from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict, cast
+from typing import Any, NamedTuple, TypedDict, cast
 
 from . import _config, _gate, _gateway, _lane, _plugins, _providers, _registry, _replaying, _skills, _text, _ui
-from ._errors import Cancelled, ConfigError, PyptrError
+from ._errors import BudgetExceeded, Cancelled, ConfigError, PyptrError
 from ._loop import Run, current_run
 from ._redact import redact
 from ._session import Input, Session, is_answer, new_session, stricter
+from ._text import Listing
 from ._types import Answer, Approval, Event, Message, ModelInfo, Provider, Question, Text
-from ._workspace import Layer, caller_frame, of_frame
-
-if TYPE_CHECKING:
-    from ._mcp.namespace import Listing
+from ._workspace import Layer, caller_frame, has_locals, of_frame
 
 REPORT_TOKENS = 2000  # of one member's answer, for the model that goes on with a team
 REPORTS_TOKENS = 20_000  # of all of them
 CATALOG_TOKENS = 1000
 
 CATALOG_TEXT = (
-    'Agents with instructions of their own: peter("task", x, agents="name") in python code starts one as a sub-agent, '
-    'and agents=["a", "b"] a team on the same task.'
+    'Agents with instructions of their own: peter("Find the outliers in x.", x, agents="name") in python code '
+    'starts one as a sub-agent, and agents=["a", "b"] a team on the same task.'
 )
 ITEM_TEXT = "Your part is one element only: `{}` ({}, {} of {}). Other sub-agents have the rest."
 SHARED_TEXT = (
@@ -120,7 +118,7 @@ def agent(name: str | None = None, **definition: Any) -> Agent:
 
     Raises:
         ConfigError: There is no agent of that name.
-        TypeError: A field is misspelt.
+        TypeError: A field is misspelled.
 
     Examples:
         >>> stats = pyptr.agent("stats", model="opus", system="You check statistics.")
@@ -153,7 +151,7 @@ def _from_file(path: Path) -> tuple[Agent | None, str]:
     page = _skills.page(path)
     name, description = page.word("name"), page.word("description")
     if page.problem or not name:
-        return None, page.problem or ""
+        return None, page.problem or ("it has no name" if description else "")
     if re.search(r"[\s:]", name) or name.startswith("-"):
         return None, f"{name!r} is no name for an agent: leave out spaces, colons and a dash at the start"
     if not description:
@@ -282,8 +280,6 @@ def agents() -> Listing:
     Examples:
         >>> pyptr.agents()
     """
-    from ._mcp.namespace import Listing
-
     found, problems = _found()
     if _lane.in_agent():  # the model gets only what it may use
         found = [row for row in found if row.usable]
@@ -298,12 +294,9 @@ def agents() -> Listing:
 
 def catalog(session: Session) -> str | None:
     """The block of the prompt that lists the agents, or None for a session that may start none."""
-    from ._prompt import within
+    from ._prompt import may_start, within
 
-    deep, above = 0, session
-    while above.parent is not None:
-        deep, above = deep + 1, above.parent
-    if deep >= min(2, _config.get("subagents.max_depth")):
+    if not may_start(session):
         return None
     lines = [f"- {name}: {made.description}"[:200] for name, made in _usable().items() if made.description]
     shown = list(within(lines, CATALOG_TOKENS))
@@ -320,6 +313,7 @@ class Team(Session):
 
     Attributes:
         members: The sessions of the sub-agents, by name. `team["stats"]`, `team[0]` and `team.stats` are short forms.
+            `"stats" in team` tells whether there is one, and `len(team.members)` how many.
         text: The answers of the members under their names, or the answer of the team itself once it has one.
         value: The members' values by name, or the team's own.
         objects: The members' objects by name of the member, and those that the team itself made.
@@ -354,6 +348,7 @@ class Team(Session):
 
     @property
     def value(self) -> Any:
+        """The members' values by name, or the team's own once it has one."""
         own = self.__dict__.get("value")
         return {name: member.value for name, member in self.members.items()} if own is None else own
 
@@ -365,7 +360,12 @@ class Team(Session):
     def objects(self) -> dict[str, Any]:
         return {name: member.objects for name, member in self.members.items()} | super().objects
 
+    def __contains__(self, item: object) -> bool:
+        """Whether it is the name of a member, or a member."""
+        return item in self.members or item in self.members.values()
+
     def __getitem__(self, name: str | int) -> Session:
+        """The member of a name, or at a position."""
         return list(self.members.values())[name] if isinstance(name, int) else self.members[name]
 
     def __getattr__(self, name: str) -> Session:
@@ -512,6 +512,8 @@ class _Together(Run):
                     waiting.clear()
                     for name in at_work:
                         members[name].cancel()
+                if waiting:
+                    self._stop_at_budget(waiting)
                 while waiting and len(at_work) < self.most_active:
                     name = waiting.popleft()
                     if thread := self._begin(name):
@@ -564,6 +566,20 @@ class _Together(Run):
 
         context = contextvars.copy_context()
         return threading.Thread(target=context.run, args=(work,), name=f"pyptr-{member.id}", daemon=True)
+
+    def _stop_at_budget(self, waiting: deque[str]) -> None:
+        """Give up the members that wait once the budget of all is used up, without starting each of them."""
+        try:
+            self._check()
+        except BudgetExceeded as error:
+            for name in waiting:
+                member = self.team.members[name]
+                member.status, member.error, member.reason = "budget", error, error.message
+                self.team.children.append(member)
+            self.ended += len(waiting)
+            text = f"{len(waiting)} of {len(self.team.members)} sub-agents did not start: {error.message}"
+            self.team.emit("notice", text=text, level="warn")
+            waiting.clear()
 
     def _end(self, name: str) -> None:
         """Say how a member ended."""
@@ -734,6 +750,8 @@ def run_team(
         return _alone(Input("prompt", prompt, images), ns, data, _one(agents), options, background)
     if background:
         raise ConfigError(FOREGROUND_TEXT)
+    names = dict(ns)  # the members are told the names that the team will bind
+    data = {name: names[name] for name in _gateway.bind(names, data)}
     chosen = {"": Agent()} if agents is None else _chosen(agents)
     if parallel is None:
         tasks = {name: _Task(Input("prompt", prompt, images), made, data) for name, made in chosen.items()}
@@ -772,7 +790,8 @@ def parallel(
         PyptrError: No member finished. Its `session` is the team.
 
     Examples:
-        >>> team = pyptr.parallel({"plan": "Plan the analysis", "check": peter("Check df", df, run=False)})
+        >>> check = peter("Check df", df, run=False)
+        >>> team = pyptr.parallel({"plan": "Plan the analysis", "check": check})
         >>> team.members["plan"].text
     """
     allowed = [name for name in _gateway.OPTIONS if name not in _NOT_PARALLEL]
@@ -846,7 +865,7 @@ def _home(ns: Mapping[str, Any]) -> CodeType | None:
     """The function that made the call, when `ns` holds its names: they go back to it."""
     frame = caller_frame()
     names = of_frame(frame)
-    inside = frame.f_locals is not frame.f_globals and names is not ns and names.keys() == ns.keys()
+    inside = has_locals(frame) and names is not ns and names.keys() == ns.keys()
     return frame.f_code if inside else None
 
 
@@ -870,8 +889,20 @@ def _start(
     team.members = {}
     shared = {key: options[key] for key in _FOR_MEMBERS if key in options}
     alone = []
+    waiting = [
+        (task, dict(vars(task)), task.usage.parent, task.checkpoints.parent)
+        for task in tasks.values()
+        if isinstance(task, Session)
+    ]
+
+    def undo() -> None:
+        back()
+        for task, before, usage, checkpoints in waiting:  # it can still run alone
+            vars(task).update(before)
+            task.usage.parent, task.checkpoints.parent = usage, checkpoints
+
     try:
-        with _gateway.undone(team, back), _gate.trusted():
+        with _gateway.undone(team, undo), _gate.trusted():
             for name, task in tasks.items():
                 member = team.members[name] = _member(team, name, task, shared)
                 if len(tasks) > 1:
@@ -896,7 +927,8 @@ def _member(team: Team, name: str, task: _Task | Session, shared: Mapping[str, A
     """A sub-agent of the team. A session that waits becomes one that keeps its names to itself."""
     if isinstance(task, _Task):
         member = new_session(ns=team.ns, parent=team, kind="child", **{**_merged(shared, task.made), "name": name})
-        member.ns.update(task.objects)
+        bound = team.state["attached"]  # these are not its own: it may not change them
+        member.ns.update({key: x for key, x in task.objects.items() if bound.get(key) is not x})
         member.state["attached"] = dict(task.objects)
         member.put(task.prompt)
         return member
@@ -970,7 +1002,7 @@ def _spread(prompt: Input, data: Mapping[str, Any], made: Agent, options: Mappin
     if len(lists) != 1:
         raise ConfigError(
             f"parallel= goes over exactly one list, dict, array or table; this call has {len(lists)}.",
-            hint='For example: peter("Summarise this cohort", cohorts, parallel=4).',
+            hint='For example: peter("Summarize this cohort", cohorts, parallel=4).',
         )
     ((listed, elements),) = lists.items()
     others = {name: x for name, x in data.items() if name != listed}

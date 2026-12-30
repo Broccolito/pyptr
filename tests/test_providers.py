@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import types
+from datetime import date
 
 import pytest
 
@@ -79,6 +80,7 @@ def store(monkeypatch):
     kept: dict[str, str] = {}
     module = types.ModuleType("pyptr._auth")
     module.stored_key = kept.get
+    module.unreadable = str
     module.key_pair = lambda rec: {}
     monkeypatch.setitem(sys.modules, "pyptr._auth", module)
     monkeypatch.setattr(sys.modules["pyptr"], "_auth", module, raising=False)
@@ -100,9 +102,8 @@ def test_every_provider_of_gptr_is_there():
 
 def test_defaults_and_aliases_are_in_the_catalogue():
     for name, row in _providers._table().items():
-        for id in filter(None, (row.get("default_model"), row.get("small"))):
-            if id != "default":
-                assert _providers._known(record(name), id), (name, id)
+        if (id := row.get("default_model")) and id != "default":
+            assert _providers._known(record(name), id), (name, id)
     for ref in _catalog.aliases().values():
         assert _catalog.find(*ref.split("/", 1))
 
@@ -131,11 +132,26 @@ def test_unknown_facts_are_none():
     assert _catalog.find("typesafe", "jev-1.13.0").price_in is None
 
 
-def test_the_catalogue_is_quick():
+def test_the_catalogue_is_read_once(monkeypatch):
+    read, seen = _catalog._read, []
+    monkeypatch.setattr(_catalog, "_read", lambda path: seen.append(path) or read(path))
     _catalog._data.cache_clear()
-    start = time.process_time()
-    _catalog.find("openai", "gpt-6.2-sol")
-    assert time.process_time() - start < 0.2
+    for id in ("gpt-6.2-sol", "gpt-6-luna", "not-listed"):
+        _catalog.find("openai", id)
+    assert len(seen) == 1
+
+
+def test_the_prices_of_mythos_include_its_cache():
+    model = _catalog.find("anthropic", "claude-mythos-5-2")
+    assert _catalog.rates(model) == (8, 40, 0.2, 10)
+    assert _catalog.facts(model)["structured"]
+
+
+@pytest.mark.parametrize("id", ["gemma-4-31b-it", "gemma-4-26b-a4b-it"])
+def test_gemma_thinks_or_does_not(id):
+    model = _catalog.find("google", id)
+    sent = {wanted: _catalog.level(model, wanted) for wanted in _catalog.LEVELS}
+    assert sent == {"off": "minimal", "minimal": "minimal"} | dict.fromkeys(_catalog.LEVELS[2:], "high")
 
 
 @pytest.mark.parametrize(
@@ -225,6 +241,13 @@ def test_what_is_wrong_and_what_to_do(ref, text):
         resolve(ref)
 
 
+def test_an_unknown_provider_says_where_the_names_are():
+    with pytest.raises(
+        SetupError, match=r"^Unknown provider 'opnai'\. Did you mean openai.*\?\npyptr\.providers\(\) lists"
+    ):
+        record("opnai")
+
+
 def test_a_provider_without_a_default_model(keys):
     with pytest.raises(SetupError, match="Name a model of Groq: groq/<model>"):
         resolve("groq")
@@ -267,6 +290,15 @@ def test_key_order(monkeypatch, store):
     assert key_for("google") == "second-0123456789"
     monkeypatch.setenv("GEMINI_API_KEY", " first-0123456789\n")
     assert key_for("google") == "first-0123456789"
+
+
+def test_a_key_store_that_cannot_be_read_is_no_missing_key(monkeypatch):
+    _config.home().mkdir(exist_ok=True)
+    (_config.home() / "auth.json").write_text("{")
+    with pytest.raises(SetupError, match=r"^Cannot read .*auth\.json: .*\. Correct the file, or delete it"):
+        resolve("anthropic")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
+    assert resolve("anthropic")
 
 
 def test_a_key_is_redacted_from_then_on(monkeypatch):
@@ -328,6 +360,19 @@ def test_bedrock_key_and_regions(monkeypatch):
         resolve("bedrock/x")
 
 
+@pytest.mark.parametrize(
+    "host", ["evil.s3.amazonaws.com", "bedrock-runtime.s3.amazonaws.com", "x1.execute-api.us-east-1.amazonaws.com"]
+)
+def test_the_bedrock_key_goes_to_no_other_host_of_amazon(monkeypatch, host):
+    monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", KEY)
+    assert key_for("bedrock") == KEY
+    with (
+        _config.override(providers={"bedrock": {"base_url": f"https://{host}"}}),
+        pytest.raises(SetupError, match=f"belongs to Amazon Bedrock and is not sent to https://{host}:443"),
+    ):
+        key_for("bedrock")
+
+
 def test_bedrock_with_a_key_pair(monkeypatch):
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIA0123456789")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", KEY)
@@ -340,6 +385,7 @@ def test_bedrock_with_a_key_pair(monkeypatch):
 
 @pytest.mark.parametrize("url", ["https://lab.openai.azure.com", "https://lab.openai.azure.com/openai/v1/"])
 def test_azure_endpoint(monkeypatch, url):
+    assert record("azure").api == "openai-responses"  # chat completions refuse the tools of GPT-6
     with _config.override(providers={"azure": {"base_url": url}}):
         assert record("azure").base_url == "https://lab.openai.azure.com/openai/v1"
     monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", url)
@@ -389,10 +435,22 @@ def test_a_local_model_is_what_the_server_says(monkeypatch):
     assert (other.id, other.price_in, other.local, other.context_window, level) == ("qwen3:1.7b", 0, True, None, None)
 
 
-def test_a_local_server_that_does_not_run(monkeypatch):
-    monkeypatch.setattr(Adapter, "offered", ProviderError("Cannot reach"))
-    with pytest.raises(SetupError, match=r"Ollama does not answer at http://127\.0\.0\.1:11434/v1\. Start it first\."):
+def test_a_local_server_that_runs_but_cannot_be_used_says_why(monkeypatch):
+    monkeypatch.setattr(_providers, "_listening", lambda url: True)
+    monkeypatch.setattr(Adapter, "offered", ProviderError("Its certificate is not trusted", hint="Set SSL_CERT_FILE"))
+    with pytest.raises(SetupError, match=r"^Its certificate is not trusted\nSet SSL_CERT_FILE$") as error:
         resolve("ollama/qwen3")
+    assert (error.value.__cause__, error.value.__suppress_context__) == (None, True)  # no second traceback
+
+
+def test_a_local_server_that_does_not_run(monkeypatch):
+    monkeypatch.setattr(_providers, "_listening", lambda url: False)
+    monkeypatch.setattr(Adapter, "offered", ProviderError("Cannot reach"))
+    with pytest.raises(
+        SetupError, match=r"Ollama does not answer at http://127\.0\.0\.1:11434/v1\. Start it first\."
+    ) as error:
+        resolve("ollama/qwen3")
+    assert (error.value.__cause__, error.value.__suppress_context__) == (None, True)
     provider, model, _ = resolve("ollama/clef-flash")  # known without asking
     assert (model.kind, type(provider)) == ("decision", Decider)
 
@@ -482,6 +540,14 @@ def test_providers(monkeypatch):
         resolve("bad/x")
 
 
+def test_a_program_is_installed_until_its_sign_in_is_checked(monkeypatch):
+    monkeypatch.setattr(Cli, "found", True)
+    monkeypatch.setattr(_providers, "_listening", lambda url: False)
+    rows = {row["name"]: row for row in providers()}
+    for name in ("claude-code", "codex"):
+        assert (rows[name]["ready"], rows[name]["why"]) == (True, "installed; sign-in not checked")
+
+
 def test_listening():
     import socket
 
@@ -506,6 +572,22 @@ def test_models(monkeypatch):
     monkeypatch.setattr(Adapter, "offered", ProviderError("Cannot reach 127.0.0.1:11434"))
     with pytest.raises(ProviderError):
         models("ollama")
+
+
+def test_providers_and_models_print_as_tables(monkeypatch):
+    monkeypatch.setattr(_providers, "_listening", lambda url: False)
+    lines = repr(providers()).splitlines()
+    assert lines[0].split() == ["name", "label", "ready", "why", "models"]
+    assert len(lines) == 1 + len(_providers.names())
+    every = models()
+    lines = repr(every).splitlines()
+    assert lines[0].split() == ["model", "kind", "window", "in", "out"]
+    assert lines[1].split()[0] == every[0].ref
+    assert len(lines) == 42
+    assert lines[-1] == f'and {len(every) - 40} more: name a provider, as in pyptr.models("openai")'
+    assert isinstance(every, list)
+    assert all(isinstance(m, ModelInfo) for m in every)
+    assert repr(models("no such model")) == "(none)"
 
 
 def test_models_are_copies():
@@ -540,12 +622,17 @@ def test_an_azure_endpoint_without_its_scheme(monkeypatch):
         resolve("azure/x")
 
 
-def test_an_unknown_wire_format():
-    with (
-        _config.override(providers={"lab": {"base_url": "https://x.example/v1", "api": "nope"}}),
-        pytest.raises(SetupError, match=r"providers\.lab\.api is 'nope'\. Use one of anthropic"),
-    ):
-        resolve("lab/x")
+@pytest.mark.parametrize("api", ["nope", "custom"])  # custom: what a provider that code registers has
+@pytest.mark.parametrize("name", ["lab", "codex"])
+def test_an_unknown_wire_format_is_named_wherever_the_provider_is_used(keys, name, api):
+    says = f"providers.{name}.api is {api!r}. Use one of anthropic"
+    with _config.override(providers={name: {"base_url": "http://127.0.0.1:9/v1", "api": api}}):
+        for use in (lambda: resolve(f"{name}/x"), lambda: resolve(f"{name}/x", ready=False), lambda: models(name)):
+            with pytest.raises(SetupError) as error:
+                use()
+            assert str(error.value).startswith(says)
+        assert next(row["why"] for row in providers() if row["name"] == name).startswith(says)
+        assert resolve("claude-opus-4-8")
 
 
 @pytest.mark.parametrize("bad", [["own"], [{"name": "no id"}], [{"id": "own", "size": 5}], 5, [{"id": 7}]])
@@ -699,6 +786,31 @@ def test_the_shipped_catalogue_is_dated():
     assert _catalog.facts(_catalog.find("anthropic", "claude-opus-5-6"))["mid_system"]
 
 
+def test_models_that_an_adapter_cannot_call_are_not_listed(monkeypatch, catalogue):
+    unserved = {
+        "google": (
+            "deep-research-preview-04-2026",
+            "deep-research-max-preview-04-2026",
+            "gemini-3.1-flash-live-preview",
+        ),
+        "bedrock": ("google.gemma-4-26b-a4b", "google.gemma-4-31b", "google.gemma-4-e2b", "xai.grok-4.3"),
+    }
+    for provider, ids in unserved.items():
+        assert not set(ids) & {m.id for m in models() if m.provider == provider}
+    google, bedrock = ({id: fact() for id in [*ids, "good"]} for ids in unserved.values())
+    Web(monkeypatch, models_dev=listed(google=google, **{"amazon-bedrock": bedrock}))
+    new = models(refresh=True)
+    assert [m.id for m in new if m.ref in ("google/good", "bedrock/good")] == ["good", "good"]
+    for provider, ids in unserved.items():
+        assert not set(ids) & {m.id for m in new if m.provider == provider}
+
+
+def test_google_bills_cache_writes_from_2027_01_12(monkeypatch):
+    for today, write in (("2027-01-11", None), ("2027-01-12", 1.875)):
+        monkeypatch.setattr(_catalog, "date", types.SimpleNamespace(today=lambda day=today: date.fromisoformat(day)))
+        assert _catalog.rates(_catalog.find("google", "gemini-4-hydrogen")) == (1.5, 7.5, 0.075, write)
+
+
 def test_a_refresh_brings_new_models_prices_and_short_names(monkeypatch, keys, catalogue):
     efforts = [{"type": "effort", "values": ["none", "low", "high"]}]
     tier = {"input": 8, "output": 9, "tier": {"type": "context", "size": 200_000}}
@@ -843,6 +955,7 @@ def test_a_provider_without_a_key_is_enough_to_look_up_old_answers(monkeypatch):
     with pytest.raises(SetupError, match="No key for Jev"):
         resolve("jev")
     assert resolve("jev", ready=False)[1].ref == "typesafe/jev-latest"
+    monkeypatch.setattr(_providers, "_listening", lambda url: False)
     monkeypatch.setattr(Adapter, "offered", ProviderError("Cannot reach it"))
     with pytest.raises(SetupError, match="Ollama does not answer"):
         resolve("ollama/own-clef", kind="decision")

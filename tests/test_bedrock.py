@@ -11,6 +11,7 @@ import struct
 import threading
 import time
 import zlib
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -29,6 +30,7 @@ SECRET = "wJalrXUtnFEMI/K7MDENG" + "+bPxRfiCYEXAMPLEKEY"  # the example key of t
 SONNET = "bedrock/us.anthropic.claude-sonnet-5-5"
 HAIKU = "bedrock/anthropic.claude-haiku-4-5-20251001-v1:0"
 NOVA = "bedrock/amazon.nova-pro-v1:0"
+ERGO = "bedrock/global.amazon.ergo-1.0"  # takes cache points in the system prompt, not in the messages
 
 
 def frame(payload, **headers):
@@ -311,14 +313,39 @@ def test_reasoning_text_and_a_tool_call(web, aws):  # noqa: F811
         ("model_context_window_exceeded", "length", "model_context_window_exceeded"),
         ("guardrail_intervened", "refusal", "The model declined to answer (guardrail_intervened)."),
         ("content_filtered", "refusal", "content_filtered"),
-        ("malformed_tool_use", "error", "stopped with: malformed_tool_use"),
+        ("malformed_tool_use", "error", "stopped the reply: malformed_tool_use"),
+        ("brand_new", "stop", None),
     ],
 )
 def test_stop_reasons(web, aws, reason, stop, error):  # noqa: F811
     web.replies = [reply(TEXT + ended(reason))]
-    message = run(aws())[1]
+    message = run(aws(), options={"notice": str})[1]
     assert (message.stop_reason, message.text) == (stop, "Hello — ça")
     assert message.error is None if error is None else error in message.error
+
+
+@pytest.mark.parametrize("reason", ["malformed_tool_use", "malformed_model_output"])
+def test_a_malformed_reply_is_asked_for_again(web, aws, reason):  # noqa: F811
+    web.replies = [reply(START + ended(reason)), reply(TEXT + ended())]
+    assert run(aws())[1].text == "Hello — ça"
+    web.replies = [reply(TEXT + ended(reason))]
+    assert run(aws())[1].meta["retryable"] is True
+
+
+def test_the_reply_ends_with_the_token_counts(web, aws):  # noqa: F811
+    release = threading.Event()
+    web.replies = [hanging(TEXT + ended(), release)]
+    began = time.monotonic()
+    message = run(aws())[1]
+    release.set()
+    assert (message.stop_reason, message.usage.output) == ("stop", 41)
+    assert time.monotonic() - began < 5
+
+
+def test_a_reply_that_is_cut_after_its_stop_reason_is_whole(web, aws):  # noqa: F811
+    web.replies = [reply((TEXT + ended())[:-5])]
+    message = run(aws())[1]
+    assert (message.stop_reason, message.text) == ("stop", "Hello — ça")
 
 
 def test_usage_that_is_not_reported_is_unknown(web, aws):  # noqa: F811
@@ -463,13 +490,44 @@ def test_the_request(web, aws):  # noqa: F811
     )  # fmt: skip
 
 
+def test_a_failed_result_with_a_figure_has_no_error_mark(aws):
+    model = aws()[1]
+    figure = Message("tool", [Text("ZeroDivisionError"), Image(PNG)], tool_call_id="one", is_error=True)
+    plain = Message("tool", [Text("No such file")], tool_call_id="two", is_error=True)
+
+    def sent(message, model):
+        return bedrock._content(message, model, True)[0]["toolResult"]
+
+    assert [list(part) for part in sent(figure, model)["content"]] == [["text"], ["image"]]
+    assert "status" not in sent(figure, model)
+    assert sent(plain, model)["status"] == "error"
+    blind = sent(figure, replace(model, images=False))
+    assert [list(part) for part in blind["content"]] == [["text"], ["text"]]
+    assert blind["status"] == "error"
+
+
 def test_cache_points_only_where_the_model_takes_them(web, aws):  # noqa: F811
     web.replies = [reply(TEXT + ended())]
     said = [Message("user", [Text("a")]), Message("assistant", [Text("b")])]
-    for ref, count in ((SONNET, 3), (NOVA, 3), ("bedrock/openai.gpt-6-sol", 0), ("bedrock/new.model-v1:0", 0)):
+    for ref, count in (
+        (SONNET, 3),
+        (NOVA, 3),
+        (ERGO, 1),
+        ("bedrock/openai.gpt-6-sol", 0),
+        ("bedrock/new.model-v1:0", 0),
+    ):
         run(aws(ref), *said, *said, *said, Message("user", [Text("c")]))
         assert web.seen[-1][2].count(b"cachePoint") == count, ref
     assert "cachePoint" in web.body(0)["messages"][-3]["content"][-1]
+    assert "cachePoint" in web.body(2)["system"][-1]
+
+
+def test_reasoning_that_lost_a_secret_goes_back_without_its_words(web, aws):  # noqa: F811
+    web.replies = [reply(TEXT + ended())]
+    thought = Message("assistant", [Thinking("It is [secret:aws-key].", "S")], provider="bedrock", model=SONNET[8:])
+    run(aws(), Message("user", [Text("a")]), thought, Message("user", [Text("b")]))
+    sent = {"reasoningContent": {"reasoningText": {"text": "", "signature": "S"}}}
+    assert web.body()["messages"][1]["content"] == [sent]
 
 
 def test_without_tools_past_calls_are_text(web, aws):  # noqa: F811

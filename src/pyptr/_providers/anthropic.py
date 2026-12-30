@@ -15,7 +15,7 @@ from .._redact import redact
 from .._types import Delta, Image, Message, ModelInfo, Request, Thinking, ToolCall, Usage
 from .._usage import price
 from . import ProviderRecord, _catalog, _http, key_for, key_header, openai
-from .openai import NO_IMAGES_TEXT, SEE_IMAGE_TEXT, Adapter, b64, budget, count, digest, schema_text
+from .openai import NO_IMAGES_TEXT, SEE_IMAGE_TEXT, Adapter, b64, budget, count, digest, schema_text, until_stop
 
 VERSION = "2026-10-21"  # this version refuses temperature, top_p and top_k, so none is sent
 HOUR = {"type": "ephemeral", "ttl": "1h"}
@@ -31,6 +31,7 @@ STOPS = {
     "guardrail_intervened": "refusal",
     "content_filtered": "refusal",
 }
+FAULTS = ("schema_enforcement_failed", "malformed_tool_use", "malformed_model_output")  # can be right the next time
 
 # Thinking is bound to what came before it. When that changed (a tool was added, the start was summed up) newer models
 # refuse the request, unless they are told to leave out that thinking.
@@ -74,14 +75,11 @@ class Reply(openai.Reply):
 
     def close(self) -> None:
         super().close()
-        if self.stop not in STOPS:
-            # output that missed its schema can be right the next time
-            raise ProviderError(
-                f"The provider stopped with: {self.stop}", retryable=self.stop == "schema_enforcement_failed"
-            )
+        if self.stop in FAULTS:
+            raise ProviderError(f"The provider stopped the reply: {self.stop}.", retryable=True)
 
     def ending(self) -> tuple[str | None, str | None]:
-        stop, note = STOPS[self.stop or ""], None
+        stop, note = self.ended(self.stop, STOPS), None
         if stop == "refusal":
             filtered = "" if self.stop == "refusal" else f" ({self.stop})"
             note = str(self.note or f"The model declined to answer{filtered}.")
@@ -122,7 +120,9 @@ class Anthropic(Adapter):
         headers = self._sent_headers(body.get("thinking"))
         if drops:
             headers["anthropic-beta"] = ",".join(filter(None, (headers.get("anthropic-beta"), BINDING)))
-        for _, data in _http.stream_sse("POST", url, headers=headers, json=body, cancel=request.cancel):
+        for _, data in until_stop(  # the stream has no name here: an error would keep it open
+            _http.stream_sse("POST", url, headers=headers, json=body, cancel=request.cancel), reply
+        ):
             event = json.loads(data)
             kind = event.get("type")
             if kind == "content_block_delta":
@@ -138,7 +138,7 @@ class Anthropic(Adapter):
             elif kind == "message_delta":
                 take_usage(reply, event.get("usage"))
                 reply.stop = event["delta"].get("stop_reason") or reply.stop
-                reply.note = (event["delta"].get("stop_details") or {}).get("explanation")
+                reply.note = openai._dict(event["delta"].get("stop_details")).get("explanation")
             elif kind == "message_stop":
                 return
             elif kind == "error":
@@ -236,7 +236,7 @@ def _content(message: Message, model: ModelInfo) -> list[dict[str, Any]]:
             if block.data:
                 out.append({"type": "redacted_thinking", "data": block.data})
             else:
-                out.append({"type": "thinking", "thinking": block.text, "signature": block.signature})
+                out.append({"type": "thinking", "thinking": signed_text(block), "signature": block.signature})
         elif block.text.strip():  # the API refuses blank text
             out.append({"type": "text", "text": block.text})
     if message.role != "tool":
@@ -246,7 +246,7 @@ def _content(message: Message, model: ModelInfo) -> list[dict[str, Any]]:
     result: dict[str, Any] = {"type": "tool_result", "tool_use_id": tool_id(message.tool_call_id or "")}
     if out:
         result["content"] = out
-    if message.is_error:
+    if message.is_error and all(part["type"] == "text" for part in out):  # it goes with text only
         result["is_error"] = True
     return [result]
 
@@ -269,7 +269,7 @@ def block_delta(reply: Reply, event: dict[str, Any]) -> Iterator[Delta]:
     if part is None:  # a block of a type pyptr does not use
         return
     if delta.get("type") == "signature_delta":
-        part.signature = (part.signature or "") + delta["signature"]
+        part.signature = (part.signature or "") + (delta.get("signature") or "")
     else:
         yield from reply.add(
             part, delta.get({"text": "text", "thinking": "thinking", "tool": "partial_json"}[part.kind])
@@ -301,6 +301,12 @@ def without_thinking(request: Request) -> Request:
     """The request with a history that holds no thinking."""
     kept = [replace(m, content=[b for b in m.content if not isinstance(b, Thinking)]) for m in request.messages]
     return replace(request, messages=kept)
+
+
+def signed_text(block: Thinking) -> str:
+    """The words that go back with their signature: none, which is always allowed, when a secret was taken out of them,
+    because changed words are refused."""
+    return "" if "[secret:" in block.text else block.text
 
 
 def plan_thinking(request: Request) -> tuple[dict[str, Any] | None, str | None, int]:

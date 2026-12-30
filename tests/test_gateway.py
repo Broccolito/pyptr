@@ -3,21 +3,30 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import enum
+import io
+import json
+import multiprocessing
+import pickle
 import sys
 import textwrap
 import threading
+import traceback
 import types
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 from typing import Literal
 
 import pytest
 
-from pyptr import _config, _store
-from pyptr._errors import ConfigError, MaxTurns, NobodyToAsk, PyptrError, ReplayError, SetupError
+from pyptr import _config, _errors, _store
+from pyptr._errors import BudgetExceeded, ConfigError, MaxTurns, NobodyToAsk, PyptrError, ReplayError, SetupError
 from pyptr._gateway import OPTIONS, Peter, peter, typed
+from pyptr._harness import tailor
 from pyptr._providers.fake import fake
-from pyptr._session import Session
-from pyptr._types import Image, Message, Tool
+from pyptr._session import Session, new_session
+from pyptr._types import Event, Image, Message, Text, Tool, ToolCall, Usage, message_from_json, to_json
 
 PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f0005000"
@@ -59,6 +68,17 @@ def test_a_script_gets_its_objects_changed(tmp_path):
     )
     assert ns["total"] == 6 and ns["kept"] == [1, 2, 3] and ns["s"].ns is ns
     assert ns["s"].objects == {"total": 6, "xs": [1, 2, 3], "kept": [1, 2, 3]}  # one object, two names
+
+
+def test_in_a_comprehension_of_a_script(tmp_path):
+    ns = script(
+        """
+        count = 0
+        done = [peter("Go", model=fake([{"name": "python", "args": {"code": "count += 1"}}, "ok"])) for _ in range(3)]
+        """,
+        tmp_path,
+    )
+    assert ns["count"] == 3 and all(s.home is None for s in ns["done"])
 
 
 def test_in_a_function():
@@ -224,6 +244,18 @@ def test_a_session_as_the_first_argument():
     assert peter(s, "b") is s and s.text == "two"
 
 
+def test_an_id_is_no_session():
+    for call in (peter, peter.stream, peter.aio):
+        with pytest.raises(TypeError, match=r'session= takes a session, not str\. .* pyptr\.resume\("s123"\)'):
+            call("Go on", session="s123")
+
+
+def test_a_namespace_is_a_dict():
+    for call in (peter, peter.stream, peter.aio):
+        with pytest.raises(TypeError, match=r"ns= takes a dict such as globals\(\), not builtin_function_or_method"):
+            call("Go", ns=globals)
+
+
 def test_a_call_that_cannot_start_leaves_nothing():
     before = _store.last()
     ns = {}
@@ -241,6 +273,47 @@ def test_an_error_has_the_session():
     assert caught.value.session.objects == {"x": 1}
 
 
+def error_of(cls):
+    """An error of the class, as a run in a function raises it."""
+    fields = {
+        BudgetExceeded: {"kind": "cost", "limit": 1, "used": 2},
+        _errors.ProviderError: {
+            "provider": "openai",
+            "model": "m",
+            "status": 500,
+            "request_id": "r",
+            "retryable": True,
+        },
+    }
+    return cls("It failed.", hint="Do this.", session=lambda: None, **fields.get(cls, {}))
+
+
+@pytest.mark.parametrize(
+    "cls", [x for x in vars(_errors).values() if isinstance(x, type) and issubclass(x, PyptrError)]
+)
+def test_errors_can_be_copied_and_pickled_without_their_session(cls):
+    error = error_of(cls)
+    if cls is _errors.NoAnswerError:
+        error.answers, error.index = [None], [0]
+    for other in (copy.copy(error), copy.deepcopy(error), pickle.loads(pickle.dumps(error))):
+        assert type(other) is cls and str(other) == str(error) == "It failed.\nDo this." and other.args == error.args
+        assert vars(other) == {**vars(error), "session": None}
+
+
+def fail_or(x):
+    if x is None:
+        raise error_of(BudgetExceeded)
+    return x
+
+
+def test_an_error_leaves_a_worker_process():
+    with ProcessPoolExecutor(1, multiprocessing.get_context("spawn")) as pool:
+        bad, good = pool.submit(fail_or, None), pool.submit(fail_or, 5)
+        with pytest.raises(BudgetExceeded) as caught:
+            bad.result(60)
+        assert (caught.value.kind, caught.value.limit, caught.value.used, good.result(60)) == ("cost", 1, 2, 5)
+
+
 def test_tools_and_system():
     extra = Tool("extra", "An extra tool.", {"type": "object", "properties": {}}, lambda run: "x")
     model = fake("ok")
@@ -252,6 +325,27 @@ def test_tools_and_system():
 def test_returns():
     s = peter("Count", ns={}, returns=int, model=fake([code("peter.ret(3)"), "Three."]))
     assert s.value == 3 and s.status == "done"
+
+
+def test_the_repr_of_an_image_is_short():
+    assert repr(Image(b"x" * 100_000, "image/gif")) == "Image(media_type='image/gif')"
+
+
+def test_a_message_with_empty_required_fields_is_read_back():
+    message = Message("assistant", [Text(""), ToolCall("", "python"), Image(b"")])
+    kept = json.loads(json.dumps(to_json(message)))
+    assert message_from_json(kept) == message
+    assert kept["content"][1] == {"type": "tool_call", "id": "", "name": "python"}  # what may be empty stays out
+
+
+def test_unknown_fields_of_a_message_are_ignored():
+    call = Message("assistant", [Text("a"), ToolCall("c1", "python")], usage=Usage(input=3))
+    d = to_json(call)
+    for part in (d, d["usage"], *d["content"]):
+        part["later"] = 1
+    assert message_from_json(d) == call
+    with pytest.raises(KeyError):
+        message_from_json({"role": "user", "content": [{"type": "later"}]})
 
 
 def test_images(tmp_path):
@@ -271,6 +365,24 @@ def test_images(tmp_path):
     (tmp_path / "b.txt").write_text("text")
     with pytest.raises(ConfigError, match="not an image"):
         peter("Look", ns={}, model=model, images=tmp_path / "b.txt")
+
+
+def test_bytes_that_no_model_takes_are_converted_or_refused_before_anything_is_kept():
+    model = fake(["ok", "ok"])
+    s = peter("Hello", ns={}, model=model)
+    before = list(s.messages)
+    for wrong in (b"<svg/>", b"", Image(b"<svg/>", "image/svg+xml"), Image(b"II*\0", "image/tiff")):
+        with pytest.raises(ConfigError, match="images="):
+            s("Look", images=[wrong])
+    assert s.messages == before and len(model.requests) == 1
+
+    Pillow = pytest.importorskip("PIL.Image")
+    file = io.BytesIO()
+    Pillow.new("RGB", (4, 3)).save(file, "BMP")
+    s("Look", images=[file.getvalue(), Image(file.getvalue(), "image/bmp"), Image(PNG, "image/jpeg")])
+    images = [block for block in model.requests[1].messages[-1].content if isinstance(block, Image)]
+    assert [image.media_type for image in images] == ["image/png"] * 3
+    assert all(image.data.startswith(PNG[:8]) for image in images)
 
 
 # ---------------------------------------------------------------- System 1
@@ -353,12 +465,20 @@ def test_a_decision_with_its_own_budget():
 def test_a_decision_refuses_what_only_an_agent_does():
     jev = fake(0.9, kind="decision")
     given = {"agents": "x", "parallel": 2, "background": True, "run": False, "until": len, "tools": ["read"]}
-    for name, x in {**given, "mode": "plan", "thinking": "high", "timeout": 1, "system": "x", "max_turns": 2}.items():
+    for name, x in {
+        **given,
+        "mode": "plan",
+        "thinking": "high",
+        "timeout": 1,
+        "system": "x",
+        "max_turns": 2,
+        "record": False,
+    }.items():
         with pytest.raises(ConfigError, match=f"^{name}= does not go with a System 1 question"):
             peter("Is it?", "x", model=jev, **{name: x})
     with pytest.raises(ConfigError, match=r"^mode=, max_turns= do not go"):
         peter("Is it?", "x", returns=bool, mode="plan", max_turns=2)
-    assert not jev.requests and peter("Is it?", "x", model=jev, quiet=True, run=True, background=False)
+    assert not jev.requests and peter("Is it?", "x", model=jev, quiet=True, run=True, background=False, record=True)
 
 
 def test_the_names_of_inputs_of_a_decision():
@@ -422,17 +542,13 @@ def test_a_decision_needs_consent(monkeypatch):
     assert not jev.requests
 
 
-# ---------------------------------------------------------------- parts that come later
+# ---------------------------------------------------------------- teams, loops, replays and the chat
 
 
-@pytest.mark.parametrize(
-    ("module", "options"),
-    [("_team", {"parallel": 2}), ("_team", {"agents": {"a": 1}}), ("_loops", {"until": "it is done"})],
-)
-def test_parts_that_are_not_there(monkeypatch, module, options):
-    monkeypatch.setitem(sys.modules, f"pyptr.{module}", types.ModuleType(module))
-    with pytest.raises(ConfigError, match="not available"):
-        peter("Go", ns={}, model=fake("ok"), **options)
+def test_the_error_of_a_part_that_fails_to_load_is_told(monkeypatch):
+    monkeypatch.setitem(sys.modules, "pyptr._team", None)  # an import of it fails
+    with pytest.raises(ImportError, match=r"pyptr\._team"):
+        peter("Go", ns={}, model=fake("ok"), parallel=2)
 
 
 def test_a_team(monkeypatch):
@@ -533,6 +649,56 @@ def test_replay_of_a_whole_conversation(recording):
     assert s.turns == 3 and s.text == "live" and "replayed First" in [m.text for m in model.requests[0].messages]
 
 
+def test_await_is_answered_from_a_recording():
+    from pyptr import record
+
+    model = fake([code("x = 1"), "One.", code("x += 1"), "Two.", code("y = 1"), "Ours.", "live"])
+    harness = tailor(model=model)
+
+    async def main(**options):
+        x = 0
+        record("work.ipynb")
+        s = await peter.aio("Make x", model=model, **options)
+        assert (s.text, x) == ("One.", 1)
+        assert await peter.aio("Then", session=s, **options) is s and (s.text, x) == ("Two.", 2)
+        assert (await harness.aio("Make y", ns={}, **options)).text == "Ours." and len(model.requests) == 6
+
+    asyncio.run(main())
+    asyncio.run(main())
+    asyncio.run(main(replay="replay"))
+    with pytest.raises(ReplayError, match="New"):
+        peter.aio("New", ns={}, model=model, replay="replay")
+    with pytest.raises(ConfigError, match="works only with"):
+        peter.aio("Make x", ns={}, model=model, parallel=2)
+    assert asyncio.run(peter.aio("New", ns={}, model=model)).text == "live"
+
+
+def test_a_stream_is_not_answered_from_a_recording():
+    from pyptr import record
+
+    record("work.ipynb")
+    model = fake(["One.", "Two."])
+    peter("Say", ns={}, model=model)
+    record("work.ipynb")
+    with pytest.raises(ReplayError, match=r"peter\.stream\(\) and a session built with run=False are not answered"):
+        peter.stream("Say", ns={}, model=model, replay="replay")
+    assert list(peter.stream("Say", ns={}, model=model))[-1].type == "run_end" and len(model.requests) == 2
+
+
+def test_the_next_magic_goes_on_with_a_replayed_session(monkeypatch):
+    from pyptr import _jupyter, record
+
+    monkeypatch.setattr(_jupyter, "_current", None)
+    model = fake(["One.", "Two."])
+    record("work.ipynb")
+    peter("First", ns={}, model=model)("Second")
+    record("work.ipynb")
+    s = peter("First", ns={}, model=model)
+    assert _jupyter._current is s
+    _jupyter._current = None
+    assert s("Second") is s is _jupyter._current and len(model.requests) == 2
+
+
 def test_the_options_of_a_replayed_call_count(isolated, capsys, monkeypatch):
     from pyptr import record
 
@@ -549,6 +715,45 @@ def test_the_options_of_a_replayed_call_count(isolated, capsys, monkeypatch):
     record("work.ipynb")
     with pytest.raises(ConfigError, match="mode"):
         peter("Make x", ns={}, model=other, mode="plam")
+
+
+def test_the_value_of_a_replayed_first_turn_goes_with_the_turn():
+    from pyptr import record
+
+    model = fake([code("peter.ret(1)"), "One."])
+    for _ in range(2):  # live, then replayed
+        record("work.ipynb")
+        s = peter("First", ns={}, model=model, returns=int)
+        assert (s.value, s.fork().value, s.fork(0).value) == (1, 1, None)
+        s.rewind(0)
+        assert s.value is None
+        s.redo()
+        assert s.value == 1
+    assert len(model.requests) == 2
+
+
+def test_the_words_of_a_steer_do_not_answer_a_new_call():
+    from pyptr import record
+
+    started, steered = threading.Event(), threading.Event()
+
+    def first(request):
+        started.set()
+        assert steered.wait(60)
+        return code("x = 1")
+
+    record("work.ipynb")
+    s = peter("Start", ns={}, model=fake([first, "Started."]), background=True)
+    assert started.wait(60)
+    s("Go on")
+    steered.set()
+    s.wait()
+    record("work.ipynb")
+    model = fake(["Anew."])
+    s = peter("Start", ns={}, model=model)
+    assert s("Go on", model=model).text == "Started." and not model.requests
+    record("work.ipynb")
+    assert peter("Go on", ns={}, model=model).text == "Anew."
 
 
 def test_teams_are_answered_from_a_recording():
@@ -572,6 +777,11 @@ def test_a_replay_says_which_model_the_calls_get(monkeypatch):
     mine = fake("mine")
     monkeypatch.setattr(_replaying, "model_of_replay", lambda: mine)
     assert peter("Go", ns={}, model="opus").text == "mine"
+    assert list(peter.stream("Go", ns={}, model="opus"))[-1].type == "run_end"
+    assert asyncio.run(peter.aio("Go", ns={}, model="opus")).text == "mine"
+    assert peter("Go", ns={}, model="opus", agents={"role": "explorer"}).text.endswith("mine")
+    assert len(mine.requests) == 4
+    assert peter("Is it?", "x", model=fake(0.9, kind="decision")) and len(mine.requests) == 4
 
 
 def test_the_chat_in_a_cell(monkeypatch):
@@ -718,6 +928,24 @@ def test_stream():
     assert events[-1].type == "run_end" and attached(model) == ["xs"] and _store.last().objects == {"n": 1}
 
 
+def test_the_events_of_a_tool_call_come_together_and_listeners_hear_them_at_once():
+    seen = []
+    s = peter("Hello", ns={"seen": seen}, model=fake(["ok", code("print(1)\nseen.append('ran')"), "ok"]))
+    s.on("tool_start", lambda event: seen.append("heard"))
+    for event in s.stream("Go"):
+        if event.type.startswith("tool_"):
+            seen.append(event.type)
+    assert seen == ["heard", "ran", "tool_start", "tool_output", "tool_end"]
+
+
+def test_the_prompt_of_a_stream_that_is_never_read_goes_with_the_next_one():
+    model = fake(["ok", "ok"])
+    s = peter("Go", ns={}, model=model)
+    s.stream("Never read")
+    s("Next")
+    assert [m.text for m in model.requests[1].messages if m.role == "user"][1:] == ["Never read", "Next"]
+
+
 def test_a_stream_that_is_left():
     model = fake([code("x = 1"), "ok"])
     for event in peter.stream("Go", ns={}, model=model):
@@ -740,6 +968,27 @@ def test_stream_raises_as_the_call_does():
         peter.stream("Go", ns={}, model=fake("ok"), parallel=2)
 
 
+def test_a_question_has_no_events():
+    model = fake("free text")
+    calls = (peter.stream, peter("Go", ns={}, model=fake("ok")).stream, tailor(quiet=True).stream)
+    for call in calls:
+        with pytest.raises(ConfigError, match="choices= is for one System 1 question"):
+            call("Which one?", {"k": 1}, choices=["a", "b"], model=model)
+        with pytest.raises(ConfigError, match=r"no events to stream\.\nUse peter\(\.\.\.\) or peter\.aio"):
+            call("Is it?", {"k": 1}, returns=bool)
+        with pytest.raises(ConfigError, match=r"peter\.stream\(\) takes no background="):
+            call("Go", background=True)
+    assert not model.requests
+
+
+def test_events_can_be_copied_and_pickled():
+    event = Event("text", data={"delta": "x"})
+    for other in (copy.copy(event), copy.deepcopy(event), pickle.loads(pickle.dumps(event))):
+        assert other == event and other.delta == "x"
+    with pytest.raises(AttributeError, match="nothing"):
+        _ = event.nothing
+
+
 def test_a_question_about_a_session():
     s = peter("Go", ns={}, model=fake("It worked."))
     judge = fake(lambda state, question: 0.9 if "It worked." in str(state) else 0.1, kind="decision")
@@ -750,6 +999,51 @@ def test_stream_and_aio_say_when_to_run():
     for call in (peter.stream, peter.aio):
         with pytest.raises(ConfigError, match="takes no background="):
             call("Go", ns={}, model=fake(["ok"]), background=True)
+
+
+@pytest.mark.parametrize("member", ["stream", "aio"])
+def test_a_command_for_stream_or_aio_is_told_to_be_an_ordinary_prompt(member):
+    model = fake(["ok"])
+    with pytest.warns(UserWarning, match=rf"peter\.{member}\(\) does not run /goal and /loop") as caught:
+        call = getattr(peter, member)("/goal x is 3", ns={}, model=model)
+    assert caught[0].filename == __file__
+    list(call) if member == "stream" else asyncio.run(call)
+    assert model.requests[0].messages[-1].text.endswith("/goal x is 3")
+
+
+@pytest.mark.parametrize("call", [{"mode": "wrong"}, {"model": "nobody/nothing"}, {"max_turns": 1}])
+def test_the_traceback_of_a_refused_call_has_no_frame_of_pyptr(call):
+    with pytest.raises(PyptrError) as caught:
+        peter("Go", ns={}, **{"model": fake([code("1"), "ok"])} | call)
+    assert len(caught.traceback) == 1
+
+
+def test_the_traceback_keeps_the_code_of_the_person():
+    def good(session):
+        raise ConfigError("mine")
+
+    with pytest.raises(ConfigError) as caught:
+        peter("Go", ns={}, model=fake(["ok"]), until=good)
+    assert [entry.name for entry in caught.traceback][1:] == ["good"]
+
+
+def test_ctrl_c_shows_no_way_through_pyptr(monkeypatch):
+    def stop(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Session, "go", stop)
+    with pytest.raises(KeyboardInterrupt) as caught:
+        peter("Go", ns={}, model=fake("ok"))
+    assert [entry.name for entry in caught.traceback][1:] == ["stop"]  # which is not of pyptr
+
+
+def test_ipython_shows_an_error_without_the_frames_of_pyptr(monkeypatch):
+    shell = types.SimpleNamespace(InteractiveTB=types.SimpleNamespace(structured_traceback=traceback.format_exception))
+    monkeypatch.setitem(sys.modules, "IPython", types.SimpleNamespace(get_ipython=lambda: shell))
+    with pytest.raises(ConfigError) as caught:
+        _store.resume("no such session")
+    text = "".join(caught.value._render_traceback_())
+    assert '_store.resume("no such session")' in text and str(caught.value) in text and "_store.py" not in text
 
 
 def test_aio():
@@ -785,6 +1079,84 @@ def test_aio_raises_and_cancels():
     s = asyncio.run(main())
     s.wait(60)
     assert s.status == "aborted"
+
+
+@pytest.mark.parametrize("new", [False, True])
+@pytest.mark.parametrize("how", ["call", "background", "aio"])
+def test_a_call_refused_at_the_start_leaves_nothing_behind(monkeypatch, how, new):
+    model = fake("ok")
+    s = None if new else new_session(ns={}, model=model)
+    options = {"session": s, "model": model, "table": [1]} | ({"ns": {}} if new else {})
+    with monkeypatch.context() as patch, pytest.raises(ConfigError, match="working directory") as caught:
+        patch.setattr(Path, "cwd", Path("no such folder").stat)
+        if how == "aio":
+            asyncio.run(peter.aio("Refused", **options))
+        else:
+            peter("Refused", background=how == "background", **options).wait()
+    s = caught.value.session if new else s
+    s("Next")
+    assert "table" not in s.ns
+    sent = " ".join(m.text for m in model.requests[0].messages)
+    assert "Next" in sent and "Refused" not in sent and not attached(model)
+
+
+def test_aio_whose_loop_ends_before_its_code():
+    """Code that catches the first stops gets another one, though the loop is closed by then."""
+    ns = {"started": threading.Event()}
+    text = """
+import time
+started.set()
+for n in range(40):
+    try:
+        time.sleep(0.2)
+    except BaseException:
+        if n > 7:
+            raise
+"""
+
+    async def main():
+        task = asyncio.ensure_future(peter.aio("Go", ns=ns, model=fake([code(text), "ok"])))
+        await asyncio.to_thread(ns["started"].wait)
+        task.cancel()
+
+    loop = asyncio.new_event_loop()  # closed without waiting for the thread of the run, as the asyncio prompt does
+    loop.run_until_complete(main())
+    loop.run_until_complete(asyncio.sleep(0))
+    loop.close()
+    s = _store.last()
+    s.wait(60)
+    assert s.status == "aborted" and ns["n"] < 39
+
+
+def test_aio_rebinds_the_variables_of_the_function():
+    async def main():
+        x, y, z = 1, 1, 1
+
+        async def other():
+            nonlocal z
+            z = 7
+
+        await peter.aio("Go", model=fake([code("x = 2"), "ok"]))
+        assert x == 2
+        go = [peter.aio("Go", model=fake([code(text), "ok"])) for text in ("x = 3", "y = 5")]
+        await asyncio.gather(*go, other())
+        assert (x, y, z) == (3, 5, 7)
+
+    asyncio.run(main())
+
+
+def test_aio_made_in_a_function_that_has_returned():
+    def made():
+        x = 1
+        return peter.aio("Go", x, model=fake([code("x += 1"), "ok"]))
+
+    assert asyncio.run(made()).objects == {"x": 2}
+
+
+def test_a_background_run_writes_nothing_back():
+    x = 1
+    s = peter("Go", model=fake([code("x = 2"), "ok"]), background=True).wait()
+    assert x == 1 and s.objects["x"] == 2
 
 
 def test_aio_with_a_decision():
@@ -829,14 +1201,11 @@ def test_example_plan_then_auto():
 
 
 def test_example_sub_agents():
-    pytest.importorskip("pyptr._team")
     cohorts = ["a", "b"]
     team = peter("Summarise this cohort", cohorts, parallel=2, model=fake("short"), ns={})
     assert [s.text for s in team.children] == ["short", "short"]
 
 
 def test_example_replay(tmp_path):
-    pytest.importorskip("pyptr._notebook")
-    pytest.importorskip("pyptr._replaying")
     s = peter("Set x", ns={}, model=fake([code("x = 1"), "ok"]), replay="live")
     assert s.notebook.exists()

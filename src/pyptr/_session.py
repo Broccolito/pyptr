@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 import contextvars
+import copy
 import functools
 import importlib
+import inspect
 import math
 import queue
 import re
 import secrets
-import sys
 import threading
 import time
 import typing
-import warnings
 from collections import deque
-from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
+from collections.abc import Callable, Coroutine, Generator, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, closing, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,23 +23,29 @@ from types import CodeType, FrameType
 from typing import TYPE_CHECKING, Any
 
 from . import _config, _gate, _lane, _registry, _store, _text
-from ._errors import Cancelled, ConfigError, PermissionDenied, PyptrError
+from ._errors import Cancelled, ConfigError, PermissionDenied, PyptrError, warn
 from ._redact import redact
 from ._types import EVENTS, Answer, Approval, Event, Image, Message, Provider, Question, to_json
 from ._undo import Checkpoints, RewindReport
 from ._usage import Ledger
-from ._workspace import Layer, caller_frame, write_back
+from ._workspace import Layer, caller_frame, shell, write_back
 
 if TYPE_CHECKING:
     from ._loop import Run
     from ._types import UI, ModelInfo
 
 # Settings of one call, not of the session.
-ONE_CALL = ("budget", "max_turns", "timeout", "returns", "context", "quiet", "replay")
+ONE_CALL = ("budget", "max_turns", "timeout", "returns", "quiet", "replay")
 _ACTING = ("python", "edit", "write")  # the tools whose calls can be undone
-_COPIED = {"copied": True}  # a message that was written before: what it cost does not count again
-_PLAN = re.compile(r"<proposed_plan>(.*?)</proposed_plan>", re.DOTALL)
+_COPIED = {"copied": True}  # an entry that was written before: a message costs nothing again, an end is no news
+_PLAN = re.compile(r"<proposed_plan>((?:(?!</?proposed_plan>).)*)</proposed_plan>", re.DOTALL)
 _TREE_TEXT = "Model code cannot send steering messages to its own session tree."
+_INSIDE = {  # names for pyptr itself, which `dir()` leaves out
+    *("answered", "append", "begun", "billed", "check", "check_free", "claim", "configure", "created", "emit"),
+    *("events", "facts", "follow", "front_end", "go", "has_work", "home", "kind", "layer", "open", "put"),
+    *("restored", "rests", "root", "route", "runs", "settings", "state", "take", "told", "use", "used"),
+}
+_COPY_TEXT = "A session cannot be copied or pickled. Use session.fork(), or pyptr.resume(id) in another process."
 _BOOL_TEXT = "A session is neither true nor false: a chat model answered in words."
 
 
@@ -64,7 +70,7 @@ def attempt(module: str, name: str, *args: Any) -> Any:
 
 def _left_out(module: str, error: Exception) -> None:
     text = f"pyptr.{module} does not work and is left out: {type(error).__name__}: {error}"
-    warnings.warn(redact(text), RuntimeWarning, stacklevel=3)
+    warn(redact(text), RuntimeWarning)
 
 
 @dataclass(slots=True)
@@ -78,6 +84,8 @@ class _Undone:
     reason: str | None
     messages: list[Message] = field(default_factory=list)
     starts: list[int] = field(default_factory=list)
+    value: Any = None
+    valued: int | None = None
 
 
 @dataclass(slots=True)
@@ -92,7 +100,7 @@ class Input:
 
 
 class Places(Checkpoints):
-    """The checkpoints of a session. A sub-agent's file changes count for its parent too."""
+    """The checkpoints of a session. What a sub-agent changes counts for the running call of its parent too."""
 
     def __init__(self, parent: Checkpoints | None) -> None:
         super().__init__()
@@ -107,6 +115,28 @@ class Places(Checkpoints):
         super().save_command(*args)
         if self.parent:
             self.parent.save_command(*args)
+
+    def after(self, *args: Any, **kwargs: Any) -> list[str]:
+        point, above = self._open, self.parent and self.parent._open
+        mine = {} if point is None else point.before or {}
+        notes = super().after(*args, **kwargs)
+        if point and above:
+            theirs = above.before or {}
+            names = {id(x): name for name, x in theirs.items()}
+
+            def named(name: str) -> str:
+                """The name that the parent has for the object of this name."""
+                x = mine.get(name, _gate.MISSING)
+                return name if theirs.get(name) is x else names.get(id(x), f"{name} of a sub-agent")
+
+            held = {id(image.x) for image in above.images}  # what the parent kept is older
+            for image in map(copy.copy, point.images):  # it shares the content, and each call notes what it left
+                if id(image.x) not in held:
+                    image.label = named(image.label)
+                    above.images.append(image)
+            above.missed = {named(name): why for name, why in point.missed.items()} | above.missed
+            above.surely = above.surely | {named(name) for name in point.surely}
+        return notes
 
 
 class Session:
@@ -124,8 +154,8 @@ class Session:
         messages: The conversation.
         value: What the model passed to `peter.ret()`: the object itself.
         objects: The objects the model made or changed, by name.
-        usage: The model requests, one row each.
-        checkpoints: What `rewind()` can go back to.
+        usage: The model requests, one row each: iterate it, or call `.totals()`.
+        checkpoints: What `rewind()` can go back to; `.list()` shows it.
         parent: The session that started it, or None.
         children: Its sub-agents.
 
@@ -154,6 +184,7 @@ class Session:
         self.reason: str | None = None
         self.messages: list[Message] = []
         self.value: Any = None
+        self._valued: int | None = None  # how many messages there were when the value was given
         self.children: list[Session] = []
         self.settings: dict[str, Any] = {}
         self.state: dict[str, Any] = {}
@@ -163,7 +194,7 @@ class Session:
         self.home: CodeType | None = None  # the function that this session works for
         self.runs = 0
         self.route: Any = None
-        self.model = ""
+        self._model = ""
         self.use(model)
         self._mode = "auto" if mode is None else mode
         self.begun = "new" if parent is None else "child"  # why the session starts, until it has
@@ -173,9 +204,11 @@ class Session:
         self._queue: deque[Input] = deque()
         self._listeners: list[tuple[str, Callable[[Event], Any]]] = []
         self._run: Run | None = None
-        self._thread: threading.Thread | None = None
+        self._thread: threading.Thread | None = None  # of a background run
+        self._driver: threading.Thread | None = None  # the thread that runs it, or did last
         self._turns = _lane.Turns(_lane.EXEC_LOCK)  # of a background run
-        self._questions: queue.SimpleQueue[Any] = queue.SimpleQueue()  # that it asks
+        # that it asks; not a SimpleQueue, where a second thread that waits can miss its timeout on Python 3.12
+        self._questions: queue.Queue[Any] = queue.Queue()
         self._undone: list[_Undone] = []  # what `redo()` brings back
         self._lock = threading.RLock()
         self._store: _store.Store | None = None
@@ -218,6 +251,8 @@ class Session:
             session._open(_store.Store(stored.path, last=stored.last, torn=stored.torn))
         session._opened, session.told = True, session.facts()
         _store.live[session.id] = session
+        if stored.unread:
+            warn(f"{stored.unread} entries of {stored.path.name} could not be read and are left out.")
         return session
 
     # ---- what it is
@@ -231,14 +266,19 @@ class Session:
     def mode(self, mode: str) -> None:
         with _config.override(mode=mode):  # checks the name
             pass
-        if _lane.in_agent():
+        if _lane.by_agent():
             from ._loop import current_run
 
-            if (run := current_run()) and _looser(mode, run.guard.mode):
+            if _looser(mode, run.guard.mode if (run := current_run()) else self._mode):
                 raise PermissionDenied(f"Model code cannot change to the mode {mode}: it is less strict.")
         self._mode = mode
         if self._run:
             self._run.guard.mode = mode
+
+    @property
+    def model(self) -> str:
+        """The model it uses. `session("...", model=...)` changes it."""
+        return self._model
 
     @property
     def turns(self) -> int:
@@ -248,7 +288,8 @@ class Session:
     @property
     def text(self) -> str:
         """The last answer, or an empty text."""
-        return next((message.text for message in reversed(self.messages) if is_answer(message)), "")
+        text = next((message.text for message in reversed(self.messages) if is_answer(message)), "")
+        return _PLAN.sub(lambda found: found[1].strip(), text)
 
     @property
     def plan(self) -> str | None:
@@ -307,29 +348,58 @@ class Session:
             'peter("...", x, returns=bool), or name one with model=.'
         )
 
+    def __dir__(self) -> list[str]:
+        return [name for name in super().__dir__() if name not in _INSIDE]
+
+    def __reduce_ex__(self, protocol: Any) -> Any:
+        raise TypeError(_COPY_TEXT)
+
     def _ipython_display_(self) -> None:
-        shell = getattr(sys.modules.get("IPython"), "get_ipython", lambda: None)()
-        if getattr(shell, "kernel", None) is None:
-            print(repr(self))
-            return
         if attempt("_jupyter", "shown", self):
             return
-        from IPython.display import Markdown, display
+        ip = shell()
+        if getattr(ip, "kernel", None) is None or getattr(ip, "session_mode", None) == "console":  # Positron's
+            print(repr(self))
+            return
+        from IPython.display import display
 
         answer = redact(self.text)
+        data = {"text/plain": answer or repr(self)}
         if safe := answer and attempt("_notebook", "defang", answer):
-            display(Markdown(safe))
-        else:
-            display({"text/plain": answer or repr(self)}, raw=True)
+            data["text/markdown"] = attempt("_jupyter", "priced", safe) or safe
+        display(data, raw=True)
 
     def __await__(self) -> Generator[Any, None, Session]:
         import asyncio
 
-        return (yield from asyncio.to_thread(self.wait).__await__())
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[Session] = loop.create_future()
+
+        def settle(error: BaseException | None) -> None:
+            if future.done():  # nobody waits any more
+                return
+            if error is None:
+                future.set_result(self)
+            else:
+                future.set_exception(error)
+
+        def work() -> None:
+            error = None
+            try:
+                self.wait()
+            except BaseException as caught:
+                error = caught
+            with suppress(RuntimeError):  # the loop is closed
+                loop.call_soon_threadsafe(settle, error)
+
+        # Not a thread of asyncio's pool: that is small, and `asyncio.run()` waits for all of it.
+        context = contextvars.copy_context()
+        threading.Thread(target=context.run, args=(work,), name=f"pyptr-await-{self.id}", daemon=True).start()
+        return (yield from future.__await__())
 
     # ---- using it
 
-    def __call__(self, prompt: str | None = None, *data: Any, **options: Any) -> Session:
+    def __call__(self, prompt: str | None = None, *data: Any, **options: Any) -> Any:
         """Go on with the conversation. While the session runs, the text is sent as soon as the model's step ends.
 
         Args:
@@ -349,6 +419,12 @@ class Session:
         from ._gateway import peter
 
         return peter.stream(prompt, *data, session=self, **options)
+
+    def aio(self, prompt: str, *data: Any, **options: Any) -> Coroutine[Any, Any, Any]:
+        """Like calling the session, for `await`."""
+        from ._gateway import peter
+
+        return peter.aio(prompt, *data, session=self, **options)
 
     def step(self, turns: int = 1) -> Session:
         """Run at most this many model requests, then pause. Without anything to do it does nothing."""
@@ -380,7 +456,7 @@ class Session:
         return self
 
     def _ended(self, over: Callable[[], bool]) -> bool:
-        """Wait for the thread of a background run, and have the person answer what it asks. False once `over()`."""
+        """Wait for the end of a run, and have the person answer what a background run asks. False once `over()`."""
         from . import _loop, _ui
 
         run = _loop.current_run() if _lane.in_agent() else None
@@ -390,12 +466,14 @@ class Session:
                 raise ConfigError("Code cannot wait for the session that runs it.")
             above = above.parent
         thread = self._thread
-        while thread is not None and thread.is_alive():
+        if self._run and self._driver is threading.current_thread():
+            raise ConfigError("Code cannot wait for the session that runs it.")
+        while self._run or (thread is not None and thread.is_alive()):
             enough, asked = over(), None
             with suppress(queue.Empty):
                 asked = self._questions.get(timeout=0 if enough else 0.05)
-            if asked:
-                question, box = asked
+            if asked and not asked[2].is_set():  # else the run that asks was cancelled
+                question, box, _ = asked
                 try:
                     ui = ui or _ui.pick(self.root)  # the person's own, not that of the run
                     box.put(question(ui))
@@ -465,7 +543,7 @@ class Session:
             self._run.cancel.set()
 
     def fork(self, at: int | None = None, *, share: bool = False) -> Session:
-        """A new session with a copy of this conversation.
+        """A new session with a copy of this conversation. A value given by a turn that is cut goes with it.
 
         Args:
             at: Keep only the first `at` turns; 0 keeps none.
@@ -485,7 +563,9 @@ class Session:
         )
         fork.messages = self.messages[:cut]
         fork._starts = [start for start in self._starts if start < cut]
-        fork._names, fork.model, fork.value, fork.home = set(self._names), self.model, self.value, self.home
+        fork._names, fork._model, fork.home = set(self._names), self.model, self.home
+        if self._valued is not None and self._valued <= cut:
+            fork.value, fork._valued = self.value, self._valued
         fork.begun, fork._source = "fork", self.id
         fork.settings = dict(self.settings)
         if system := self.state.get("prompt", {}).get("system"):
@@ -503,6 +583,8 @@ class Session:
         preview: bool = False,
     ) -> RewindReport:
         """Undo calls or whole turns of the model: names, objects, files, and what it remembers of them.
+
+        A value given by a turn that is cut goes with it.
 
         Args:
             turn: Keep this many turns: 2 keeps the first two, -1 undoes the last one, 0 undoes all. None undoes only
@@ -544,16 +626,24 @@ class Session:
             start = max((start for start in starts if start < cut), default=0)
             if all(message.role == "user" for message in self.messages[start:cut]):
                 cut = start  # nothing is left of the turn but its prompt
-        report = RewindReport()
-        if workspace and to is not None:
-            with _gate.trusted():
-                report = self.checkpoints.rewind(self.ns, to, force=force, preview=preview, confirm=self._confirm())
+        report, stopped = RewindReport(), None
+        if workspace and (to is not None or turn is None):
+            how: Any = {"force": force, "preview": preview, "confirm": self._confirm(), "report": report}
+            try:
+                self._put_back(lambda: self.checkpoints.rewind(self.ns, to, **how))
+            except KeyboardInterrupt as error:  # what is undone by now is recorded first
+                if preview or not report.checkpoints:
+                    raise
+                stopped = error
+                if any(point["id"] >= to for point in self.checkpoints.list()):  # earlier calls stay done
+                    to = report.checkpoints[-1]
+                    cut = places[to]
             for item in report.restored:
                 if item.startswith("file ") and item.endswith("artifact.json"):
                     again = f'pyptr.artifacts("{Path(item[5:]).parent.name}", version=...)'
                     report.restored[item] += f"; an app that runs is still the later version, {again} starts another"
-        elif workspace and any(m.tool_name in _ACTING and not m.is_error for m in self.messages[cut:]):
-            report.add("objects and files", why="an earlier process or session made these calls")
+        if workspace and self._made_elsewhere(cut):
+            report.add("objects and files of earlier calls", why="an earlier process or session made these calls")
         talk = conversation and cut < size
         if preview or not (talk or report.checkpoints):
             return report
@@ -565,13 +655,20 @@ class Session:
         if talk:
             gone.messages, gone.starts = self.messages[cut:], [start for start in starts if start >= cut]
             _store.cut_to(cut, self.messages, starts)
+            if self._valued is not None and self._valued > cut:
+                gone.value, gone.valued = self.value, self._valued
+                self.value = self._valued = None
             self.status, self.reason, self.error = "idle", None, None
             if not workspace:  # the calls stay done, and belong to what is before the cut now
                 self.checkpoints.put({id: cut for id, place in places.items() if place > cut})
-            self.append({"type": "rewind", "messages": cut, **told, **({} if workspace else {"code_from": None})})
+            code = {} if workspace else {"code_from": None}
+            self.append({"type": "rewind", "messages": cut, "turn": self.turns, **told, **code})
         else:
-            self.append({"type": "rewind", "messages": size, **told, "code_from": cut})
+            self.append({"type": "rewind", "messages": size, "turn": self.turns, **told, "code_from": cut})
+            self._settled(**_COPIED)
         self._undone.append(gone)
+        if stopped:
+            raise stopped
         return report
 
     def redo(self) -> RewindReport:
@@ -589,8 +686,13 @@ class Session:
             return RewindReport()
         gone, report = self._undone[-1], RewindReport()
         if gone.calls:
-            with _gate.trusted():
-                report = self.checkpoints.redo(self.ns, confirm=self._confirm())
+            try:
+                self._put_back(lambda: self.checkpoints.redo(self.ns, confirm=self._confirm(), report=report))
+            except KeyboardInterrupt:  # another redo() goes on; without it, these calls stay done
+                if report.checkpoints:
+                    self.checkpoints.put(dict.fromkeys(report.checkpoints, len(self.messages)))
+                    gone.first = report.checkpoints[-1] + 1
+                raise
         else:
             _approved("bring back turns of a session")
         self._undone.pop()
@@ -598,19 +700,49 @@ class Session:
         if not gone.messages:
             self.append({"type": "redo"})
         self._starts += gone.starts
-        for message in gone.messages:
-            self.messages.append(message)
-            self.append(
-                {"type": "message", "turn": self._turn_of(len(self.messages) - 1), "message": message} | _COPIED
-            )
+        self._take_over(gone.messages)
+        if gone.valued is not None:
+            self.value, self._valued = gone.value, gone.valued
         self.status, self.reason = gone.status, gone.reason
+        self._settled(**_COPIED)
+        return report
+
+    def _made_elsewhere(self, cut: int) -> bool:
+        """Whether a call from this message on is not of this process, so that nothing here can undo it."""
+        ours, reply = set(self.checkpoints.places.values()), cut
+        for n, message in enumerate(self.messages[cut:], cut):
+            if message.role == "assistant":
+                reply = n
+            elif message.tool_name in _ACTING and not message.is_error and reply not in ours:
+                return True
+        return False
+
+    def _put_back(self, change: Callable[[], RewindReport]) -> RewindReport:
+        """Let a rewind or a redo change the names, also as variables of the function that the session works for."""
+        frame, home = caller_frame(), self.home
+        with self._at_home(frame), _gate.trusted():
+            report = change()
+        if home is None:
+            return report
+        names = {f"object {name}": name for name in (*home.co_varnames, *home.co_cellvars, *home.co_freevars)}
+        mine = [item for item in report.restored if item in names]
+        if frame.f_code is home:
+            for item in mine:
+                if "removed" in report.restored[item] and names[item] in frame.f_locals:
+                    report.add(item, why="a variable of the running function cannot be removed")
+        elif mine:
+            report.add(f"variables of {home.co_name}()", why="it is not the function that called this")
         return report
 
     def claim(self, run: Run) -> None:
         """Give the session to a run. What was undone before cannot be brought back from now on."""
         with self._lock:
             self.check_free()
-            self._run = run
+            self._run, self._driver = run, threading.current_thread()
+        self._forget_undone()
+
+    def _forget_undone(self) -> None:
+        """The conversation goes on: what was undone before cannot be brought back."""
         first = min((gone.first for gone in self._undone if gone.first), default=None)
         for id in [id for id in self.checkpoints.places if first and id >= first]:
             del self.checkpoints.places[id]
@@ -652,12 +784,20 @@ class Session:
 
         Raises:
             PermissionDenied: Code of the model wants to answer permission requests.
+            ConfigError: There is no such event, or `fn` is an async function.
         """
         if event not in EVENTS:
             near = _text.closest(event, EVENTS)
             raise ConfigError(f'There is no event "{event}".', hint=f'Did you mean "{near}"?' if near else None)
-        if event == "permission_request" and _lane.in_agent():
+        if event == "permission_request" and _lane.by_agent():
             raise PermissionDenied("Model code cannot answer permission requests.")
+        if inspect.iscoroutinefunction(fn):
+            raise ConfigError(
+                f"{fn.__qualname__} is an async function, and pyptr calls a listener without await.",
+                hint="Make it a plain function, which may run async code itself, as with asyncio.run().",
+            )
+
+        fn = _gate.in_call(fn)  # a listener of model code stays under its gate
 
         @functools.wraps(fn)  # a failure names the function
         def heard(said: Event) -> Any:
@@ -689,8 +829,12 @@ class Session:
         return answers
 
     def _notice(self, text: str, level: str = "warn") -> None:
-        """Tell the person something."""
-        self.emit("notice", text=redact(text), level=level)
+        """Tell the person something, also when nothing runs."""
+        about = {"text": redact(text), "level": level}
+        self.emit("notice", **about)
+        if self._run is None:
+            with suppress(Exception):  # as in `Run.show()`: also a warning that Python makes an error
+                self.front_end().emit(Event("notice", self.id, self.turns, about))
 
     # ---- the record
 
@@ -704,6 +848,11 @@ class Session:
             self._run.returned = True
         root = self.root
         root._write(entry if root is self else {**entry, "session": self.id})
+
+    def _settled(self, **more: Any) -> None:
+        """Record how the session stands after a change of the conversation that was no run."""
+        about = {"status": self.status, "reason": self.reason, "turn": self.turns, "model": self.model}
+        self.append({"type": "settle", **about, "usage": [], **more})
 
     def _write(self, entry: dict[str, Any]) -> None:
         self._unwritten.append({"id": secrets.token_hex(4), **entry})
@@ -780,6 +929,7 @@ class Session:
                 "name": self.name,
                 "thinking": told[1],
                 "pyptr": pyptr.__version__,
+                "format": 1,
             }
             first: list[dict[str, Any]] = [header]
             for n, message in enumerate(self.messages):
@@ -812,19 +962,19 @@ class Session:
         """Take a model: a name, a provider, None for the default, or what `_providers.resolve()` returned."""
         self.route = model
         if isinstance(model, str):
-            self.model = model
+            self._model = model
         elif isinstance(model, tuple):
-            self.model = model[1].ref
+            self._model = model[1].ref
         else:
-            self.model = getattr(model, "name", "") if model is not None else _config.get("model") or ""
+            self._model = getattr(model, "name", "") if model is not None else _config.get("model") or ""
 
     def configure(self, options: Mapping[str, Any]) -> Callable[[], None]:
         """Apply the options of a call. Returns a function that takes them back, for a call that is refused."""
-        before = self.route, self.model, self._mode, self.name
+        before = self.route, self.model, self._mode, self.name, self.value, self._valued
         kept = deque(self._queue), dict(self.settings), dict(self.state)
 
         def back() -> None:
-            self.route, self.model, self._mode, self.name = before
+            self.route, self._model, self._mode, self.name, self.value, self._valued = before
             self._queue, self.settings, self.state = kept
 
         options = dict(options)
@@ -836,13 +986,15 @@ class Session:
         with _config.override(**{key: options[key] for key in checked if key in options}):
             pass
         _check(options)
+        if mode := options.pop("mode", None):
+            self.mode = mode  # first: it may be refused, and then nothing has changed
         for key in ONE_CALL:
             self.settings.pop(key, None)
         if (model := options.pop("model", None)) is not None:
             self.use(model)
             self.settings.pop("thinking", None)  # it was for the model before
-        if mode := options.pop("mode", None):
-            self.mode = mode
+        if "returns" in options:
+            self.value = self._valued = None  # what this call finds there is its own
         self.name = options.pop("name", self.name)
         self.settings.update(options)
         return back
@@ -859,10 +1011,16 @@ class Session:
                 hint=f'To go on with it: pyptr.resume("{self.id}"). To go on from here, apart from it: session.fork().',
             )
 
+    def answered(self) -> bool:
+        """Whether the model has answered all it was given. A summary, which is the last message, is no question."""
+        from . import _prompt
+
+        seen = _prompt.visible(self.messages)
+        return not seen or is_answer(seen[-1])
+
     def has_work(self) -> bool:
         """Whether something is queued, or the last answer is missing."""
-        paused = self.status in ("idle", "interrupted") and bool(self.messages) and not is_answer(self.messages[-1])
-        return bool(self._queue) or paused
+        return bool(self._queue) or (self.status in ("idle", "interrupted") and not self.answered())
 
     def front_end(self) -> UI:
         from . import _ui
@@ -894,12 +1052,27 @@ class Session:
 
     def follow(self, turn: Session) -> Session:
         """Take over a turn that was replayed from a recording as the next one of this conversation."""
+        _store.remember(self)
+        self._forget_undone()
+        if turn._valued is not None:
+            self.value, self._valued = turn.value, len(self.messages) + turn._valued
         self._starts += [len(self.messages) + start for start in turn._starts]
-        self.messages += turn.messages
         self._names |= turn._names
-        self.value = self.value if turn.value is None else turn.value
+        self._take_over(turn.messages, record=self._opened)
         self.status, self.reason, self.error = turn.status, turn.reason, None
+        if self._opened:
+            self._settled()
+        if "jupyter" in turn.state:  # the cell has shown its answer
+            self.state["jupyter"] = turn.state["jupyter"][0], self.turns
         return self
+
+    def _take_over(self, messages: list[Message], *, record: bool = True) -> None:
+        """Add messages that a model wrote before, also to the file."""
+        for message in messages:
+            self.messages.append(message)
+            if record:
+                turn = self._turn_of(len(self.messages) - 1)
+                self.append({"type": "message", "turn": turn, "message": message} | _COPIED)
 
     def events(self) -> Iterator[Event]:
         """Run what is queued and give the events."""
@@ -909,8 +1082,10 @@ class Session:
         run = Run(self)
 
         def events() -> Iterator[Event]:
-            with self._at_home(frame):
-                yield from run.events()
+            with self._at_home(frame), closing(run.events()) as steps:
+                for event in steps:
+                    yield event
+                    self._driver = threading.current_thread()  # each step may be on another one
             self.check()
 
         if not _lane.in_agent():
@@ -928,7 +1103,6 @@ class Session:
 
         def work() -> None:
             with _gate.trusted(), _lane.person(), self._turns.use():
-                run.lane = _lane.Lane()
                 try:
                     for _ in events:
                         pass
@@ -938,9 +1112,10 @@ class Session:
                     self._questions.put(None)  # wakes `wait()`
 
         context = contextvars.copy_context()
-        self._questions = queue.SimpleQueue()
-        self._thread = threading.Thread(target=context.run, args=(work,), name=f"pyptr-{self.id}", daemon=True)
-        self._thread.start()
+        self._questions = queue.Queue()
+        thread = threading.Thread(target=context.run, args=(work,), name=f"pyptr-{self.id}", daemon=True)
+        self._thread = self._driver = thread
+        thread.start()
 
 
 def _check(options: Mapping[str, Any]) -> None:
@@ -954,7 +1129,7 @@ def _check(options: Mapping[str, Any]) -> None:
 
 
 class _Background:
-    """The front end of a background session: it shows only that a question is open, and leaves it to `wait()`."""
+    """The front end of a background session: it shows warnings and that a question is open, which it leaves to `wait()`."""
 
     def __init__(self, session: Session) -> None:
         from . import _ui
@@ -963,7 +1138,7 @@ class _Background:
         self.can_ask = self.ui.can_ask
 
     def emit(self, event: Event) -> None:
-        if event.type == "notice" and self.session.status == "waiting":
+        if event.type == "notice" and (event.data["level"] == "warn" or self.session.status == "waiting"):
             self.ui.emit(event)
 
     def approve(self, request: Approval) -> Answer:
@@ -973,19 +1148,22 @@ class _Background:
         return self._put(lambda ui: ui.ask(questions), f"an answer: {questions[0].question}")
 
     def _put(self, question: Callable[[UI], Any], what: str) -> Any:
+        from ._loop import current_run
+
         session = self.session
         if session._run is None:  # it has not begun: this is still the call of the person
             return question(self.ui)
+        cancel = (current_run() or session._run).cancel  # of the sub-agent that asks, if it is one
         box: queue.SimpleQueue[Any] = queue.SimpleQueue()
         session.status, session.reason = "waiting", f"waiting for {what}"
         session._notice(f"Background session {session.id} is {session.reason}. Call its wait()", "info")
-        session._questions.put((question, box))
+        session._questions.put((question, box, cancel))
         try:
             while True:
                 try:
                     return box.get(timeout=0.1)
                 except queue.Empty:
-                    if session._run and session._run.cancel.is_set():
+                    if cancel.is_set():
                         raise Cancelled from None
         finally:
             session.status, session.reason = "running", None

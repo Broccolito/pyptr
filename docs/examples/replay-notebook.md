@@ -164,6 +164,8 @@ fitted = 100 / (1 + (ec50 / plate.conc) ** hill)
 plate["residual"] = (plate.signal - fitted).round(1)
 ```
 
+Code that used a helper, such as `peter.ret()` or `peter.sql()`, keeps it, and that script imports pyptr.
+
 ## With a real model
 
 Leave out `model=`. The first run asks the model and records it. When the same script or notebook runs

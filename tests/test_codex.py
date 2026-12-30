@@ -159,14 +159,34 @@ def test_the_tool_server_refuses_what_is_not_a_call_of_this_turn():
     assert b"The turn is over" in late[0][1]
 
 
+def test_the_tool_server_knows_the_caller_before_it_reads_the_body():
+    server = ToolServer([PYTHON], queue.SimpleQueue())
+    host, port = server._server.server_address
+    token, here = f"Authorization: Bearer {server.token}", f"Host: {host}:{port}"
+
+    def answer(*headers):
+        """The status of a request whose body never comes. A server that waits for it runs into the time limit."""
+        with socket.create_connection((host, port), timeout=5) as caller:
+            caller.sendall("\r\n".join(["POST /mcp HTTP/1.1", *headers, "", ""]).encode())
+            with caller.makefile("rb") as reply:
+                return int(reply.read().split()[1])  # to the end: the server hangs up
+
+    huge = "Content-Length: 1000000000000"
+    assert answer(here, huge) == 401
+    assert answer(here, token, "Content-Length: 9", "Origin: http://evil.example") == 401
+    assert answer(token, "Content-Length: 9", "Host: evil.example") == answer(token, "Content-Length: 9") == 401
+    assert [answer(here, token, *length) for length in ([huge], ["Content-Length: x"], [])] == [413] * 3
+    server.close()
+
+
 def test_a_caller_that_breaks_off_prints_nothing(capfd):
     server = ToolServer([PYTHON], queue.SimpleQueue())
-    for lines in ("Content-Length: x\r\n\r\n", "Content-Length: 9\r\n"):
-        with socket.create_connection(server._server.server_address) as caller:
+    host, port = server._server.server_address
+    known = f"Host: {host}:{port}\r\nAuthorization: Bearer {server.token}\r\nContent-Length: 9\r\n"
+    for lines in (f"{known}\r\n", known):  # in the body, in the headers
+        with socket.create_connection((host, port)) as caller:
             caller.sendall(f"POST /mcp HTTP/1.1\r\n{lines}".encode())
             caller.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # close with a reset
-            if "x" in lines:
-                assert caller.recv(100) == b""
     server.close()
     assert capfd.readouterr() == ("", "")
 
@@ -233,6 +253,11 @@ def test_a_tool_may_end_the_run(codex):
         ({"type": "file_change", "changes": [{"path": "a"}], "status": "completed"}, "changed files"),
         ({"type": "web_search"}, "used a tool of its own (web_search)"),
         ({"type": "mcp_tool_call", "server": "other"}, "used a tool of its own (mcp_tool_call)"),
+        (
+            {"type": "mcp_tool_call", "server": "other", "tool": "read_mcp_resource"},
+            "used a tool of its own (mcp_tool_call)",
+        ),
+        ({"type": "mcp_tool_call", "server": "codex", "tool": "run"}, "used a tool of its own (mcp_tool_call)"),
     ],
 )
 def test_what_codex_does_itself_ends_the_turn(codex, item, says):
@@ -240,6 +265,14 @@ def test_what_codex_does_itself_ends_the_turn(codex, item, says):
     last = codex.turn()[-1]
     assert last.stop_reason == "error" and f"Codex {says} by itself" in last.error
     assert codex.gone()
+
+
+@pytest.mark.parametrize("tool", ["list_mcp_resources", "list_mcp_resource_templates"])
+def test_a_look_at_mcp_resources_is_no_foreign_call(codex, tool):
+    """Codex 0.177.4 names itself as the server when the model names none; it asks pyptr's server, which has none."""
+    item = {"type": "mcp_tool_call", "server": "codex", "tool": tool, "status": "completed"}
+    codex.plays([{"say": {"type": "item.completed", "item": item}}, {"write": "ok"}, END])
+    assert codex.turn()[-1].text == "ok"
 
 
 def test_a_file_change_the_sandbox_refused_is_no_change(codex):

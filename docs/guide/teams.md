@@ -179,9 +179,9 @@ from `"1"`. A DataFrame is split into rows, and each `item` is a table of one ro
   does not see your earlier session or the other members, so put what it must know into the prompt.
 - **Your objects, not copies.** Nothing is sent or duplicated for a large table.
 - **Its own assignments.** A name that a member assigns stays with it, in `member.objects`. Bring results back with
-  `peter.ret()`, which fills `value`. In a team, code that would change a shared object in place is
+  `peter.ret()`, which fills `value`. In a team of two or more, code that would change a shared object in place is
   refused, in every mode, and the member is told to work on a copy. Only its own `item` of `parallel=` may be changed.
-  A single sub-agent and a fork are not refused: what they change in place changes for you too.
+  A single sub-agent, a team of one and a fork are not refused: what they change in place changes for you too.
 - **One call at a time.** Members wait for their models side by side, but only one piece of agent code runs
   at a moment, so two of them never touch an object together. A fan-out saves the time of the models, not that of
   long computations. For those, let the agent start programs with
@@ -281,7 +281,25 @@ asyncio.run(main())
 ('A dose series.', 'The site.')
 ```
 
-A notebook already runs a loop, so write `await peter.aio(...)` in a cell.
+`await session.aio("...")` goes on with a session. Calling the session itself would stop the loop until the answer
+is there.
+
+```python
+async def twice():
+    session = await peter.aio("Name the design.", trial, model=pyptr.fake(["A dose series.", "The site."]))
+    await session.aio("Name the unit.")
+    return session.turns, session.text
+
+
+asyncio.run(twice())
+```
+
+```text
+(2, 'The site.')
+```
+
+A notebook already runs a loop, so write `await peter.aio(...)` in a cell. `peter.stream()` is for synchronous
+code: in a web service, call it and read it inside one worker thread.
 
 ## Follow a run event by event
 
@@ -308,10 +326,14 @@ done
 [Extending pyptr](extending.md#a-hook) lists the events. Leaving the loop early stops the run, and `pyptr.last()` is its
 session. A team, `parallel=`, `until=` and `background=True` cannot be streamed.
 
+While an answer streams, a stretch of more than 4,096 letters, digits and ASCII signs without a space or line break is
+shown as `[...]`, because a key could be in it. `session.text` has the whole answer, with secrets replaced.
+
 ## Background work
 
 `background=True` returns the session at once, and you keep the prompt. What the agent assigns appears in your
-Python session when its code runs.
+Python session when its code runs. In a function, a background run writes nothing back to the function's variables: its
+names are in `session.objects`.
 
 ```python
 means = pyptr.fake([

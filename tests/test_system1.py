@@ -7,6 +7,7 @@ import copy
 import enum
 import hashlib
 import json
+import os
 import pickle
 import signal
 import subprocess
@@ -25,7 +26,7 @@ import polars as pl
 import pytest
 
 import pyptr
-from pyptr import _config, _gate, _lane, _providers
+from pyptr import _config, _describe, _gate, _lane, _providers
 from pyptr import _system1 as s1
 from pyptr._errors import (
     BudgetExceeded,
@@ -164,7 +165,7 @@ def test_yes_no_is_an_int_that_shows_its_probability():
     answer = ask("Is it about a dog?", "A puppy.", model=fake(0.94, kind="decision"))
     assert isinstance(answer, s1.Decision) and isinstance(answer, int)
     assert answer and answer == True and answer == 1  # noqa: E712
-    assert repr(answer) == str(answer) == "True (p=0.94)"
+    assert repr(answer) == "True (p=0.94)" and str(answer) == f"{answer}" == "True"
     assert (answer.prob, answer.confidence, answer.probs) == (0.94, 0.88, {True: 0.94, False: 0.06})
     assert not ask("Is it?", "x", model=fake(0.07, kind="decision"))
     assert answer.meta["model"] == "scripted" and answer.meta["calibrated"] is None
@@ -189,6 +190,7 @@ def test_score_is_the_expected_level():
     assert severe.probs == {"mild": 0.02, "moderate": 0.08, "severe": 0.90}
     assert severe.prob == severe.confidence == pytest.approx(1 - 0.12 / (2 / 3))
     assert repr(severe) == "1.88 (confidence 0.82)"
+    assert f"{severe}" == str(severe) == str(float(severe)) and float(str(severe)) == severe
 
 
 def test_values_survive_pickle_and_copy():
@@ -406,14 +408,38 @@ def test_inputs_and_question_are_redacted(monkeypatch):
     assert "s3cret" not in json.dumps(model.requests)
 
 
-def test_values_are_redacted_at_any_depth_and_names_are_not():
+def test_names_and_values_are_redacted_at_any_depth():
     from pyptr import _redact
 
     _redact.register_secret("LAB_KEY", "s3cret-value-9")
     assert sent(["s3cret-value-9"]) == sent(["s3cret-value-9", "s3cret-value-9"]) == [{"input": "[secret:LAB_KEY]"}]
     assert {"input": "[secret:LAB_KEY]"} in sent(["s3cret-value-9", 1])
     table = pd.DataFrame({"s3cret-value-9": ["s3cret-value-9"], "note": [{"a": ["s3cret-value-9"]}]})
-    assert sent(table) == [{"input": {"s3cret-value-9": "[secret:LAB_KEY]", "note": {"a": ["[secret:LAB_KEY]"]}}}]
+    assert sent(table) == [{"input": {"[secret:LAB_KEY]": "[secret:LAB_KEY]", "note": {"a": ["[secret:LAB_KEY]"]}}}]
+    keys = {"s3cret-value-9": 1, "a": {"s3cret-value-9": 2}}
+    assert sent(keys) == [{"input": {"[secret:LAB_KEY]": 1, "a": {"[secret:LAB_KEY]": 2}}}]
+    model = fake(0.9, kind="decision")
+    ask("Is it?", model=model, named={"s3cret-value-9": "x", "note": "y"})
+    assert model.requests[0]["state"] == {"_secret_LAB_KEY_": "x", "note": "y"}
+
+
+def test_two_keys_with_one_redacted_name_lose_no_value(monkeypatch):
+    monkeypatch.setitem(sys.modules, "pyptr._describe", _describe)
+    [state] = sent({"gsk_" + "a1" * 12: "first", "gsk_" + "b2" * 12: "second"})
+    assert "first" in state["input"] and "second" in state["input"]
+    assert state["input"].count("[secret:api-key]") == 2
+
+
+def test_the_environment_is_searched_once_for_all_cells_of_a_table(monkeypatch):
+    from pyptr import _redact
+
+    searches, scan = [], _redact._scan_environment
+    monkeypatch.setattr(_redact, "_scan_environment", lambda: (searches.append(1), scan()))
+    monkeypatch.setattr(s1, "_scan_environment", _redact._scan_environment)
+    monkeypatch.setenv("LAB_TOKEN", "s3cret-value-7")
+    rows = [{"a": "x", "b": ["s3cret-value-7"]}] * 50
+    assert s1._states((rows,), {})[0][49] == {"input": {"a": "x", "b": ["[secret:LAB_TOKEN]"]}}
+    assert len(searches) == 1
 
 
 def test_descriptions_are_redacted():
@@ -564,6 +590,13 @@ def test_polars_round_trip():
     assert ask("How?", table["text"], model=always(0, 1), levels=["a", "b"]).sum() == 3
 
 
+def test_answers_as_a_polars_series():
+    answers = ask("Is it?", list("abc"), model=by_text(CHANCES), min_confidence=0.8)
+    series = answers.to_polars()
+    assert series.dtype == pl.Boolean and series.to_list() == [True, None, False]
+    assert s1.prob(series).to_list() == [0.94, 0.55, 0.07]
+
+
 def test_probabilities_are_forgotten_with_their_series():
     before = len(s1._kept)
     answers = ask("Is it?", pd.Series(["a"]), model=by_text(CHANCES))
@@ -639,7 +672,7 @@ def test_equal_inputs_are_asked_once():
     assert decision[1] == {
         "question": "Is it?",
         "ref": "fake/scripted",
-        "kind": "noul",
+        "kind": "yes_no",
         "cached": 0,
         "inputs": 3,
         "missing": 0,
@@ -682,6 +715,21 @@ def test_some_failures_leave_no_answer_and_warn():
         bool(answers[1])
 
 
+def test_a_warning_names_the_line_of_the_person(chat, monkeypatch):
+    def answer(state, question):
+        if state["input"] == "b":
+            raise ProviderError("HTTP 400: no")
+        return 0.9
+
+    monkeypatch.setitem(sys.modules, "pyptr._gate", _gate)
+    with pytest.warns(UserWarning, match="1 of 2") as failed:
+        pyptr.peter("Is it?", ["a", "b"], model=fake(answer, kind="decision"))
+    chat('{"answers": {"answer": 0.8}}')
+    with pytest.warns(UserWarning, match="not calibrated") as emulated:
+        pyptr.peter("Is it?", "x", model="emulate:fake")
+    assert {w.filename for w in (*failed, *emulated)} == {__file__}
+
+
 def test_when_everything_fails_the_error_is_raised():
     def answer(state, question):
         raise ProviderError("HTTP 400: no")
@@ -692,16 +740,33 @@ def test_when_everything_fails_the_error_is_raised():
 
 
 @pytest.mark.parametrize("good", [0, 50])
-def test_an_outage_ends_a_batch(good):
+def test_an_outage_ends_a_batch_and_keeps_its_answers(good):
     def answer(state, question):
         if state["input"] < good:
             return 0.9
         raise ProviderError("Cannot reach api.typesafe.ai: no route")
 
     model = fake(answer, kind="decision")
-    with pytest.raises(ProviderError, match="Cannot reach"):
-        ask("Is it?", range(3000), model=model)
+    if good:
+        with pytest.warns(UserWarning, match=r"of 3000 System 1 inputs have no answer \(.* with: Cannot reach"):
+            answers = ask("Is it?", range(3000), model=model)
+        answered = sorted(request["state"]["input"] for request in model.requests if request["state"]["input"] < good)
+        assert answered and [i for i, x in enumerate(answers) if not isinstance(x, s1.NoAnswer)] == answered
+        assert answers.meta["requests"] == len(model.requests)
+    else:
+        with pytest.raises(ProviderError, match="Cannot reach"):
+            ask("Is it?", range(3000), model=model)
     assert len(model.requests) < 200
+
+
+def test_inputs_that_always_fail_do_not_hide_the_answers_of_a_later_run(jev):
+    jev.answer = lambda body: (200, yes(1.2 if body["state"]["input"] % 4 == 3 else 0.9))
+    for asked in (100, 25):
+        before = len(jev.seen)
+        with pytest.warns(UserWarning, match=r"25 of 100 .*\(25 with: .*invalid probability"):
+            answers = ask("Is it?", range(100), model="jev")
+        assert [i for i, x in enumerate(answers) if isinstance(x, s1.NoAnswer)] == list(range(3, 100, 4))
+        assert len(jev.seen) - before <= asked
 
 
 def test_refused_inputs_do_not_end_a_batch():
@@ -1110,8 +1175,19 @@ def test_emulated_yes_no_and_scores(chat):
     assert ask("Is it?", "x", model="emulate:fake").prob == 0.8
     chat('{"answers":{"answer":{"answer":0.97}}}')  # claude-haiku-5-5 through Claude Code, 2026-12
     assert ask("Is it?", "x", model="emulate:fake").prob == 0.97
+    chat('Here are the probabilities: {"answers": {"answer": 0.7}}')
+    assert ask("Is it?", "x", model="emulate:fake").prob == 0.7
     chat('{"answers": {"answer": {"0": 0.2, "1": 0.8}}}')
     assert ask("How?", "x", model="emulate:fake", levels=["low", "high"]) == pytest.approx(0.8)
+
+
+@pytest.mark.filterwarnings("ignore:.*calibrated")
+def test_emulated_probabilities_are_rescaled_only_when_they_are_no_low_guess(chat):
+    chat('{"answers": {"answer": {"dog": 0.4, "cat": 0.2, "other": 0.2}}}')
+    assert ask("Which?", "x", model="emulate:fake", choices=ANIMALS).prob == pytest.approx(0.5)
+    chat('{"answers": {"answer": {"dog": 0.02, "cat": 0, "other": 0}}}')
+    with pytest.raises(ProviderError, match="did not give"):
+        ask("Which?", "x", model="emulate:fake", choices=ANIMALS)
 
 
 @pytest.mark.parametrize(
@@ -1177,6 +1253,35 @@ def test_a_second_call_is_free(jev):
     assert not free and free.meta["usage"].cost == 0 and len(jev.seen) == 3
 
 
+def test_a_kept_answer_has_the_date_of_the_answer(jev, isolated):
+    today = date.today().isoformat()
+    assert ask("Is it?", list("ab"), model="jev").meta["date"] == today
+    for file in (isolated / ".pyptr/cache/s1").glob("??/*.json"):
+        file.write_text(json.dumps(json.loads(file.read_text()) | {"date": "2025-03-01"}))
+    kept = ask("Is it?", pd.Series(list("ab")), model="jev")
+    assert kept.attrs["pyptr"]["date"] == "2025-03-01"
+    assert ask("Is it?", list("abc"), model="jev").meta["date"] == f"2025-03-01 to {today}"
+    assert len(jev.seen) == 3
+
+
+@pytest.mark.filterwarnings("ignore:.*not used")
+@pytest.mark.parametrize("text", ['{"mode": "plan",}', '{"permissions": {"deny": ["net(**)", null]}}'])
+def test_a_damaged_settings_file_stops_a_question_before_its_first_request(jev, isolated, text):
+    ask("Is it?", "known", model="jev")
+    (isolated / ".pyptr" / "settings.json").write_text(text)
+    with pytest.raises(ConfigError, match=r"settings\.json") as error:
+        ask("Is it?", "new", model="jev")
+    assert "starts no run" in str(error.value) and len(jev.seen) == 1
+    assert ask("Is it?", "known", model="jev")
+
+
+def test_a_setting_that_pyptr_does_not_know_stops_nothing(jev, isolated):
+    (isolated / ".pyptr").mkdir(exist_ok=True)
+    (isolated / ".pyptr" / "settings.json").write_text('{"of_a_later_version": 1}')
+    with pytest.warns(UserWarning, match="Unknown setting"):
+        assert ask("Is it?", "x", model="jev")
+
+
 def test_a_process_without_the_key_has_the_kept_answers(jev, monkeypatch):
     ask("Is it?", "a", model="jev")
     monkeypatch.delenv("TYPESAFE_API_KEY")
@@ -1195,6 +1300,47 @@ def test_what_makes_another_question(jev):
     ask("Which one?", "x", model="jev", choices=["a", "b"])
     ask("Which?", "x", model="typesafe/jev-1.14.0", choices=["a", "b"])
     assert len(jev.seen) == 5
+
+
+@pytest.mark.parametrize("kind", ["set", "frozenset"])
+def test_the_choices_of_a_set_have_one_order_in_every_process(kind):
+    job = f"from pyptr import _system1 as s1; print(list(s1._labels({kind}(['liver', 'lung', 'brain', 'heart']))[0]))"
+    for seed in "12":
+        done = subprocess.run(
+            [sys.executable, "-c", job], capture_output=True, text=True, env={**os.environ, "PYTHONHASHSEED": seed}
+        )
+        assert done.stdout == "['brain', 'heart', 'liver', 'lung']\n", done.stderr
+    assert list(s1._labels({"b": None, "a": None}.keys())[0]) == ["b", "a"]
+
+
+def test_the_first_salt_of_a_project_stays(isolated, monkeypatch):
+    """Two processes that start together: the second one finds no salt either, and both write."""
+    folder, write = isolated / ".pyptr/cache/s1", _config.write_file
+    salts, others = [], []
+
+    def slow(path, text, **more):
+        if not others:
+            others.append(threading.Thread(target=lambda: salts.append(s1.Cache()._salt(folder))))
+            others[0].start()
+            others[0].join(0.2)  # without a lock the other one is done now
+        write(path, text, **more)
+
+    monkeypatch.setattr(_config, "write_file", slow)
+    salts.append(s1.Cache()._salt(folder))
+    others[0].join()
+    assert set(salts) == {(folder / "salt").read_text()} and len(salts) == 2
+    assert [file.name for file in folder.iterdir()] == ["salt"]  # Git may take this folder
+
+
+def test_the_setting_cache_commit_counts_after_the_first_question(jev, isolated, monkeypatch):
+    ask("Is it?", "a", model="jev")
+    _config.config(cache_commit=True)
+    ask("Is it?", "a", model="jev")
+    assert "!cache/s1/" in (isolated / ".pyptr/.gitignore").read_text()
+    _config.config(cache_commit=False)
+    monkeypatch.setattr(_config.Path, "write_text", lambda *args, **more: os.stat("/nowhere"))  # read-only
+    ask("Is it?", "a", model="jev")
+    assert len(jev.seen) == 1
 
 
 def test_files_hold_neither_question_nor_input(jev, isolated):
@@ -1232,13 +1378,17 @@ def test_outside_a_project_answers_stay_in_memory(jev, monkeypatch):
 
 
 def test_prune_and_clear(jev, isolated):
-    import os
-
     ask("Is it?", list("abc"), model="jev")
     old, *_ = (isolated / ".pyptr/cache/s1").glob("??/*.json")
     os.utime(old, (0, 0))
     assert s1.cache.prune() == 1 and s1.cache.info()["answers"] == 2
     assert s1.cache.clear() == 2 and s1.cache.clear() == 0
+
+
+def test_a_folder_of_the_cache_that_cannot_be_read_is_not_there(jev, isolated, monkeypatch):
+    ask("Is it?", "x", model="jev")
+    monkeypatch.setattr(s1.Path, "glob", lambda self, pattern: iter(lambda: self.joinpath("no").stat(), None))
+    assert s1.cache.info()["answers"] == s1.cache.prune() == s1.cache.clear() == 0
 
 
 def test_replay_modes(jev):

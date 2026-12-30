@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 
 import pytest
 
@@ -21,7 +23,7 @@ from pyptr._types import (
     message_from_json,
     to_json,
 )
-from test_openai import SCHEMA, TOOL, ask, result, server, sse, text_of, user  # noqa: F401
+from test_openai import SCHEMA, TOOL, ask, result, server, sse, staying, text_of, user  # noqa: F401
 
 KEY = "AIza" + "Test0123456789abcdefghijklmnopqrstu"  # built here so no scanner reads it as a key
 FLASH = "gemini-3.8-flash"
@@ -163,6 +165,25 @@ def test_a_signature_after_the_text(server, google):
     assert sent["parts"] == [{"text": "The mean.", "thoughtSignature": "dGV4dA=="}]
 
 
+def test_a_call_of_another_model_is_vouched_for_in_the_current_turn_only(google):
+    """The first call of each step after the last prompt, for models that refuse a call without a signature."""
+    vouched = "skip_thought_signature_validator"
+    calls = [ToolCall("a", "python"), ToolCall("b", "python")]
+    other = Message("assistant", [Text("Look."), *calls], provider="openai", model="gpt-x")
+    own = Message("assistant", [Thinking("", "dGV4dA=="), *calls], provider="google", model=FLASH)
+    step = [result("a", "1"), result("b", "2")]
+
+    def signatures(*messages, model=FLASH):
+        contents = google.body(Request(_catalog.find("google", model), "", list(messages)))["contents"]
+        return [p.get("thoughtSignature") for turn in contents for p in turn["parts"] if "functionCall" in p]
+
+    assert signatures(user("Hi"), other, *step, other, *step) == [vouched, None, vouched, None]
+    assert signatures(user("Hi"), other, *step, user("Go on")) == [None, None]
+    assert signatures(user("Hi"), other, *step, user("Go on"), other, *step) == [None, None, vouched, None]
+    assert signatures(user("Hi"), own, *step) == ["dGV4dA==", None]
+    assert signatures(user("Hi"), other, *step, model="gemini-2.5-flash-lite") == [None, None]
+
+
 def test_a_damaged_signature_is_left_out(google):
     message = Message("assistant", [Thinking("a", "[secret]"), Text("b")], provider="google", model=FLASH)
     (sent,) = google.body(Request(_catalog.find("google", FLASH), "", [message]))["contents"]
@@ -177,7 +198,9 @@ def test_values_of_the_wrong_type(server, google):
     assert message.usage.input is None
     assert ask(google, FLASH, user("Hi"), message, result("7", "1"))[1].text == "ok"
     sent = server.seen[1][2]["contents"]
-    assert sent[1]["parts"] == [{"functionCall": {"name": "f", "args": {}, "id": "7"}}]
+    (part,) = sent[1]["parts"]
+    assert part["functionCall"] == {"name": "f", "args": {}, "id": "7"}
+    assert part["thoughtSignature"] == "skip_thought_signature_validator"  # what came was no signature
     assert sent[2]["parts"][0]["functionResponse"]["id"] == "7"
 
 
@@ -193,13 +216,53 @@ def test_structured_output(google):
 
 @pytest.mark.parametrize(
     ("finish", "stop"),
-    [("STOP", "stop"), ("MAX_TOKENS", "length"), ("SAFETY", "refusal"), ("MALFORMED_FUNCTION_CALL", "error")],
+    [
+        ("STOP", "stop"),
+        ("MAX_TOKENS", "length"),
+        ("CONTINUATION", "length"),  # Gemini 4, when more tokens are asked for than one request gives
+        ("SAFETY", "refusal"),
+        ("MALFORMED_FUNCTION_CALL", "error"),
+        ("MISSING_THOUGHT_SIGNATURE", "error"),
+        ("OTHER", "stop"),
+    ],
 )
 def test_finish(server, google, finish, stop):
     server.replies = [sse(chunk({"text": "x"}, finish=finish))]
-    _, message = ask(google, FLASH)
+    told = []
+    _, message = ask(google, FLASH, options={"notice": told.append})
+    assert told == (["The provider ended the reply with: OTHER."] if finish == "OTHER" else [])
     assert (message.stop_reason, message.text) == (stop, "x")
     assert (message.error is None) == (stop in ("stop", "length"))
+
+
+@pytest.mark.parametrize("finish", ["MALFORMED_FUNCTION_CALL", "MALFORMED_RESPONSE", "UNEXPECTED_TOOL_CALL"])
+def test_a_malformed_call_is_asked_for_again(server, google, finish):
+    server.replies = [sse(chunk(finish=finish)), OK]
+    assert ask(google, FLASH)[1].text == "ok"
+    server.replies = [sse(chunk({"text": "x"}, finish=finish))]
+    assert ask(google, FLASH)[1].meta["retryable"] is True
+
+
+def test_the_reply_ends_with_the_token_counts(server, google):
+    release = threading.Event()
+    server.replies = [staying(STREAM, release)]
+    began = time.monotonic()
+    message = ask(google, FLASH)[1]
+    release.set()
+    assert (message.text, message.usage.output) == ("Let me look.", 74)
+    assert time.monotonic() - began < 5
+
+
+@pytest.mark.parametrize(
+    ("write", "prompt", "expected"),
+    [(None, 9000, (8000, 0)), (1.875, 9000, (0, 8000)), (1.875, 4095, (3095, 0)), (1.875, None, (None, 0))],
+)
+def test_new_tokens_count_as_written_to_the_cache_where_that_has_a_price(server, google, write, prompt, expected):
+    model = ModelInfo("google", "x", price_in=1.5, price_out=7.5, price_cache_read=0.075, price_cache_write=write)
+    counts = {"promptTokenCount": prompt, "cachedContentTokenCount": 1000}
+    server.replies = [sse(chunk({"text": "x"}, finish="STOP", usage=counts))]
+    usage = ask(google, model)[1].usage
+    assert (usage.input, usage.cache_write, usage.cache_read) == (*expected, 1000)
 
 
 def test_blocked_prompt(server, google):

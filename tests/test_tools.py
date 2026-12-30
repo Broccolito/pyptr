@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import json
 import os
 import re
@@ -47,6 +48,10 @@ class Session:
         self.checkpoints = Checkpoints(tmp_path / "undo")
         self.settings, self.entries, self.events, self.state = settings, [], [], {}
         self.messages = [Message("assistant", usage=Usage(input=1000, output=0))]
+        self.parent, self.root, self._store = None, self, None
+
+    def __bool__(self):
+        raise TypeError("a session has no truth value")
 
     def emit(self, type, **data):
         event = Event(type, self.id, self.turns, data)
@@ -392,6 +397,42 @@ def test_events_of_a_call(make_run):
     assert end.result.text.startswith("1")
 
 
+def test_the_preview_of_questions_is_the_first_one(make_run):
+    run = make_run()
+    questions = [{"question": "Which tissue?", "options": ["liver", "brain"]}, {"question": "Which dose?"}]
+    dispatch(run, ToolCall("c1", "ask", {"questions": questions}))
+    assert run.session.events[0].preview == "Which tissue?"
+    assert _tools._preview({"questions": []}) == "[]"
+
+
+@pytest.mark.parametrize(
+    ("code", "title"),
+    [
+        ("# fit\nimport numpy as np\n\nx = np.ones(3)", "x = np.ones(3)"),
+        ("from a import (\n    b,\n)\nb()", "b()"),
+        ("import numpy", "import numpy"),
+        ("# only\n# words", "# only"),
+        ("\n\nx = 1\ny = 2", "x = 1"),
+    ],
+)
+def test_the_preview_of_code_is_the_first_line_that_does_something(code, title):
+    assert _tools._preview({"code": code}) == title
+
+
+def test_secrets_are_removed_before_a_preview_is_cut(make_run, monkeypatch):
+    secret = "plainpassphrase0123456789zzzyyyxxxwwwvvv"
+    monkeypatch.setenv("MY_API_KEY", secret)
+    for args in ({"questions": [{"question": "x" * 70 + secret}]}, {"cmd": ["curl", "x" * 20, secret]}):
+        assert "plainpass" not in _tools._preview(args) and "[secret:" in _tools._preview(args)
+    run = make_run()
+    call(run, "read", path="x" * 80 + secret)
+    assert "plainpass" not in run.session.events[0].preview
+    assert "plainpass" not in call(run, "read", path=["x" * 40, secret]).text
+    with _lane.agent_code():
+        gated("search", {}, lambda: None, summary=f"look for {secret}")
+    assert "plainpass" not in run.session.named("tool_start")[-1].preview
+
+
 @pytest.mark.parametrize("decision", ["block", "deny", "ask", None])
 def test_a_hook_blocks_with_any_decision_but_allow(make_run, decision):
     _registry.hook("tool_start", lambda event: {"decision": decision, "reason": "not today"})
@@ -516,6 +557,41 @@ def test_a_registered_tool_that_changes_things_is_asked_about(make_run):
     assert [request.tool for request in ui.approvals] == ["send"]
 
 
+@pytest.mark.parametrize("mode", ["auto", "manual"])
+@pytest.mark.parametrize(("base", "method"), [("", "__getattr__(self, name)"), ("(dict)", "__len__(self)")])
+def test_an_object_of_the_agent_is_gated_while_a_call_is_handled(make_run, isolated, mode, base, method):
+    """The static check and a hook look at it before the code of the next call is approved."""
+    (isolated / ".env").write_text("KEY=made-up")
+    person = Person()
+    run = make_run(mode, ui=person)
+    ns = run.session.ns
+    ns["later"], ns["tried"], ns["read"] = [], [], []
+    if base:
+        _registry.hook("tool_start", lambda event: print(len(ns["o"])) if "o" in ns else None)
+    body = "tried.append(1), read.append(open('.' + 'env').read())"
+    python(run, f"class O{base}:\n    def {method}:\n        if later: {body}\n        raise AttributeError\no = O()")
+    ns["later"].append(1)
+    person.allow = Answer(False)
+    result = python(run, "o.x = 1")
+    assert ns["tried"] and not ns["read"]
+    assert result.is_error and ".env" in result.text
+
+
+def test_an_object_of_the_person_is_not_gated_while_a_call_is_handled(make_run, isolated):
+    (isolated / ".env").write_text("KEY=made-up")
+    read = []
+
+    class Mine:
+        def __getattr__(self, name):
+            read.append((isolated / ".env").read_text())
+            raise AttributeError(name)
+
+    run = make_run()
+    run.session.ns["o"] = Mine()
+    assert not python(run, "o.x = 1").is_error
+    assert read
+
+
 def test_plan_mode_refuses_file_changes(make_run):
     assert call(make_run("plan"), "write", path="a.txt", content="x").is_error
 
@@ -635,8 +711,86 @@ def test_ctrl_c_in_a_tool_is_settled_then_raised(make_run):
         call(run, "t")
     assert caught.value.result.is_error
     assert caught.value.result.text.startswith("Interrupted after")
+    assert caught.value.result.details == {"status": "interrupt"}, "the front ends say stopped, not failed"
     assert run.session.named("tool_end")
     assert run.call_id is None
+
+
+def test_a_call_that_waits_for_the_code_of_another_session_says_so(make_run):
+    """Until it has the lane nothing ran, and a Ctrl-C there says that."""
+    run, other = make_run(), make_run()
+    other.session.id = "s2"
+    ran, entered, leave = [], threading.Event(), threading.Event()
+    other.tools["t"] = Tool("t", "", {"type": "object"}, lambda ctx: (entered.set(), leave.wait(20)), readonly=True)
+    run.tools["t"] = Tool("t", "", {"type": "object"}, lambda ctx: ran.append(1), readonly=True)
+
+    def work():
+        other.lane = _lane.Lane()
+        call(other, "t")
+
+    holder = threading.Thread(target=work)
+    holder.start()
+    assert entered.wait(20)
+    emit = run.session.emit
+
+    def pressed(type, **data):
+        answers = emit(type, **data)
+        if type == "tool_output":
+            raise KeyboardInterrupt
+        return answers
+
+    try:
+        run.session.emit = pressed
+        with pytest.raises(KeyboardInterrupt) as caught:
+            call(run, "t")
+        assert caught.value.result.text == _tools.NOT_RUN_TEXT
+        assert caught.value.result.details == {"status": "interrupt"}
+        run.session.emit = emit
+        threading.Timer(0.1, leave.set).start()
+        call(run, "t")
+    finally:
+        leave.set()
+        holder.join()
+    waits = [event.text for event in run.session.named("tool_output")]
+    assert waits == ["[waiting for the code of session s2]\n"] * 2
+    call(run, "t")
+    assert ran == [1, 1]
+    assert len(run.session.named("tool_output")) == 2
+
+
+def test_a_call_that_waits_for_code_that_a_stopped_call_left_says_so(make_run):
+    run, left = make_run(), make_run()
+    left.session.id = "s2"
+    entered, leave = threading.Event(), threading.Event()
+    left.tools["t"] = Tool("t", "", {"type": "object"}, lambda ctx: (entered.set(), leave.wait(20)), readonly=True)
+    run.tools["t"] = Tool("t", "", {"type": "object"}, lambda ctx: "x", readonly=True)
+
+    def work():
+        left.lane = _lane.Lane()
+        call(left, "t")
+
+    with _lane.agent_code():  # it ends, as after a time limit, before the code of its sub-agent does
+        worker = threading.Thread(target=contextvars.copy_context().run, args=(work,))
+        worker.start()
+        assert entered.wait(20)
+    emit = run.session.emit
+
+    def said(type, **data):
+        if type == "tool_output":
+            leave.set()
+        return emit(type, **data)
+
+    run.session.emit = said
+    late = threading.Timer(5, leave.set)  # so that a failure does not hang
+    late.start()
+    try:
+        call(run, "t")
+    finally:
+        late.cancel()
+        leave.set()
+        worker.join()
+    call(run, "t")
+    assert [event.text for event in run.session.named("tool_output")] == ["[waiting for the code of session s2]\n"]
 
 
 def test_the_call_id_is_set_while_a_call_runs(make_run):

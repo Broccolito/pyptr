@@ -140,7 +140,7 @@ def compact(run: Run, *, reason: str = "auto", focus: str | None = None) -> None
         summary = _summary(run, at[:first], before, window, focus)
         if summary is None:
             return
-        message = _checkpoint(run, summary, at[first])
+        message = _checkpoint(run, summary, at[first], reason)
         session.append(
             {
                 "type": "compact",
@@ -221,16 +221,14 @@ def _writer(run: Run, size: int) -> tuple[Provider, ModelInfo, str | None]:
 
 
 def _reply(run: Run, provider: Provider, request: Request) -> Message:
-    from ._usage import price
+    from ._usage import of_reply
 
     def retry(attempt: int, delay: float, error: Any) -> None:
         run.session.emit("retry", attempt=attempt, delay=delay, reason=str(error))
 
     request.options["on_retry"] = retry
     reply = next(item for item in provider.stream(request) if isinstance(item, Message))
-    if usage := reply.usage:
-        if usage.cost is None:
-            usage = replace(usage, cost=price(usage, request.model))
+    if usage := of_reply(reply, request.model):
         run.session.usage.add(usage)
         run.session.emit("usage", usage=usage)
     return reply
@@ -253,19 +251,24 @@ def _without_reasoning(message: Message) -> Message:
 # ---------------------------------------------------------------- the message that stays
 
 
-def _checkpoint(run: Run, summary: str, first_kept: int) -> Message:
+def _checkpoint(run: Run, summary: str, first_kept: int, reason: str) -> Message:
     """The message in place of the older ones: the first blocks as they are now, the summary, and what it leaves out."""
+    from ._loop import RETURN_TEXT, _with_fields
+
     session = run.session
     older = session.messages[:first_kept]
     asked = [message for message in older if _is_asked(message)]
     latest = None if any(map(_is_asked, session.messages[first_kept:])) or not asked else asked.pop()
     path = _prompt.recording(session)
+    goes_on = reason != "user"  # the run whose prompt asked for a result of a type
+    wanted = goes_on and "returns" in session.settings and not run.returned
     parts = [
         CHECKPOINT_TEXT,
         _prompt.tag("summary", summary),
         _prompt.tag("user_messages", _requests([_asked_text(message) for message in asked])),
         _prompt.tag("files", _files(older)),
         RECORD_TEXT.format(path) if path else None,
+        RETURN_TEXT.format(_with_fields(session.settings["returns"])) if wanted else None,
         LATEST_TEXT.format(_asked_text(latest)) if latest else None,
     ]
     block = _prompt.tag("checkpoint", "\n\n".join(filter(None, parts)))

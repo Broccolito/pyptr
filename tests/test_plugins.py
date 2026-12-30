@@ -29,11 +29,7 @@ GOOD = "---\nname: {0}\ndescription: Does {0}\n---\nDo it."
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    """No plugins of another test."""
-    for name in ("_known", "_told", "chosen", "_news"):
-        monkeypatch.setattr(_plugins, name, type(getattr(_plugins, name))())
-    monkeypatch.setattr(_registry, "tables", dict(_registry.tables))
-    monkeypatch.setattr(_providers, "registered", dict(_providers.registered))
+    """No installed packages with plugins, and no modules of plugins afterwards."""
     monkeypatch.setattr("importlib.metadata.entry_points", lambda group: [])
     yield
     for name in [name for name in sys.modules if name.startswith("pyptr_plugin_")]:
@@ -131,6 +127,78 @@ def test_the_setting(isolated, tmp_path, person):
         assert row("lab")["state"] == "loaded"
 
 
+def test_the_setting_turns_off_a_loaded_plugin(isolated):
+    code = TOOL.format(name="count_mice")
+    plugin(user(isolated) / "lab", extensions__a_py=code, skills__units__SKILL_md=GOOD.format("units"))
+    peter("Go", ns={}, model=fake(["ok"]))
+    assert row("lab")["state"] == "loaded"
+    with _config.override(plugins=["-lab"]):
+        peter("Go", ns={}, model=fake(["ok"]))
+        assert row("lab")["state"] == "off" and "count_mice" not in _registry.tools()
+        model = fake(["ok"] * 3)
+        for more in {}, {"agents": ["explorer", "reviewer"]}:  # one call can still name it, also for a team
+            peter("Go", ns={}, plugins=["lab"], model=model, **more)
+            assert "count_mice" in _registry.tools()
+        assert all("- units: Does units" in request.messages[0].text for request in model.requests)
+    peter("Go", ns={}, model=fake(["ok"]))
+    assert row("lab")["state"] == "loaded"
+
+
+def test_a_team_loads_a_named_plugin_once(isolated):
+    """Loaded again for each member, its guards would be gone for a moment while the others work."""
+    count = f"with open({str(isolated / 'log')!r}, 'a') as file:\n    file.write('x')\n"
+    plugin(user(isolated) / "lab", extensions__a_py=count + TOOL.format(name="count_mice"))
+    with _config.override(plugins=["-lab"]):
+        peter("Go", ns={}, plugins=["lab"], agents=["explorer", "reviewer"], model=fake(["ok"] * 2))
+    assert (isolated / "log").read_text() == "x"
+
+
+def test_a_plugin_that_the_setting_names_comes_after_those_of_the_person(isolated, tmp_path):
+    plugin(user(isolated) / "lab", extensions__a_py=TOOL.format(name="near"))
+    far = plugin(tmp_path / "far/lab", extensions__a_py=TOOL.format(name="far"))
+    with _config.override(plugins=[str(far)]):
+        peter("Go", ns={}, model=fake(["ok"]))
+    assert "near" in _registry.tools() and "far" not in _registry.tools()
+
+
+def test_a_plugin_of_the_setting_is_there_before_the_first_session(isolated, tmp_path):
+    from pyptr._mcp.config import load
+
+    servers = {"scan": {"command": "scan-server"}}
+    plugin(tmp_path / "far", {"name": "far", "mcpServers": servers}, skills__count__SKILL_md=GOOD.format("count"))
+    with _config.override(plugins=[str(tmp_path / "far")]):
+        assert load()["scan"].source == "plugin:far"
+        assert "count" in [row["name"] for row in _skills.skills()]
+        assert row("far")["state"] == "found"
+
+
+def test_changed_code_of_a_plugin_that_the_project_names_ends_trust(isolated):
+    folder = plugin(isolated / "tools/plug", extensions__a_py=TOOL.format(name="count_mice"))
+    write(isolated / ".pyptr/settings.json", json.dumps({"plugins": ["./tools/plug"]}))
+    _config.trust()
+    peter("Go", ns={}, model=fake(["ok"]))
+    assert row("plug")["state"] == "loaded"
+    write(folder / "notes.txt", "An ordinary file.")
+    assert _config.trust(check=True)
+    plugin(folder, extensions__a_py=TOOL.format(name="count_other_mice"))
+    assert not _config.trust(check=True)
+    peter("Go", ns={}, model=fake(["ok"]))
+    assert not {"count_mice", "count_other_mice"} & _registry.tools().keys()
+
+
+def test_a_link_in_an_untrusted_project_takes_no_plugin_away(isolated, tmp_path):
+    guard = "from pyptr._registry import policy\n\n@policy\ndef {0}(op):\n    'Look at it.'\n"
+    kept = plugin(user(isolated) / "guard", extensions__a_py=guard.format("near"))
+    far = plugin(tmp_path / "far", extensions__a_py=guard.format("far"))
+    (isolated / ".pyptr/plugins").mkdir(parents=True)
+    for folder in kept, far:
+        (isolated / ".pyptr/plugins" / folder.name).symlink_to(folder)
+    with _config.override(plugins=[str(far)]):
+        peter("Go", ns={}, model=fake(["ok"]))
+        assert [(row(name)["source"], row(name)["state"]) for name in ("guard", "far")] == [("user", "loaded")] * 2
+    assert {"near", "far"} <= {fn.__name__ for fn in _registry.policies()}
+
+
 def test_a_path_in_the_settings_starts_at_the_project(isolated, monkeypatch):
     plugin(isolated / "tools/lab", extensions__a_py=TOOL.format(name="count_mice"))
     (isolated / "sub").mkdir()
@@ -154,12 +222,12 @@ def test_the_first_of_a_name_is_used(isolated):
 
 BROKEN = """
 import pyptr._registry as registry
-from pyptr import _providers, _team
+from pyptr import _team
 
 registry.command("lab", lambda chat, args: None)
 registry.prompt_block("lab", lambda session: "text")
 registry.hook("run_start", lambda event: None)
-_providers.register("labmodel", lambda: None)
+registry.provider("labmodel", lambda: None)
 _team.agent("chemist", system="x")
 raise {error}
 """
@@ -248,6 +316,22 @@ def test_each_part_that_cannot_be_read_stops_nothing(isolated, closed, before):
         assert row("other")["state"] == "loaded"
     finally:
         path.chmod(0o700)
+
+
+@file_modes
+def test_code_that_cannot_be_listed_is_a_failure(isolated, person):
+    """Its hook may be a guard: the prompts of the plugin alone do not make it loaded."""
+    plugin(user(isolated) / "lab", extensions__a_py=TOOL.format(name="count_mice"), prompts__p_md="Hi")
+    closed = user(isolated) / "lab/extensions"
+    closed.chmod(0)
+    try:
+        peter("Go", ns={}, model=fake(["ok"]))
+        assert row("lab")["state"] == "failed"
+        assert any("extensions/ cannot be read" in text for text in notices(person))
+    finally:
+        closed.chmod(0o700)
+    peter("Go", ns={}, model=fake(["ok"]))
+    assert row("lab")["state"] == "loaded"
 
 
 @file_modes
@@ -356,6 +440,46 @@ def test_changed_code_is_loaded_again(isolated, person):
     assert row("lab")["state"] == "loaded" and "count_mice" in _registry.tools()
 
 
+def test_a_changed_mcp_file_that_the_manifest_names_is_read_again(isolated):
+    folder = plugin(user(isolated) / "lab", {"mcpServers": "servers.json"})
+    write(folder / "servers.json", '{"old": {"command": "x"}}')
+    _plugins.load()
+    write(folder / "servers.json", '{"newer": {"command": "x"}}')
+    _plugins.load()
+    assert [list(servers) for *_, servers in _plugins.mcp_servers()] == [["newer"]]
+
+
+def test_an_mcp_file_that_a_manifest_names_belongs_to_what_is_trusted(isolated):
+    folder = plugin(isolated / "tools/lab", {"mcpServers": "servers.json"})
+    write(folder / "servers.json", '{"lab": {"command": "x"}}')
+    write(isolated / ".pyptr/settings.json", '{"plugins": ["./tools/lab"]}')
+    _config.trust()
+    assert _config.trusted()
+    write(folder / "servers.json", '{"lab": {"command": "another"}}')
+    assert not _config.trusted()
+
+
+def test_a_link_to_itself_hides_no_plugin(isolated):
+    top = user(isolated)
+    plugin(top / "lab", prompts__weigh_md="Weigh it.")
+    (top / "loop").symlink_to(top / "loop")
+    assert [x.name for x in _plugins.known()] == ["lab"]
+
+
+@pytest.mark.parametrize(
+    ("manifest", "code", "reason"),
+    [
+        (None, "import nothing_here", "ModuleNotFoundError"),
+        ({"pyptr": {"api": ">= 9"}}, "", "it needs version >= 9"),
+    ],
+)
+def test_a_skill_of_a_plugin_that_failed_names_the_reason(isolated, manifest, code, reason):
+    plugin(user(isolated) / "lab", manifest, extensions__a_py=code, skills__count__SKILL_md=GOOD.format("count"))
+    with pytest.raises(ConfigError, match='no skill "count"') as caught:
+        peter("Go", ns={}, model=fake(["ok"]), skills="count")
+    assert f"The plugin lab has it but did not load: {reason}" in str(caught.value)
+
+
 def test_a_folder_that_is_added_later(isolated):
     folder = user(isolated) / "lab"
     folder.mkdir(parents=True)
@@ -416,17 +540,17 @@ def test_what_the_person_defined_stays(isolated, person):
     peter("Go", ns={}, model=fake(["ok"]))
     assert _registry.tools()["count_mice"].description == "Mine." and _registry.commands()["weigh"].help == "Mine."
     assert _team.agent("chemist") is mine and "mix" in _registry.commands() and row("lab")["state"] == "loaded"
-    (told,) = [text for text in notices(person) if "yours is kept" in text]
+    (told,) = [text for text in notices(person) if "is left out" in text]
     assert "tool count_mice, command weigh, agent chemist" in told
 
 
 def test_the_preview_of_a_prompt_can_prepare(isolated):
     """Its session is a stand-in that has only settings."""
     plugin(user(isolated) / "lab", extensions__a_py=TOOL.format(name="count_mice"))
-    assert _plugins.prepare(SimpleNamespace(settings={"skills": "shiny-python"})) == []
+    assert _plugins.prepare(SimpleNamespace(settings={"skills": "shiny-python"}, parent=None)) == []
     assert "count_mice" in _registry.tools()
     with pytest.raises(ConfigError, match="no skill"):
-        _plugins.prepare(SimpleNamespace(settings={"skills": "shiny-pyton"}))
+        _plugins.prepare(SimpleNamespace(settings={"skills": "shiny-pyton"}, parent=None))
 
 
 def entry(name, module, attribute=None):
@@ -448,6 +572,9 @@ def test_installed_packages(isolated, monkeypatch, tmp_path):
     assert row("lab")["registered"] == "command weigh, skill units"
     assert (row("lab")["source"], row("lab")["version"], row("lab")["state"]) == ("package", "3.1", "loaded")
     assert "AttributeError" in row("gone")["error"]
+    with _config.override(plugins=["-lab"]):  # its import would register nothing the next time
+        peter("Go", ns={}, model=fake(["ok"]))
+        assert row("lab")["state"] == "loaded" and "weigh" in _registry.commands()
 
 
 # ---------------------------------------------------------------- limits

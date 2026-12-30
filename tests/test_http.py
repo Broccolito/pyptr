@@ -182,6 +182,7 @@ def test_a_lone_surrogate_does_not_break_the_request(server):
         (429, {"error": {"message": "You have hit your weekly limit"}}, "weekly limit", False),
         (502, b"<html>bad gateway</html>", "HTTP 502: <html>bad gateway", True),
         (500, b"", "HTTP 500: no message", True),
+        (424, {"message": "The model failed. Retry your request."}, "HTTP 424: The model failed", True),
         (302, b"", "redirects to https://evil.example/, which is not followed", False),
     ],
 )  # fmt: skip
@@ -228,6 +229,22 @@ def test_a_long_wait_ends_the_call(server):
     with pytest.raises(ProviderError, match="asks to wait 3600 s") as error:
         _http.send("GET", server.url)
     assert not error.value.retryable
+
+
+@pytest.mark.parametrize(
+    ("status", "told", "body", "again"),
+    [
+        (500, "false", {}, False),
+        (400, "true", {}, True),
+        (503, "maybe", {}, True),
+        (429, "true", {"error": {"code": "insufficient_quota"}}, False),
+    ],
+)
+def test_the_server_says_whether_to_try_again(server, status, told, body, again):
+    server.replies = [reply(status, body, x_should_retry=told, retry_after="0"), reply(200, b"data: 1\n\n")]
+    with contextlib.suppress(ProviderError):
+        list(_http.with_retries(lambda: events(server), cancel=threading.Event()))
+    assert len(server.seen) == 1 + again
 
 
 def test_nothing_listens(server):
@@ -305,7 +322,7 @@ def test_the_headers_of_a_reply_are_reported(server):
 
 @pytest.mark.parametrize("first", [b"", b"data: 1\n\n"])
 def test_cancel_takes_effect_while_the_server_is_silent(server, first):
-    gone, over = threading.Event(), threading.Event()
+    gone = threading.Event()
 
     def slow(handler):
         if first:
@@ -314,12 +331,9 @@ def test_cancel_takes_effect_while_the_server_is_silent(server, first):
             handler.end_headers()
             handler.wfile.write(first)
             handler.wfile.flush()
-            handler.connection.settimeout(5)
-            if handler.connection.recv(1) == b"":
-                gone.set()
-        else:
-            over.wait(4)
-            handler.close_connection = True  # else the thread that reads waits for its first byte for minutes
+        handler.connection.settimeout(5)
+        if handler.connection.recv(1) == b"":
+            gone.set()
 
     server.replies = [slow]
     cancel = threading.Event()
@@ -328,9 +342,17 @@ def test_cancel_takes_effect_while_the_server_is_silent(server, first):
     with pytest.raises(ProviderError, match="cancelled"):
         list(events(server, cancel))
     assert time.perf_counter() - start < 2
+    assert gone.wait(2)  # the server sees the connection close
+
+
+def test_a_request_cancelled_while_it_connects_does_not_wait_for_the_server(server):
+    over = threading.Event()
+    server.replies = [lambda handler: over.wait(5)]
+    reader = _http._Reader("POST", server.url, {}, b"{}", 30, None, stopped=True)
+    start = time.perf_counter()
+    reader.run()
+    assert time.perf_counter() - start < 2
     over.set()
-    if first:
-        assert gone.wait(2)  # the server sees the connection close
 
 
 def test_closing_the_stream_closes_the_connection(server):
@@ -381,6 +403,26 @@ def test_at_most_four_attempts(monkeypatch):
         _http.with_retries(fail, cancel=cancel)
     assert len(calls) == 4
     assert [0.375 * 2**i <= w <= 0.5 * 2**i for i, w in enumerate(waits)] == [True] * 3
+
+
+def test_no_wait_is_longer_than_max_retry_delay(monkeypatch):
+    waits, cancel = [], threading.Event()
+    monkeypatch.setattr(cancel, "wait", lambda delay: waits.append(delay))
+
+    def fail():
+        raise ProviderError("busy", retryable=True)
+
+    with _config.override(max_attempts=12, max_retry_delay=8.0), pytest.raises(ProviderError, match="busy"):
+        _http.with_retries(fail, cancel=cancel)
+    assert len(waits) == 11
+    assert all(6 <= wait <= 8 for wait in waits[4:])
+
+
+def test_max_attempts_is_the_number_of_requests(server):
+    server.replies = [reply(503, {}, retry_after="0")]
+    with _config.override(max_attempts=2), pytest.raises(ProviderError, match="HTTP 503"):
+        _http.with_retries(lambda: events(server), cancel=threading.Event())
+    assert len(server.seen) == 2
 
 
 def test_final_errors_and_plain_values():
@@ -633,10 +675,71 @@ def test_a_reply_that_comes_after_the_cancel_is_dropped(server):
         if handler.connection.recv(1) == b"":
             gone.set()
 
-    server.replies = [late]
+    server.replies = [reply(200, b"data: 1\n\n"), late]
+    list(events(server))  # only a connection that is used again cannot be ended before the headers come
     cancel = threading.Event()
     threading.Timer(0.1, cancel.set).start()
     with pytest.raises(ProviderError, match="cancelled"):
         list(events(server, cancel))
     go.set()
     assert gone.wait(2)
+
+
+# ---------------------------------------------------------------- the network settings of the computer
+
+
+@pytest.fixture
+def network(monkeypatch):
+    """No client yet, and no proxy or certificate variable."""
+    monkeypatch.setattr(_http, "_client", None)
+    for name in list(os.environ):
+        if name.upper() in _http.NETWORK:
+            monkeypatch.delenv(name)
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "reason"),
+    [
+        ("SSL_CERT_FILE", "/nowhere/cacert.pem", "No such file"),
+        ("ALL_PROXY", "socks5://annette:hunter22@127.0.0.1:1", r'pip install "httpx2\[socks\]"'),
+        ("https_proxy", "foo://annette:hunter22@127.0.0.1:1", "address of a proxy is not valid"),
+        ("HTTP_PROXY", "http://annette:hunter22@proxy.example:port", "address of a proxy is not valid"),
+    ],
+)
+def test_network_settings_that_cannot_be_used_are_named(server, network, monkeypatch, name, value, reason):
+    monkeypatch.setitem(sys.modules, "socksio", None)
+    monkeypatch.setenv(name, value)
+    server.replies = [reply(200, b"data: 1\n\n")]
+    for call in (lambda: list(events(server)), lambda: _http.send("GET", server.url)):
+        with pytest.raises(
+            ProviderError, match=f"network settings of this computer cannot be used: .*{reason}"
+        ) as error:
+            call()
+        assert name in error.value.hint
+        assert not error.value.retryable
+        assert "annette" not in str(error.value)
+        assert "hunter22" not in str(error.value)
+    monkeypatch.delenv(name)
+    assert _http.send("GET", server.url).status_code == 200  # no new process is needed
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "llm.example.org"])
+def test_a_refused_certificate_is_final_and_says_what_to_do(host):
+    import httpx2
+
+    refused = httpx2.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate")
+    error = _http._unreachable(refused, f"https://{host}/v1", {})
+    assert f"{host} has a certificate that this computer does not trust: [SSL" in error.message
+    assert "SSL_CERT_FILE" in error.hint
+    assert not error.retryable
+
+
+@pytest.mark.parametrize("reason", ["“127.0.0.1” certificate is not trusted", "the host's certificate is not trusted"])
+def test_the_reason_the_system_gives_for_a_refused_certificate_is_plain_text(reason):
+    import ssl
+
+    import httpx2
+
+    # as the check of macOS and Windows raises it
+    refused = httpx2.ConnectError(str(ssl.SSLCertVerificationError(reason)))
+    assert _http._unreachable(refused, "https://127.0.0.1/v1", {}).message.endswith(f"does not trust: {reason}")

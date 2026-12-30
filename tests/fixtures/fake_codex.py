@@ -80,8 +80,9 @@ def run(steps, started):
             item("mcp_tool_call", event="item.started", **call, status="in_progress")
             params = {"name": step["tool"], "arguments": step.get("args", {})}
             message = {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": params}
-            answer = post(message, step.get("token"))
-            item("mcp_tool_call", **call, result=answer and answer.get("result"), status="completed")
+            result = (post(message, step.get("token")) or {}).get("result")
+            status = "failed" if result is None or result.get("isError") else "completed"
+            item("mcp_tool_call", **call, result=result, status=status)
         elif "say" in step:
             say(**step["say"])
         elif "usage" in step:

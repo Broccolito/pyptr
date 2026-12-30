@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextvars
 import io
+import os
 import random
 import re
+import tempfile
 import threading
 from pathlib import Path
 
@@ -13,13 +16,15 @@ from rich.cells import cell_len
 from rich.text import Text as Rich
 
 from pyptr import _config, _console, _evaluate, _redact, _ui
+from pyptr._console import markdown as _markdown
 from pyptr._console.grammar import approval, choices, clock, elapsed, mentions, more, parse
-from pyptr._console.markdown import MarkdownStream, clean, inline, render
-from pyptr._console.plain import Inline
-from pyptr._console.render import Call, Renderer, call_rows, context_left, spent, status_row
+from pyptr._console.markdown import MarkdownStream, inline, render
+from pyptr._console.plain import Boxed, Inline
+from pyptr._console.render import Call, Renderer, call_rows, context_left, save_images, spent, status_row
 from pyptr._errors import PyptrError
 from pyptr._gateway import peter
 from pyptr._providers.fake import fake
+from pyptr._session import new_session
 from pyptr._team import parallel
 from pyptr._types import (
     Answer,
@@ -28,6 +33,7 @@ from pyptr._types import (
     Delta,
     EvalResult,
     Event,
+    Image,
     Message,
     ModelInfo,
     Question,
@@ -37,6 +43,9 @@ from pyptr._types import (
     ToolResult,
     Usage,
 )
+from pyptr._ui import safe
+
+os.environ["MPLCONFIGDIR"] = os.path.join(tempfile.gettempdir(), "pyptr-tests-matplotlib")  # its font cache is slow
 
 
 @pytest.fixture(autouse=True)
@@ -127,6 +136,8 @@ def python(code: str) -> dict:
         ("```python\nx = 1\n```", "code", "x = 1", ""),
         ("```\n  x = 1\n  y\n```", "code", "x = 1\ny", ""),
         ("```py x\n```", "prompt", "```py x\n```", ""),
+        ("````\ns = '''\n```\n'''\n````\n\n", "code", "s = '''\n```\n'''", ""),
+        ("```py\nx = 1/0\n```\nWhy?", "prompt", "```py\nx = 1/0\n```\nWhy?", ""),
         ("```sql\nselect 1\n```", "prompt", "```sql\nselect 1\n```", ""),
         ('"""two\nlines"""', "prompt", "two\nlines", ""),
         ("/model opus", "command", "model", "opus"),
@@ -158,6 +169,9 @@ def test_parse(text, kind, body, args):
         ("```\nx", True),
         ("```\nx\n```", False),
         ("````\n```\n", True),
+        ("````\n```\nx", True),
+        ("```\nx\n```\nWhy does this fail?", False),
+        ("```\nx\n```\n", False),
         ('"""a', True),
         ('"""a"""', False),
         ('"""', True),
@@ -204,6 +218,13 @@ def test_choices():
     ]
     assert choices("1, mod", options, multi=True) == "mean, mode"
     assert choices("1, other", options, multi=True) == "1, other"
+
+
+@pytest.mark.parametrize("word", ["y", "Yes", "n", "no", "ok", "none"])
+def test_an_answer_by_itself_is_not_the_start_of_an_option(word):
+    options = [f"{word.lower()}rmalize them first", "Drop them"]
+    assert choices(word, options) == word and choices(f"2, {word}", options, multi=True) == f"2, {word}"
+    assert choices(word, [word.upper(), *options]) == word.upper()
 
 
 def test_times():
@@ -285,12 +306,36 @@ def test_the_line_in_progress_is_shown():
     assert plain(markdown.live) == "  | a"
 
 
-def test_long_code_is_not_highlighted_again_and_again():
+def test_long_code_is_not_highlighted_again_and_again(monkeypatch):
+    highlighted = []
+    monkeypatch.setattr(_markdown, "code", lambda text, *more: highlighted.append(text.count("\n") + 1) or Rich(text))
     markdown = MarkdownStream(lambda: 60)
     markdown.feed("```python\n")
-    for n in range(3000):
+    for n in range(300):
         markdown.feed(f"x{n} = {n}\n")
-    assert "x2999" in markdown.feed("x2999\n```\n")
+    assert len(highlighted) == 300 and max(highlighted) <= 61  # one line, and those that its colours depend on
+
+
+@pytest.mark.parametrize(("term", "blue"), [("xterm-256color", "a"), ("xterm", "b"), ("screen", "c")])
+def test_colours_are_the_same_in_a_terminal_that_does_not_name_its_256(monkeypatch, term, blue):
+    monkeypatch.delenv("COLORTERM", raising=False)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", term)
+    # GOLD and DIM but for the last digit: rich keeps the codes that a style was first written with.
+    gold, dim = _markdown.GOLD[:-1] + blue, _markdown.DIM[:-1] + blue
+    assert render(Rich("▌", gold)) == "  \x1b[38;5;179m▌\x1b[0m\n"
+    assert render(Rich("dim", dim)) == "  \x1b[38;5;244mdim\x1b[0m\n"
+
+
+def test_the_columns_of_a_table_are_aligned_as_marked():
+    table = "| name | n | mid |\n|:---|---:|:-:|\n| a | 1 | x |\n| bb | 1000 | y |\n| - | - | - |\n"
+    rows = "  name     n  mid\n  a        1   x\n  bb    1000   y\n  -        -   -\n"  # the last one is data
+    assert plain(stream(table)) == rows
+
+
+def test_a_long_word_in_a_table_is_whole():
+    rows = plain(stream(f"| a | b |\n|---|---|\n| x | {'w' * 80} |\n", width=40))
+    assert rows.count("w") == 80 and all(len(row) <= 42 for row in rows.split("\n"))
 
 
 def test_paths_stay_whole_and_words_wrap():
@@ -305,9 +350,20 @@ def test_paths_stay_whole_and_words_wrap():
     assert all(len(row) <= 50 for row in plain(markdown.live).split("\n"))
 
 
+def test_rows_are_text_in_a_kernel_too(monkeypatch):
+    monkeypatch.setattr("rich.console._is_jupyter", lambda: True)
+    assert plain(render(Rich("a row"), 40)) == "  a row\n"
+
+
+def test_no_text_is_lost_in_a_dumb_terminal(monkeypatch):
+    monkeypatch.setenv("TERM", "dumb")
+    path = "/" + "b" * 120
+    assert render(Rich(f"rm {path} end"), 100) == f"  rm {path} end\n"
+
+
 def test_text_cannot_drive_the_terminal():
-    assert clean("a\x1b[31m\x07\x9b\u202e\ud800\r\nb\tc") == "a<U+001B>[31m<U+0007><U+009B><U+202E><U+D800>\nb\tc"
-    assert clean("👩\u200d🔬 é") == "👩\u200d🔬 é"
+    assert safe("a\x1b[31m\x07\x9b\u202e\ud800\r\nb\tc") == "a<U+001B>[31m<U+0007><U+009B><U+202E><U+D800>\nb\tc"
+    assert safe("👩\u200d🔬 é") == "👩\u200d🔬 é"
     assert "\x1b[31m" not in stream("a\x1b[31mb") and "\x1b]" not in stream("```\n\x1b]0;x\x07\n```\n")
     assert inline("[bold]x[/bold]").plain == "[bold]x[/bold]"
 
@@ -369,6 +425,13 @@ def test_a_call_is_one_row_with_its_outcome_and_time():
     assert "    fit\n" in whole and "    line 8\n" in whole and "ctrl-o" not in whole
 
 
+def test_the_number_of_lines_left_out_is_whole_or_not_there():
+    code = "x = np.log10(cells.dose)\ny = 1\nz = 2"
+    call = Call("python", {"code": code}, result=ToolResult(value=EvalResult("ok", "")))
+    assert plain(call_rows(call, 61)) == "  ▎ python  x = np.log10(cells.dose)  (+2 more lines) · 0.0 s\n"
+    assert plain(call_rows(call, 60)) == "  ▎ python  x = np.log10(cells.dose) · 0.0 s\n"
+
+
 def test_a_narrow_terminal_keeps_the_outcome():
     call = Call(
         "python", {"code": "x = " + "1 + " * 50 + "1"}, result=ToolResult(value=EvalResult("ok", "")), seconds=1
@@ -408,10 +471,13 @@ def test_a_line_that_looks_like_the_head_of_a_diff_is_shown():
 def test_status_says_what_is_unknown():
     known, unknown = Usage(input=1000, output=200, cost=0.0042), Usage(input=1000, output=200)
     assert status_row("done", "m", [known], 0.824) == "done · m · 1 request · 1.2k tokens · $0.0042 · 82% context left"
-    assert spent([known, unknown]).endswith("unknown cost") and "$" not in spent([known, unknown])
+    assert spent([known, unknown]) == "2.4k tokens · at least $0.0042"
+    assert spent([known, Usage()]) == "at least 1.2k tokens · at least $0.0042 · 1 request not counted"
+    assert spent([unknown]) == "1.2k tokens · unknown cost"
     assert spent([Usage(input=1, output=1, cost=0.0)]) == "2 tokens"
     assert spent([Usage()]) == "unknown tokens · unknown cost"
     assert status_row("aborted", "m", []) == "stopped · the session is kept · m"
+    assert status_row("aborted", "m", [], single=True) == "stopped · pyptr.last() has the session · m"
     assert status_row("max_turns", "m", []) == "max turns · m"
 
 
@@ -463,12 +529,35 @@ def test_a_long_line_is_not_drawn_for_every_word(show):
 
 
 def test_figures_are_saved_and_named(show):
-    pytest.importorskip("matplotlib")
+    pytest.importorskip("matplotlib.font_manager")  # makes its cache here, not in the time of the call
     code = "import matplotlib\nmatplotlib.use('agg')\nimport matplotlib.pyplot as plt\nplt.plot([1, 2])\nplt.show()"
     term = show([python(code), "ok"], mode="yolo")
     path = re.search(r"    figure  (\S+)\n", term.text)[1]
     file = Path(path).absolute()
     assert file.read_bytes()[:4] == b"\x89PNG" and file.is_relative_to(_config.sessions_dir())
+
+
+def test_figures_of_an_unrecorded_session_stay_out_of_the_project(isolated, monkeypatch):
+    monkeypatch.setitem(_config.DEFAULTS, "record", True)
+    unrecorded = peter("hi", model=fake("x"), record=False)
+    [path] = save_images(unrecorded, [Image(b"1")])
+    assert Path(path) == _config.temporary() / unrecorded.id / "figure-1.png" and Path(path).read_bytes() == b"1"
+    assert not list(isolated.rglob("figure-*"))
+    recorded = peter("hi", model=fake("x"))
+    [path] = save_images(recorded, [Image(b"1")])
+    assert Path(path).absolute() == _config.sessions_dir() / recorded.file.stem / "figure-1.png"
+
+
+def test_the_folder_of_figures_is_listed_once(monkeypatch):
+    session = new_session(ns={}, model=fake("x"))
+    listed, glob = [], Path.glob
+    monkeypatch.setattr(Path, "glob", lambda self, pattern: listed.append(pattern) or glob(self, pattern))
+    first = [Path(path) for path in save_images(session, [Image(b"1")] * 2)]
+    first[0].with_name("figure-7.svg").write_bytes(b"")
+    first[0].with_name("figure-of-mine.png").write_bytes(b"")
+    more = [Path(path) for path in save_images(session, [Image(b"2")] * 2)]
+    assert [path.name for path in first + more] == [f"figure-{n}.png" for n in (1, 2, 8, 9)]
+    assert len(listed) == 2 and first[0].read_bytes() == b"1"
 
 
 def test_calls_made_by_code_are_not_rows_of_their_own(show):
@@ -658,7 +747,7 @@ def test_approval_view(show):
     text = term.text
     assert "  ▎ python  import os  (+16 more lines)\n    import os\n    x0 = 0\n" in text
     assert "    (+5 more lines · ? shows all)\n" in text
-    assert re.search(r"\n    \[3 delete\] os.remove\(.*\)\n    manual mode asks before .* · dangerous\n", text)
+    assert re.search(r"\n    os.remove\(.*\)\n    manual mode asks before .* · dangerous\n", text)
     assert "  ? Allow python?\n    y yes · a always (session) · p always (project) · n no, or n and what to" in text
     assert "    a and p allow python(fn:os.remove)\n" in text
     before, after = text.split("  > ?\n")
@@ -679,6 +768,14 @@ def test_code_with_tabs_is_shown_to_its_end():
     term, source = Terminal("n"), "if x:\n\tos.remove(a)\n\tshutil.rmtree(b)"
     Renderer(term).approve(Approval("python", "x", "because", source, 3, None))
     assert "    if x:\n        os.remove(a)\n        shutil.rmtree(b)\n" in term.text
+
+
+def test_a_long_line_that_needs_approval_is_shown_to_its_end():
+    source = f"df = compute({'a' * 50}, {'b' * 50}); wipe(df)"
+    for lines, row in ((source, "wipe(df)\n"), ("\n".join(["x"] * 13), "    (+1 more line · ? shows all)\n")):
+        term = Terminal("n")
+        Renderer(term).approve(Approval("python", "x", "because", lines, 3, None))
+        assert row in term.text
 
 
 def test_a_sub_agent_is_named_and_shows_its_own_code(show):
@@ -711,7 +808,8 @@ def test_a_question_of_the_model(show):
     model = fake([{"name": "ask", "args": {"questions": questions}}, "ok"])
     term = show(model, "2", "just so")
     assert "  ? Which one?\n     1  mean\n     2  median\n    A number or your own words\n  > 2\n" in term.text
-    assert "  ? Why?\n  > just so\n" in term.text and "▎ ask  Which one? · Why?" in term.text
+    assert "  ? Why?\n  > just so\n" in term.text and "▎ ask  Which one? · " in term.text
+    assert "  > 2\n    median\n" in term.text and "    just so\n" not in term.text.partition("  > just so\n")[2]
     assert "median" in str(model.requests[1].messages[-1]) and "just so" in str(model.requests[1].messages[-1])
 
 
@@ -742,6 +840,10 @@ def test_ui_is_for_terminals_only(monkeypatch):
     monkeypatch.setenv("TERM", "xterm")
     session = peter("x", run=False, model=fake())
     assert isinstance(_console.ui(session), Renderer)
+    peter("x", ns={}, model=fake([{"name": "python", "args": {"code": "print('row\\n' * 9)"}}, "ok"]))
+    assert "(+4 more lines)" in out.getvalue()  # no key shows them after a single call
+    _console.ui(session).emit(Event("run_end", session.id, data={"status": "aborted"}))
+    assert "stopped · pyptr.last() has the session · " in out.getvalue()  # the chat is not there to go on with it
     _config.config(verbose=False)
     assert _console.ui(session) is None
     _config.config(verbose=None)
@@ -750,6 +852,58 @@ def test_ui_is_for_terminals_only(monkeypatch):
     monkeypatch.setenv("TERM", "xterm")
     out = io.StringIO()
     assert _console.ui(session) is None
+
+
+def test_a_notice_from_the_background_starts_its_rows_at_the_left(monkeypatch):
+    """While the Python prompt waits, the terminal is raw: a line feed alone does not return to the first column."""
+    out = Tty()
+    monkeypatch.setattr(_evaluate, "real_stdout", lambda: out)
+    thread = threading.Thread(target=Inline().write, args=("one\ntwo\n",))
+    thread.start()
+    thread.join()
+    assert out.getvalue() == "one\r\ntwo\r\n"
+
+
+def test_the_box_of_positron_answers_and_nothing_typed_is_a_no(monkeypatch):
+    out, asked, answers = Tty(), [], ["a key", None]
+    monkeypatch.setattr(_evaluate, "real_stdout", lambda: out)
+    monkeypatch.setenv("COLUMNS", "61")
+
+    def box(prompt, password):
+        asked.append(password)
+        return answers.pop(0)
+
+    term = Boxed(box, contextvars.copy_context())
+    term.state = "python"
+    assert term.ask("Key?", True) == "a key" and term.ask("Allow it?") == "n"
+    assert asked == [True, False] and term.state == "python" and term.width() == 61 and "Allow it?" in out.getvalue()
+
+
+def test_a_replayed_answer_is_not_called_a_request(show, isolated, monkeypatch):
+    from pyptr._notebook import record
+
+    monkeypatch.setitem(_config.DEFAULTS, "record", True)
+    try:
+        texts = []
+        for script in ("One.", "Two."):
+            record("kept.ipynb")
+            term = show(script, ns={})
+            texts.append(term.text)
+        assert "One." in texts[1] and "done, replayed from a recording · fake" in texts[1]
+        assert "done · fake" in texts[0] and "replayed" not in texts[0]
+        ui, session = term.ui, term.session
+        monkeypatch.setattr(_ui, "FRONTENDS", [lambda session: ui])
+        term.text = ""
+        session("Now ask", model=fake("Three."))
+        assert "Three." in term.text and "done · fake" in term.text and "replayed" not in term.text
+    finally:
+        record(False)
+
+
+def test_a_stopped_replay_says_that_it_was_stopped():
+    session, term = new_session(ns={}, model=fake("x")), Terminal()
+    Renderer(term).emit(Event("run_end", session.id, data={"status": "aborted"}))
+    assert "stopped · the session is kept" in term.text and "replayed" not in term.text
 
 
 def test_a_single_call_redraws_only_its_last_rows(monkeypatch):

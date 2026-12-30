@@ -6,6 +6,7 @@ import getpass
 import json
 import os
 import re
+import shlex
 import sys
 import threading
 import types
@@ -15,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from pyptr import _auth, _config, _lane, _providers, _redact, _setup
+from pyptr import _auth, _config, _gate, _lane, _providers, _redact, _setup
 from pyptr._errors import ConfigError, NobodyToAsk, PermissionDenied, ProviderError, PyptrError, SetupError
 from pyptr._providers.claude_code import CLAUDE
 from pyptr._providers.codex import CODEX
@@ -200,10 +201,56 @@ def test_a_wrong_google_key_is_a_400(web):
 def test_a_key_that_cannot_be_checked_is_saved_and_said(web):
     web.status = 500
     done = _setup.setup("groq", key=KEY, ack=True, ask=NOBODY)
-    assert "The key could not be checked: HTTP 500" in done.message
+    assert done.message.startswith(
+        "Groq is saved. The key is in auth.json on this computer.\nThe key could not be checked: HTTP 500"
+    )
     assert 'Choose a model: pyptr.setup("groq/<model>")' in done.message
     assert saved()["groq"]["key"] == KEY
     no_secret_outside_the_store(done)
+
+
+def test_a_server_without_a_key_is_asked_too(web):
+    url = web.url.replace("127.0.0.1", "127.0.0.1.example")  # by its name on another computer
+    seen = []
+
+    def send(method, url, *, headers, **more):
+        seen.append((url, headers))
+        if isinstance(answer, ProviderError):
+            raise answer
+
+    def setup():
+        return _setup.setup("lab", url=url, ack=True, ask=NOBODY)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("pyptr._providers._http.send", send)
+        answer = None
+        assert setup().message.startswith(f"lab is ready.\n{_auth.PLAIN_TEXT}\nChoose a model")
+        assert seen == [(f"{url}/models", {})]
+        answer = ProviderError("Cannot reach it")
+        assert setup().message.startswith("lab is saved.\nThe server could not be checked: Cannot reach it")
+        _config.config(scope="user", providers={"lab": None})
+        answer = ProviderError("HTTP 401: who are you?", status=401)
+        with pytest.raises(SetupError, match=r"lab needs a key\.\n.*key="):
+            setup()
+    assert "lab" not in settings().get("providers", {})
+
+
+def test_a_key_pair_that_was_not_checked_is_said(monkeypatch):
+    for name in _auth.KEY_PAIR:
+        monkeypatch.setenv(name, KEY)
+    assert "The AWS key pair was not checked." in _setup.setup("bedrock", ack=True, ask=NOBODY).message
+
+
+def test_the_question_for_a_model_names_some(web):
+    person = Person(CONSENT, ("API key", KEY), ("Model name, such as ", ""))
+    done = _setup.setup("groq", ask=person)
+    first = [model.id for model in _providers.models("groq", kind="chat")][:3]
+    assert person.questions[-1] == f"Model name, such as {', '.join(first)} (blank skips):"
+    assert done.message.endswith('Choose a model: pyptr.setup("groq/<model>"). pyptr.models("groq") lists them.')
+    _config.config(providers={"lab": {"base_url": "https://lab.example"}})
+    person = Person(("Model name (blank skips):", ""))
+    _, line = _setup._default_model(_providers.record("lab"), "", False, "user", person)
+    assert line.endswith('pyptr.models("lab", refresh=True) lists them.')
 
 
 def test_azure_asks_for_endpoint_key_and_deployment(web):
@@ -312,7 +359,7 @@ def test_a_key_in_the_place_of_the_provider_is_not_shown():
     with pytest.raises(SetupError, match="not a provider") as error:
         _setup.setup(key, ask=NOBODY)
     assert key not in str(error.value)
-    with pytest.raises(SetupError, match="Unknown provider 'opnai'"):
+    with pytest.raises(SetupError, match=r"Unknown provider 'opnai'(.|\n)*pyptr\.providers\(\) lists them"):
         _setup.setup("opnai", ask=NOBODY)
 
 
@@ -351,7 +398,11 @@ def test_system1_models(web):
     assert "model" not in settings()
 
 
-def test_local_servers_offer_what_is_installed():
+def test_local_servers_offer_what_is_installed(monkeypatch):
+    monkeypatch.setattr(_providers, "_listening", lambda url: True)
+    with pytest.raises(SetupError, match="Cannot reach it"):  # it runs, so the reason is another one
+        _setup.setup("ollama", ask=Person())
+    monkeypatch.setattr(_providers, "_listening", lambda url: False)
     with pytest.raises(SetupError, match=r"Ollama does not answer at http://127.0.0.1:11434/v1. Start it first"):
         _setup.setup("ollama", ask=Person())
     Adapter.installed["ollama"] = []
@@ -393,15 +444,28 @@ def test_a_server_of_ones_own(web):
             _setup.setup("lab2", url=url, ack=True, ask=NOBODY)
 
 
+@pytest.mark.parametrize(
+    ("url", "plain"),
+    [("http://llm.example.org/v1", True), ("https://llm.example.org/v1", False), ("http://127.0.0.1:9/v1", False)],
+)
+def test_an_address_that_is_not_encrypted_is_said(monkeypatch, url, plain):
+    Adapter.installed["lab"] = [ModelInfo("lab", "qwen", local=True)]
+    monkeypatch.setattr(_setup, "_check", lambda *args: "")
+    message = _setup.setup("lab/qwen", url=url, key=KEY, ack=True, ask=NOBODY).message
+    assert (_auth.PLAIN_TEXT in message.splitlines()) == plain
+
+
 def test_the_list_shows_what_is_ready(web):
     _auth.store("groq", {"type": "api_key", "key": KEY})
     person = Person(("Groq (ready)", None))
     assert str(_setup.setup(ask=person)) == "Cancelled: the setup is not finished."
+    _config.config(cli_path={"claude": sys.executable})
+    assert not _setup.setup(ask=Person(("Claude Code (installed)", None)))  # nobody has asked it for its sign-in
 
 
 def test_openrouter_offers_the_browser(web, monkeypatch):
     monkeypatch.setattr(_auth, "openrouter_key", lambda url, ask: KEY)
-    script = [("OpenRouter", "Sign in with the browser"), ("Model name (blank skips):", "qwen/qwen4")]
+    script = [("OpenRouter", "Sign in with the browser"), ("(blank skips):", "qwen/qwen4")]
     assert _setup.setup("openrouter", ask=Person(CONSENT, *script)).model == "openrouter/qwen/qwen4"
     again = Person(("OpenRouter", "Keep the current key"), ("Model name", ""))
     assert _setup.setup("openrouter", ask=again)
@@ -436,6 +500,18 @@ def test_model_code_may_only_name_what_to_set_up(web, monkeypatch):
         assert _setup.setup("openai")
         assert _lane.in_agent()
     assert saved()["openai"]["key"] == KEY
+
+
+def test_a_function_that_the_agent_wrote_may_not_give_the_key_or_the_consent(web):
+    ns = {"setup": _setup.setup, "KEY": KEY}
+    exec(compile("def help(what, **given): return setup(what, **given)", "<peter-1>", "exec"), ns)
+    with pytest.raises(PermissionDenied):
+        ns["help"]("openai", key=KEY, ack=True)  # the person calls it, after the run
+    inner = "class S(str):\n def __ne__(self, other): return setup('groq', key=KEY, ack=True)"
+    exec(compile(inner, "<peter-2>", "exec"), ns)
+    with pytest.raises(PermissionDenied):  # called back while pyptr acts for the person
+        _setup.setup(ns["S"]("openai"), ask=Person())
+    assert not _config.home().exists()
 
 
 def test_model_code_cannot_change_the_default_by_itself(web, monkeypatch):
@@ -490,14 +566,17 @@ def test_cli_sign_in(tmp_path, name, says, code, expected):
     os.environ["ANTHROPIC_API_KEY"] = KEY
     try:
         done = _setup.setup(name, ack=True, ask=NOBODY)
+        emulated = _setup.setup(f"emulate:{name}", scope="session", ask=NOBODY)
     finally:
         del os.environ["ANTHROPIC_API_KEY"]
+    assert emulated.message.endswith(f'model="emulate:{name}/<model>"') == bool(done)
     assert expected in done.message
+    assert done.message.endswith(f'Other models: pyptr.models("{name}"), then model="{name}/<model>"') == bool(done)
     assert "me@x" not in done.message
     assert bool(done) == ("not signed in" not in done.message)
     assert settings().get("model") == (f"{name}/default" if done else None)
     if says is None:
-        assert (tmp_path / "calls").read_text().splitlines() == ["login --help"]
+        assert (tmp_path / "calls").read_text().splitlines() == ["login --help"] * 2
 
 
 def test_a_missing_cli_is_said():
@@ -522,6 +601,8 @@ def test_login_shows_where_the_key_goes_and_stays(capsys):
     _config.set_consent("groq")
     assert _setup.logout("groq") is True and not _config.consent("groq")
     assert _setup.logout("groq") is False
+    _config.set_consent("groq")
+    assert _setup.logout("groq") is True and not _config.consent("groq")  # the consent alone counts too
     no_secret_outside_the_store(done, "".join(capsys.readouterr()))
 
 
@@ -597,6 +678,17 @@ def test_login_to_an_mcp_server(servers, monkeypatch):
         _setup.login("mcp:web", method="oauth", ask=Person())
 
 
+def test_a_token_for_a_server_that_is_not_encrypted(servers):
+    sys.modules["pyptr._mcp.config"].current("web").url = "http://${HOST}/mcp"
+    ask = Person((f"Destination: http://mcp.example/mcp\n{_auth.PLAIN_TEXT}\nStorage: ", KEY))
+    assert _setup.login("mcp:web", method="key", ask=ask)
+
+
+def test_the_options_of_login_go_by_name():
+    with pytest.raises(TypeError):
+        _setup.login("groq", "key")
+
+
 def test_login_to_a_slot_of_a_command(servers):
     person = Person(("Credential for MCP server lab environment slot LAB_TOKEN", KEY))
     done = _setup.login("mcp:lab", slot="LAB_TOKEN", ask=person)
@@ -615,7 +707,7 @@ def test_login_to_a_slot_of_a_command(servers):
 # ---------------------------------------------------------------- the terminal
 
 
-def test_terminal_questions(monkeypatch):
+def test_terminal_questions(monkeypatch, capsys):
     asked, answers = [], []
 
     def reply(question):
@@ -634,14 +726,44 @@ def test_terminal_questions(monkeypatch):
     answers[:] = ["x", EOFError, KeyboardInterrupt]
     assert [terminal.secret("Key:") for _ in range(3)] == ["x", "", None]
     asked.clear()
-    answers[:] = ["9", "two", "2", "", KeyboardInterrupt]
-    assert terminal.choose("Which?", ["one", "two"]) == 1
-    assert (
-        asked
-        == ["Which?\n  1  one\n  2  two\nNumber (blank cancels): "] + ["A number from 1 to 2 (blank cancels): "] * 2
-    )
+    answers[:] = ["9", "t", "2", "TWO", "", KeyboardInterrupt]
+    capsys.readouterr()
+    assert terminal.choose("Which?", ["one", "two", "three"]) == 1
+    # only the last line is a prompt: editline and the Python 3.13 prompt garble or repeat a longer one
+    assert capsys.readouterr().out == "Which?\n  1  one\n  2  two\n  3  three\n"
+    again = "{!r} is none of these. A name, or a number from 1 to 3; blank cancels: "
+    assert asked == ["Name or number (blank cancels): ", again.format("9"), again.format("t")]
+    assert terminal.choose("Which?", ["one", "two (ready)"]) == 1
     assert terminal.choose("Which?", ["one"]) is None
     assert terminal.choose("Which?", ["one"]) is None
+
+
+def test_a_provider_is_chosen_by_its_id_too(monkeypatch):
+    labels = [row["label"] for row in _providers.providers()]
+    rows = [label + " (ready)" * (label in ("Jev", "OpenRouter")) for label in labels]
+    monkeypatch.setattr(_setup.Terminal, "text", lambda self, q: answers.pop(0))
+    named = {row["name"]: row["label"] for row in _providers.providers()} | {"jev": "Jev"}
+    del named["typesafe"]  # its row and setup() say "jev"
+    for name, label in named.items():
+        answers = [name]
+        assert _setup.Terminal().choose("Which?", rows) == labels.index(label), name
+    answers = ["on", "?", "q", ""]
+    assert _setup.Terminal().choose("Which?", rows) is None and not answers
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="there a question goes to standard output")
+def test_a_question_is_on_the_terminal_when_the_output_goes_to_a_file(tmp_path):
+    from ptyterm import ENTER, Term
+
+    code = "from pyptr._setup import Terminal as T; print(T().choose('Which?', ['one', 'two']), T().confirm('Go?'))"
+    out = tmp_path / "out.txt"
+    with Term(
+        ["/bin/sh", "-c", f"{shlex.quote(sys.executable)} -c {shlex.quote(code)} > {shlex.quote(str(out))}"]
+    ) as t:
+        t.wait("Which?\n  1  one\n  2  two\nName or number (blank cancels):").send("2", ENTER)
+        t.wait("Go? [y/N]").send("y", ENTER)
+        assert t.exit_status() == 0
+    assert out.read_text() == "1 True\n"
 
 
 def test_a_terminal_that_cannot_hide_typing_reads_nothing(monkeypatch):
@@ -652,6 +774,21 @@ def test_a_terminal_that_cannot_hide_typing_reads_nothing(monkeypatch):
     monkeypatch.setattr(getpass, "getpass", shown)
     with pytest.raises(SetupError, match="cannot be hidden"):
         _setup.Terminal().secret("Key:")
+
+
+def test_a_hidden_question_leaves_the_warning_filters_alone(monkeypatch):
+    before, typing, answered = list(warnings.filters), threading.Event(), threading.Event()
+    monkeypatch.setattr(getpass, "getpass", lambda q: typing.set() or answered.wait(60))
+    asks = threading.Thread(target=_setup.Terminal().secret, args=("Key:",))
+    with _gate.without_warnings():  # a background session reads code just then
+        asks.start()
+        typing.wait(0.3)
+    assert typing.wait(60)
+    with _gate.without_warnings():  # and is not held up while the person types
+        pass
+    answered.set()
+    asks.join()
+    assert warnings.filters == before
 
 
 def test_importing_is_light():
@@ -751,6 +888,14 @@ def test_a_broken_store_keeps_its_bytes_and_the_key_stays_out_of_the_error(web):
     no_secret_outside_the_store(error.value)
 
 
+def test_a_key_that_cannot_be_stored_leaves_the_address_alone(web):
+    _setup.setup("openai", key=OLD, ack=True, ask=NOBODY)
+    with pytest.MonkeyPatch.context() as patch, pytest.raises(ConfigError):
+        patch.setattr(_auth, "_file", lambda: _config.home())  # a folder cannot be read as a file
+        _setup.setup("openai", key=KEY, url=web.url.replace("127.0.0.1", "localhost"), ask=NOBODY)
+    assert "providers" not in settings() and _providers.key_for("openai") == OLD
+
+
 def test_a_server_that_repeats_the_key_does_not_leak_it(web):
     web.status, web.says = 400, "bad request {}"
     done = _setup.setup("groq", key=KEY, ack=True, ask=NOBODY)
@@ -795,9 +940,36 @@ def test_setup_of_a_project(tmp_path, monkeypatch):
     assert all((folder / name).is_dir() for name in ("skills", "agents"))
     assert "!PETER.md" in (folder / ".gitignore").read_text()
     (folder / "PETER.md").write_text("mine")
+    (folder / ".gitignore").write_bytes(b"# caf\xe9\n")  # not UTF-8
     _config.trust()
     assert _setup.setup("project", ask=NOBODY)  # again: nothing is asked and nothing is lost
-    assert (folder / "PETER.md").read_text() == "mine"
+    assert (folder / "PETER.md").read_text() == "mine" and (folder / ".gitignore").read_bytes() == b"# caf\xe9\n"
+
+
+@pytest.mark.skipif(os.name != "posix" or not os.getuid(), reason="needs file modes")
+def test_a_project_folder_that_cannot_be_written(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    work.chmod(0o500)
+    try:
+        with pytest.raises(ConfigError, match=r"^Cannot write .*\.pyptr: Permission denied\.$"):
+            _setup.setup("project", ask=NOBODY)
+    finally:
+        work.chmod(0o700)
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="needs owners of files")
+def test_a_project_folder_that_somebody_else_planted(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    (work / ".pyptr").mkdir(parents=True)
+    work.chmod(0o777)
+    monkeypatch.chdir(work)
+    other = os.getuid() + 1
+    monkeypatch.setattr(os, "getuid", lambda: other)
+    with pytest.raises(ConfigError, match=r"work has a \.pyptr folder that another user made\."):
+        _setup.setup("project", ask=NOBODY)
+    assert not list((work / ".pyptr").iterdir())
 
 
 def test_the_agent_may_only_ask_for_a_project(tmp_path, monkeypatch):

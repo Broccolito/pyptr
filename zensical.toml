@@ -61,6 +61,13 @@ font = false
 features = ["content.code.copy", "navigation.footer", "navigation.sections", "search.highlight", "toc.follow"]
 
 [[project.theme.palette]]
+media = "(prefers-color-scheme)"
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle = { icon = "lucide/sun-moon", name = "Switch to light" }
+
+[[project.theme.palette]]
 media = "(prefers-color-scheme: light)"
 scheme = "default"
 primary = "custom"
@@ -72,7 +79,7 @@ media = "(prefers-color-scheme: dark)"
 scheme = "slate"
 primary = "custom"
 accent = "custom"
-toggle = { icon = "lucide/sun", name = "Switch to light" }
+toggle = { icon = "lucide/sun", name = "Follow the system" }
 
 [project.markdown_extensions]
 attr_list = {}

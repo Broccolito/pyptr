@@ -6,13 +6,11 @@ import contextlib
 import json
 import os
 import re
-import tempfile
 import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -22,9 +20,9 @@ from .. import _config, _gate, _loop, _store, _text
 from .._redact import redact
 from .._tools.output import clean as printed
 from .._types import Answer, Approval, EvalResult, Event, Image, Question, ToolResult, Usage
-from .._ui import as_person
+from .._ui import as_person, safe
 from .grammar import approval, choices, counted, elapsed, spent
-from .markdown import BLUE, DIM, GOLD, RED, WIDTH, MarkdownStream, clean, code, render
+from .markdown import BLUE, DIM, GOLD, RED, WIDTH, MarkdownStream, code, render
 
 if TYPE_CHECKING:
     from .._session import Session
@@ -32,6 +30,7 @@ if TYPE_CHECKING:
 OUTPUT_ROWS = 5  # of what a call printed
 DIFF_ROWS = 12  # of a change, or of code that needs approval
 ERROR_ROWS = 6
+CTRL_O = "ctrl-o shows all"
 KEPT = 20  # calls that can be shown in full
 _TRIES = 5
 _FILES = re.compile(r"\A--- .*\n\+\+\+ .*\n")  # the head of a unified diff
@@ -56,34 +55,40 @@ class Call:
     @property
     def code(self) -> list[str]:
         """The lines of Python, without secrets."""
-        return clean(redact(str(self.args.get("code", "")))).strip("\n").split("\n") if self.name == "python" else []
+        return safe(redact(str(self.args.get("code", "")))).strip("\n").split("\n") if self.name == "python" else []
 
 
 # ---------------------------------------------------------------- rows
 
 
-def head(call: Call) -> Text:
-    """One row that says what a call does."""
+def head(call: Call, width: int, less: int = 2) -> Text:
+    """What a call does, on one line of the terminal with room for `less` more columns."""
     by = f"{call.by}  " if call.by else ""
     row = Text.assemble(("▎ ", GOLD), by, (_name(call.name), "bold"), "  ", no_wrap=True)
     if lines := call.code:
         first = next((line for line in lines if line.strip()), "")
-        return row.append_text(code(first)).append(_more(len(lines) - 1), DIM)
-    if call.name == "ask":
-        asked = [str(x.get("question")) for x in call.args.get("questions") or () if isinstance(x, dict)]
-        return row.append(clean(redact(" · ".join(asked))).replace("\n", " "))
-    return row.append(clean(call.preview).replace("\n", " "))
+        more = _more(len(lines) - 1)
+        if row.append_text(code(first)).cell_len + len(more) <= _room(width, less):
+            row.append(more, DIM)
+    else:
+        row.append(safe(call.preview).replace("\n", " "))
+    _cut(row, width, less)
+    return row
+
+
+def _room(width: int, less: int) -> int:
+    return max(20, min(width, WIDTH + 2) - less)
 
 
 def _cut(row: Text, width: int, less: int) -> None:
     """Keep a row on one line of the terminal, with room for `less` more columns."""
     row.expand_tabs()
-    row.truncate(max(20, min(width, WIDTH + 2) - less), overflow="ellipsis")
+    row.truncate(_room(width, less), overflow="ellipsis")
 
 
 def _named(member: str) -> str:
     """The name of a member on one row. It can be a label from the data."""
-    return " ".join(clean(member).split())
+    return " ".join(safe(member).split())
 
 
 def _name(name: str) -> str:
@@ -94,7 +99,7 @@ def _more(lines: int) -> str:
     return f"  (+{counted(lines, 'more line')})" if lines > 0 else ""
 
 
-def call_rows(call: Call, width: int, *, whole: bool = False) -> str:
+def call_rows(call: Call, width: int, *, whole: bool = False, how: str = CTRL_O) -> str:
     """A finished call: one row with its outcome and time, then a few rows of its output, its change or its error."""
     result = call.result or ToolResult()
     value = result.value if isinstance(result.value, EvalResult) else None
@@ -106,18 +111,16 @@ def call_rows(call: Call, width: int, *, whole: bool = False) -> str:
     else:
         outcome, style = ("failed", RED) if failed else (_outcome(value, diff, result.details), DIM)
     tail = Text(" · ".join(["", *filter(None, [outcome, elapsed(call.seconds)])]), style)
-    top = head(call)
-    _cut(top, width, 2 + tail.cell_len)
-    rows = [render(top.append_text(tail), width)]
+    rows = [render(head(call, width, 2 + tail.cell_len).append_text(tail), width)]
     if whole:
         rows += [render(part, width, 4) for part in _whole(call, value, diff)]
     elif call.refused or failed:
         if not call.declined:
             rows.append(render(Text(_error(result, value), DIM if call.refused else RED), width, 4))
     elif diff:
-        rows += _folded(diff_text(diff), DIFF_ROWS, width)
+        rows += _folded(diff_text(diff), DIFF_ROWS, width, how)
     elif value:
-        rows += _folded(Text(_output(value.output)), OUTPUT_ROWS, width)
+        rows += _folded(Text(_output(value.output)), OUTPUT_ROWS, width, how)
     rows += [render(Text(f"figure  {path}", DIM), width, 4) for path in call.images]
     return "".join(rows)
 
@@ -128,7 +131,7 @@ def _outcome(value: EvalResult | None, diff: str, details: dict[str, Any]) -> st
         return "stopped"
     if value:
         kinds = (("+", value.changes.added), ("~", value.changes.modified), ("-", value.changes.removed))
-        return clean("  ".join(f"{mark} {some(names)}" for mark, names in kinds if names))
+        return safe("  ".join(f"{mark} {some(names)}" for mark, names in kinds if names))
     if diff:
         first = [line[:1] for line in diff.split("\n")]
         return f"+{first.count('+')} -{first.count('-')}"
@@ -140,7 +143,7 @@ def some(names: Sequence[str], most: int = 4) -> str:
 
 
 def _output(text: str) -> str:
-    return clean(redact(printed(text))).strip("\n")
+    return safe(redact(printed(text))).strip("\n")
 
 
 def _error(result: ToolResult, value: EvalResult | None) -> str:
@@ -154,11 +157,11 @@ def _error(result: ToolResult, value: EvalResult | None) -> str:
 def diff_text(diff: str) -> Text:
     """The lines of a unified diff in color."""
     styles = {"+": BLUE, "-": RED}
-    return Text("\n").join(Text(line, styles.get(line[:1], DIM)) for line in clean(diff).strip("\n").split("\n"))
+    return Text("\n").join(Text(line, styles.get(line[:1], DIM)) for line in safe(diff).strip("\n").split("\n"))
 
 
-def _folded(text: Text, most: int, width: int) -> list[str]:
-    """The first rows, each on one line, and how many there are more."""
+def _folded(text: Text, most: int, width: int, how: str) -> list[str]:
+    """The first rows, each on one line, how many there are more, and how to see them."""
     if not text.plain:
         return []
     lines = list(text.split("\n", allow_blank=True))
@@ -166,7 +169,8 @@ def _folded(text: Text, most: int, width: int) -> list[str]:
         _cut(line, width, 4)
     rows = [render(Text("\n").join(lines[:most]), width, 4)]
     if len(lines) > most:
-        rows.append(render(Text(f"(+{len(lines) - most} more lines · ctrl-o shows all)", DIM), width, 4))
+        more = " · ".join(filter(None, [f"+{counted(len(lines) - most, 'more line')}", how]))
+        rows.append(render(Text(f"({more})", DIM), width, 4))
     return rows
 
 
@@ -175,7 +179,7 @@ def _whole(call: Call, value: EvalResult | None, diff: str) -> Iterable[Text]:
     if call.code:
         yield code("\n".join(call.code))
     elif not diff:
-        yield Text(clean(redact(json.dumps(call.args, ensure_ascii=False, indent=2, default=repr))), DIM)
+        yield Text(safe(redact(json.dumps(call.args, ensure_ascii=False, indent=2, default=repr))), DIM)
     if diff:
         yield diff_text(diff)
     elif text := _output(value.output if value else call.result.text if call.result else call.output):
@@ -183,13 +187,17 @@ def _whole(call: Call, value: EvalResult | None, diff: str) -> Iterable[Text]:
         yield Text(text)
 
 
-def status_row(status: str, model: str, rows: Sequence[Usage], left: float | None = None) -> str:
-    """The end of a run: how it ended, the model, the requests, the tokens and the cost."""
-    says = "stopped · the session is kept" if status == "aborted" else status.replace("_", " ")
+def status_row(
+    status: str, model: str, rows: Sequence[Usage], left: float | None = None, *, single: bool = False
+) -> str:
+    """The end of a run: how it ended, the model, the requests, the tokens and the cost. `single`: not in a chat."""
+    says = status.replace("_", " ")
+    if status == "aborted":
+        says = f"stopped · {'pyptr.last() has the session' if single else 'the session is kept'}"
     parts = [says, model, counted(len(rows), "request") if rows else "", spent(rows)]
     if left is not None:
         parts.append(f"{left:.0%} context left")
-    return clean(" · ".join(filter(None, parts)))
+    return safe(" · ".join(filter(None, parts)))
 
 
 def context_left(session: Session) -> float | None:
@@ -219,15 +227,12 @@ def save_images(session: Session, images: Sequence[Image]) -> list[str]:
     """Write figures into the folder of the session. Returns the paths, short where that is possible."""
     if not images:
         return []
-    if _config.get("record"):
-        folder = _config.sessions_dir() / (session.file.stem if session.file else session.root.id)
-    else:
-        folder = Path(tempfile.gettempdir()) / f"pyptr-{session.root.id}"
+    folder = _config.sessions_dir() / session.file.stem if session.file else _config.temporary() / session.root.id
     paths = []
     with contextlib.suppress(OSError):
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        for image in images:
-            number = next(n for n in count(1) if not any(folder.glob(f"figure-{n}.*")))
+        taken = [int(file.stem[7:]) for file in folder.glob("figure-*.*") if file.stem[7:].isdecimal()]
+        for number, image in enumerate(images, max(taken, default=0) + 1):
             path = folder / f"figure-{number}.{image.media_type.rpartition('/')[2]}"
             path.write_bytes(image.data)
             paths.append(os.path.relpath(path) if path.is_relative_to(Path.cwd()) else str(path))
@@ -238,10 +243,13 @@ def save_images(session: Session, images: Sequence[Image]) -> list[str]:
 
 
 class Renderer:
-    """Shows what happens in a run and asks the person. `term` writes the rows and reads the answers."""
+    """Shows what happens in a run and asks the person. `term` writes the rows and reads the answers.
 
-    def __init__(self, term: Any, *, can_ask: bool = True) -> None:
-        self.term, self.can_ask = term, can_ask
+    `how` says how to see all of a call. It is empty for a single call.
+    """
+
+    def __init__(self, term: Any, *, can_ask: bool = True, how: str = CTRL_O) -> None:
+        self.term, self.can_ask, self.how = term, can_ask, how
         self.calls: deque[Call] = deque(maxlen=KEPT)
         self.sent: list[str] = []  # steering messages whose receipt is shown
         self.kind = ""  # of the block that was written last
@@ -273,7 +281,7 @@ class Renderer:
 
     def say(self, text: Any, style: str = "", *, kind: str = "notice") -> None:
         """Write rows of plain text, dim unless a style is given."""
-        self._put(kind, render(Text(clean(str(text)), style or DIM), self.term.width()))
+        self._put(kind, render(Text(safe(str(text)), style or DIM), self.term.width()))
 
     def error(self, text: str) -> None:
         self.say(f"error: {text}", RED, kind="error")
@@ -297,6 +305,10 @@ class Renderer:
     def _on_run_start(self, event: Event) -> None:
         self._said.clear()
         self.ended, self.term.spent = False, ""
+        session = _store.live.get(event.session)
+        run = session._run if session is not None else None
+        # A program that runs the tools itself reads nothing before its answer is done.
+        self.term.steering = not getattr(run and run.provider, "runs_tools", False)
         self._doing("thinking")
 
     def _on_request(self, event: Event) -> None:
@@ -336,7 +348,7 @@ class Renderer:
             self._put("thinking", self._dim(thought))
 
     def _dim(self, line: str, *, whole: bool = True) -> str:
-        return render(Text(clean(line), DIM), self.term.width(), 4, whole=whole)
+        return render(Text(safe(line), DIM), self.term.width(), 4, whole=whole)
 
     def _on_message(self, event: Event) -> None:
         message = event.data["message"]
@@ -374,10 +386,8 @@ class Renderer:
     def _show(self, call: Call) -> None:
         """The call while it runs, with the end of its output."""
         width = self.term.width()
-        row = head(call)
-        _cut(row, width, 2)
         last = _output("\n".join(call.output.rstrip("\n").rsplit("\n", OUTPUT_ROWS)[-OUTPUT_ROWS:]))
-        rows = [render(row, width), *_folded(Text(last), OUTPUT_ROWS, width)]
+        rows = [render(head(call, width), width), *_folded(Text(last), OUTPUT_ROWS, width, self.how)]
         self._put("call", "", "".join(rows).rstrip("\n"))
 
     def _on_tool_end(self, event: Event) -> None:
@@ -393,7 +403,7 @@ class Renderer:
                 call.images = save_images(session, images)
             self.calls.append(call)
             self.term.drain()  # what C code printed goes before the row
-            self._put("call", call_rows(call, self.term.width(), whole=_everything()))
+            self._put("call", call_rows(call, self.term.width(), whole=_everything(), how=self.how))
             self._doing("thinking")
         self._stop_if_wanted(event)
 
@@ -425,7 +435,7 @@ class Renderer:
         if data["text"] in self.sent:
             self.sent.remove(data["text"])
         else:  # sent by code
-            self.term.write(f"{'steer' if data['kind'] == 'steer' else 'next'}> {clean(data['text'])}\n")
+            self.term.write(f"{'steer' if data['kind'] == 'steer' else 'next'}> {safe(data['text'])}\n")
 
     def _on_usage(self, event: Event) -> None:
         session = _store.live.get(event.session)
@@ -455,7 +465,10 @@ class Renderer:
         self.ended, self.term.state = True, ""
         if session is not None:
             rows = session._run.rows if session._run else []
-            self.say(status_row(status, session.model, rows, context_left(session)), kind="status")
+            if not session._run and status != "aborted":
+                status += ", replayed from a recording"
+            row = status_row(status, session.model, rows, context_left(session), single=not self.how)
+            self.say(row, kind="status")
 
     # ---- questions
 
@@ -476,11 +489,11 @@ class Renderer:
         cut = self._put_request(request, call, width)
         always = " · a always (session) · p always (project)" if rule else ""
         rows = [
-            render(Text(f"? {clean(who)}Allow {clean(_name(request.tool))}?", "bold"), width),
+            render(Text(f"? {safe(who)}Allow {safe(_name(request.tool))}?", "bold"), width),
             render(Text(f"y yes{always} · n no, or n and what to do instead"), width, 4),
         ]
         if rule:
-            rows.append(render(Text(f"a and p allow {clean(rule)}", DIM), width, 4))
+            rows.append(render(Text(f"a and p allow {safe(rule)}", DIM), width, 4))
         question = "".join(rows)
         for _ in range(_TRIES):
             text = self.term.ask(question)
@@ -508,33 +521,34 @@ class Renderer:
     def _put_request(self, request: Approval, call: Call, width: int) -> bool:
         """Show what needs approval. Returns whether a part of it was left out."""
         self._close()
-        row = head(call)
+        row = head(call, width)
         said = row.plain
-        _cut(row, width, 2)
         rows, cut = [render(row, width)], False
         text = self._detail(request, call)
         lines = text.split("\n", allow_blank=True)
-        shown = clean(request.summary)
+        shown = safe(request.summary)
         if text.plain.strip() not in ("", shown) and (len(lines) > 1 or text.plain not in said):
             cut = len(lines) > DIFF_ROWS
             rows.append(render(Text("\n").join(lines[:DIFF_ROWS]), width, 4))
             if cut:
-                rows.append(render(Text(f"(+{len(lines) - DIFF_ROWS} more lines · ? shows all)", DIM), width, 4))
+                rows.append(
+                    render(Text(f"(+{counted(len(lines) - DIFF_ROWS, 'more line')} · ? shows all)", DIM), width, 4)
+                )
         if shown not in said:
             rows.append(render(Text(shown), width, 4))
         level = _gate.LABELS[request.level] if 0 <= request.level < len(_gate.LABELS) else ""
-        rows.append(render(Text(" · ".join(filter(None, [clean(request.reason), level])), DIM), width, 4))
+        rows.append(render(Text(" · ".join(filter(None, [safe(request.reason), level])), DIM), width, 4))
         self._put("question", "".join(rows))
         return cut
 
     @staticmethod
     def _detail(request: Approval, call: Call) -> Text:
         if request.tool == "python":
-            text = code(clean(request.detail).strip("\n"))
+            text = code(safe(request.detail).strip("\n"))
         elif request.tool == "edit":
             text = diff_text(request.detail)
         else:
-            text = Text(clean(request.detail).strip("\n"))
+            text = Text(safe(request.detail).strip("\n"))
         text.no_wrap = False  # a person who approves has to see all of a long line
         return text
 
@@ -542,8 +556,8 @@ class Renderer:
         return as_person(lambda: [self._ask(question) for question in questions])
 
     def _ask(self, question: Question) -> str:
-        width, options = self.term.width(), [clean(option) for option in question.options]
-        rows = [render(Text(f"? {clean(question.question)}", "bold"), width)]
+        width, options = self.term.width(), [safe(option) for option in question.options]
+        rows = [render(Text(f"? {safe(question.question)}", "bold"), width)]
         rows += [render(Text(f"{n:>2}  {option}"), width, 4) for n, option in enumerate(options, 1)]
         if options:
             hint = "Numbers, separated by commas, or your own words" if question.multi else "A number or your own words"
@@ -552,8 +566,11 @@ class Renderer:
         self._put("question", "", " ")  # a blank row before the first question
         text = self.term.ask("".join(rows))
         self._blank = False
-        return choices(text, question.options, multi=question.multi)
+        answer = choices(text, question.options, multi=question.multi)
+        if answer != text.strip():  # what is understood is seen
+            self.say(f"  {answer}", kind="question")
+        return answer
 
     def secret(self, question: str) -> str | None:
         """An answer that is not shown while it is typed. `setup()` asks for keys with it."""
-        return as_person(lambda: self.term.ask(render(Text(f"? {clean(question)}", "bold"), self.term.width()), True))
+        return as_person(lambda: self.term.ask(render(Text(f"? {safe(question)}", "bold"), self.term.width()), True))

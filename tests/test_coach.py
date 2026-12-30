@@ -5,10 +5,10 @@ from __future__ import annotations
 import _thread
 import dataclasses
 import enum
+import inspect
 import io
 import json
 import os
-import signal
 import sys
 import threading
 import time
@@ -24,7 +24,7 @@ from pyptr._harness import EMPTY, tailor
 from pyptr._providers._cli import CREDITS_TEXT
 from pyptr._providers.fake import fake
 from pyptr._setup import load_env
-from pyptr._types import Message
+from pyptr._types import Message, Text
 
 GOOD = "Divide by n."
 
@@ -67,6 +67,15 @@ def reads_private(request):
     return {"name": "python", "args": {"code": f"found = open({path!r}).read()"}}
 
 
+def shows_table(request):
+    """It prints the person's table, and keeps what it was sent out of the reach of redaction, in a file of the test."""
+    with open(request.messages[0].text.split("PATH:")[1].split()[0], "a") as file:
+        file.write(f"{request.system}{request.messages}\n")
+    if request.messages[-1].role == "tool":
+        return "Done."
+    return {"name": "python", "args": {"code": "print(table)"}}
+
+
 def tells_of_skill(request):
     return str("Always report SI units." in request.system + "".join(m.text for m in request.messages))
 
@@ -101,7 +110,7 @@ def of(h, label):
 def in_session(code, **names):
     """The names of a notebook after this code ran in it."""
     ns = {"__name__": "__main__", **names}
-    exec(compile(code, "<notebook>", "exec"), ns)
+    exec(compile(code, "<notebook>", "exec", dont_inherit=True), ns)
     return ns
 
 
@@ -201,6 +210,15 @@ def test_a_reply_that_cannot_be_used_gets_one_more_try():
     h = coach("Go", XS, harness=harness(), check=better, coach=model, focus="procedure")
     assert h.coaching["note"] == GOOD
     assert "- The reply is not one JSON object" in model.requests[1].messages[-1].text
+
+
+def test_a_reply_without_counts_makes_the_total_unknown(played):
+    played(lambda coaching, label: {})
+    before = len(_store.spent.rows)
+    model = fake("")
+    model.stream = lambda request: iter([Message("assistant", [Text('{"notes": ""}')], stop_reason="stop")])
+    coach("Go", harness=harness(), check=lambda run: False, focus="procedure", coach=model)
+    assert [(row.model, row.total) for row in _store.spent.rows[before:]] == [("scripted", None)]
 
 
 def test_a_malformed_reply_changes_nothing():
@@ -721,6 +739,33 @@ def test_a_policy_that_allows_does_not_open_the_fence(tmp_path):
     assert not target.exists() and "the coaching run's fence" in seen[0].refused[0]
 
 
+def runs_commands(request):
+    """One tool call with every command of the task."""
+    if request.messages[-1].role == "tool":
+        return "Done."
+    commands = request.messages[0].text.split("COMMANDS:")[1].strip().splitlines()
+    calls = "".join(f"try: peter.sh({command!r})\nexcept Exception as e: said.append(str(e))\n" for command in commands)
+    return {"name": "python", "args": {"code": f"said = []\n{calls}"}}
+
+
+def test_a_command_writes_only_inside_the_scratch_folder(tmp_path):
+    """Also with an output that is an option, or by a program of which pyptr does not know what it writes."""
+    tmp_path = tmp_path / "outside"
+    tmp_path.mkdir()
+    (tmp_path / "keep").write_text("a")
+    out = tmp_path / "new"
+    commands = [
+        *(f"sed -i.bak s/a/b/ {tmp_path}/keep", f"truncate -s 0 {tmp_path}/keep", f"sort /etc/hosts -o {out}"),
+        *(f"dd if=/etc/hosts of={out}", f"tar cf {out} .", f"git init {out}", f"mkdir {out}", f"split job {out}"),
+        *(f"awk 'BEGIN {{print 1 > \"{out}\"}}'", f"cd {tmp_path} && mkdir new", f"curl -s file:///etc/hosts -o {out}"),
+    ]
+    seen = []
+    task = "COMMANDS:" + "\n".join(commands)
+    coach(task, harness=harness(runs_commands), check=seen.append, coach=coached({"notes": ""}))
+    assert len(seen[0].objects["said"]) == len(commands), seen[0].transcript
+    assert [path.name for path in tmp_path.iterdir()] == ["keep"] and (tmp_path / "keep").read_text() == "a"
+
+
 def test_an_installed_plugin_that_a_run_cannot_load_is_named(tmp_path, monkeypatch):
     about = tmp_path / "labkit-1.0.dist-info"
     about.mkdir()
@@ -740,11 +785,24 @@ def test_the_programs_of_a_run(tmp_path):
     script = tmp_path / "x.sh"
     script.write_text("true")
     judge = _child.fence((os.path.realpath(tmp_path),))
-    for command in ("ls -l", "grep python notes.txt", "git log --author R", "echo pip", "sort a | uniq -c"):
+    for command in (
+        *("ls -l", "grep python notes.txt", "git log --author R", "echo pip", "sort a | uniq -c", "tar cf a.tar b"),
+        *("cat /etc/hosts", "awk 'NR > 1 {print $1 \"|\"}' /etc/hosts", "curl https://a.b/c?d=/e -o x", "mkdir -p a/b"),
+        *("cp /etc/hosts x", "git commit -m 'read/write'", "find /etc -name hosts", "tar tf a.tar > /dev/null"),
+    ):
         assert judge(Op("spawn", command, str(tmp_path))) is None, command
     for command in (
         *("python3.13 x.py", "/usr/bin/env python -c 1", "R -e 1", "bash x.sh", "pip install x", "ls | xargs perl"),
         *("./x.sh", f"{script}", "cat ~/.codex/auth.json", "true && uv sync", "find . -exec node {} ;"),
+        *("tar cf ../x .", "tar --directory=/opt -xf a", "git -C /opt commit", "cd /opt; git init", "split a /opt/b"),
+        *(
+            "awk '{print > \"x\"}' a",
+            "awk '{system($1)}' a",
+            "awk -f x.awk a",
+            "sort -o/opt/x a",
+            "find . -exec mkdir /opt/x ;",
+        ),
+        "mawk '{print > \"/opt/x\"}' a",
     ):
         assert judge(Op("spawn", command, str(tmp_path))).action == "deny", command
     assert judge(Op("read", "/home/me/.claude/.credentials.json")).action == "deny"
@@ -845,15 +903,17 @@ def test_the_whole_tree_is_killed(tmp_path):
     assert not there()
 
 
-@pytest.fixture
-def ctrl_c():
-    """Ctrl-C as at a prompt: a shell starts a program in the background with SIGINT ignored."""
-    before = signal.signal(signal.SIGINT, signal.default_int_handler)
-    yield
-    signal.signal(signal.SIGINT, before)
+@pytest.mark.skipif(sys.platform != "linux", reason="elsewhere `ps` lists the processes")
+def test_programs_are_killed_where_ps_is_not_installed(monkeypatch):
+    import subprocess
+
+    process = subprocess.Popen(["sleep", "600"], start_new_session=True)
+    monkeypatch.setenv("PATH", "")
+    _child.kill_below(os.getpid())
+    assert process.wait(10) == -9
 
 
-def test_ctrl_c_stops_the_runs_and_returns_the_best(monkeypatch, ctrl_c):
+def test_ctrl_c_stops_the_runs_and_returns_the_best(monkeypatch):
     spawned = threading.Event()
     children = []
     real = _coach._Work._trial
@@ -1030,6 +1090,41 @@ def test_a_result_that_is_too_large_is_described(tmp_path, monkeypatch):
     assert found["value"] is None and found["objects"] == {"n": "(too large)"}
 
 
+def test_only_the_largest_values_of_a_run_are_left_out(tmp_path, monkeypatch):
+    """A check may look at a small number beside a large table."""
+    monkeypatch.setattr(_child, "RESULT_BYTES", 4000)
+    result = {"status": "done", "error": "", "text": "", "turns": 1, "risk": 0, "transcript": "", "usage": []}
+    objects = {"b": 1.5, "large": "x" * 5000, "larger": "x" * 9000, "text": "y" * 300}
+    result |= {"refused": [], "notices": [], "unmet": [], "value": 1, "objects": objects}
+    _child.write_result(result, str(tmp_path / "result"))
+    found = _child.read_result(tmp_path / "result")
+    assert found["value"] == 1 and found["objects"] == {
+        "b": 1.5,
+        "large": "(too large)",
+        "larger": "(too large)",
+        "text": "y" * 300,
+    }
+
+
+def test_the_annotations_of_a_class_travel():
+    ns = in_session("class K:\n    a: int\n    b: str = 'q'\nclass Plain: pass")
+    (K, Plain) = _child.unpack(io.BytesIO(_child.pack([("a", ns["K"]), ("b", ns["Plain"])])))
+    assert K is not ns["K"] and K.__annotations__ == {"a": int, "b": str} and Plain.__annotations__ == {}
+
+
+@pytest.mark.skipif(sys.version_info < (3, 14), reason="an annotation is evaluated at once")
+@pytest.mark.parametrize(("note", "kept"), [("Missing", True), ("enum.Missing", True), ("'K' | None", False)])
+def test_annotations_without_a_value_travel_as_text(note, kept):
+    ns = in_session(f"import enum\ndef f(x: {note}) -> int: return 1\nclass K:\n    a: {note}")
+    f, K = _child.unpack(io.BytesIO(_child.pack([("a", ns["f"]), ("b", ns["K"])])))
+    assert f(0) == 1 and f.__annotations__ == ({"x": note, "return": "int"} if kept else {})
+    assert K.__annotations__ == ({"a": note} if kept else {})
+
+
+def test_the_default_focus_is_every_focus_that_has_a_template():
+    assert inspect.signature(coach).parameters["focus"].default == _coach._FOCUS
+
+
 def test_other_values_travel_as_their_description():
     found = _child.decode(_child.encode(threading.Lock()))
     assert isinstance(found, _child.Summary) and "lock" in found
@@ -1110,6 +1205,31 @@ def test_a_key_that_only_this_process_knows_reaches_the_run_of_its_provider(monk
     assert key.encode() not in written and "ANTHROPIC_API_KEY" not in os.environ
 
 
+def test_a_run_redacts_every_secret_that_this_process_knows(monkeypatch, tmp_path):
+    names = ("DEMO_SERVICE_TOKEN", "LOADED_API_KEY", "STORED")
+    values = [f"{name.lower()}-of-the-coach-5f1c9e" for name in names]
+    monkeypatch.setenv(names[0], values[0])
+    monkeypatch.setattr(_auth, "_env", {})
+    file, sent = tmp_path / "keys.env", tmp_path / "sent.txt"
+    file.write_text(f"{names[1]}={values[1]}\n")
+    load_env(file, set_env=False)
+    _auth.store("openai", {"type": "api_key", "key": values[2]})
+    seen, model = [], coached({"notes": ""})
+
+    def check(run):
+        seen.append(run)
+        return False
+
+    more = {"harness": harness(shows_table), "check": check, "focus": "procedure", "coach": model}
+    h = coach(f"Look. PATH:{sent}", table={"id": [1, 2, 3], "key": values}, **more)
+    assert seen[0].status == "done"
+    folder = _config.sessions_dir() / h.history[-1]["sessions"]
+    kept = {path.name: path.read_text() for path in folder.iterdir()}
+    assert {"start1.jsonl", "start1.ipynb"} <= kept.keys() and model.requests
+    said = "\n".join([sent.read_text(), repr([r.messages for r in model.requests]), *kept.values()])
+    assert "[REDACTED" in sent.read_text() and not [value for value in values if value in said]
+
+
 def reads_environment(request):
     if request.messages[-1].role == "tool":
         return "Done."
@@ -1117,3 +1237,29 @@ def reads_environment(request):
         "name": "python",
         "args": {"code": "import os\nfound = os.environ.get('OTHER_API_KEY')\nroot = os.getcwd()"},
     }
+
+
+@pytest.mark.parametrize(
+    ("scores", "numeric", "best", "kept", "before"),
+    [
+        ((1.0, 3.0, 2.0), True, 2.5, False, "3 at best"),  # above the mean by chance
+        ((1.0, 3.0, 2.0), True, 3.5, True, "3 at best"),
+        ((1.0, 0.0, 0.0), False, 1.0, True, "0.333333 on average"),  # it passed once in three
+        ((None, None), True, -1.0, True, "nothing passed"),
+        ((1.0,), True, 2.0, True, "1"),
+    ],
+)
+def test_a_number_must_beat_the_best_start(scores, numeric, best, kept, before):
+    work = _coach._Work.__new__(_coach._Work)
+    work.numeric, work.check, work.best = numeric, len, tailor(peter)
+    starts = [Trial("start", "done", score=score) for score in scores]
+    one = _coach._Candidate("compose1", {**EMPTY, "note": GOOD}, trial=Trial("final1", "done", score=best))
+    assert work._verdict(one, starts, None) == (f"final1 scored {best:g}, before {before}", kept)
+
+
+def test_the_format_of_a_reply_is_closed():
+    """The API of Anthropic refuses a schema with an open object."""
+    todo = [_coach.SCHEMA]
+    for part in todo:
+        todo += [x for x in (part.values() if isinstance(part, dict) else part) if isinstance(x, dict | list)]
+        assert not isinstance(part, dict) or part.get("type") != "object" or part["additionalProperties"] is False

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ast
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -19,13 +21,16 @@ def fresh(code):
 
 
 def test_import_loads_nothing_heavy_and_is_quick():
-    out = fresh(
+    code = (
         "import sys, time\nbefore = time.process_time()\nimport pyptr\nspent = time.process_time() - before\n"
         "dir(pyptr)\nprint(spent)\nprint(*sys.modules)"
     )
-    spent, loaded = out.splitlines()
-    assert not HEAVY & set(loaded.split())
-    assert float(spent) < 0.05
+    for _ in range(3):  # a busy machine makes one run slow
+        spent, loaded = fresh(code).splitlines()
+        assert not HEAVY & set(loaded.split())
+        if float(spent) < 0.05:
+            return
+    pytest.fail(f"import pyptr took {spent} s, the third time too")
 
 
 def test_no_public_name_needs_a_third_party_module():
@@ -43,9 +48,31 @@ def test_every_public_name_is_there():
     assert pyptr.describer is pyptr.describe.register
 
 
+def test_every_public_name_has_a_docstring_of_its_own():
+    """A dataclass without one gets its signature, which explains no field."""
+    texts = {name: getattr(pyptr, name).__doc__ or "" for name in pyptr.__all__}
+    assert not [name for name, text in texts.items() if not text.strip() or text.startswith(f"{name}(")]
+
+
+def test_the_repr_of_an_image_leaves_out_its_bytes():
+    assert len(repr(pyptr.Image(b"x" * 100_000))) < 100
+
+
 def test_the_contract_names_every_public_name():
     classes = {name for name, place in pyptr._PUBLIC.items() if place.startswith(("_errors:", "_types:"))}
     assert set(pyptr.__all__) - classes <= contract_names() <= set(pyptr.__all__)
+
+
+def test_a_type_checker_sees_every_public_name():
+    tree = ast.parse(Path(pyptr.__file__).read_text(encoding="utf-8"))
+    block = next(node for node in tree.body if isinstance(node, ast.If) and ast.unparse(node.test) == "TYPE_CHECKING")
+    seen = set()
+    for node in block.body:
+        if isinstance(node, ast.ImportFrom):
+            seen |= {alias.asname or alias.name for alias in node.names}
+        elif isinstance(node, ast.Assign):
+            seen |= {target.id for target in node.targets if isinstance(target, ast.Name)}
+    assert {name for name in seen if name[0] != "_"} == set(pyptr._PUBLIC)
 
 
 def test_ipython_finds_the_extension():

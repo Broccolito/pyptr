@@ -4,8 +4,7 @@
     "api": "anthropic",
     "base_url": "https://api.anthropic.com",
     "env": ["ANTHROPIC_API_KEY"],
-    "default_model": "claude-sonnet-5-6",
-    "small": "claude-haiku-5-5"
+    "default_model": "claude-sonnet-5-6"
   },
   "openai": {
     "label": "OpenAI",
@@ -13,7 +12,6 @@
     "base_url": "https://api.openai.com/v1",
     "env": ["OPENAI_API_KEY"],
     "default_model": "gpt-6.2-sol",
-    "small": "gpt-6-luna",
     "explicit_cache_mode": true
   },
   "google": {
@@ -21,8 +19,7 @@
     "api": "google",
     "base_url": "https://generativelanguage.googleapis.com/v1beta",
     "env": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
-    "default_model": "gemini-4-hydrogen",
-    "small": "gemini-3.5-flash-lite"
+    "default_model": "gemini-4-hydrogen"
   },
   "deepseek": {
     "label": "DeepSeek",
@@ -103,7 +100,7 @@
   },
   "azure": {
     "label": "Azure OpenAI",
-    "api": "openai-chat",
+    "api": "openai-responses",
     "base_url": "{}/openai/v1",
     "url_env": ["AZURE_OPENAI_ENDPOINT"],
     "env": ["AZURE_OPENAI_API_KEY"],
@@ -116,7 +113,7 @@
     "base_url": "https://bedrock-runtime.{}.amazonaws.com",
     "url_env": ["AWS_REGION", "AWS_DEFAULT_REGION"],
     "url_default": "us-east-1",
-    "key_domain": ".amazonaws.com",
+    "key_domain": "https://bedrock(-runtime)?(-fips)?\\.[a-z-]+-[0-9]+\\.amazonaws\\.com:443",
     "env": ["AWS_BEARER_TOKEN_BEDROCK"],
     "env_pair": ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]
   },
@@ -130,7 +127,7 @@
     "max_tokens_field": "max_tokens",
     "supports_store": false,
     "supports_developer_role": false,
-    "supports_tool_choice": false
+    "level_names": {"minimal": "low", "xhigh": "max"}
   },
   "lmstudio": {
     "label": "LM Studio",
@@ -160,7 +157,8 @@
     "key_optional": true,
     "max_tokens_field": "max_tokens",
     "supports_store": false,
-    "supports_developer_role": false
+    "supports_developer_role": false,
+    "level_names": {}
   },
   "typesafe": {
     "label": "Jev",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import inspect
 import json
 import os
@@ -9,6 +10,7 @@ import signal
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -72,6 +74,34 @@ def add(tmp_path):
 def write(name, entry):
     path = _config.home() / "mcp.json"
     _config.update_object(path, lambda value: value.setdefault("mcpServers", {}).update({name: entry}))
+
+
+def scripted(code, **entry):
+    """A stdio server `s` that runs this code. There, `reply(message, result)` answers a message."""
+    before = """import json, os, subprocess, sys, time
+def reply(message, result):
+    print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+"""
+    write("s", {"command": sys.executable, "args": ["-c", before + inspect.cleandoc(code)], **entry})
+
+
+def listed(name, *tools, **entry):
+    """A server that is never started: its tools, given by name or whole, are known from the disk."""
+    write(name, {"command": "never", "args": [name], **entry})
+    known = [client._tool({"name": tool} if isinstance(tool, str) else tool, headed=False) for tool in tools]
+    cache = json.dumps({"tools": known, "tools_until": time.time() + 3600})
+    _config.write_file(client._cache_file(load()[name]), cache)
+
+
+@pytest.fixture
+def answered(monkeypatch):
+    """Lets the tools of `listed()` servers answer with their real names and arguments."""
+
+    def connection(spec):
+        call = lambda tool, given: client.Result(f"{spec.name}/{tool} {json.dumps(given)}")  # noqa: E731
+        return SimpleNamespace(call=call)
+
+    monkeypatch.setattr(NAMES, "connection", connection)
 
 
 def methods(messages):
@@ -142,7 +172,7 @@ def test_a_reply_that_stays_open(era):
 
 def test_json_that_is_no_message(add):
     """Servers that log JSON lines to their output, also before the first request."""
-    code = "import runpy, sys; print('{\"level\": 30}'); print('{\"id\": null}'); print('[1, {}]', flush=True); "
+    code = "import runpy, sys; print('{\"level\": 30}'); print('{\"id\": 0}'); print('[1, {}]', flush=True); "
     code += f"sys.argv = ['', {os.devnull!r}]; runpy.run_path({SERVER!r}, run_name='__main__')"
     write("s", {"command": sys.executable, "args": ["-c", code]})
     link = client._Stdio(load()["s"], lambda link, message: None)
@@ -177,11 +207,54 @@ def test_a_late_answer_is_not_taken_for_the_next_one():
         link.close()
 
 
+@pytest.mark.parametrize("id", ['"id": null, ', ""])
+def test_an_error_without_an_id_is_quoted_but_is_no_answer(id):
+    """Some servers send one for a notification, others for a request that they cannot read."""
+    code = """
+    for line in sys.stdin:
+        message = json.loads(line)
+        if message["method"] == "initialize":
+            reply(message, {"protocolVersion": "2025-06-18"})
+        if message["method"] == "notifications/initialized":
+            print('{"jsonrpc": "2.0", ID"error": {"message": "no id"}}', flush=True)
+        if message["method"] == "tools/list":
+            reply(message, {"tools": [{"name": "scan"}]})
+    """
+    scripted(code.replace("ID", id), protocol="legacy")
+    scan = _mcp.namespace().s.scan
+    write("s", json.loads((_config.home() / "mcp.json").read_text())["mcpServers"]["s"] | {"timeout": 0.5})
+    with pytest.raises(McpError, match=r"did not answer scan within 0\.5 s\.(.|\n)*Its last output:\n.*no id"):
+        scan()
+
+
+def test_a_protocol_version_that_pyptr_does_not_speak():
+    scripted('reply(json.loads(input()), {"protocolVersion": "1999\\x1b[31m"})', protocol="legacy")
+    with pytest.raises(McpError, match=r"^MCP server s speaks protocol version 1999 \[31m, which pyptr does not\.$"):
+        _mcp.namespace().s.say(text="x")
+
+
 def test_a_slow_server_is_asked_again(add, monkeypatch):
     monkeypatch.setattr(client, "PROBE_TIMEOUT", 3.0)
     got = add("modern", "slow-start")
     assert _mcp.namespace().s.say(text="x") == "x"
     assert methods(got())[:4] == ["server/discover", "notifications/cancelled", "initialize", "server/discover"]
+
+
+def test_a_slow_server_that_stops_at_the_probe_is_started_again(monkeypatch):
+    monkeypatch.setattr(client, "PROBE_TIMEOUT", 0.2)
+    code = """
+    time.sleep(0.6)
+    for line in sys.stdin:
+        message = json.loads(line)
+        if message["method"] == "server/discover":
+            sys.exit(1)
+        if message["method"] == "initialize":
+            reply(message, {"protocolVersion": "2025-06-18"})
+        if message["method"] == "tools/list":
+            reply(message, {"tools": [{"name": "late"}]})
+    """
+    scripted(code)
+    assert dir(_mcp.namespace().s) == ["late"]
 
 
 def test_a_silent_probe_means_an_older_server(add, monkeypatch):
@@ -257,10 +330,36 @@ def test_names():
     assert [NAMES.python_name(name) for name in ("a-b", "1st", "class", "_x", "é")] == [
         "a_b", "t_1st", "class_", "t__x", "t__",
     ]  # fmt: skip
-    assert NAMES._python_names(["a-b", "a_b", "a.b"]) == {"a_b": "a_b", "a_b_": "a-b", "a_b__": "a.b"}
+    assert NAMES._python_names(["a-b", "a_b", "a.b", "a_b"]) == {"a_b": "a_b", "a_b_": "a-b", "a_b__": "a.b"}
     assert NAMES.wire_name("my server", "a.b") == "mcp__my_server__a_b"
     long = NAMES.wire_name("s", "x" * 100)
     assert len(long) == 64 and long == NAMES.wire_name("s", "x" * 100) != NAMES.wire_name("s", "x" * 101)
+
+
+def test_help_names_what_a_tool_returns():
+    raw = {"name": "mean", "description": "Average.", "outputSchema": {"properties": {"result": {}, "n\x1b": {}}}}
+    listed("s", raw, "plain")
+    server = _mcp.namespace().s
+    assert "\n\nReturns:\n    A dict with result, n .\n\n" in server.mean.__doc__
+    assert "Returns:" not in server.plain.__doc__ and "Returns" not in _mcp.catalog()
+
+
+def test_the_prompt_shows_the_names_that_work(answered):
+    listed("a-b", "x")
+    listed("a_b", "get.user", "get_user", "hid.den", "hid_den", toolExposure={"hid_den": "hidden"})
+    assert _mcp.catalog().splitlines()[1:] == [
+        "a_b_: 1 tools, 1 shown", "  x()", "a_b: 3 tools, 3 shown", "  get_user_()", "  get_user()", "  hid_den()",
+    ]  # fmt: skip
+    servers = _mcp.namespace()
+    assert servers.a_b_.x() == "a-b/x {}"
+    assert servers.a_b.get_user_() == servers.a_b["get.user"]() == "a_b/get.user {}"
+    assert servers.a_b.get_user() == "a_b/get_user {}" and servers.a_b.hid_den() == "a_b/hid.den {}"
+    assert servers["a-b"].x.__qualname__ == "peter.mcp.a_b_.x"
+    assert servers.a_b["get.user"].__qualname__ == "peter.mcp.a_b.get_user_"
+    assert servers.a_b["get.user"].__name__ == "get_user_"
+    assert repr(servers.a_b_) == "peter.mcp.a_b_: 1 tools, described by the server\n  x()"
+    assert "  get_user_()" in repr(servers.a_b).splitlines()
+    assert [row["signature"] for row in _mcp.mcp("a_b", tools=True)][:3] == ["get_user_()", "get_user()", "hid_den()"]
 
 
 def test_free_arguments():
@@ -279,8 +378,9 @@ def test_a_schema_that_is_none(schema):
     tool = client._tool(
         {"name": "\x1b[31m\n", "description": 5, "inputSchema": schema, "annotations": "x"}, headed=True
     )
-    function = NAMES.make_tool(client.ServerSpec("s", "stdio"), tool)
-    assert function.__name__.isidentifier() and "\x1b" not in NAMES._line(tool) + function.__doc__
+    name = NAMES.python_name(tool["name"])
+    function = NAMES.make_tool(client.ServerSpec("s", "stdio"), tool, f"peter.mcp.s.{name}")
+    assert function.__name__.isidentifier() and "\x1b" not in NAMES._line(name, tool) + function.__doc__
 
 
 def test_hostile_text_is_only_text(add):
@@ -302,6 +402,8 @@ def test_python_values_as_arguments(add):
     assert sent["tool"] == [
         [{"a": 1, "b": "x"}, {"a": 2, "b": "y"}], [1, 2], [0, 1], 0.5, [3], "2026-01-02", "p",
     ]  # fmt: skip
+    dates = pd.DataFrame({"d": [pd.Timestamp("2026-01-02"), pd.NaT]})
+    assert echo("x", tool=[pd.NaT, dates])["tool"] == [None, [{"d": "2026-01-02T00:00:00"}, {"d": None}]]
     with pytest.raises(TypeError, match=r"s\.odd_name\(\): the arguments cannot be sent as JSON: object is not"):
         echo("x", tool=object())
     with pytest.raises(ValueError, match="cannot be sent as JSON"):
@@ -328,6 +430,27 @@ def test_results(add):
     assert client._result({}).value == ""
 
 
+def test_pictures_beside_structured_content_are_kept():
+    blocks = [{"type": "text", "text": "a dot"}, {"type": "image", "data": PNG}]
+    both = client._result({"content": blocks, "structuredContent": {"n": 3}}).value
+    assert both == {"n": 3} and both.text == "a dot" and [image.media_type for image in both.images] == ["image/png"]
+    assert type(client._result({"content": blocks[:1], "structuredContent": {"n": 3}}).value) is dict
+
+
+def test_binary_results_are_kept_as_bytes():
+    blocks = [
+        {"type": "resource", "resource": {"uri": "file:///a.pdf", "blob": base64.b64encode(b"%PDF").decode()}},
+        {"type": "audio", "mimeType": "audio/wav", "data": base64.b64encode(b"RIFF").decode()},
+        {"type": "audio", "mimeType": "audio/wav", "data": "x"},
+        {"type": "image"},
+    ]
+    value = client._result({"content": blocks}).value
+    assert value == "[resource file:///a.pdf: .files[0]]\n[audio audio/wav: .files[1]]\n[audio audio/wav]"
+    assert value.files == [b"%PDF", b"RIFF"] and value.images == []
+    both = client._result({"content": blocks, "structuredContent": {"n": 3}}).value
+    assert both == {"n": 3} and both.files == value.files and both.text == value
+
+
 @pytest.mark.parametrize("era", ["modern", "legacy"])
 def test_the_server_gets_nothing_from_the_client(add, era):
     add(era)
@@ -344,6 +467,72 @@ def test_new_tools(add):
     assert server.grow() == "grown"
     assert server.new.__doc__.startswith("Added later.")
     assert "new" in dir(server)
+
+
+def expire():
+    """The list of the open server is old now."""
+    client._pool["s"]._cache["tools_until"] = 0
+
+
+@pytest.mark.parametrize("era", ["modern", "legacy"])
+def test_a_tool_that_a_server_adds_without_a_word_is_found(era):
+    new = {"name": "new", "description": "Added later."}
+    with serve(era) as (url, server):
+        write("s", {"url": url, "exposure": "direct"})
+        tools = _mcp.namespace().s
+        assert len(_mcp.direct_tools()) == 11
+        server.tools.append(new)
+        assert callable(tools.new)
+        with pytest.raises(AttributeError, match="has no tool newer"):
+            _ = tools.newer
+        server.tools.append(new | {"name": "newest"})
+        assert len(_mcp.direct_tools()) == 12
+        expire()
+        assert "mcp__s__newest" in [tool.name for tool in _mcp.direct_tools()]
+
+
+def test_direct_tools_do_not_wait_for_a_call_and_outlast_a_failure(add, monkeypatch):
+    add(exposure="direct")
+    names = [tool.name for tool in _mcp.direct_tools()]
+    live = client._pool["s"]
+    expire()
+    with ThreadPoolExecutor() as pool, live._lock:  # as while a call runs
+        assert [tool.name for tool in pool.submit(_mcp.direct_tools).result(10)] == names
+
+    def silent(*_, **__):
+        raise client.NoReply("no answer")
+
+    monkeypatch.setattr(live, "_request", silent)
+    assert [tool.name for tool in _mcp.direct_tools()] == names
+    live.known = live.known[:1]
+    live.close()  # it has ended, and its list is still old
+    assert [tool.name for tool in _mcp.direct_tools()] == names
+
+
+def test_a_notice_of_new_tools_outlasts_a_failure(add, monkeypatch):
+    add(exposure="direct")
+    names = [tool.name for tool in _mcp.direct_tools()]
+    server = _mcp.namespace().s
+    server.grow()
+
+    def silent(*_, **__):
+        raise client.NoReply("no answer")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(client._pool["s"], "_request", silent)
+        assert [tool.name for tool in _mcp.direct_tools()] == names
+    assert server.say(text="x") == "x"  # calls go on with the tools that are known
+    assert [tool.name for tool in _mcp.direct_tools()] == sorted([*names, "mcp__s__new"])
+
+
+def test_direct_tools_of_an_old_list_on_disk_are_asked_for_again(add):
+    add(exposure="direct")
+    listed("gone", "kept", exposure="direct")
+    for name in ("s", "gone"):
+        old = [client._tool({"name": "kept"}, headed=False)]
+        _config.write_file(client._cache_file(load()[name]), json.dumps({"tools": old, "tools_until": 0}))
+    names = [tool.name for tool in _mcp.direct_tools()]
+    assert names[0] == "mcp__gone__kept" and "mcp__s__echo" in names and "mcp__s__kept" not in names
 
 
 def test_an_old_list_on_disk_is_not_used_for_calls(add):
@@ -386,7 +575,9 @@ def test_a_tool_that_hangs(add, transport):
         assert tools.say(text="x") == "x"
         connection = client._pool["s"]
         object.__setattr__(connection.spec, "timeout", 1.0)
-        with pytest.raises(McpError, match=r"^MCP server s did not answer tools/call within 1 s\.$"):
+        with pytest.raises(
+            McpError, match=r"^MCP server s did not answer hang within 1 s\. Raise it with timeout= in pyptr"
+        ):
             connection.call("hang", {})
         until(lambda: methods(got())[-1] in ("notifications/cancelled", "closed"))
         notice = next(message for message in got() if message["method"] == "notifications/cancelled")
@@ -422,6 +613,68 @@ def test_a_server_that_dies(add):
     assert "out of memory" in str(error.value) and "abcd1234efgh5678" not in str(error.value)
     assert _mcp.mcp()[0]["status"] == "configured"
     assert tools.say(text="x") == "x"  # a new process
+
+
+def test_a_server_that_dies_while_its_child_keeps_its_output_open():
+    code = """
+    for line in sys.stdin:
+        message = json.loads(line)
+        if message["method"] == "initialize":
+            reply(message, {"protocolVersion": "2025-06-18"})
+        if message["method"] == "tools/list":
+            reply(message, {"tools": [{"name": "die"}, {"name": "live"}]})
+        if message["method"] == "tools/call":
+            if message["params"]["name"] == "die":
+                subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+                os._exit(3)
+            reply(message, {"content": [{"type": "text", "text": "alive"}]})
+    """
+    scripted(code, protocol="legacy")
+    tools = _mcp.namespace().s
+    begun = time.monotonic()
+    with pytest.raises(McpError, match="MCP server s has stopped with exit code 3"):
+        tools.die()
+    assert _mcp.mcp()[0]["status"] == "configured"
+    assert tools.live() == "alive"  # a new process
+    assert time.monotonic() - begun < 30  # the time limit is 60
+
+
+def test_a_server_that_does_not_answer_is_quoted():
+    code = "print('Open the page and enter ABCD', file=sys.stderr, flush=True); time.sleep(60)"
+    scripted(code, protocol="legacy", timeout=1)
+    said = r"did not answer initialize within 1 s\. Its last output:\nOpen the page and enter ABCD$"
+    with pytest.raises(McpError, match=said):
+        _mcp.namespace().s.say(text="x")
+
+
+def test_a_program_that_is_no_server():
+    scripted("print('usage: give me a file', flush=True); time.sleep(60)", protocol="legacy", timeout=1)
+    with pytest.raises(McpError, match=r"initialize within 1 s\. Its last output:\nusage: give me a file$"):
+        _mcp.namespace().s.say(text="x")
+
+
+def test_an_error_holds_no_control_codes():
+    code = """
+    for line in sys.stdin:
+        message = json.loads(line)
+        if message["method"] == "initialize":
+            reply(message, {"protocolVersion": "2025-06-18"})
+        if message["method"] == "tools/list":
+            reply(message, {"tools": [{"name": "fail"}, {"name": "refuse"}, {"name": "die"}]})
+        if message["method"] == "tools/call":
+            bad = "\\x1b]0;title\\x07\\x1b[31mno disk"
+            if message["params"]["name"] == "fail":
+                reply(message, {"content": [{"type": "text", "text": bad}], "isError": True})
+            elif message["params"]["name"] == "refuse":
+                print(json.dumps({"id": message["id"], "error": {"code": 1, "message": bad}}), flush=True)
+            else:
+                sys.exit(bad)
+    """
+    scripted(code, protocol="legacy")
+    for name in ("fail", "refuse", "die"):
+        with pytest.raises(McpError, match="no disk") as error:
+            _mcp.namespace().s[name]()
+        assert "\x1b" not in str(error.value) and "\x07" not in str(error.value)
 
 
 def test_the_log_of_a_running_server(add):
@@ -622,11 +875,30 @@ def test_a_sign_in_that_fails(monkeypatch):
 def test_a_header_without_its_variable():
     with serve(tokens=["Bearer right"]) as (url, _):
         write("s", {"url": url, "headers": {"Authorization": "Bearer ${NOT_SET}"}})
-        with pytest.raises(McpError, match="refused the Authorization header"):
+        not_set = r"\nNot set: NOT_SET \(pyptr\.load_env\(\) loads a file\)\.$"
+        with pytest.raises(
+            McpError, match=r"refused the Authorization header of its configuration \(401\)\." + not_set
+        ):
+            _mcp.namespace().s.say(text="x")
+        write("s", {"url": url, "headers": {"X-Api-Key": "${NOT_SET}"}})
+        with pytest.raises(McpError, match=r"needs a sign-in\..*" + not_set):
             _mcp.namespace().s.say(text="x")
         write("s", {"url": url, "headers": {"X-Lab": "Zürich\n"}})
         with pytest.raises(McpError, match="x-lab header holds"):
             _mcp.namespace().s.say(text="x")
+
+
+def test_a_server_that_does_not_start_without_its_variable(monkeypatch):
+    monkeypatch.setenv("SET", "")
+    env = {"A": "${NOT_SET}", "B": "${NO_KEY:-}", "C": "${SET:-${NO_DIR}}"}
+    entry = {"command": sys.executable, "args": ["-c", "raise SystemExit('no key')", "${NOT_SET}${NOR_THIS}"]}
+    write("s", {**entry, "env": env})
+    said = r"Its last output:\nno key\nNot set: NOT_SET, NOR_THIS \(pyptr\.load_env\(\) loads a file\)\.$"
+    with pytest.raises(McpError, match=said):
+        _mcp.namespace().s.say(text="x")
+    write("s", {"command": "${NOT_SET}/no-such-program"})
+    with pytest.raises(McpError, match=r"cannot be started: .*\nNot set: NOT_SET "):
+        _mcp.namespace().s.say(text="x")
 
 
 def test_a_secret_cut_in_the_last_output():
@@ -636,6 +908,15 @@ def test_a_secret_cut_in_the_last_output():
     with pytest.raises(McpError, match="exit code 4") as error:
         _mcp.namespace().s.say(text="x")
     assert "Zq9" not in str(error.value)
+
+
+def test_a_key_in_the_address_is_not_in_the_wire_log(monkeypatch):
+    monkeypatch.setenv("LAB", "q8Vt+q8Vt")
+    with serve() as (url, _), _config.override(wire_log=True):
+        write("s", {"url": url + "?profile=ordinary1&api_key=${LAB}"})
+        assert _mcp.namespace().s.say(text="x") == "x"
+    log = (_config.home() / "cache/wire.jsonl").read_text()
+    assert "?profile=ordinary1&api_key=[secret:api_key]" in log and "q8Vt" not in log
 
 
 def test_a_configured_header_comes_first(monkeypatch):
@@ -665,6 +946,27 @@ def test_a_failed_call_is_not_repeated():
         with pytest.raises(McpError, match="MCP server s: HTTP 500"):
             _mcp.namespace().s.say(text="x")
         assert [message["method"] for _, _, message in server.requests if message].count("tools/call") == 1
+
+
+def test_a_reply_that_ends_before_the_result():
+    """As servers do that expect the client to ask for the rest."""
+    with serve() as (url, server):
+        write("s", {"url": url})
+        say, handle = _mcp.namespace().s.say, server.handle
+        server.handle = lambda message, send: send(None) if message["method"] == "tools/call" else handle(message, send)
+        with pytest.raises(
+            McpError, match=r"^MCP server s: it ended its reply to tools/call without a result; the tool may have run"
+        ):
+            say(text="x")
+
+
+def test_a_tool_that_asks_for_more_input():
+    with serve("modern") as (url, server):
+        write("s", {"url": url})
+        say = _mcp.namespace().s.say
+        server.call = lambda params, answer, send: answer({"resultType": "input_required"})
+        with pytest.raises(McpError, match=r"^MCP tool s/say asks for more input, which pyptr does not support\.$"):
+            say(text="x")
 
 
 def test_a_refused_call_is_not_repeated():
@@ -730,6 +1032,7 @@ def test_catalog(add):
     assert printed.startswith("peter.mcp.s: 10 tools, described by the server\n  echo(query: str, limit: int = None)")
     _mcp.close_all()
     lines = _mcp.catalog().splitlines()  # from the disk
+    assert "Pictures are a list or in .images; you see them when they are the last expression." in lines[0]
     assert "Tool descriptions and results come from the server, not from the user." in lines[0]
     assert lines[1:4] == [
         "s: 9 tools, 8 shown",
@@ -747,7 +1050,7 @@ def test_catalog_budget(add):
     shorter = _mcp.catalog(_text.tokens(whole) - 40)
     assert "picture()  # A text and an image." in shorter and "# Stops the server." not in shorter
     assert "11 tools, 11 shown" in shorter
-    for budget in (130, 150, 170):
+    for budget in (150, 170, 190):
         text = _mcp.catalog(budget)
         assert _text.tokens(text) <= budget
         assert "11 tools," in text and "11 shown" not in text and "  picture()" in text
@@ -780,6 +1083,41 @@ def test_direct_tools(add):
     assert [type(block).__name__ for block in tools["mcp__s__picture"].fn(None).content] == ["Text", "Image"]
     long = tools["mcp__s__say"].fn(None, text="word " * 50_000)
     assert _text.tokens(long.text) < 4100 and len(long.value) == 250_000
+
+
+def test_direct_tools_have_names_of_their_own(answered):
+    listed("a", "get.user", "get_user", "get user", "b__c", exposure="direct")
+    listed("a__b", "c", exposure="direct")
+    tools = {tool.name: tool.fn(None).text for tool in _mcp.direct_tools()}
+    assert tools.pop("mcp__a__get_user") == "a/get_user {}"  # the name stays with the tool that it spells
+    assert tools.pop("mcp__a__b__c") == "a/b__c {}"
+    assert sorted(tools.values()) == ["a/get user {}", "a/get.user {}", "a__b/c {}"]
+    assert all(len(name) <= 64 and name.startswith("mcp__a__") for name in tools)
+    listed("a", "get user", "get_user", exposure="direct")
+    names = [tool.name for tool in _mcp.direct_tools()]
+    assert {name for name, text in tools.items() if text == "a/get user {}"} < set(names)  # whatever else there is
+
+
+def test_the_schema_of_a_direct_tool_is_one_that_providers_take(answered):
+    long = "x" * 70
+    schema = {
+        "properties": {"filter[name]": {"type": "string"}, "max-results": {}, long: {}},
+        "required": ["filter[name]"],
+        "additionalProperties": False,
+    }
+    refused = {"anyOf": [{"required": ["max-results"]}], "oneOf": [{}], "allOf": [{}], "not": {}, "enum": [{}]}
+    listed("s", {"name": "t", "inputSchema": schema | refused}, exposure="direct")
+    [tool] = _mcp.direct_tools()
+    first, second, third = tool.schema["properties"]
+    assert (first, second) == ("filter_name_", "max-results") and len(third) == 64
+    assert tool.schema == {
+        "type": "object",
+        "properties": {first: {"type": "string"}, second: {}, third: {}},
+        "required": [first],
+        "additionalProperties": False,
+    }
+    sent = json.loads(tool.fn(None, **{first: "a", second: 3, third: 1}).text.removeprefix("s/t "))
+    assert sent == {"filter[name]": "a", "max-results": 3, long: 1}
 
 
 def test_listing_tools(add):

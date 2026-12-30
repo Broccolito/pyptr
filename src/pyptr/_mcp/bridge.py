@@ -28,6 +28,7 @@ OWN_LABEL = (
     "in their Python session: import pyptr; pyptr.serve()"
 )
 OWN_TEXT = "session={} is pyptr's own process, which has none of the user's objects."
+SERVE_TEXT = "The user serves one by running in it: import pyptr; pyptr.serve()"
 ASK_TEXT = "Ask the user which one to work in, then give its number as `session`. Do not choose one yourself."
 _SESSION = {
     "type": "integer",
@@ -68,14 +69,17 @@ class Bridge:
             return _text(self.tools[name].fn(None).text)
         if name == "sessions":
             return _text(self._listing())
-        from .._tools import fit
+        from .._tools import checked_args, fit
 
         arguments = dict(arguments)
         wanted = arguments.pop("session", None)
         try:
             record = self._choose(None if wanted is None else fit(wanted, _SESSION, "session"))
+            arguments = checked_args(TOOLS[name], arguments)
         except (_Unclear, ValueError) as why:
             return _text(str(why), error=True)
+        if record is not None and record["format"] != 1:
+            return _text(f"Nothing ran. This server cannot work in that session:\n{listing([record])}", error=True)
         if record is not None and name not in record["tools"]:
             text = f"Session {record['pid']} serves only: {', '.join(record['tools'])}. Nothing ran."
             return _text(text, error=True)
@@ -99,9 +103,11 @@ class Bridge:
             return None
         if pid in by_pid:
             return by_pid[pid]
-        others = f"{listing(served)}\n{ASK_TEXT} {OWN_TEXT.format(os.getpid())}"
+        own = OWN_TEXT.format(os.getpid())
+        others = f"{listing(served)}\n{ASK_TEXT} {own}"
         if pid is not None:
-            raise _Unclear(f"Session {pid} is not served (any more), so nothing ran. Served now:\n{others}")
+            now = f"Served now:\n{others}" if served else f"No session is served now. {SERVE_TEXT}\n{own}"
+            raise _Unclear(f"Session {pid} is not served (any more), so nothing ran. {now}")
         here = [record for record in served if record["here"]]
         if not here and _homeless():
             here = served
@@ -119,7 +125,7 @@ class Bridge:
         if away:
             text += f"\nOf other folders:\n{listing(away, self.attached)}"
         if not served:
-            text += "\nThe user serves one by running in it: import pyptr; pyptr.serve()"
+            text += f"\n{SERVE_TEXT}"
         return f"{text}\nName the one for a call as `session`; {OWN_TEXT.format(os.getpid())}"
 
     def cancel(self, id: Any = None) -> None:
@@ -139,8 +145,8 @@ def _text(text: str, *, error: bool = False) -> dict[str, Any]:
 
 def _forward(record: Mapping[str, Any], name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """Send a call to a served session, once: code must not run twice."""
-    given = arguments.get("timeout")
-    limit = min(given, MOST) if isinstance(given, int | float) and given > 0 else LIMIT
+    given = arguments.get("timeout") or 0
+    limit = min(given, MOST) if given > 0 else LIMIT
     who, wait = f"session {record['pid']}", BUSY + limit + GRACE + MARGIN
     headers = {"Authorization": f"Bearer {record['token']}"}
     spec = ServerSpec(who, "http", url=record["url"], headers=headers, timeout=CONNECT, protocol="modern")
@@ -169,6 +175,7 @@ class _Client:
         self.done = threading.Event()
         self._write = threading.Lock()
         self._open: dict[Any, threading.Thread] = {}  # the requests without an answer yet
+        self._threads: set[threading.Thread] = set()  # each until its answer is written
 
     def read(self) -> None:
         """Take messages until the client closes the stream; each request gets a thread of its own."""
@@ -177,7 +184,7 @@ class _Client:
                 if line.strip():
                     self._take(line)
             end = time.monotonic() + LAST
-            for thread in list(self._open.values()):
+            for thread in list(self._threads):
                 thread.join(max(0.0, end - time.monotonic()))
         finally:
             self.bridge.cancel()
@@ -203,12 +210,14 @@ class _Client:
                     self.bridge.cancel(wanted)
             elif isinstance(id, str | int):
                 self._open[id] = thread = threading.Thread(target=self._answer, args=(message, id), daemon=True)
+                self._threads.add(thread)
                 thread.start()
 
     def _answer(self, message: dict[str, Any], id: str | int) -> None:
         reply = dispatch(message, self.bridge)
         if self._open.pop(id, None) and reply:
             self._send(reply)
+        self._threads.discard(threading.current_thread())
 
     def _send(self, message: dict[str, Any]) -> None:
         with self._write, suppress(OSError, ValueError):  # the client may be gone

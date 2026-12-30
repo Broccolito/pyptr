@@ -119,7 +119,7 @@ print(len(monday), Path("results/low.csv").exists())
 ```
 
 ```text
-PermissionDenied
+NobodyToAsk
 The run stopped because an action needs approval and nobody can answer.
 None
 3 True
@@ -138,7 +138,7 @@ print(nightly(monday, model=endless, replay="live"))
 
 ```text
 MaxTurns
-The run stopped after its maximum number of turns (10).
+The run stopped after its maximum number of model requests (10).
 None
 ```
 

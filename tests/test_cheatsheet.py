@@ -6,6 +6,7 @@ import ast
 import importlib.util
 import inspect
 import json
+import os
 import re
 import tomllib
 from html.parser import HTMLParser
@@ -14,7 +15,6 @@ from pathlib import Path
 import pytest
 
 import pyptr
-from conftest import Skipped
 from pyptr import _app, _config, _describe, _gate, _gateway, _mcp, _providers, _registry, _setup
 from pyptr._providers.fake import fake
 from pyptr._text import tokens
@@ -219,8 +219,6 @@ def test_the_footers_hold_the_version():
 
 def test_slash_commands_are_the_consoles():
     source = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "src/pyptr/_console").glob("*.py"))
-    if "def run" not in source:
-        pytest.skip("the console is not built yet")
     commands = {m[1] for code in SHEET.codes if (m := re.match(r"/([a-z]+)", code))}
     assert {c for c in commands if not re.search(rf"\b{c}\b", source)} == set()
 
@@ -252,21 +250,26 @@ def test_every_row_runs_offline(monkeypatch):
     pyptr.config(system1="jev")  # what pyptr.setup("jev") stores
 
     ns: dict = {"__name__": "__main__"}
-    skipped = Skipped()
     for _, code, _, panel in sorted(CODE, key=lambda row: row[3] != "Try it offline"):
-        if skipped(code):
-            continue
         try:
             exec(compile(code, "<row>", "exec"), ns)
         except Exception as error:
             pytest.fail(f"{panel}: {code}\n{type(error).__name__}: {error}")
     assert ns["r"] < -0.9 and ns["s"].text == "Heavier cars use more fuel."
-    assert ns["run"].value == 3 and ns["rct"] == [1, 1] and len(ns["cars"][ns["heavy"]]) == 3
-    if "team" in ns:
-        assert set(ns["team"].members) == {"stats", "code"}
-    assert "export" in skipped.names or "corr" in Path("corr.py").read_text()
+    assert ns["b"].value == 3 and ns["rct"] == [1, 1] and len(ns["cars"][ns["heavy"]]) == 3
+    assert ns["run"].value is None  # `run.rewind(-1)` took it along
+    assert set(ns["team"].members) == {"stats", "code"}
+    assert "corr" in Path("corr.py").read_text()
     assert Path("notes.md").read_text() == "n = 20\n"
-    skipped.report(len(CODE))
+
+
+def test_the_switch_of_the_sheet_stores_what_the_site_expects():
+    palettes = tomllib.loads((ROOT / "zensical.toml").read_text())["project"]["theme"]["palette"]
+    media = [palette["media"] for palette in palettes]
+    # The first one follows the system, for a reader who has not chosen.
+    assert media == [f"(prefers-color-scheme{scheme})" for scheme in ("", ": light", ": dark")]
+    assert [palette["scheme"] for palette in palettes[1:]] == ["default", "slate"]
+    assert "index: 1 + dark," in PAGE and 'color.media !== "(prefers-color-scheme)"' in PAGE
 
 
 # ---------------------------------------------------------------- the PDF
@@ -277,12 +280,18 @@ def test_the_pdf_of_the_site_has_two_pages():
     assert sheet.pages(sheet.PDF) == 2
 
 
+def test_the_pdf_of_the_site_is_printed_from_the_page_as_it_is():
+    sheet = cheatsheet()
+    assert sheet.PDF.read_bytes().endswith(sheet.mark(PAGE)), "the page has changed: python dev/cheatsheet.py pdf"
+
+
 def test_the_printed_sheet_fits(tmp_path):
     sheet = cheatsheet()
     chrome = sheet.find_chrome()
     if chrome is None:
-        pytest.skip("there is no Chrome here")
+        (pytest.fail if os.environ.get("CI") else pytest.skip)("there is no Chrome here")
     sheet.print_pdf(chrome, tmp_path / "sheet.pdf")
+    assert (tmp_path / "sheet.pdf").read_bytes().endswith(sheet.mark(PAGE))
     assert sheet.problems(chrome, PAGE, tmp_path / "sheet.pdf") == []
     linux = re.sub(r"--sans: [^;]+", "--sans: Arial", re.sub(r"--mono: [^;]+", '--mono: "Courier New"', PAGE))
     assert sheet.problems(chrome, linux, tmp_path / "sheet.pdf") == []  # the widths of the Liberation fonts
@@ -320,6 +329,8 @@ def test_without_chrome_the_script_says_so(monkeypatch, capsys):
 
 def test_the_agent_sheet_fits_its_budget_and_parses():
     assert tokens(AGENT) <= 800
+    said = re.search(r"about (\d+) tokens", (ROOT / "docs/agent-sheet.md").read_text())
+    assert said and round(tokens(AGENT), -2) == int(said[1])
     blocks = re.findall(r"```python\n(.*?)```", AGENT, re.S)
     assert len(blocks) == 2
     for block in blocks:

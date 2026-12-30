@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -253,14 +254,17 @@ def test_no_usage_at_all_is_unknown(web, claude):
         ("model_context_window_exceeded", {}, "length", "model_context_window_exceeded"),
         ("refusal", {"stop_details": {"category": "cyber", "explanation": "It was declined."}}, "refusal", "It was declined."),
         ("refusal", {"stop_details": None}, "refusal", "The model declined to answer."),
-        ("pause_turn", {}, "error", "stopped with: pause_turn"),
-        (17, {}, "error", "stopped with: 17"),
-        ({"a": 1}, {}, "error", "not usable"),
+        ("pause_turn", {}, "stop", None),
+        ("malformed_tool_use", {}, "error", "stopped the reply: malformed_tool_use"),
+        (17, {}, "error", "stopped the reply: 17"),
+        ({"a": 1}, {}, "error", "stopped the reply: {'a': 1}"),
     ],
 )  # fmt: skip
 def test_stop_reasons(web, claude, reason, fields, stop, error):
     web.replies = [reply(sse(start(), *said("Part", *stopped(reason, **fields))))]
-    message = run(claude())[1]
+    told = []
+    message = run(claude(), options={"notice": told.append})[1]
+    assert told == (["The provider ended the reply with: pause_turn."] if reason == "pause_turn" else [])
     assert (message.stop_reason, message.content) == (stop, [Text("Part")])
     assert message.error is None if error is None else error in message.error
 
@@ -274,6 +278,27 @@ def test_a_stop_with_a_tool_call_is_tool_use(web, claude):
     (call,) = message.tool_calls
     assert (call.name, call.args) == ("unknown_tool", {"code": "1"})
     assert re.fullmatch(r"call_\w+", call.id)
+
+
+def test_a_reply_that_breaks_off_after_its_stop_reason_is_whole(web, claude):
+    whole = sse(start(), *said("Whole", stopped()[0]))
+
+    def broken(handler):
+        handler.send_response(200)
+        handler.send_header("content-length", str(len(whole) + 1))
+        handler.end_headers()
+        handler.wfile.write(whole)
+        handler.close_connection = True
+
+    web.replies = [broken]
+    message = run(claude())[1]
+    assert (message.stop_reason, message.text, message.usage.output) == ("stop", "Whole", 7)
+
+
+def test_a_made_up_tool_name_can_go_back(web, claude):
+    call = opened(0, "tool_use", id="t", name="functions.python", input={})
+    web.replies = [reply(sse(start(), call, closed(0), *stopped("tool_use")))]
+    assert [call.name for call in run(claude())[1].tool_calls] == ["functions_python"]
 
 
 @pytest.mark.parametrize(
@@ -505,6 +530,26 @@ def test_a_conversation_goes_back_unchanged(web, claude):
     ]  # fmt: skip
 
 
+def test_a_failed_result_with_a_figure_has_no_error_mark(web, claude):
+    """The API is reported to refuse an image in a result that is marked as an error."""
+    web.replies = [reply(TOOLS), reply(HELLO)]
+    made = claude()
+    first = run(made)[1]
+    failed = [
+        Message("tool", [Text("ZeroDivisionError"), Image(PNG)], tool_call_id="toolu_01A", is_error=True),
+        Message("tool", [Text("No such file")], tool_call_id="toolu_01B", is_error=True),
+    ]
+    run(made, first, *failed)
+    figure, plain = web.body()["messages"][-1]["content"]
+    assert [part["type"] for part in figure["content"]] == ["text", "image"]
+    assert "is_error" not in figure
+    assert plain["is_error"] is True
+    blind = replace(made[1], images=False)
+    (sent,) = anthropic._content(failed[0], blind)
+    assert [part["type"] for part in sent["content"]] == ["text", "text"]
+    assert sent["is_error"] is True
+
+
 def test_reasoning_without_its_words_goes_back(web, claude):
     """With `display: omitted` a thinking block has a signature and no text."""
     web.replies = [reply(sse(start(), opened(0, "thinking", thinking="", signature="S"), closed(0), *stopped()))]
@@ -513,6 +558,31 @@ def test_reasoning_without_its_words_goes_back(web, claude):
     assert message.content == [Thinking("", "S")]
     run(made, Message("user", [Text("a")]), message, Message("user", [Text("b")]))
     assert web.body()["messages"][1]["content"] == [{"type": "thinking", "thinking": "", "signature": "S"}]
+
+
+def test_reasoning_that_lost_a_secret_goes_back_without_its_words(web, claude):
+    """A session file is redacted, and the provider refuses changed words with their old signature."""
+    web.replies = [reply(sse(start(), opened(0, "thinking", thinking="", signature="S"), closed(0), *stopped()))]
+    made = claude()
+    message = run(made)[1]
+    message.content = [Thinking("The key is [secret:anthropic-key] so", "S")]
+    run(made, Message("user", [Text("a")]), message, Message("user", [Text("b")]))
+    assert web.body()["messages"][1]["content"] == [{"type": "thinking", "thinking": "", "signature": "S"}]
+
+
+@pytest.mark.parametrize(
+    "odd",
+    [
+        [delta(0, "signature_delta"), closed(0)],
+        [closed(0), {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_details": "x"}}],
+    ],
+)
+def test_an_odd_side_field_does_not_end_the_reply(web, claude, odd):
+    opening = opened(0, "thinking", thinking="Hm", signature="")
+    answer = [opened(1, "text", text="Hi"), closed(1)]
+    web.replies = [reply(sse(start(), opening, *odd[:1], *answer, *odd[1:], *stopped()))]
+    message = run(claude())[1]
+    assert (message.stop_reason, message.text) == ("stop", "Hi")
 
 
 def test_history_of_another_model(web, claude):

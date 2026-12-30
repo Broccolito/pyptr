@@ -16,7 +16,7 @@ import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import suppress
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -29,10 +29,10 @@ from ._gateway import Call, peter, split
 from ._harness import EMPTY, PARTS, Harness, as_yaml, checked_args, checked_coaching, label, made, merged, tell, warn
 from ._loops import left
 from ._prompt import instructions
-from ._redact import child_env, redact
+from ._redact import child_env, for_child, redact
 from ._session import Session
 from ._types import Message, Request, Text, Usage, to_json
-from ._usage import Ledger, price
+from ._usage import Ledger, of_reply
 
 TRIAL_SECONDS = 3600.0
 MOST_CHILDREN = 4
@@ -77,8 +77,9 @@ NOT_JSON_TEXT = "The reply is not one JSON object in the reply format."
 class Trial:
     """One run of the task in a process of its own, as `check=` gets it.
 
-    `value` and `objects` hold plain data, NumPy arrays and pandas tables as they were, and other objects as their
-    description.
+    `value` and `objects` hold plain data, NumPy arrays and pandas tables, whose extension types become plain ones, and
+    other objects as their description, also what has more than 100,000 items, not counting the numbers and times in
+    an array or a column. When together they are over about 12 MB, the largest are only "(too large)".
     `files` holds the files the run wrote, by path: their text, or their size.
     """
 
@@ -168,7 +169,8 @@ def coach(
         PermissionDenied: Every run of the harness itself was stopped by a permission check.
 
     Examples:
-        >>> h = pyptr.coach("Fit wt on mpg; store the slope as b.", cars, check=lambda run: run.objects.get("b") == -5.34)
+        >>> task = "Fit wt on mpg; store the slope as b."
+        >>> h = pyptr.coach(task, cars, check=lambda run: run.objects.get("b") == -5.34)
         >>> h.history[-1]["reason"]
     """
     from ._tools import gated
@@ -388,10 +390,10 @@ class _Work:
         command = [sys.executable, "-m", "pyptr._child", str(job), str(result)]
         trial = Trial(label)
         with open(log, "wb") as out:
-            process = proc.spawn(command, scratch, env, stdin=subprocess.DEVNULL, stdout=out, stderr=out)
+            process = proc.spawn(command, scratch, env, stdin=subprocess.PIPE, stdout=out, stderr=out)
             self.children[label] = process
             try:
-                process.wait(0 if self.stop.is_set() else TRIAL_SECONDS)
+                process.communicate(for_child(), timeout=0 if self.stop.is_set() else TRIAL_SECONDS)
             except subprocess.TimeoutExpired:
                 trial.error = f"it ran longer than {TRIAL_SECONDS:g} seconds"
                 _kill_tree(process)
@@ -476,9 +478,8 @@ class _Work:
                     reply = item if isinstance(item, Message) else reply
             except Exception as error:  # what was found so far is not lost for it
                 reply = Message("assistant", error=f"{type(error).__name__}: {error}")
-            if usage := reply.usage:
-                cost = price(usage, self.model) if usage.cost is None else usage.cost
-                self.ledger.add(replace(usage, cost=cost))
+            if usage := of_reply(reply, self.model):
+                self.ledger.add(usage)
             with open(self.records / f"{label}.md", "a", encoding="utf-8") as file:
                 file.write(redact(f"{reply.text or reply.error}\n"))
             if reply.error or self.stop.is_set():
@@ -600,13 +601,25 @@ class _Work:
             return f"{trial.label} delivered less than before", False
         if trial.risk > risk:
             return f"{trial.label} took a riskier action (level {trial.risk}, before at most {risk})", False
-        before, size = _mean([best.trial] if best and best.trial else starts), _size(self.best._coaching)
+        before, size = self._bar([best.trial] if best and best.trial else starts), _size(self.best._coaching)
         better = before is None or trial.score > before or (trial.score == before and _size(one.coaching) < size)
         if self.check is None:
             return f"{trial.label} finished and delivered as before", better or best is None
-        old = _mean(starts)
-        reason = f"{trial.label} scored {trial.score:g}, before {'nothing passed' if old is None else f'{old:g}'}"
+        old, how = self._bar(starts), " at best" if self.numeric else " on average"
+        was = "nothing passed" if old is None else f"{old:g}{how if len(starts) > 1 else ''}"
+        reason = f"{trial.label} scored {trial.score:g}, before {was}"
         return reason, better and (self.numeric or trial.score > 0)
+
+    def _bar(self, trials: list[Trial]) -> float | None:
+        """The score to beat. None when no run passed: then any run that passes is better.
+
+        The best of several attempts is above the mean of as many starts by chance alone, so with numbers it must beat
+        the best start. Where a run only passes or not, that would leave nothing to beat, so there it is their share.
+        """
+        scores = [trial.score for trial in trials if trial.score is not None]
+        if not scores:
+            return None
+        return max(scores) if self.numeric else sum(scores) / len(scores)
 
     def _note(self, decision: str, reason: str) -> None:
         """Write a round into the history of the best harness."""
@@ -672,12 +685,6 @@ def _size(coaching: dict[str, Any]) -> int:
     return len(json.dumps(coaching))
 
 
-def _mean(trials: list[Trial]) -> float | None:
-    """The score to beat. None when a run did not pass at all: then any run that passes is better."""
-    scores = [trial.score for trial in trials if trial.score is not None]
-    return sum(scores) / len(scores) if scores else None
-
-
 def _quoted(text: str, most: int) -> str:
     """A part of the evidence, which cannot end the block it is in."""
     text = re.sub(r"<(/?)evidence", r"<\1quoted-evidence", redact(text), flags=re.IGNORECASE)
@@ -712,7 +719,8 @@ def _block(trial: Trial, most: int, *, scored: bool = True) -> str:
 
 
 def _object(properties: dict[str, Any], *needed: str) -> dict[str, Any]:
-    return {"type": "object", "properties": properties, "required": list(needed)}
+    # the API of Anthropic takes no other
+    return {"type": "object", "properties": properties, "required": list(needed), "additionalProperties": False}
 
 
 def _list(items: dict[str, Any]) -> dict[str, Any]:
@@ -756,7 +764,7 @@ def _rule_keys(coaching: dict[str, Any]) -> list[str]:
 def _revised(text: str, base: dict[str, Any], may: Sequence[str], rules: set[str] | None) -> tuple[dict[str, Any], str]:
     """The coaching after a reply, and the coach's notes. Raises ConfigError when the reply cannot be used."""
     try:
-        reply = json.loads(text[text.index("{") : text.rindex("}") + 1])
+        reply = _text.json_in(text)
     except (ValueError, RecursionError):
         raise ConfigError(NOT_JSON_TEXT) from None
     if not isinstance(reply, dict) or reply.keys() - {*PARTS, "notes"}:
@@ -787,7 +795,7 @@ def _files(folder: Path) -> dict[str, str]:
     found: dict[str, str] = {}
     for path in sorted(folder.rglob("*")):
         name = path.relative_to(folder)
-        if name.parts[0] == ".pyptr" or path.is_symlink() or not path.is_file():
+        if name.parts[0] == ".pyptr" or os.path.islink(path) or not os.path.isfile(path):
             continue
         size, data = 0, b"\0"
         with suppress(OSError):  # it is gone, or may not be read

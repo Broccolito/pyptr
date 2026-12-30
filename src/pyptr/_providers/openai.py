@@ -10,8 +10,7 @@ import os
 import re
 import secrets
 import time
-import warnings
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
@@ -19,7 +18,7 @@ from itertools import groupby
 from typing import Any, Literal
 from urllib.parse import quote
 
-from .._errors import ProviderError, PyptrError
+from .._errors import ProviderError, PyptrError, warn
 from .._redact import redact
 from .._types import Block, Delta, Image, Message, ModelInfo, Request, Text, Thinking, ToolCall, Usage
 from . import ProviderRecord, _catalog, key_for, key_header, offline
@@ -40,6 +39,7 @@ CONTEXT_FIELDS = ("context_length", "max_context_length", "max_model_len", "cont
 Kind = Literal["text", "thinking", "tool"]
 
 _told: set[str] = set()  # notices given in this process
+_unsummarized: set[str] = set()  # models that refused to sum up their reasoning in this process
 _listings: dict[tuple[str, str], tuple[float, list[ModelInfo]]] = {}  # by name and address
 
 
@@ -106,7 +106,7 @@ class Reply:
         """The blocks so far. A signature that came with a text or a call goes before it, in a Thinking without text.
         Unless the reply is whole, a call that is not known to be complete is left out."""
         blocks: list[Block] = []
-        seen = {""}
+        seen = {"", *(call.id for message in self.request.messages for call in message.tool_calls)}
         for part in self.parts.values():
             text = part.text
             if part.kind == "thinking":
@@ -125,7 +125,9 @@ class Reply:
             id = id if id not in seen else f"call_{secrets.token_hex(8)}"
             seen.add(id)
             args, problem = self.arguments(text or compact(part.args or {}))
-            blocks.append(ToolCall(id, str(part.name or "unknown_tool"), args, problem))
+            # a name that the model made up must be one that providers take back
+            name = re.sub(r"[^A-Za-z0-9_-]", "_", str(part.name or "unknown_tool"))[:64]
+            blocks.append(ToolCall(id, name, args, problem))
         return blocks
 
     def arguments(self, text: str) -> tuple[dict[str, Any], str | None]:
@@ -135,6 +137,14 @@ class Reply:
         """Raise when the reply is not complete."""
         if self.stop is None:
             raise ProviderError("The provider's reply ended before it was complete.", retryable=True)
+
+    def ended(self, word: Any, known: Mapping[str, str], other: str = "stop") -> str:
+        """The stop reason that the provider's word stands for. An unknown word is `other`, and the person is told."""
+        if not word or not isinstance(word, str):
+            raise ProviderError(redact(f"The provider stopped the reply: {word or 'no reason given'}.")[:500])
+        if word not in known:
+            self.request.options.get("notice", warn)(f"The provider ended the reply with: {word}.")
+        return known.get(word, other)
 
     def ending(self) -> tuple[str | None, str | None]:
         """The stop reason, and why when that is not usual."""
@@ -165,6 +175,15 @@ class Reply:
     def usage(self) -> Usage:
         model = self.request.model
         return replace(self.counts or Usage(), provider=model.provider, model=model.id, request_id=self.id)
+
+
+def until_stop[T](stream: Iterator[T], reply: Reply) -> Iterator[T]:
+    """The stream of a reply. One that breaks off or falls silent after the stop reason has ended."""
+    try:
+        yield from stream
+    except ProviderError:
+        if reply.stop is None:
+            raise
 
 
 def arguments(text: str) -> tuple[dict[str, Any], str | None]:
@@ -208,7 +227,7 @@ def reported(error: Any) -> ProviderError:
     """An error that came inside a stream."""
     if not isinstance(error, dict):
         error = {"message": error}
-    kinds = [str(error[key]) for key in ("status", "code", "type") if error.get(key)]
+    kinds = [str(error[key]) for key in ("status", "code", "type") if error.get(key) and error[key] != "error"]
     text = str(error.get("message") or "The provider reported an error.")
     return ProviderError(redact(": ".join([*kinds[:1], text]))[:500], retryable=retryable(" ".join([*kinds, text])))
 
@@ -320,10 +339,14 @@ class Adapter:
             except Exception as error:  # the server decides what is in a reply
                 raise ProviderError(redact(f"{self.unusable}: {error!r}")[:500]) from error
 
+        begun = False
         try:
-            yield from with_retries(attempt, cancel=request.cancel, on_retry=request.options.get("on_retry"))
+            events = with_retries(attempt, cancel=request.cancel, on_retry=request.options.get("on_retry"))
+            begun = True
+            yield from events
         except ProviderError as error:  # its calls never run
             message = reply.failed(error)
+            message.meta["retryable"] = error.retryable and begun  # else its attempts are used up
         yield message
 
     def events(self, reply: Reply) -> Iterator[Delta]:
@@ -332,13 +355,21 @@ class Adapter:
         url = f"{self.record.base_url}{self.path.format(model=quote(request.model.id))}"
         headers, body = self.headers(request), self.body(request)
         with closing(stream_sse("POST", url, headers=headers, json=body, cancel=request.cancel)) as raw:  # type: ignore[type-var]
-            yield from self.read(_events(raw), reply)
+            yield from self.read(_events(until_stop(raw, reply)), reply)
 
     def headers(self, request: Request) -> dict[str, str]:
         return {**self.record.extra.get("headers", {}), "accept": "text/event-stream", **self.auth()}
 
     def auth(self) -> dict[str, str]:
         return key_header(self.record, key_for(self.name))
+
+    def model_id(self, model: ModelInfo) -> str:
+        """The model's name in a request: on Azure that of its deployment."""
+        names = (
+            os.environ.get("AZURE_OPENAI_DEPLOYMENT_NAME_MAP", "") if self.record.extra.get("deployment_model") else ""
+        )
+        pairs = (pair.partition("=") for pair in names.split(","))  # "model=deployment,model2=deployment2"
+        return {k.strip(): v.strip() for k, _, v in pairs}.get(model.id) or model.id
 
     def body(self, request: Request) -> dict[str, Any]:
         raise NotImplementedError
@@ -349,7 +380,7 @@ class Adapter:
 
 
 def _events(raw: Iterator[tuple[str, str]]) -> Iterator[dict[str, Any]]:
-    for _, data in raw:
+    for name, data in raw:
         data = data.strip()
         if data == "[DONE]":
             return
@@ -361,6 +392,8 @@ def _events(raw: Iterator[tuple[str, str]]) -> Iterator[dict[str, Any]]:
             event = None
         if not isinstance(event, dict):
             raise ProviderError(f"Cannot read a streamed event: {redact(data)[:200]}")
+        if event.get("error") or "error" in (name, event.get("type")):
+            raise reported(event.get("error") or event)
         yield event
 
 
@@ -386,6 +419,7 @@ STREAMED = {  # event type to the kind of part it extends
     "response.function_call_arguments.delta": "tool",
 }
 ITEMS: dict[str, Kind] = {"message": "text", "reasoning": "thinking", "function_call": "tool"}
+INCOMPLETE = {"max_output_tokens": "length", "content_filter": "refusal"}
 
 
 class OpenAIResponses(Adapter):
@@ -393,20 +427,32 @@ class OpenAIResponses(Adapter):
 
     path = "/responses"
 
+    def events(self, reply: Reply) -> Iterator[Delta]:
+        """One attempt, made again without a summary of the reasoning when the organization may not have one."""
+        ref = reply.request.model.ref
+        asked = ref not in _unsummarized  # as this request does; another thread may learn it meanwhile
+        try:
+            yield from super().events(reply)
+        except ProviderError as error:
+            if error.status != 400 or "reasoning summar" not in str(error).lower() or not asked:
+                raise
+            _unsummarized.add(ref)
+            yield from super().events(reply)
+
     def body(self, request: Request) -> dict[str, Any]:
         model, facts = request.model, _catalog.facts(request.model)
-        explicit = self.record.extra.get("explicit_cache_mode", False)
-        body: dict[str, Any] = {"model": model.id, "store": False, "stream": True}
+        explicit = self.record.extra.get("explicit_cache_mode", False) and model.price_cache_write is not None
+        body: dict[str, Any] = {"model": self.model_id(model), "store": False, "stream": True}
         if request.session_id:
             body["prompt_cache_key"] = request.session_id[:64]
-        if explicit:
-            body["prompt_cache_options"] = {"mode": "implicit"}
         level = _catalog.level(model, request.thinking)
         if level == "off":
             if "off" in facts.get("levels", ()) or (model.thinking and not facts):
                 body["reasoning"] = {"effort": "none"}
         elif level or model.thinking:
-            body["reasoning"] = {**({"effort": level} if level else {}), "summary": "auto"}
+            summary = {} if model.ref in _unsummarized else {"summary": "auto"}
+            if reasoning := ({"effort": level} if level else {}) | summary:
+                body["reasoning"] = reasoning
             body["include"] = ["reasoning.encrypted_content"]
         if request.max_tokens:
             body["max_output_tokens"] = max(16, request.max_tokens)
@@ -475,7 +521,7 @@ class OpenAIResponses(Adapter):
 
         def start(index: Any, item: dict[str, Any]) -> Part | None:
             part = find(index, item.get("id"))
-            kind = ITEMS.get(item["type"])
+            kind = ITEMS.get(item.get("type", ""))
             if part is None and kind:
                 part = reply.open(kind, id=item.get("call_id") or "", name=item.get("name") or "")
                 parts.update({key: part for key in (index, item.get("id")) if key is not None})
@@ -491,13 +537,13 @@ class OpenAIResponses(Adapter):
             part = start(index, item)
             if part is None:
                 return
-            if item["type"] == "message":
+            if part.kind == "text":
                 part.phase = item.get("phase") or part.phase
                 content = item.get("content") or []
                 refused = refused or any(c.get("type") == "refusal" for c in content)
                 text = "".join(c.get("text") or c.get("refusal") or "" for c in content)
                 yield from reply.settle(part, text and gap(part) + text)
-            elif item["type"] == "function_call":
+            elif part.kind == "tool":
                 yield from reply.settle(part, item.get("arguments"))
             else:
                 texts = [c["text"] for c in item.get("summary") or item.get("content") or [] if c.get("text")]
@@ -525,8 +571,6 @@ class OpenAIResponses(Adapter):
                     yield from reply.add(part, "\n\n")
             elif type == "response.output_item.done":
                 yield from finish(event.get("output_index"), event["item"])
-            elif type == "error":
-                raise reported(event.get("error") or {**event, "type": None})
             elif type in ("response.completed", "response.incomplete", "response.failed"):
                 response = event["response"]
                 reply.id = response.get("id")
@@ -539,9 +583,7 @@ class OpenAIResponses(Adapter):
                     reply.stop = "refusal" if refused else "stop"
                     return
                 reason = (response.get("incomplete_details") or {}).get("reason")
-                reply.stop = {"max_output_tokens": "length", "content_filter": "refusal"}.get(str(reason))
-                if reply.stop is None:
-                    raise ProviderError(f"The response is incomplete: {reason or 'no reason given'}.")
+                reply.stop = reply.ended(reason, INCOMPLETE, "length")
                 if reply.stop == "refusal":
                     reply.note = f"The provider stopped the reply: {reason}."
                 return
@@ -573,16 +615,19 @@ def _closed(schema: Any) -> bool:
 FINISH = {
     "stop": "stop",
     "end": "stop",
+    "eos": "stop",
     "length": "length",
     "model_length": "length",
     "tool_calls": "tool_use",
     "function_call": "tool_use",
     "content_filter": "refusal",
+    "error": "error",
 }
+LEVEL_NAMES = {"minimal": "low", "xhigh": "high", "max": "high"}  # what a local server is sent for these levels
 
 
 class OpenAIChat(Adapter):
-    """Chat completions, as OpenAI-compatible providers, Azure and local servers offer them. What differs between them
+    """Chat completions, as OpenAI-compatible providers and local servers offer them. What differs between them
     is in the switches of the provider's record."""
 
     path = "/chat/completions"
@@ -598,11 +643,7 @@ class OpenAIChat(Adapter):
 
     def body(self, request: Request) -> dict[str, Any]:
         model = request.model
-        id = model.id
-        if self._switch("deployment_model"):  # "model=deployment,model2=deployment2"
-            pairs = os.environ.get("AZURE_OPENAI_DEPLOYMENT_NAME_MAP", "").split(",")
-            id = {k.strip(): v.strip() for k, _, v in (pair.partition("=") for pair in pairs)}.get(id) or id
-        body: dict[str, Any] = {"model": id, "stream": True}
+        body: dict[str, Any] = {"model": self.model_id(model), "stream": True}
         if self._switch("supports_usage_in_streaming", True):
             body["stream_options"] = {"include_usage": True}
         if self._switch("supports_store", True):
@@ -651,14 +692,14 @@ class OpenAIChat(Adapter):
             text = f"Thinking is turned on, without the level {wanted}: {ref} takes none."
         if text and text not in _told:
             _told.add(text)
-            request.options.get("notice", warnings.warn)(text)
+            request.options.get("notice", warn)(text)
         return fields
 
     def _thinking_fields(self, request: Request) -> dict[str, Any]:
         model, facts = request.model, _catalog.facts(request.model)
         level = _catalog.level(model, request.thinking)
         if self.record.local and level:
-            level = {"minimal": "low", "xhigh": "high", "max": "high"}.get(level, level) if model.thinking else None
+            level = self._switch("level_names", LEVEL_NAMES).get(level, level) if model.thinking else None
         if level is None:
             return {}
         on = level != "off"
@@ -758,9 +799,8 @@ class OpenAIChat(Adapter):
         calls: dict[Any, Part] = {}  # by index and by id
         details: list[tuple[dict[str, Any], str | None, list[str]]] = []
         tags = _ThinkTags() if self._switch("think_tags") else None
+        refused = False
         for event in events:
-            if event.get("error"):
-                raise reported(event["error"])
             reply.id = reply.id or event.get("id")
             choice = (event.get("choices") or [{}])[0]
             counts = _usage(event.get("usage") or choice.get("usage"), "prompt_tokens", "completion_tokens")
@@ -771,7 +811,7 @@ class OpenAIChat(Adapter):
                 part.signature = name  # it goes back in the same field
                 yield from reply.add(part, delta[name])
             items = delta.get("reasoning_details") or []
-            for item in items if isinstance(items, list) else [items]:
+            for item in _rows(items if isinstance(items, list) else [items]):
                 _merge(details, item)
             for kind, text in _pieces(delta.get("content")):
                 for of, piece in tags.split(text or "") if tags and kind == "text" else [(kind, text)]:
@@ -779,16 +819,12 @@ class OpenAIChat(Adapter):
                         yield from reply.add(reply.going(of), piece)
             if refusal := delta.get("refusal"):
                 yield from reply.add(reply.going("text"), refusal)
-                reply.stop = "refusal"
+                refused = True
             for call in delta.get("tool_calls") or []:
                 yield from self._call(call, calls, reply)
-            if finish := choice.get("finish_reason"):
-                stop = FINISH.get(finish)
-                if stop is None:
-                    raise ProviderError(f"The provider stopped the reply: {finish}.")
-                if stop == "refusal":
-                    reply.note = f"The provider stopped the reply: {finish}."
-                reply.stop = stop if reply.stop != "refusal" else "refusal"
+            reply.stop = choice.get("finish_reason") or reply.stop
+            if reply.stop and counts:  # nothing comes after them, and some servers keep the connection open
+                break
         if tags:
             for of, piece in tags.split("", end=True):
                 if piece:
@@ -798,6 +834,14 @@ class OpenAIChat(Adapter):
             thinking.data = compact([{**item, key: "".join(texts)} if key else item for item, key, texts in details])
         if reply.stop is None and not self._switch("supports_finish_reason", True):
             reply.stop = "stop"
+        if finish := reply.stop:
+            reply.stop = reply.ended(finish, FINISH)
+            if reply.stop in ("refusal", "error"):
+                reply.note = f"The provider stopped the reply: {finish}."
+            if reply.stop == "error":
+                raise ProviderError(str(reply.note))
+        if refused:
+            reply.stop = "refusal"
 
     def _call(self, call: dict[str, Any], calls: dict[Any, Part], reply: Reply) -> Iterator[Delta]:
         """One fragment of a tool call."""
@@ -958,8 +1002,9 @@ def _pieces(content: Any) -> Iterator[tuple[Kind, Any]]:
         yield "text", content
     for part in _rows(content):
         if part.get("type") == "thinking":
-            thinking = part["thinking"]
-            yield "thinking", thinking if isinstance(thinking, str) else "".join(p.get("text", "") for p in thinking)
+            thinking = part.get("thinking")
+            texts = [thinking] if isinstance(thinking, str) else [p.get("text") or "" for p in _rows(thinking)]
+            yield "thinking", "".join(texts)
         else:
             yield "text", part.get("text")
 

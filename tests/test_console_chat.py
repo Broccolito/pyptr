@@ -115,6 +115,14 @@ def test_a_chat_without_a_prompt_returns_nothing(monkeypatch, talk):
     assert done[0] is None and done[1] is not None
 
 
+def test_the_context_of_the_first_prompt_holds_for_the_next(talk):
+    ns = {"secret_cohort": ["Ann Lee"]}
+    model = fake(["One.", "Two."])
+    session = new_session(ns=ns, model=model, context="none")
+    talk(None, ("peter>", "a" + ENTER), ("done ·", "look @secret_cohort ok" + ENTER), ("Two.", ""), session=session)
+    assert len(model.requests) == 2 and "Ann Lee" not in str(model.requests)
+
+
 def test_only_one_chat(monkeypatch):
     monkeypatch.setattr(_console, "_open", object())
     with pytest.raises(ConfigError, match="already open"):
@@ -143,6 +151,47 @@ def test_enter_steers_and_tab_queues(talk):
     order = [screen.text.index(x) for x in ("steer> use the median", "It was seen.", "peter> then plot", "is plotted")]
     assert order == sorted(order)
     assert screen.text.count("use the median\n") == 1
+
+
+@pytest.mark.parametrize(
+    ("columns", "queued", "shown"),
+    [
+        (100, 0, "▌ thinking 0s · 1.2k tokens   enter steer · tab follow-up · ctrl-c stop"),
+        (58, 0, "▌ thinking 0s · 1.2k tokens   tab follow-up · ctrl-c stop"),
+        (45, 0, "▌ thinking 0s · 1.2k tokens   ctrl-c stop"),
+        (28, 0, "▌ thinking 0s · 1.2k tokens"),
+        (60, 1, "▌ thinking 0s · 1.2k tokens · 1 steer queued   ctrl-c stop"),
+        (40, 1, "▌ thinking 0s · 1.2k tokens"),
+        (9, 0, "▌ thinking 0s"),
+    ],
+)
+def test_the_status_row_loses_whole_parts_when_the_terminal_is_narrow(monkeypatch, columns, queued, shown):
+    with create_pipe_input() as keys:
+        output = FrameOutput(Screen(), lambda: Size(rows=20, columns=columns), term="xterm-256color", enable_cpr=False)
+        monkeypatch.setattr(Composer, "_keyboard", lambda self: keys)
+        monkeypatch.setattr(Composer, "_screen", lambda self: output)
+        term = Composer(None, None)
+        term._since, term.state, term.spent = composer.time.monotonic(), "thinking", "1.2k tokens"
+        term._steers.extend([(0.0, "x")] * queued)
+        assert "".join(part[1] for part in term._status()).rstrip() == shown
+        term.steering = False  # then both keys do the same
+        assert ("enter follow-up · ctrl-c stop" in term._status()[-1][1]) == (columns == 100)
+
+
+def test_a_program_that_runs_the_whole_answer_is_not_steered(talk):
+    asked, go = threading.Event(), threading.Event()
+    model = fake([lambda request: asked.set() or (go.wait(SECONDS) and "One."), "Two."])
+    model.runs_tools = True  # Claude Code and Codex read nothing before their answer is done
+    screen = talk(
+        model,
+        ("peter>", "a" + ENTER),
+        ("thinking", lambda: asked.wait(SECONDS)),
+        ("", "b" + ENTER),
+        ("1 follow-up queued", go.set),
+        ("Two.", ""),
+        ("done ·", ""),
+    )
+    assert "next> b" in screen.text and "steer> b" not in screen.text
 
 
 def test_up_takes_back_the_newest_message(talk):
@@ -176,9 +225,9 @@ def test_a_steer_after_the_last_step_is_the_next_prompt(talk):
 
 def test_ctrl_c_stops_the_run_and_keeps_the_draft(talk):
     screen = talk(
-        [python("import time\ntime.sleep(300)"), "Back again."],
+        [python("import time\nprint('asleep')\ntime.sleep(300)"), "Back again."],
         ("peter>", "go" + ENTER),
-        ("▌ python", "a steer" + ENTER),
+        ("asleep", "a steer" + ENTER),
         ("1 steer queued", "half a thought"),
         ("half a thought", CTRL_C),
         ("stopped · the session is kept", ENTER),
@@ -187,7 +236,7 @@ def test_ctrl_c_stops_the_run_and_keeps_the_draft(talk):
         ("done ·", ""),
     )
     assert "kept in history ↑ · a steer" in screen.text and "time.sleep(300)  (+1" not in screen.text
-    assert re.search(r"import time  \(\+1 more line\) · stopped · \d", screen.text) and screen.session.turns == 2
+    assert re.search(r"import time  \(\+2 more lines\) · stopped · \d", screen.text) and screen.session.turns == 2
 
 
 def test_ctrl_c_stops_code_that_catches_it(talk):
@@ -198,15 +247,42 @@ def test_ctrl_c_stops_code_that_catches_it(talk):
     assert "Never shown" not in screen.text and screen.session.status == "aborted"
 
 
+def test_a_command_that_asks_says_so_while_it_waits_for_the_keys(talk):
+    talk(
+        "x",
+        ("peter>", "hi" + ENTER),
+        ("done ·", "/rewind" + ENTER),
+        ("question waiting", ""),
+        ("Go back to which point?", "no" + ENTER),
+        ("Nothing was undone.", ""),
+    )
+
+
+def test_leaving_says_how_to_come_back(talk):
+    screen = talk("x", ("peter>", "hi" + ENTER), ("done ·", ""))
+    name = screen.session.id
+    assert f"  session {name} · /resume {name} goes on with it\n" in screen.text
+    assert "goes on with it" not in talk("x", ("peter>", "")).text
+    _config.config(record=False)
+    assert "goes on with it" not in talk("x", ("peter>", "hi" + ENTER), ("done ·", "")).text
+
+
 def test_ctrl_c_twice_leaves(talk):
     talk("x", ("twice leaves", "draft" + CTRL_C), ("", CTRL_C), ("ctrl-c again leaves", CTRL_C))
 
 
 def test_a_draft_never_answers_an_approval(talk, isolated):
+    go = threading.Event()
+
+    def first(request):
+        assert go.wait(SECONDS)
+        return python("import os\nos.remove('pyproject.toml')")
+
     screen = talk(
-        [python("import os\nos.remove('pyproject.toml')"), "ok"],
+        [first, "ok"],
         ("peter[manual]>", "go" + ENTER),
-        ("▌ python", "y"),
+        ("thinking", "y"),
+        ("y", go.set),  # the draft is drawn
         ("Allow python?", "maybe" + ENTER),
         ("not an answer", "n keep it" + ENTER),
         ("not run · you denied it", ""),
@@ -266,6 +342,19 @@ def test_what_is_typed_while_the_chat_opens_is_the_first_prompt(talk, monkeypatc
     assert "peter> hello\n" in screen.text and "steer>" not in screen.text and screen.session.turns == 1
 
 
+def test_one_blank_row_around_what_opens_the_chat(talk, monkeypatch):
+    def ready(chat):
+        chat.ask("Which provider?")
+        chat.renderer.say("It is set up.")
+        return True
+
+    written, write = Screen(), Composer.write
+    monkeypatch.setattr(Composer, "write", lambda self, *rows: written.write("".join(rows[:1])) or write(self, *rows))
+    monkeypatch.setattr(Chat, "ready", ready)
+    talk("ok", ("Which provider?", "this" + ENTER), ("It is set up.", ""))
+    assert "twice leaves\n\n  ? Which provider?" in written.text and written.text.endswith("It is set up.\n\n")
+
+
 def test_ctrl_o_shows_the_last_call_in_full(talk):
     screen = talk(
         [python("for i in range(9):\n    print('row', i)"), "ok"],
@@ -291,7 +380,7 @@ def test_plan_mode_asks_whether_to_go_on(talk):
         ("Carry out the plan?", ""),
         (ASK, "e" + ENTER),
         ("It is fitted.", ""),
-        ("peter[edits]>", ""),
+        ("edits]>", ""),
         mode="plan",
     )
     assert screen.session.mode == "edits" and screen.session.turns == 3 and "proposed_plan" not in screen.text
@@ -325,6 +414,11 @@ def test_completion_after_a_trigger(talk, typed, shown):
     talk("x", ("peter>", typed + TAB), (shown[len(typed) :], ""), ns={"fitted": 7, "df": [], "other": 1})
 
 
+def test_escape_closes_the_menu(talk):
+    steps = ("peter>", "/re" + TAB), ("rewind", TAB), ("redo", ESC + ENTER + "x" + ENTER)
+    assert "peter> /re\n       x\n" in talk("x", *steps, ("/help lists them", "")).text
+
+
 def test_no_completion_in_plain_words(talk):
     talk("x", ("peter>", "fi" + TAB + "x" + ENTER), ("peter> fix\n", ""), ("done ·", ""), ns={"fitted": 7})
 
@@ -341,6 +435,25 @@ def test_lines_and_pastes(talk):
         ("    xxx\n    yyy", ""),
     )
     assert model.requests[0].messages[-1].text.endswith("a\nb\nc")
+
+
+def test_a_pasted_tab_is_a_gap(talk):
+    screen = talk("ok", ("peter>", paste("a\tb")), ("b", ENTER), ("done ·", ""))
+    assert "^I" not in screen.text and screen.session.messages[0].text.endswith("a\tb")
+
+
+def test_a_resumed_session_shows_its_answers_after_a_quiet_call(talk):
+    model = fake(["Unseen.", "First.", "Second."])
+    quiet = peter("go", model=model, ns={}, quiet=True)
+    steps = ("peter>", f"/resume {quiet.id}{ENTER}"), ("Resumed", "a" + ENTER), ("First.", ""), ("done ·", "")
+    talk("x", *steps, ns=quiet.ns)
+
+
+def test_the_options_of_the_call_that_opens_the_chat_hold_for_the_first_prompt(talk):
+    session = peter("go", model=fake(["Zero.", "First.", "Second."]), ns={}, quiet=True)
+    session.configure({"quiet": True})
+    screen = talk(None, ("peter>", "a" + ENTER), ("peter>", "b" + ENTER), ("Second.", ""), session=session)
+    assert "First." not in screen.text
 
 
 def test_a_model_that_is_not_there_does_not_end_the_chat(talk):
@@ -381,6 +494,22 @@ def test_text_right_after_an_answer_is_no_part_of_the_next_one(talk):
     )
     result = screen.session.messages[-2].text
     assert "first" in result and "second" in result and "thought" not in result
+
+
+def test_code_that_the_person_types_is_theirs(talk):
+    ns = {"__name__": "__main__"}
+    screen = talk(
+        "ok",
+        ("peter>", "!import pyptr; pyptr.config(mode='manual'); print('se' + 't')" + ENTER),
+        ("    set", "!def later(): pyptr.config(mode='edits')" + ENTER),
+        ("peter>", "!1 / 0" + ENTER),
+        ("ZeroDivisionError", ""),
+        ns=ns,
+    )
+    assert _config.get("mode") == "manual", screen.text
+    ns["later"]()
+    assert _config.get("mode") == "edits"
+    assert re.search(r'File "<cell-\d+>", line 1', screen.text) and "_evaluate.py" not in screen.text
 
 
 def test_a_background_session_asks_in_the_chat(talk):
@@ -528,6 +657,29 @@ def test_a_dumb_terminal():
         assert t.exit_status() == 0 and b"\x1b" not in t.raw
 
 
+def test_a_dumb_terminal_answers_what_waits_while_nothing_is_typed():
+    code = """
+from pyptr._console.plain import Plain
+
+term, looks = Plain(), []
+def idle():
+    looks.append(1)
+    if len(looks) == 3:
+        term.write("  another agent asks")
+        term.write(f"  it said {term.ask('? Go on?')}")
+term.more = lambda: ""
+while text := term.read(idle):
+    print("got", text, flush=True)
+"""
+    with Term([sys.executable, "-c", code], env={"TERM": "dumb"}) as t:
+        t.wait("? Go on?").at("  >").send("yes\n").wait("it said yes").at("peter>").send("hello\n").wait("got hello")
+        rows = [row for row in t.transcript.split("\n") if row]
+        assert rows[:5] == ["peter>", "  another agent asks", "? Go on?", "  > yes", "  it said yes"]
+        assert rows[5:7] == ["peter> hello", "got hello"]
+        t.at("peter>").send(CTRL_C).wait("ctrl-c again leaves").at("peter>").send(CTRL_C)
+        assert t.exit_status() == 0
+
+
 def test_a_line_typed_before_a_question_is_not_sent_after_a_stop():
     with terminal("manual", env={"TERM": "dumb"}) as t:
         t.wait("peter[manual]>").send("ask\nearly\n").wait("Allow python?").at("  >").send(CTRL_C).wait(
@@ -591,7 +743,7 @@ except KeyboardInterrupt:
 """
     with Term([sys.executable, "-c", PROGRAM + code]) as t:
         t.wait("Allow python?").at("  " + ASK).send("n\n").wait("not run · you denied it", "It is done.")
-        t.wait("time.sleep(300)").pump(1).send(CTRL_C).wait("stopped · the session is kept", "stopped it")
+        t.wait("time.sleep(300)").pump(1).send(CTRL_C).wait("stopped · pyptr.last() has the session", "stopped it")
         assert "▌" not in t.transcript
 
 

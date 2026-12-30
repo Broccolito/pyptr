@@ -2903,9 +2903,9 @@ requires-dist = [
     { name = "keyring", marker = "extra == 'keyring'", specifier = ">=24" },
     { name = "markdown-it-py", specifier = ">=3.0" },
     { name = "nbformat", marker = "extra == 'jupyter'", specifier = ">=5.9" },
-    { name = "pillow", marker = "extra == 'images'", specifier = ">=10" },
+    { name = "pillow", marker = "extra == 'images'", specifier = ">=11" },
     { name = "prompt-toolkit", specifier = ">=3.0.43" },
-    { name = "pyyaml", specifier = ">=6.0" },
+    { name = "pyyaml", specifier = ">=6.0.1" },
     { name = "rich", specifier = ">=13.7" },
     { name = "shiny", marker = "extra == 'app'", specifier = ">=1.0" },
 ]

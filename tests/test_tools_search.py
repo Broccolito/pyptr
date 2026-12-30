@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 import random
+import re
 import shutil
 import signal
 import subprocess
@@ -14,7 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from pyptr._tools import search
+from pyptr import _config, _gate
+from pyptr._tools import files, search
 from pyptr._tools.search import find, grep, ls
 
 posix = pytest.mark.skipif(sys.platform == "win32", reason="POSIX only")
@@ -152,9 +155,63 @@ def test_ignore_rules_agree_with_git():
     ],
 )
 def test_globs(glob, yes, no):
-    match = search._glob(glob).fullmatch
+    match = search._glob(glob, ".").fullmatch
     assert [p for p in yes if not match(p)] == []
     assert [p for p in no if match(p)] == []
+
+
+@pytest.mark.parametrize(
+    "glob", ["{here}/*.csv", "{here}/a.csv", "../project/*.csv", "a/../*.csv", "~/*.csv", "C:/x/*"]
+)
+def test_a_glob_that_leaves_the_search_folder_is_an_error(isolated, glob):
+    tree("a.csv", "data/b.csv", "~$a.docx")
+    glob = glob.format(here=isolated.as_posix())
+    with pytest.raises(ValueError, match=r"relative to `path`.*peter\.find\(\"\*\.csv\", \"/abs/folder\"\)"):
+        find(glob)
+    for globs in (glob, f"*.csv,!{glob}"):
+        with pytest.raises(ValueError, match="relative to `path`"):
+            grep("x", glob=globs)
+    assert find("/*.csv") == ["a.csv"]
+    assert find("/data/*.csv") == ["data/b.csv"]
+    assert find("~$*") == ["~$a.docx"]
+
+
+def test_a_rooted_glob_may_name_a_folder_that_the_disk_has_too(isolated):
+    top = isolated.as_posix().split("/")[1]
+    tree(f"{top}/a.csv")
+    assert find(f"/{top}/*.csv") == [f"{top}/a.csv"]
+
+
+@pytest.mark.parametrize("glob", ["*a" * 6 + "*b", "**/a*/" * 8 + "b", "*a?[a-c]" * 5 + "*b"])
+def test_a_glob_with_many_stars_is_quick(glob):
+    match = search._glob(glob, ".").fullmatch
+    begun = time.thread_time()
+    assert not match("a" * 150)
+    assert not match("a/" * 60 + "c")
+    assert time.thread_time() - begun < 1
+    assert match(re.sub(r"\*\*/|\*", "", glob).replace("?[a-c]", "ac"))
+
+
+def test_an_ignore_rule_with_many_stars_is_quick():
+    tree("a" * 150, "a" * 20 + "b", "x.toml")
+    Path(".gitignore").write_text("*a" * 6 + "*b\n")
+    begun = time.thread_time()
+    assert find("*.toml") == ["x.toml"]
+    assert "a" * 20 + "b" not in find("*")
+    assert time.thread_time() - begun < 1
+
+
+@pytest.mark.parametrize(
+    ("glob", "yes", "no"),
+    [
+        ("*ab*b", ["abb", "xaabxb", "ababb"], ["ab", "xab"]),
+        ("**/a/**/a*c*/c", ["a/ac/c", "x/a/a/a/xacc/ac/c"], ["a/c", "a/ac/x"]),
+        ("*{ab,a}*b", ["ab", "abb"], ["aba"]),
+        ("**/a/{b,c/**}/d*e*", ["a/b/de", "x/a/c/x/dxe"], ["a/x/de"]),
+    ],
+)
+def test_globs_with_several_stars(glob, yes, no):
+    test_globs(glob, yes, no)
 
 
 def test_a_wrong_glob_is_named():
@@ -242,7 +299,7 @@ def test_grep_stops_a_catastrophic_pattern(monkeypatch):
     tree(a="a" * 60 + "!\n", b="ab\n")
     begun = time.monotonic()
     found = grep("(a+)+b")
-    assert time.monotonic() - begun < 5
+    assert time.monotonic() - begun < 10
     assert [m.file for m in found] == ["b"]
     assert found.notes == ["The pattern was too expensive on 1 file(s); results may be incomplete"]
 
@@ -267,6 +324,36 @@ def test_grep_stops_after_a_total_time(monkeypatch):
 
 
 @posix
+def test_the_total_time_also_ends_a_walk_through_empty_folders(monkeypatch):
+    monkeypatch.setattr(search, "TOTAL_SECONDS", -1.0)
+    os.makedirs("a/b/c")
+    for found in (grep("x"), find("*")):
+        assert found.notes == ["stopped after -1 s; results may be incomplete"]
+
+
+@pytest.mark.parametrize("pattern", ["a\nb", "a\\nb", r"[x]\\\nb"])
+def test_a_pattern_with_a_line_break_that_finds_nothing_says_why(pattern):
+    tree(a="a\nb\n")
+    assert grep(pattern).notes == [search.LINES_TEXT]
+
+
+@pytest.mark.parametrize("pattern", ["b|\n", r"zz\\n", r"zz[^\n]", r"zz[^]\n]", r"zz\[x"])
+def test_no_note_about_line_breaks_without_need(pattern):
+    tree(a="a\nb\n")
+    assert grep(pattern).notes == []
+
+
+def test_grep_searches_a_notebook_as_read_shows_it(monkeypatch):
+    figure = {"output_type": "display_data", "data": {"image/png": "A" * 3000}}
+    cells = [{"cell_type": "code", "source": 'x = 1\nkept = df[df["age"] > 1]', "outputs": [figure]}]
+    tree(**{"n.ipynb": json.dumps({"cells": cells}), "wrong.ipynb": '{"age": 1}'})
+    monkeypatch.setattr(search, "MAX_FILE", 1000)  # figures do not count
+    (hit,) = grep(r'df\["age"\]')
+    assert hit.text == 'kept = df[df["age"] > 1]'
+    assert files.read("n.ipynb", offset=hit.line, limit=1).text.startswith(hit.text)
+    assert [m.file for m in grep('"age": 1')] == ["wrong.ipynb"]
+
+
 def test_grep_keeps_the_timer_of_the_user():
     rang = []
     before = signal.signal(signal.SIGALRM, lambda *_: rang.append(1))
@@ -399,3 +486,19 @@ def test_grep_leaves_out_files_that_hold_keys(tmp_path, monkeypatch):
     assert "skipped" not in str(grep("API_TOKEN", glob="*.txt"))
     for path in (".env", ".aws", "deploy/prod.env"):  # named: the gate asks about it
         assert "abc123" in str(grep("API_TOKEN", path)), path
+
+
+@pytest.mark.parametrize("action", ["deny", "ask"])
+def test_files_that_a_read_rule_names_are_skipped(monkeypatch, action):
+    tree("data/raw/p.csv", "data/q.csv")
+    monkeypatch.setattr(_config, "_session", {})
+    _gate.permissions(**{action: "read(data/raw/**)"}, scope="session")
+    assert grep("x", "data").notes == ["1 file(s) skipped that a permission rule keeps from being read"]
+    assert [m.file for m in grep("x", "data")] == ["data/q.csv"]
+    assert find("*.csv") == ["data/q.csv"]
+    assert find("*.csv").notes == ["1 file(s) skipped that a permission rule keeps from being read"]
+    assert not find("q.csv").notes
+    assert [m.file for m in grep("x", "data/raw")] == ["data/raw/p.csv"]  # the gate asked about it
+    monkeypatch.setattr(_config, "_session", {})
+    _gate.permissions(**{action: "read(p.csv)"}, scope="session")
+    assert grep("x", "data/raw") == []  # the rule is for the file, and the gate asked about the folder

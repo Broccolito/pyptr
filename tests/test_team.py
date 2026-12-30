@@ -6,6 +6,7 @@ import io
 import itertools
 import json
 import random
+import re
 import signal
 import textwrap
 import threading
@@ -23,14 +24,6 @@ from pyptr._team import Agent, Team, agent, agents, parallel
 from pyptr._types import Answer, Message
 
 BAD = Message("assistant", [], stop_reason="error", error="HTTP 401: no")
-
-
-@pytest.fixture(autouse=True)
-def clean(monkeypatch):
-    """No agents or plugins of another test."""
-    for name in ("_known", "_told", "chosen", "_news"):
-        monkeypatch.setattr(_plugins, name, type(getattr(_plugins, name))())
-    monkeypatch.setattr(_registry, "tables", dict(_registry.tables))
 
 
 def code(text):
@@ -151,6 +144,17 @@ def test_a_budget_holds_for_all():
     team = parallel(["a"] * 4, ns={}, model=model, budget={"turns": 4}, max_active=1)
     assert team.status == "budget" and [s.status for s in team.children] == ["done", "done", "budget", "budget"]
     assert len(model.requests) == 4
+
+
+def test_members_that_wait_do_not_start_once_the_budget_is_used_up(person):
+    model = fake(lambda request: "ok")
+    team = parallel(["a"] * 50, ns={}, model=model, budget={"turns": 2}, max_active=1)
+    assert [s.status for s in team.children] == ["done"] * 2 + ["budget"] * 48 and len(model.requests) == 2
+    told = [event.data["text"] for event in person.events if event.type == "notice"]
+    assert [text for text in told if "did not" in text] == [
+        text for text in told if "48 of 50 sub-agents did not" in text
+    ]
+    assert len(told) == 5 and team.status == "budget" and not team[9].runs
 
 
 def test_going_on_with_a_team():
@@ -355,6 +359,19 @@ def test_members_do_not_change_shared_objects(change):
     assert "may not change them in place" in team[0].messages[2].text
 
 
+@pytest.mark.parametrize("more", [{"agents": {"one": Agent(), "two": Agent()}}, {"cohorts": [1, 2], "parallel": 2}])
+def test_an_object_whose_name_is_taken_is_shared_too(more):
+    table, ns = {1}, {"table": "mine", "item": 0}
+
+    def reply(request):  # it uses the name that it was told
+        told = re.search(r'<attached name="(?:item, )?(table\d?)', request.messages[0].text)[1]
+        return "ok" if last(request).role == "tool" else code(f"{told}.add(item)")
+
+    team = peter("look", table=table, ns=ns, model=fake(reply), **more)
+    assert table == {1} and ns["table"] == "mine"
+    assert all("may not change them in place" in member.messages[2].text for member in team.children)
+
+
 @pytest.mark.parametrize(
     "work",
     [
@@ -489,6 +506,22 @@ def test_a_refused_team_lets_go_of_its_sessions():
     assert parallel([waiting, "plan"], ns={}, model=model).status == "done"
 
 
+@pytest.mark.parametrize("why", ["skill", "model"])
+def test_a_refused_team_leaves_a_waiting_session_as_it_was(why):
+    ns = {}
+    waiting = peter("look", ns=ns, model=fake([code("found = 1"), "ok"]), run=False)
+    refused = {"model": fake("ok"), "skills": "nosuch"} if why == "skill" else {"model": "nosuch/model"}
+    with pytest.raises(PyptrError):
+        parallel([waiting, "plan"], ns={}, **refused)
+    assert waiting.parent is None and waiting.usage.parent is _store.spent and waiting.checkpoints.parent is None
+    assert waiting().status == "done" and ns["found"] == 1
+
+
+def test_a_team_knows_its_members():
+    team = parallel({"plan": "a", "stats": "b"}, ns={}, model=fake("ok"))
+    assert "stats" in team and team["plan"] in team and "nobody" not in team
+
+
 def test_one_agent_for_each_element():
     model = fake(lambda request: "ok")
     team = peter("Go", [1, 2], parallel=2, agents=Agent(system="Be brief."), ns={}, model=model)
@@ -519,6 +552,9 @@ def test_a_team_works_for_the_function_that_calls_it():
     top = {**copied, "copied": copied, "model": model}
     for session in eval(here, top):  # at the top of a script
         assert session.home is None
+    names = top | {"model": by_prompt({"a": ("got = 1", "ok")})}
+    exec("[peter('a', model=model, agents=Agent()) for _ in (1,)]", names)  # a comprehension there is no function
+    assert names["got"] == 1
 
 
 def test_names_come_from_the_caller():
@@ -667,7 +703,9 @@ def test_files_that_are_no_agents(isolated):
     write(top / "README.md", "# About these")
     write(top / "a.md", "---\nname: a b\ndescription: x\n---\n")
     write(top / "b.md", "---\nname: b\n---\n")
+    write(top / "c.md", "---\ndescription: Counts\n---\n")
     rows = agents()
+    assert f"Not used: {top / 'c.md'}: it has no name" in rows.footer
     assert names(rows) == [] and "README" not in rows.footer
     assert f"Not used: {top / 'a.md'}: 'a b' is no name" in rows.footer and "it has no description" in rows.footer
 

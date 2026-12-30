@@ -19,7 +19,6 @@ import pytest
 import yaml
 
 import pyptr
-from conftest import Skipped, contract_names
 from pyptr import _config
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -72,11 +71,6 @@ def test_page_has_title_description_and_matching_heading(path):
         assert f"\n# {meta['title']}\n" in (DOCS / path).read_text()
 
 
-def public_names() -> set[str]:
-    """What pyptr exports, and what the contract promises for the units that are not built yet."""
-    return set(pyptr.__all__) | contract_names()
-
-
 def test_every_public_name_is_in_exactly_one_reference_group():
     listed = Counter(
         name
@@ -85,14 +79,14 @@ def test_every_public_name_is_in_exactly_one_reference_group():
     )
     assert [name for name, times in listed.items() if times > 1] == []
     names = {name for name in listed if re.fullmatch(r"\w+", name)} - {"pyptr"}
-    assert names == public_names()
+    assert names == set(pyptr.__all__)
 
 
 def test_pages_use_only_public_names():
     listed = "\n".join(path.read_text() for path in (DOCS / "reference").glob("*.md"))
     for path in PAGES:
         text = "\n".join(line for line in path.read_text().splitlines() if not line.startswith(":::"))
-        assert set(re.findall(r"(?<![\w./-])pyptr\.(\w+)", text)) - {"brxt"} <= public_names(), path
+        assert set(re.findall(r"(?<![\w./-])pyptr\.(\w+)", text)) - {"brxt", "__all__", "_"} <= set(pyptr.__all__), path
         for name in re.findall(r"(?<![\w./-])peter\.(\w+)", text):
             assert f"- `peter.{name}`: " in listed, path
 
@@ -192,16 +186,11 @@ def test_examples_run_and_show_what_the_page_says(path):
     for block in FENCE.finditer(text):
         if block["lang"] == "python":
             ast.parse(dedent(block["body"]))
-    examples = blocks(text)
     ns: dict = {"__name__": "__main__"}
-    skipped = Skipped()
-    for code, expected in examples:
-        if skipped(code):
-            continue
+    for code, expected in blocks(text):
         shown = run_example(code, ns)
         if expected is not None:
             assert shown.strip() == expected.strip()
-    skipped.report(len(examples))
 
 
 # ---------------------------------------------------------------- the built site
@@ -298,7 +287,7 @@ def test_llms_txt(site):
     heads = re.findall(r"^#{1,2} .+$", text, re.M)
     order = ["## Installation", "## Learn more", "## Why Peter?", "# Package index", "# Guides", "## Get started"]
     assert [head for head in heads if head in order] == order
-    assert all(f"- `{name}`: " in text for name in public_names())
+    assert all(f"- `{name}`: " in text for name in pyptr.__all__)
     for path in (DOCS / "guide").glob("*.md"):
         meta = front_matter(path)
         assert f"- [{meta['title']}]({HOME}guide/{path.stem}/index.md): {meta['description']}\n" in text

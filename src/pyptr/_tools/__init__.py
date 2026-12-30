@@ -23,6 +23,7 @@ from . import files, output
 
 if TYPE_CHECKING:
     from .._loop import Run
+    from .._session import Session
 
 _ROOM = 500  # tokens for the notes on top of a result that was already cut
 _DIFF_TOKENS = 4000  # of a diff that is recorded
@@ -30,14 +31,16 @@ _DIFF_TOKENS = 4000  # of a diff that is recorded
 BLOCKED_TEXT = "Tool execution was blocked: {}"
 ABORTED_TEXT = "Tool call not executed: the run was aborted."
 NOT_RUN_TEXT = "Interrupted before the tool ran; the call was not executed."
+WAITING_TEXT = "[waiting for the code of session {}]\n"
 INTERRUPTED_TEXT = "Interrupted after {:.1f} s; side effects may have occurred."
 DISMISSED_TEXT = (
-    "The user dismissed the questions without answering. Do not guess silently: either stop and summarise what you "
+    "The user dismissed the questions without answering. Do not guess silently: either stop and summarize what you "
     "need, or proceed with clearly stated assumptions."
 )
 NOBODY_TEXT = "No one can answer questions in this run. State your assumptions and go on, or report what you need."
 
 _numbers = itertools.count(1)
+_working: list[Session] = []  # whose calls run now, outermost first
 
 
 class _Refused(Exception):
@@ -243,7 +246,7 @@ def _json(x: Any, indent: int | None = None) -> str:
 
 
 def _short(x: Any) -> str:
-    text = _json(x)
+    text = _redact.redact(_json(x))
     return text if len(text) <= 60 else text[:57] + "..."
 
 
@@ -273,7 +276,7 @@ def dispatch(run: Run, call: ToolCall) -> ToolResult:
         return ToolResult.of(f"Tool {call.name} not found. Available: {known}.", is_error=True)
     outer, run.call_id = run.call_id, call.id
     try:
-        with _gate.trusted():
+        with _gate.trusted(run.guard):
             return _dispatch(run, tool, call)
     except Exception as error:  # the schema, the error or the result of somebody's tool or hook is itself broken
         return ToolResult.of(f"{tool.name} failed with {type(error).__name__}.", is_error=True)
@@ -318,7 +321,7 @@ def _dispatch(run: Run, tool: Tool, call: ToolCall) -> ToolResult:
         interrupt = error if isinstance(error, KeyboardInterrupt) else None
         found = getattr(error, "result", None)
         text = INTERRUPTED_TEXT.format(_clock(run) - begun) if ran else NOT_RUN_TEXT
-        result = found if isinstance(found, ToolResult) else ToolResult.of(text, is_error=True)
+        result = found if isinstance(found, ToolResult) else _stopped(text)
     except (Exception, SystemExit, Denied) as error:
         result = ToolResult.of(f"{type(error).__name__}: {error}", is_error=True)
     result = _redacted(result)
@@ -335,6 +338,10 @@ def _dispatch(run: Run, tool: Tool, call: ToolCall) -> ToolResult:
     return result
 
 
+def _stopped(text: str) -> ToolResult:
+    return ToolResult.of(text, is_error=True, status="interrupt")
+
+
 def _clock(run: Run) -> float:
     """Seconds, without those in which the person was asked."""
     return time.perf_counter() - run.guard.waited
@@ -342,7 +349,7 @@ def _clock(run: Run) -> float:
 
 def _start(run: Run, id: str, name: str, args: dict[str, Any], preview: str) -> tuple[dict[str, Any], str]:
     """Announce a call. Returns the arguments as the hooks want them, and why one of them stops it."""
-    for answer in run.session.emit("tool_start", id=id, name=name, args=args, preview=_redact.redact(preview)):
+    for answer in run.session.emit("tool_start", id=id, name=name, args=args, preview=preview):
         if answer.get("decision", "allow") != "allow":
             return args, str(answer.get("reason") or "a hook refused it")
         args = answer.get("args", args)
@@ -358,9 +365,14 @@ def _end(run: Run, id: str, name: str, result: ToolResult, begun: float, refused
 
 
 def _preview(args: Mapping[str, Any]) -> str:
-    """One line that tells what a call does."""
+    """One line that tells what a call does, without secrets. An import or a comment tells little."""
     first = args.get("path") or args.get("code") or next(iter(args.values()), "")
-    line = (first if isinstance(first, str) else _short(first)).strip().partition("\n")[0]
+    if "questions" in args:
+        with suppress(LookupError, TypeError):
+            first = args["questions"][0]["question"]
+    text = (_redact.redact(first) if isinstance(first, str) else _short(first)).strip()
+    telling = re.search(r"^(?![\s#)]|import |from ).+", text, re.MULTILINE)
+    line = telling[0] if telling else text.partition("\n")[0]
     return line if len(line) <= 100 else line[:97] + "..."
 
 
@@ -387,11 +399,43 @@ def _execute(run: Run, tool: Tool, args: dict[str, Any]) -> Any:
     if tool.fn is _ask:  # the person may take long: other sessions go on meanwhile
         return _ask(run, **args)
 
-    def work() -> Any:
-        with _lane.agent_code(), _gate.trusted():  # the lane may be another thread
-            return tool.fn(run, **args)
+    begun = False
 
-    return run.lane.call(work)
+    def work() -> Any:
+        nonlocal begun
+        if (other := _ahead(run.session)) is not None:
+            run.session.emit("tool_output", id=run.call_id, text=WAITING_TEXT.format(other.id))
+        with _lane.agent_code(), _gate.trusted():  # the lane may be another thread
+            begun = True
+            _working.append(run.session)
+            try:
+                return tool.fn(run, **args)
+            finally:
+                _working.remove(run.session)
+
+    try:
+        return run.lane.call(work)
+    except (KeyboardInterrupt, Cancelled) as error:
+        if not begun:
+            error.result = _stopped(NOT_RUN_TEXT)  # type: ignore[union-attr]
+        raise
+
+
+def _ahead(session: Session) -> Session | None:
+    """The session whose code this one has to wait for, or None."""
+    lock = _lane.turns.get()._locks[-1]
+    for busy in [lock, *_lane._left.get(lock, ())]:  # also what a stopped call left running
+        if not busy.acquire(blocking=False):
+            break
+        busy.release()
+    else:
+        return None
+    around = session.parent
+    above = []
+    while around is not None:  # their calls wait for this one
+        above.append(around)
+        around = around.parent
+    return next((other for other in list(_working) if other not in above), None)
 
 
 def _redacted(result: ToolResult) -> ToolResult:
@@ -439,7 +483,7 @@ def gated[T](
             return fn()
     id, begun = f"{run.call_id}/{next(_numbers)}", _clock(run)
     with _gate.trusted():
-        given, why = _start(run, id, name, args, summary or _preview(args))  # type: ignore[arg-type]
+        given, why = _start(run, id, name, args, _redact.redact(summary) or _preview(args))  # type: ignore[arg-type]
         refused = True
         try:
             if why:

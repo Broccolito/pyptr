@@ -8,20 +8,23 @@ import os
 import re
 import sys
 import threading
+import time
+from types import SimpleNamespace
 
 import pytest
 
 from pyptr import _config, _console, _registry, _session, _store
 from pyptr._console.chat import Chat, Printed, captured
-from pyptr._console.commands import _COMMANDS, names
+from pyptr._console.commands import _COMMANDS, _table, names
 from pyptr._console.complete import TriggerCompleter, triggered
 from pyptr._console.grammar import mentions
-from pyptr._errors import ProviderError, SetupError
+from pyptr._errors import ConfigError, ProviderError, SetupError
 from pyptr._gateway import peter
+from pyptr._notebook import record
 from pyptr._providers.fake import fake
 from pyptr._redact import register_secret
 from pyptr._session import new_session
-from pyptr._types import Image, ModelInfo
+from pyptr._types import Image, ModelInfo, Usage
 
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
@@ -108,7 +111,18 @@ def test_help(chat):
     text = chat().type("/help")
     assert all(f"    /{name} " in text for name in _COMMANDS) and "ctrl-c" in text and "!code" in text
     assert chat().type("/help /mode").startswith("  /mode  Show or change the mode")
-    assert "No command /x." in chat().type("/help x")
+    assert "Unknown command /hlep. Did you mean /help? /help lists them.\n" in chat().type("/help hlep")
+
+
+def test_a_long_help_stays_in_its_column(chat):
+    c = chat()
+    c.term.width = lambda: 60
+    rows = c.type("/help compact-it-all") and c.type("/help").split("\n")
+    at = next(n for n, row in enumerate(rows) if row.startswith("    /compact "))
+    column = rows[at].index("Summarize")
+    assert rows[at + 1][:column].isspace() and rows[at + 1][column] != " " and max(map(len, rows)) <= 60
+    path = "/" + "long" * 20
+    assert _table(c, {"file": path, "none": ""}) == f"  file  {path}\n  none  "  # not on a row of its own
 
 
 @pytest.mark.parametrize("name", ["quit", "exit", "q"])
@@ -126,6 +140,26 @@ def test_model(chat, monkeypatch):
     text = c.type("/model openai/gpt-5.5")
     assert re.fullmatch(r"  Model: openai/\S+ \(from the next prompt\)\n", text), text
     assert c.model().startswith("openai/")
+
+
+def test_a_hint_says_what_is_typed_in_the_chat(chat, monkeypatch):
+    c = chat()
+    assert "/sessions lists them." in c.type("/resume nothing-like-it")
+    assert "!import pyptr; pyptr.models() lists them." in c.type("/model nosuch/x")
+
+    def refused(text):
+        raise SetupError("No.", hint='To allow it: pyptr.setup("a", ack=True)')  # more than the command takes
+
+    monkeypatch.setattr(c, "prompt", refused)
+    assert 'To allow it: !import pyptr; pyptr.setup("a", ack=True)' in c.type("go")
+    c.session.ns["pyptr"] = sys.modules["pyptr"]
+    assert "\n  !pyptr.models() lists them." in c.type("/model nosuch/x")
+
+
+@pytest.mark.parametrize("text", ["exit", "quit", "exit()", "quit()", "!exit()"])
+def test_a_word_that_leaves_python_is_no_prompt(chat, text):
+    c = chat()
+    assert c.type(text) == "  /quit leaves the chat\n" and not c.model_.requests and not c.left
 
 
 def test_model_lists_what_a_program_on_this_computer_has(chat, monkeypatch):
@@ -420,15 +454,31 @@ def test_status_and_usage(chat):
     assert (
         f"{c.session.id} (done, 1 turn)" in text and "99%" in text and str(c.session.file) in text.replace("\n  ", "")
     )
-    assert re.search(r"  fake/scripted  1 request · tokens: .* input, .*\n    total  ", c.type("/usage"))
+    assert re.fullmatch(r"    fake/scripted  1 request · tokens: \S+ input, \d+ output\S* .*\n", c.type("/usage"))
 
 
-def test_an_unknown_cost_is_unknown(chat, monkeypatch):
+def test_usage_says_what_is_not_counted(chat):
     c = chat()
-    row = dict.fromkeys([*_store.COUNTS, "requests"], 5) | {"cost": None}
-    monkeypatch.setattr(_store, "usage", lambda session: {"models": {"m": row}, **row})
-    text = c.type("/usage")
-    assert text.count("unknown") == 2 and "$" not in text
+    c.session.usage.add(Usage(input=1000, output=5, cache_read=0, cache_write=0, provider="p", model="m"))
+    text = " ".join(c.type("/usage").split())
+    assert text == "p/m 1 request · tokens: 1k input, 5 output · unknown"  # one model is the total, and 0 says nothing
+    c.session.usage.add(Usage(provider="p", model="other"))
+    models, _, total = " ".join(c.type("/usage").split()).partition(" total ")
+    assert "at least" not in models and "p/other 1 request · tokens: unknown input" in models
+    assert total.startswith("2 requests · tokens: at least 1k input, at least 5 output")
+    assert total.endswith("unknown · 1 request not counted")
+
+
+def test_sessions_are_listed_in_the_time_of_the_persons_clock(chat, monkeypatch):
+    row = {"id": "a", "updated": "2026-12-29T03:12:00Z", "turns": 1, "title": "One"}
+    monkeypatch.setattr(_store, "sessions", lambda: [row])
+    monkeypatch.setenv("TZ", "XYZ8")  # 8 hours behind UTC
+    time.tzset()
+    try:
+        assert "a  2026-12-28 19:12  1 turn  One" in chat().type("/sessions")
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 def test_sessions_resume_fork_clear(chat):
@@ -455,16 +505,17 @@ def test_calls(chat):
     assert "print(3)" in c.type("/calls") and "print(2)" not in c.type("/calls") and "print(2)" in c.type("/calls 2")
 
 
-def test_parts(chat, monkeypatch):
+def test_doc_shows_names_and_stops_the_file(chat, isolated, monkeypatch):
+    monkeypatch.setitem(_config.DEFAULTS, "record", True)
     c = chat()
-    assert "(none)" in c.type("/mcp")
-    assert c.type("/skills") and "error: No MCP server named" in c.type("/mcp nothing")
-    monkeypatch.setattr(_session, "optional", lambda module, name: None)
-    assert "The list of agents is not available in this version of pyptr." in c.type("/agents")
-    assert "/goal is not available" in c.type("/goal x is 3") and "Usage: /goal <condition>." in c.type("/goal")
-    assert "/loop is not available" in c.type("/loop tidy") and "Usage: /loop <prompt>." in c.type("/loop")
-    assert "error: " in c.type("/mcp serve") and "Exporting a script is not available" in c.type("/export")
-    assert "error: " in c.type("/doc x.ipynb") and "Notebook: " in c.type("/doc")
+    try:
+        assert c.type("/doc") == "  Not recording.\n"
+        assert c.type("/doc a.ipynb") == "  Recording into a.ipynb.\n"
+        assert re.search(r"Recording into .*a\.ipynb\.", c.type("/doc").replace("\n  ", ""))
+        assert c.type("/doc off") == "  Recording stopped.\n" and c.type("/doc") == "  Not recording.\n"
+        assert "error: Cannot record in False." in c.type("/doc False")
+    finally:
+        record(False)
 
 
 @pytest.mark.parametrize("mode, served", [("manual", "manual"), ("yolo", "auto")])
@@ -478,13 +529,9 @@ def test_other_agents_get_the_mode_of_the_chat(chat, monkeypatch, mode, served):
 
 def test_goal_and_loop_use_the_session(chat, monkeypatch):
     calls = []
-    real = _session.optional
-
-    def optional(module, name):
-        return (lambda *args, **more: calls.append((args, more))) if name == "run_loop" else real(module, name)
-
-    monkeypatch.setattr(_session, "optional", optional)
+    monkeypatch.setattr("pyptr._loops.run_loop", lambda *args, **more: calls.append((args, more)))
     c = chat()
+    assert "Usage: /goal <condition>." in c.type("/goal") and "Usage: /loop <prompt>." in c.type("/loop")
     c.type("/goal the tests pass")
     c.type("/loop tidy")
     assert [args for args, _ in calls] == [("goal", "the tests pass"), ("loop", "tidy")]
@@ -517,7 +564,8 @@ def test_added_commands(chat):
 
     _registry.command("greet", greet)
     _registry.command("ask-it", lambda chat, args: {"prompt": f"Look at {args}"}, help="Ask")
-    _registry.command("help", lambda chat, args: "mine")
+    with pytest.raises(ConfigError, match="its own command"):
+        _registry.command("help", lambda chat, args: "mine")
     c = chat()
     assert c.type("/greet you") == "  Hello you, model fake/scripted\n"
     assert "/greet" in c.type("/help") and "greet" in names()
@@ -562,6 +610,26 @@ def test_code_runs_and_the_next_prompt_tells(chat):
     assert "> y = x + 1\n  y * 2\n#> 42" in text and "mine" not in text
     c.type("again")
     assert "y * 2" not in c.model_.requests[1].messages[-1].text
+
+
+@pytest.mark.parametrize("command", ["/fork", "/clear", "/resume {}"])
+@pytest.mark.parametrize("begun", [False, True])
+def test_code_goes_along_to_another_session(chat, command, begun):
+    c = chat()
+    c.type("earlier")
+    other = c.session.id
+    c.type("/clear")
+    if begun:
+        c.type("hello")
+    c.type("!a = 5")
+    c.type(command.format(other))
+    c.type("go on")
+    assert "> a = 5" in c.model_.requests[-1].messages[-1].text
+    c.type("again")
+    assert "> a = 5" not in c.model_.requests[-1].messages[-1].text
+    entries = map(_json, c.session.file.read_text().splitlines())
+    kept = [entry["turn"] for entry in entries if entry["type"] == "code"]
+    assert kept == ([] if begun else [c.session.turns - 2])
 
 
 def test_a_secret_in_the_persons_code_stays_here(chat):
@@ -728,15 +796,17 @@ def test_the_lists_of_the_chat_are_short(chat, monkeypatch):
 
     rows = Listing([{"name": "plots", "description": "Make [red]plots[/red]\n" + "word " * 40, "path": "/a/b"}])
     rows.footer = "left out: x"
-    monkeypatch.setattr("pyptr._console.commands.part", lambda module, name, what: lambda: rows)
+    monkeypatch.setattr("pyptr._skills.skills", lambda: rows)
     text = chat().type("/skills")
     assert re.fullmatch(r"    plots  Make \[red\]plots\[/red\] word .*…\n  left out: x\n", text) and len(text) < 110
-    monkeypatch.setattr("pyptr._console.commands.part", lambda module, name, what: Listing)
+    monkeypatch.setattr("pyptr._team.agents", Listing)
     assert chat().type("/agents") == "  None.\n"
 
 
-def test_the_first_rows(chat):
-    c = chat(ns={"In": [""], "Out": {}, "peter": 1, "_x": 1, "re": re, "fitted": 1})
+def test_the_first_rows(chat, monkeypatch):
+    hidden = {"In": [""], "Out": {}, "get_ipython": print, "exit": object(), "quit": object()}
+    monkeypatch.setattr("pyptr._workspace.shell", lambda: SimpleNamespace(user_ns_hidden=hidden))
+    c = chat(ns={**hidden, "peter": peter, "_x": 1, "re": re, "fitted": 1})
     c._welcome()
     assert "  objects: fitted\n" in c.term.text
 

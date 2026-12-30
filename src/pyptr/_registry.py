@@ -10,6 +10,7 @@ import fnmatch
 import inspect
 import json
 import re
+import sys
 import threading
 import types
 import typing
@@ -19,9 +20,9 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from ._errors import ConfigError, PermissionDenied
-from ._lane import in_agent
+from ._lane import fork_safe, in_agent
 from ._redact import redact
-from ._text import closest
+from ._text import Listing, closest
 from ._types import EVENTS, Event, Image, Message, ModelInfo, Request, Text, Tool, ToolResult
 
 Matcher = str | Callable[[Event], Any] | None
@@ -52,7 +53,7 @@ class _Entry:
 
 _KINDS = ("tool", "member", "hook", "command", "provider", "prompt", "policy", "agent")
 tables: dict[str, dict[str, _Entry]] = {kind: {} for kind in _KINDS}  # inner dicts are replaced, never changed
-_lock = threading.Lock()
+_lock = fork_safe(threading.Lock())
 _loading: contextvars.ContextVar[tuple[str, list[str]] | None] = contextvars.ContextVar("pyptr_loading", default=None)
 
 
@@ -89,12 +90,35 @@ def drop(chosen: Callable[[str, _Entry], bool]) -> bool:
 
 def _add_public(kind: str, name: str, value: Any, fn: Any) -> bool:
     """Add for the person or a plugin. PermissionDenied when the model's own code does it."""
-    source = _source(fn)
-    if source != "builtin" and _loading.get() is None and in_agent():
+    if in_agent():
         raise PermissionDenied(
             f"Code that the model runs cannot add a {kind} to pyptr.", hint="Ask the user to run it."
         )
-    return add(kind, name, value, source, fn)
+    if inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn):
+        raise ConfigError(
+            f"{_label(fn)} is an async function, and pyptr calls a {kind} without await.",
+            hint="Make it a plain function, which may run async code itself, as with asyncio.run().",
+        )
+    if _built_in(kind, name, value):
+        if plugin := _loading.get():  # the rest of the plugin stays useful
+            plugin[1].append(f"{kind} {name}")
+            return False
+        raise ConfigError(f'pyptr has its own {kind} "{name}", which would hide this one.', hint="Choose another name.")
+    return add(kind, name, value, _source(fn), fn)
+
+
+def _built_in(kind: str, name: str, value: Any) -> bool:
+    """Whether pyptr's own command or `peter.<name>` answers to the name, so that an added one would never run."""
+    if kind == "command":
+        from ._console import commands
+
+        return name in commands._COMMANDS or name in commands._ALIASES
+    if kind == "tool" and not value.model_facing:
+        from ._gateway import Peter
+        from ._tools.members import Members
+
+        return name in vars(Members) or name in vars(Peter)
+    return False
 
 
 def _source(fn: Any) -> str:
@@ -118,9 +142,14 @@ def loading(source: str) -> Iterator[list[str]]:
         yield taken
     except BaseException:
         with _lock:
-            tables.update(before)
-        _providers.registered.clear()
-        _providers.registered.update(providers)
+            for name, entry in tables["provider"].items():
+                if entry.source == source and name in providers:
+                    _providers.registered[name] = providers[name]
+                elif entry.source == source:
+                    _providers.registered.pop(name, None)
+            for kind, table in tables.items():  # what others added meanwhile stays
+                old = {name: before[kind].get(name) if x.source == source else x for name, x in table.items()}
+                tables[kind] = {name: x for name, x in old.items() if x}
         raise
     finally:
         _loading.reset(token)
@@ -152,9 +181,30 @@ def _label(fn: Any) -> str:
     return getattr(fn, "__qualname__", None) or type(fn).__name__
 
 
+def signature(fn: Any) -> inspect.Signature:
+    """The signature. From Python 3.14 on, an annotation that has no value stays a reference and raises nothing."""
+    if sys.version_info >= (3, 14):
+        import annotationlib
+
+        return inspect.signature(fn, annotation_format=annotationlib.Format.FORWARDREF)
+    return inspect.signature(fn)
+
+
 # ---------------------------------------------------------------- tools
 
 
+@typing.overload
+def tool[F: Callable[..., Any]](fn: F, /) -> F: ...
+@typing.overload
+def tool[F: Callable[..., Any]](
+    fn: None = None,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    schema: dict[str, Any] | None = None,
+    model_facing: bool = True,
+    readonly: bool = False,
+) -> Callable[[F], F]: ...
 def tool(
     fn: Callable[..., Any] | None = None,
     *,
@@ -182,7 +232,7 @@ def tool(
         The function, or a decorator when called without one.
 
     Raises:
-        ConfigError: The name, a parameter type or a missing docstring makes it unusable.
+        ConfigError: The name, a parameter type or a missing docstring makes it unusable, or it is an async function.
 
     Examples:
         >>> @pyptr.tool(readonly=True)
@@ -201,7 +251,7 @@ def tool(
     text = description or text
     if model_facing and not text:
         raise ConfigError(f'The tool "{label}" needs a docstring or description=: the model reads it.')
-    parameters = list(inspect.signature(fn).parameters.values())
+    parameters = list(signature(fn).parameters.values())
     takes_ctx = bool(parameters) and parameters[0].name == "ctx"
     try:
         hints = typing.get_type_hints(fn, include_extras=True)
@@ -377,18 +427,22 @@ def _to_python(hint: Any, value: Any) -> Any:
 # ---------------------------------------------------------------- hooks
 
 
+@typing.overload
+def hook[F: Callable[..., Any]](event: str, fn: F, *, matcher: Matcher = None) -> F: ...
+@typing.overload
+def hook[F: Callable[..., Any]](event: str, fn: None = None, *, matcher: Matcher = None) -> Callable[[F], F]: ...
 def hook(event: str, fn: Callable[[Event], Any] | None = None, *, matcher: Matcher = None) -> Any:
     """Run a function when something happens in any session.
 
     The function gets the event. What it returns, a dict or None, goes back to the session: on "tool_start",
     `{"decision": "block", "reason": "..."}` stops the call and `{"args": {...}}` changes it; on "input", the same
-    stops a prompt and `{"text": "..."}` changes it; on "permission_request", `{"decision": "allow"}` answers for the
-    person. A hook on "tool_start" or "input" that fails also stops what it was asked about; any other failure is only
-    reported.
+    stops a prompt and `{"text": "..."}` changes it; on "tool_end", `{"result": ...}` replaces what the model gets; on
+    "permission_request", `{"decision": "allow"}` answers for the person. A hook on "tool_start" or "input" that fails
+    also stops what it was asked about; any other failure is only reported.
 
     Args:
         event: Event name, such as "tool_start", "tool_end" or "run_end".
-        fn: The function. It is returned unchanged.
+        fn: The function. It is returned unchanged. The same one can be added with several matchers.
         matcher: For tool events, a glob on the tool name, or a function of the event that says whether to run.
 
     Returns:
@@ -411,7 +465,11 @@ def hook(event: str, fn: Callable[[Event], Any] | None = None, *, matcher: Match
         )
     if fn is None:
         return lambda f: hook(event, f, matcher=matcher)
-    _add_public("hook", f"{event} {_key(fn)}", _Hook(event, fn, matcher), fn)
+    key = _key(fn)
+    label = "" if matcher is None else f" {matcher if isinstance(matcher, str) else _key(matcher)}"
+    if _add_public("hook", f"{event} {key}{label}", _Hook(event, fn, matcher), fn):
+        # a function defined again takes the place of the old one under all its matchers
+        drop(lambda _, x: isinstance(x.value, _Hook) and x.value.event == event and _key(x.fn) == key and x.fn != fn)
     return fn
 
 
@@ -484,6 +542,10 @@ def members() -> dict[str, Callable[[], Any]]:
     return _values("member")
 
 
+@typing.overload
+def command[F: Callable[..., Any]](name: str, fn: F, *, help: str = "") -> F: ...
+@typing.overload
+def command[F: Callable[..., Any]](name: str, fn: None = None, *, help: str = "") -> Callable[[F], F]: ...
 def command(name: str, fn: Callable[[Any, str], Any] | None = None, *, help: str = "") -> Any:
     """Add a console command.
 
@@ -497,7 +559,7 @@ def command(name: str, fn: Callable[[Any, str], Any] | None = None, *, help: str
         The function, or a decorator when called without one.
 
     Raises:
-        ConfigError: The name has a space or a slash.
+        ConfigError: The name has a space or a slash, or the chat has a command of that name.
 
     Examples:
         >>> @pyptr.command("rows")
@@ -519,13 +581,20 @@ def commands() -> dict[str, Command]:
     return _values("command")
 
 
+@typing.overload
+def provider[F: Callable[..., Any]](name: str, factory: F, **meta: Any) -> F: ...
+@typing.overload
+def provider[F: Callable[..., Any]](name: str, factory: None = None, **meta: Any) -> Callable[[F], F]: ...
 def provider(name: str, factory: Callable[[], Any] | None = None, **meta: Any) -> Any:
     """Add a model provider.
 
     Args:
         name: Provider name, the part of a model name before the slash.
         factory: A class or function that returns the provider when it is first used. It is returned unchanged.
-        **meta: `env` (names of key variables), `base_url`, `local`.
+        **meta: `env` (names of key variables), `base_url`, and `local`: it runs on this computer and needs no key.
+
+    pyptr asks for consent before it sends anything to a model, unless its `ModelInfo` has `local=True`, which says that
+    the model sends nothing off this computer.
 
     Returns:
         The factory, or a decorator when called without one.
@@ -534,7 +603,8 @@ def provider(name: str, factory: Callable[[], Any] | None = None, **meta: Any) -
         >>> @pyptr.provider("lab", local=True)
         ... class Lab:
         ...     name = "lab"
-        ...     def models(self): ...
+        ...     def models(self):
+        ...         return [pyptr.ModelInfo("lab", "notes", local=True)]
         ...     def stream(self, request): ...
     """
     if factory is None:
@@ -546,12 +616,14 @@ def provider(name: str, factory: Callable[[], Any] | None = None, **meta: Any) -
 def _add_provider(name: str, factory: Callable[[], Any], fn: Any, **meta: Any) -> None:
     from . import _providers
 
-    before = tables["provider"]
+    old = tables["provider"].get(name)
     if _add_public("provider", name, factory, fn):
         try:
             _providers.register(name, factory, **meta)
         except BaseException:
-            tables["provider"] = before
+            with _lock:
+                others = {key: x for key, x in tables["provider"].items() if key != name}
+                tables["provider"] = others | ({name: old} if old else {})
             raise
 
 
@@ -593,6 +665,10 @@ class _Router:
             yield item
 
 
+@typing.overload
+def router[F: Callable[..., Any]](name: str, fn: F) -> F: ...
+@typing.overload
+def router[F: Callable[..., Any]](name: str, fn: None = None) -> Callable[[F], F]: ...
 def router(name: str, fn: Callable[[Any], str | None] | None = None) -> Any:
     """Add a model that lets a function choose the real one for each request.
 
@@ -607,7 +683,7 @@ def router(name: str, fn: Callable[[Any], str | None] | None = None) -> Any:
     Examples:
         >>> @pyptr.router("thrifty")
         ... def thrifty(request):
-        ...     return "opus" if len(request.messages) == 1 else "haiku"  # plan with one, work with the other
+        ...     return "opus" if len(request.messages) == 1 else "haiku"
         >>> peter("Refactor the cache", model="thrifty")
     """
     if fn is None:
@@ -616,6 +692,10 @@ def router(name: str, fn: Callable[[Any], str | None] | None = None) -> Any:
     return fn
 
 
+@typing.overload
+def prompt_block[F: Callable[..., Any]](name: str, fn: F, *, when: str = "first") -> F: ...
+@typing.overload
+def prompt_block[F: Callable[..., Any]](name: str, fn: None = None, *, when: str = "first") -> Callable[[F], F]: ...
 def prompt_block(name: str, fn: Callable[[Any], str | None] | None = None, *, when: str = "first") -> Any:
     """Tell the model something in every session.
 
@@ -676,10 +756,12 @@ def listing(*, remove: Any = None) -> list[dict[str, str]]:
     """Everything that was added to pyptr, and the way to take something away again.
 
     Args:
-        remove: What to remove first: the function that was added, or a name as it is listed.
+        remove: What to remove first: the function that was added, or a name as it is listed. What a plugin brought
+            under that name comes back in a new Python process.
 
     Returns:
-        One dict per item: `kind`, `name` and `source` ("builtin", "user", or the package or plugin).
+        One dict per item: `kind`, `name` and `source` ("builtin", "user", or the package or plugin). It prints as a
+        table.
 
     Raises:
         ConfigError: Nothing like `remove` was added.
@@ -694,8 +776,8 @@ def listing(*, remove: Any = None) -> list[dict[str, str]]:
             raise PermissionDenied("Code that the model runs cannot remove anything from pyptr.")
         if not drop(lambda name, entry: entry.source != "builtin" and (name == remove or entry.fn == remove)):
             raise ConfigError(f"Nothing was added as {remove!r}.", hint="pyptr.registry() lists what was.")
-    return [
+    return Listing(
         {"kind": kind, "name": name, "source": entry.source}
         for kind, table in tables.items()
         for name, entry in table.items()
-    ]
+    )

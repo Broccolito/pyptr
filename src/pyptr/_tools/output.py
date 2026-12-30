@@ -18,7 +18,7 @@ _ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\
 
 
 def clean(text: str) -> str:
-    """Terminal output as it would look: no colour codes, and only the last state of a progress bar."""
+    """Terminal output as it would look: no color codes, and only the last state of a progress bar."""
     if "\x1b" in text:
         text = _ESCAPES.sub("", text)
     if "\r" in text:
@@ -30,8 +30,8 @@ def clean(text: str) -> str:
 def cap(text: str, budget: int) -> str:
     """Shorten text to a token budget, keeping its start and end.
 
-    The full text stays available through `out`: in memory for the last 20 texts, and with secrets
-    removed in a file that is kept for a week.
+    The full text stays available through `out`: in memory for the last 20 texts, and for a recorded session, with
+    secrets removed, in a file that is kept for a week.
 
     Returns:
         The text itself when it fits, else its first 40% and last 60% and a line that names the id.
@@ -51,7 +51,8 @@ def cap(text: str, budget: int) -> str:
 
 
 def out(id: str) -> str:
-    """The full text behind a shortened output; from an earlier process, the copy with secrets removed.
+    """The full text behind a shortened output; from an earlier process, the copy that a recorded session left, with
+    secrets removed.
 
     Raises:
         LookupError: Nothing is stored under this id.
@@ -70,7 +71,15 @@ def _folder() -> Path:
 
 
 def _spill(id: str, text: str) -> None:
-    """Write the redacted text to a file, and drop files older than a week. Without a file, memory is enough."""
+    """Write the redacted text to a file when the session is recorded, and drop files older than a week.
+
+    Without a file, memory is enough.
+    """
+    from pyptr._loop import current_run
+
+    run = current_run()
+    if (run.session.root._store is None) if run else not _config.get("record"):
+        return
     with _gate.trusted(), suppress(OSError):
         folder = _folder()
         folder.mkdir(parents=True, exist_ok=True)

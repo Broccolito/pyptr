@@ -29,6 +29,10 @@ pip install pyptr
 
 The [home page](../index.md#installation) lists the optional extras.
 
+`pip uninstall pyptr` removes the program. Your keys and settings stay in `~/.pyptr`, and the recordings and settings of
+a project in its `.pyptr/`; delete those folders to remove them. A key that you stored with `scope="keyring"` is in the
+credential store of your system: remove it with `pyptr.logout("<provider>")` before you uninstall.
+
 ## Connecting a real model
 
 To follow this page offline, skip to [the first call](#a-first-call). To use a real model, run the setup
@@ -52,7 +56,8 @@ Anthropic is ready. The key is in auth.json on this computer.
 Default chat model: anthropic/claude-sonnet-5-6
 ```
 
-The provider checks the key before it is saved, which costs nothing. The default model is saved too, so
+The provider checks the key before it is saved, which costs nothing. If the provider cannot be reached, the key is
+saved unchecked and pyptr says so. The default model is saved too, so
 later Python sessions need no setup. There are three kinds of route:
 
 | Route | Setup |

@@ -15,8 +15,8 @@ uploaded or loaded again.
 
 | What a request carries | Size, about | Changes |
 |---|---|---|
-| System prompt | 670 tokens | never within a session |
-| Tool definitions | 890 | never, unless you change `tools=` |
+| System prompt | 700 tokens | never within a session |
+| Tool definitions | 890 in a script, 1,150 where you can be asked (the `ask` tool) | never, unless you change `tools=` |
 | First message: environment, skills, agents, objects, mode, your prompt | 600 to 800 | never |
 | Later prompts | your text, and what changed since | added at the end |
 | Code and its output | 4,000 at most for one output | added at the end |
@@ -354,7 +354,7 @@ The defaults suit most work. When a session is still too large or too expensive,
 
 1. **Ask for small results.** "Return the ten largest residuals" costs less than "show me the residuals".
 2. **Keep one session for one line of work, and start another for a new question.** The objects are there in both.
-3. **Shorten the project's instructions.** Every request carries them, and pyptr tells you above 6,000 tokens.
+3. **Shorten the project's instructions.** Every request carries them, and the chat and the notebook tell you above 6,000 tokens.
 4. **Say less about the namespace** with `context=`. `"names"` lists the names without types and values, and `"none"`
    leaves the objects out. The code can still use them.
 5. **Offer fewer tools.** `tools=["python"]` saves about 600 tokens in each request.

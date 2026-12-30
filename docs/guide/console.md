@@ -190,7 +190,7 @@ read, without the secrets pyptr knows.
 | `/resume [id]` | Goes on with one of them. Alone, it lets you choose. |
 | `/goal <condition>` | Works in rounds until a judge, a separate request, finds the condition met. |
 | `/loop <prompt>` | Repeats the prompt until a round has nothing left to do. |
-| `/doc [file]` | Shows the recording, or also records into this file, as `pyptr.record()` does. |
+| `/doc [file \| off]` | Shows the file the session records into, records into another file, or stops. |
 | `/export [file.py]` | Writes the code that ran as a plain script. |
 | **Parts of pyptr** | |
 | `/skills`, `/agents`, `/plugins`, `/mcp` | What Peter can use. |

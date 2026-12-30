@@ -6,17 +6,16 @@ import ast
 import codeop
 import re
 import textwrap
-import warnings
-from collections.abc import Sequence
-from typing import NamedTuple
+from collections.abc import Callable, Sequence
+from typing import Any, NamedTuple
 
-from .. import _text
+from .. import _gate, _text
 from .._types import Answer, Usage
-from .._usage import Ledger
 
 _FENCE = re.compile(r"(`{3,})[ \t]*(\S*)[ \t]*(?:\n|\Z)")
 _COMMAND = re.compile(r"/([\w:.-]+)(?:\s+(.*))?", re.DOTALL)
 _MENTION = re.compile(r'(?<![\w@$/.])(?:@"([^"\n]+)"|@([\w./~-]*[\w/~-])|\$([A-Za-z][\w-]*))')
+_WORDS = "y", "yes", "n", "no", "ok", "none"  # answers by themselves, not the start of an option
 _NO = re.compile(r"no?(?:[,.;:!]*\s+(.*)|[,.;:!]*)", re.IGNORECASE | re.DOTALL)
 
 
@@ -35,15 +34,18 @@ def more(text: str) -> str | None:
     if text.startswith('"""'):
         return None if len(text) > 5 and text.rstrip().endswith('"""') else text + "\n"
     if fence := _FENCE.match(text):
-        closed = re.search(rf"\n[ \t]*`{{{len(fence[1])},}}[ \t]*\Z", text)
-        return None if closed else text + "\n"
+        return None if _closing(text, fence) else text + "\n"
     return text + "\n" if text.startswith("!") and not _complete(text.lstrip("! \t")) else None
+
+
+def _closing(text: str, fence: re.Match[str]) -> re.Match[str] | None:
+    """The line that ends the block that a fence opens."""
+    return re.compile(rf"\n[ \t]*`{{{len(fence[1])},}}[ \t]*(?:\n|\Z)").search(text, fence.end() - 1)
 
 
 def _complete(code: str) -> bool:
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")  # the code says it when it runs
+        with _gate.without_warnings():  # the code says it when it runs
             if codeop.compile_command(code, "<input>", "exec") is None:
                 return False
             last = ast.parse(code).body[-1:]
@@ -59,8 +61,10 @@ def parse(text: str) -> Entry:
         own = text.startswith("!!")
         return Entry("own" if own else "code", text[1 + own :].lstrip(" \t"))
     if (fence := _FENCE.match(text)) and fence[2].lower() in ("", "py", "python"):
-        body = re.sub(r"\n?[ \t]*`{3,}[ \t]*\Z", "", text[fence.end() :])
-        return Entry("code", textwrap.dedent(body))
+        closing = _closing(text, fence)
+        if closing and text[closing.end() :].strip():  # words about the code
+            return Entry("prompt", text)
+        return Entry("code", textwrap.dedent(text[fence.end() : closing.start() if closing else None]))
     if text.startswith('"""'):
         return Entry("prompt", text[3:].removesuffix('"""').strip())
     if found := _COMMAND.fullmatch(text):
@@ -98,7 +102,7 @@ def choices(text: str, options: list[str], *, multi: bool = False) -> str:
             continue
         starts = [option for option in options if part and option.lower().startswith(part.lower())]
         exact = [option for option in starts if option.lower() == part.lower()]
-        if len(exact or starts) != 1:
+        if len(exact or starts) != 1 or (not exact and part.lower() in _WORDS):
             return text.strip()
         chosen.append((exact or starts)[0])
     return ", ".join(dict.fromkeys(chosen))
@@ -113,11 +117,25 @@ def spent(rows: Sequence[Usage]) -> str:
     """Tokens and cost. What is unknown is said to be; a cost of zero is left out."""
     if not rows:
         return ""
-    ledger = Ledger()
-    ledger.rows = list(rows)
-    total = ledger.totals()
-    cost = "unknown cost" if total.cost is None else _text.money(total.cost) if total.cost else ""
-    return " · ".join(filter(None, [f"{_text.count(total.total)} tokens", cost]))
+    cost = known([row.cost for row in rows], _text.money)
+    cost = "unknown cost" if cost == "unknown" else "" if cost == _text.money(0) else cost
+    return " · ".join(
+        filter(None, [f"{known([row.total for row in rows], _text.count)} tokens", cost, uncounted(rows)])
+    )
+
+
+def known(values: Sequence[float | None], write: Callable[[Any], str]) -> str:
+    """The sum of what is known: "at least 1.2k" when a part is not, "unknown" when nothing is."""
+    total = sum(x for x in values if x is not None)
+    if None not in values:
+        return write(total)
+    return f"at least {write(total)}" if total else write(None)
+
+
+def uncounted(rows: Sequence[Usage]) -> str:
+    """How many requests a sum leaves out."""
+    missing = sum(row.total is None for row in rows)
+    return f"{counted(missing, 'request')} not counted" if 0 < missing < len(rows) else ""
 
 
 def clock(seconds: float) -> str:

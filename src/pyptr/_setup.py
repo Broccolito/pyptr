@@ -10,15 +10,15 @@ import shlex
 import subprocess
 import sys
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, TextIO
 
-from . import _auth, _config, _providers
+from . import _auth, _config, _lane, _providers
 from ._auth import Dismissed, EnvVariable, shown, typed
-from ._errors import ConfigError, NobodyToAsk, PermissionDenied, ProviderError, SetupError
-from ._lane import in_agent, person
+from ._errors import ConfigError, NobodyToAsk, PermissionDenied, ProviderError, SetupError, warn
+from ._lane import person
 from ._providers import ProviderRecord, _catalog
 from ._redact import child_env, redact, register_secret
 
@@ -94,10 +94,13 @@ class Terminal:
         return default if not answer else answer in ("y", "yes")
 
     def secret(self, q: str) -> str | None:
+        from ._gate import _filters  # held while the filters change, not while the person types
+
+        strict = warnings.catch_warnings(action="error", category=getpass.GetPassWarning)
+        with _filters:
+            strict.__enter__()
         try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("error", getpass.GetPassWarning)
-                return getpass.getpass(f"{q} ")
+            return getpass.getpass(f"{q} ")
         except getpass.GetPassWarning:
             raise SetupError(
                 "Typing cannot be hidden here, so nothing was read.",
@@ -107,24 +110,60 @@ class Terminal:
             return ""
         except KeyboardInterrupt:
             return None
+        finally:
+            with _filters:
+                strict.__exit__(None, None, None)
 
     def text(self, q: str) -> str | None:
         _forget_typed()
+        *above, line = q.split("\n")  # a prompt of many lines is garbled by editline and drawn twice by Python 3.13
         try:
-            return input(f"{q} ")
+            with screen() as out:
+                for row in above:
+                    print(row, file=out)
+                if out is None:
+                    return input(f"{line} ")
+                print(line, end=" ", file=out, flush=True)
+                return sys.stdin.readline().rstrip("\n")
         except EOFError:
             return ""
         except KeyboardInterrupt:
             return None
 
     def choose(self, title: str, options: Sequence[str]) -> int | None:
+        from ._console.grammar import choices
+
         rows = "\n".join(f"{number:>3}  {option}" for number, option in enumerate(options, 1))
-        question = f"{title}\n{rows}\nNumber (blank cancels):"
-        while answer := (self.text(question) or "").strip():
-            if answer.isdecimal() and 1 <= int(answer) <= len(options):
-                return int(answer) - 1
-            question = f"A number from 1 to {len(options)} (blank cancels):"
+        question = f"{title}\n{rows}\nName or number (blank cancels):"
+        while answer := choices(self.text(question) or "", list(options)):
+            if answer in options:
+                return options.index(answer)
+            if (at := _named(answer, options)) is not None:
+                return at
+            question = f"{answer!r} is none of these. A name, or a number from 1 to {len(options)}; blank cancels:"
         return None
+
+
+def _named(answer: str, options: Sequence[str]) -> int | None:
+    """The one option that has these letters and digits, as in claude-code, else the one that has these words."""
+    words = re.findall(r"\w+", answer.lower())
+    labels = [option.partition(" (")[0].lower() for option in options]
+    same = [at for at, label in enumerate(labels) if re.sub(r"\W", "", label) == "".join(words)]
+    same = same or [at for at, label in enumerate(labels) if set(words) <= set(re.findall(r"\w+", label))]
+    return same[0] if words and len(same) == 1 else None
+
+
+@contextlib.contextmanager
+def screen() -> Iterator[TextIO | None]:
+    """The terminal where a person types, when standard output goes elsewhere: nobody sees a question in a file."""
+    from ._evaluate import real_stdout
+
+    out = None
+    with contextlib.suppress(Exception):  # no terminal, or Windows
+        if sys.stdin.isatty() and not real_stdout().isatty() and "ipykernel" not in sys.modules:
+            out = open(os.ttyname(sys.stdin.fileno()), "w", errors="replace")  # noqa: SIM115
+    with out or contextlib.nullcontext():
+        yield out
 
 
 def _forget_typed() -> None:
@@ -146,7 +185,7 @@ def _forget_typed() -> None:
 
 @dataclass(repr=False)
 class SetupResult:
-    """What `setup()` did. True when the provider is ready; `message` says so in one or two lines."""
+    """What `setup()` did. True when the provider is ready; `message` says so in a few lines."""
 
     ready: bool
     message: str
@@ -190,10 +229,12 @@ def setup(
         ask: How to ask the person. The default is the terminal.
 
     Returns:
-        A result that is true when the provider is ready and prints as one or two lines.
+        A result that is true when the provider is ready and prints as a few lines. They say so when the key or a
+        server without one could not be checked.
 
     Raises:
-        SetupError: The key was refused, the provider is unknown or does not answer, or nobody can answer a question.
+        SetupError: The key is missing or was refused, the provider is unknown, a local server does not answer, or
+            nobody can answer a question.
         PermissionDenied: Code run by the model passed more than `what`.
 
     Examples:
@@ -203,7 +244,7 @@ def setup(
     """
     from ._gate import trusted
 
-    by_agent = in_agent()
+    by_agent = _lane.by_agent()
     if by_agent and (ack or scope != "user" or not (key is url is ask is None)):
         raise PermissionDenied(
             "Code that the model runs can only name what to set up. The key, the address and the consent are the "
@@ -283,34 +324,43 @@ def _setup(
     if asking and url is None and (url := _ask_address(rec, needs, ask)):
         rec = _record(name, url)
         _agree(rec, ack, ask)  # the new address may be another computer
-    lines = []
+    lines, more = [], ""
     if "cli" in needs:
         ready, line = _signed_in(rec)
         if not ready:
             return SetupResult(False, line, name)
         lines.append(line)
+        if not model:
+            ref = f"emulate:{name}" if emulate else name
+            more = f'Other models: pyptr.models("{name}"), then model="{ref}/<model>"'
     else:
         given = _read_key(key, rec) if key is not None else _ask_key(rec, needs, ask) if asking else None
         lines.append(_save_provider(rec, given, url, scope))
     place = "session" if scope == "session" else "user"
     chosen, line = _default_model(rec, model, emulate, place, ask)
-    return SetupResult(True, "\n".join(filter(None, [*lines, line])), name, chosen)
+    return SetupResult(True, "\n".join(filter(None, [*lines, line, more])), name, chosen)
 
 
 def _project(ask: Ask) -> str:
     """Make what a person may fill in of `.pyptr/`, and offer to trust the project. Existing files stay as they are."""
-    folder = _config.project_dir(create=True)
+    folder = _config.project_dir()
     if folder is None:
+        if root := _config.project_root():
+            raise ConfigError(
+                f"{root} has a .pyptr folder that another user made.", hint="Start Python in a folder of your own."
+            )
         raise ConfigError("The home directory is not a project.", hint="Start Python in the folder of your project.")
-    for name in ("skills", "agents"):
-        (folder / name).mkdir(exist_ok=True)
     file, ignored = folder / "PETER.md", folder / ".gitignore"
-    if not file.exists():
-        _config.write_file(file, PROJECT_TEXT)
-    rules = ignored.read_text("utf-8")
-    if rules in ("*\n", "*\n" + _config.CACHE_RULES):  # what a person writes can go into Git, sessions cannot
-        ours = "*\n!.gitignore\n!PETER.md\n!skills/\n!skills/**\n!agents/\n!agents/**\n"
-        _config.write_file(ignored, ours + rules[2:])
+    with _config.writing(folder):
+        _config.project_dir(create=True)
+        for name in ("skills", "agents"):
+            (folder / name).mkdir(exist_ok=True)
+        if not file.exists():
+            _config.write_file(file, PROJECT_TEXT)
+        rules = ignored.read_text("utf-8", errors="surrogateescape")
+        if rules in ("*\n", "*\n" + _config.CACHE_RULES):  # what a person writes can go into Git, sessions cannot
+            ours = "*\n!.gitignore\n!PETER.md\n!skills/\n!skills/**\n!agents/\n!agents/**\n"
+            _config.write_file(ignored, ours + rules[2:])
     lines = [f"{folder} is ready. Tell the model about your project in {file.name}."]
     question = "Trust this project: use its instructions, settings, skills, agents, plugins and MCP servers?"
     if ask.can_prompt and _config.trust_state()[0] is not True and ask.confirm(question):
@@ -322,7 +372,10 @@ def _project(ask: Ask) -> str:
 def _pick(ask: Ask, url: str | None) -> tuple[str, str | None]:
     """The provider the person chooses from the list, with the address of a server of their own."""
     rows = _providers.providers()
-    options = [row["label"] + (" (ready)" if row["ready"] else "") for row in rows]
+    options = [
+        row["label"] + (" (installed)" if row["why"].startswith("installed") else " (ready)" if row["ready"] else "")
+        for row in rows
+    ]
     at = ask.choose("What do you want to set up?", [*options, "Another OpenAI-compatible server"])
     if at is None:
         raise Dismissed("cancelled")
@@ -451,11 +504,11 @@ def _read_key(given: str | os.PathLike[str], rec: ProviderRecord) -> str:
 def _save_provider(rec: ProviderRecord, given: str | None, url: str | None, scope: str) -> str:
     """Check the key, then save it and the address. Returns what to tell the person."""
     current, variable = _current_key(rec) if given is None else (given, "")
-    note = _check(rec, current, "" if given else variable or "the stored key") if current else ""
-    if url:
-        place = "session" if scope == "session" else "user"
-        _config.config(scope=place, providers={rec.name: {"base_url": url}})
-    line = f"{rec.label} is ready."
+    if current or not (rec.local or _auth.key_pair(rec)):  # a local server is asked for its models later
+        note = _check(rec, current, "" if given else variable or "the stored key")
+    else:
+        note = "" if rec.local else "The AWS key pair was not checked."
+    line = f"{rec.label} is {'saved' if note else 'ready'}."
     if given:
         record = {"type": "api_key", "key": given, "resource": shown(rec.base_url)}
         _auth.store(rec.name, record, scope=scope)
@@ -463,11 +516,14 @@ def _save_provider(rec: ProviderRecord, given: str | None, url: str | None, scop
         used, variable = _current_key(rec)
         if variable and used != given:
             note = f"{variable} is set in the environment and is used instead of the stored key. {note}".rstrip()
-    return "\n".join(filter(None, [line, note]))
+    if url:  # after the key: one that cannot be stored leaves the provider as it was
+        place = "session" if scope == "session" else "user"
+        _config.config(scope=place, providers={rec.name: {"base_url": url}})
+    return "\n".join(filter(None, [line, note, _auth.PLAIN_TEXT * _auth.unencrypted(rec.base_url)]))
 
 
-def _check(rec: ProviderRecord, key: str, source: str) -> str:
-    """Have the provider list its models, which is free. Returns '' or why the key could not be checked."""
+def _check(rec: ProviderRecord, key: str | None, source: str) -> str:
+    """Have the provider list its models, which is free. Returns '' or why the key or the server is unchecked."""
     from ._providers import _http
 
     if rec.api == "custom":  # only its own code knows how it is asked
@@ -480,9 +536,11 @@ def _check(rec: ProviderRecord, key: str, source: str) -> str:
     except ProviderError as error:
         # Google and xAI answer 400 to a wrong key
         if error.status in (401, 403) or (error.status == 400 and "api key" in error.message.lower()):
+            if not key:
+                raise SetupError(f"{rec.label} needs a key.", hint='Give it with key="<file>".') from None
             what = f"{source}." if source else "the key, so it was not saved."
             raise SetupError(f"{rec.label} refused {what}", hint=error.message) from None
-        return f"The key could not be checked: {error.message}"
+        return f"The {'key' if key else 'server'} could not be checked: {error.message}"
     return ""
 
 
@@ -546,15 +604,21 @@ def _default_model(rec: ProviderRecord, model: str, emulate: bool, place: str, a
     A default the person chose earlier is replaced only when they name a model now.
     """
     named = bool(model) or emulate
+    line = f'Choose a model: pyptr.setup("{rec.name}/<model>")'
     if rec.local:
         model, line = _installed(rec, model, ask)
         named = True
-    elif not model and not (model := rec.default_model or "") and ask.can_prompt:
-        kind = "Deployment" if rec.extra.get("deployment_model") else "Model"
-        model = typed(ask.text(f"{kind} name (blank skips):"))
-        named = True
+    elif not model and not (model := rec.default_model or ""):
+        question = "Deployment name"
+        if not rec.extra.get("deployment_model"):
+            offered = [info.id for info in _providers.models(rec.name, kind="chat")]
+            question = "Model name" + (f", such as {', '.join(offered[:3])}" if offered else "")
+            line += f'. pyptr.models("{rec.name}"{"" if offered else ", refresh=True"}) lists them.'
+        if ask.can_prompt:
+            model = typed(ask.text(f"{question} (blank skips):"))
+            named = True
     if not model:
-        return None, line if rec.local else f'Choose a model: pyptr.setup("{rec.name}/<model>")'
+        return None, line
     _, info, level = _providers.resolve(f"{rec.name}/{model}")
     ref = info.ref + (f":{level}" if level else "")
     setting, title = "model", "Default chat model"
@@ -578,6 +642,8 @@ def _installed(rec: ProviderRecord, model: str, ask: Ask) -> tuple[str, str]:
     except ProviderError as error:
         if error.status is not None:
             raise SetupError(f"{rec.label} did not list its models.", hint=error.message) from error
+        if _providers._listening(rec.base_url or ""):
+            raise SetupError(error.message, hint=error.hint) from error
         raise SetupError(f"{rec.label} does not answer at {shown(rec.base_url)}. Start it first.") from error
     ids = [info.id for info in offered]
     get = f"Run: ollama pull {model or '<model>'}" if rec.name == "ollama" else "Load a model there first."
@@ -612,7 +678,7 @@ class LoginResult:
 
 
 def login(
-    provider: str, method: str = "auto", scope: str = "user", slot: str | None = None, *, ask: Ask | None = None
+    provider: str, *, method: str = "auto", scope: str = "user", slot: str | None = None, ask: Ask | None = None
 ) -> LoginResult:
     """Store a credential for a provider or an MCP server.
 
@@ -714,9 +780,10 @@ def _login_mcp(key: str, method: str, scope: str, slot: str | None, ask: Ask) ->
 
 def _ask_credential(what: str, destination: str, key: str, scope: str, ask: Ask) -> str:
     """A credential typed hidden, after the question named where it goes and where it is kept."""
+    plain = f"{_auth.PLAIN_TEXT}\n" * _auth.unencrypted(destination)
     answer = typed(
         ask.secret(
-            f"{what}\nDestination: {destination}\nStorage: {_auth.storage(key, scope)}.\n"
+            f"{what}\nDestination: {destination}\n{plain}Storage: {_auth.storage(key, scope)}.\n"
             "Entering the credential authorizes this destination and storage. Leave blank or type /skip to skip; "
             "type /cancel, dismiss or interrupt to cancel."
         )
@@ -760,9 +827,9 @@ def logout(provider: str) -> bool:
     _auth.refuse_agent("pyptr.logout()")
     if not provider.startswith("mcp:"):
         name = _names(provider)[0]
-        if _config.consent(name):
+        if agreed := _config.consent(name):
             _config.set_consent(name, False)
-        return _auth.remove(name)
+        return _auth.remove(name) or agreed
     from ._mcp.client import forget
 
     removed = _auth.remove(provider)
@@ -817,14 +884,14 @@ def load_env(
         >>> pyptr.load_env("~/keys/lab.env")
         Loaded 1 variable from /home/ada/keys/lab.env: OPENAI_API_KEY #3f9a1c.
     """
-    _auth.refuse_agent("pyptr.load_env()")
+    _auth.refuse_agent("pyptr.load_env()", stored=False)
     file = Path(path).expanduser().resolve()
     root = _config.project_root()
-    if not file.is_file():
+    if not os.path.isfile(file):  # also False in a closed folder
         raise ConfigError(f"There is no file {file}.")
     if root and file.is_relative_to(root) and not _config.trusted(root):
         raise ConfigError(f"{file} belongs to a project you have not trusted.", hint="Run pyptr.trust() first.")
     variables, bad = _auth.apply_env(file, aliases, set_env=set_env, override=override)
     if bad and not quiet:
-        warnings.warn(f"{file}: these lines cannot be used: {', '.join(map(str, bad))}.", stacklevel=2)
+        warn(f"{file}: these lines cannot be used: {', '.join(map(str, bad))}.")
     return EnvReport(file, variables, bad)

@@ -8,17 +8,17 @@ import re
 import secrets
 import weakref
 from collections.abc import Callable, Mapping
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import _config
+from . import _config, _text
 from ._errors import ConfigError
 from ._redact import redact
-from ._types import Message, Usage, message_from_json, to_json
+from ._types import Message, Usage, build, message_from_json, to_json
 from ._usage import Ledger
 
 if TYPE_CHECKING:
@@ -51,6 +51,7 @@ class Store:
     def __init__(self, path: Path, *, last: str | None = None, torn: bool = False) -> None:
         self.path, self._last = path, last
         self._size = -1  # of the file after the last entry
+        self._shared = False  # another process wrote to it between two entries of this one
         self._gap = b"\n" if torn else b""  # ends a line that a crash cut short
 
     def append(self, entry: Mapping[str, Any]) -> dict[str, Any]:
@@ -59,20 +60,34 @@ class Store:
         An entry with the id of the last one is not written again. After a Ctrl-C in the middle of this it can be in
         the file twice, and `read()` skips the second.
         """
+        from . import _notebook
+
         about = {"type": entry["type"], "id": secrets.token_hex(4), "parent": self._last, "ts": now()}
         full = about | clean(entry)
         if full["id"] == self._last:
             return full
         text = json.dumps(full, ensure_ascii=False, separators=(",", ":"), default=str)
-        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0)
-        with open(os.open(self.path, flags, 0o600), "ab") as file:
-            file.write(self._gap + text.encode("utf-8", "backslashreplace") + b"\n")
-            self._size = file.tell()
+        new = os.O_CREAT if full["type"] == "header" else 0  # without its header a file is no session
+        flags = os.O_WRONLY | os.O_APPEND | new | getattr(os, "O_BINARY", 0)
+        line = self._gap + text.encode("utf-8", "backslashreplace") + b"\n"
+        shared = self._shared
+        with ExitStack() as held:  # `pyptr.scrub()` waits, and does not replace the file meanwhile
+            with suppress(ConfigError, OSError):  # an entry is not lost for want of a lock
+                held.enter_context(_notebook._alone(self.path))
+            with open(os.open(self.path, flags, 0o600), "ab") as file:
+                size = file.tell()
+                self._shared = shared or (self._size not in (-1, size) and self.is_behind())
+                self._size = size + len(line)
+                file.write(line)
         self._last, self._gap = full["id"], b""
+        if self._shared and not shared:
+            _tell_shared(self)
         return full
 
     def is_behind(self) -> bool:
-        """Whether another process has written to the file since."""
+        """Whether another process has written to the file since, or did between two entries of this one."""
+        if self._shared:
+            return True
         try:
             size = self.path.stat().st_size
             if size == self._size:
@@ -87,16 +102,32 @@ class Store:
         return last != self._last
 
 
+def _tell_shared(store: Store) -> None:
+    for session in list(live.values()):
+        if session._store is store:
+            session._notice(
+                f"Another Python process went on with session {session.id} at the same time. The file has what both "
+                f'did; this process knows only its own part. After this run, pyptr.resume("{session.id}") goes on from '
+                "the file, and session.fork() from here."
+            )
+
+
+def _sealed(key: str, value: Any) -> bool:
+    """Whether only a machine reads it. `data` that is JSON repeats the words of the model; an adapter does not send it
+    back once a secret was taken out of it."""
+    return key == "signature" or (key == "data" and not str(value).startswith(("{", "[")))
+
+
 def clean(value: Any) -> Any:
-    """The value without secrets. What only a machine reads stays as it is: signatures and images."""
+    """The value without secrets. What only a machine reads stays as it is: signatures, images and sealed thinking."""
     texts: list[str] = []
 
     def each(value: Any, key: str, change: Callable[[str], str]) -> Any:
         if isinstance(value, str):
             return value if key.startswith("image/") else change(value)
         if isinstance(value, Mapping):
-            opaque = ("signature", "data") if value.get("type") in ("thinking", "image") else ()
-            return {k: v if k in opaque else each(v, str(k), change) for k, v in value.items()}
+            opaque = value.get("type") in ("thinking", "image")
+            return {k: v if opaque and _sealed(k, v) else each(v, str(k), change) for k, v in value.items()}
         if isinstance(value, list | tuple):
             return [each(x, key, change) for x in value]
         return value
@@ -130,6 +161,7 @@ class Stored:
     reason: str | None = None
     last: str | None = None
     torn: bool = False
+    unread: int = 0  # entries that this version could not read
 
 
 def _parse(line: bytes) -> dict[str, Any] | None:
@@ -147,23 +179,28 @@ def _header(line: bytes) -> dict[str, Any] | None:
 
 
 def read(path: Path) -> Stored:
-    """Rebuild a session. Lines that cannot be read are skipped, such as the last one after a crash.
+    """Rebuild a session. Lines that are no entry are skipped, such as the last one after a crash.
 
     Raises:
-        ConfigError: The file is not a session file.
+        ConfigError: The file is not a session file, or a newer pyptr wrote it.
     """
     pending: list[Usage] = []  # of the run that has not settled yet
     with open(path, "rb") as file:
         if (header := _header(file.readline())) is None:
             raise ConfigError(f"{path} is not a pyptr session file.")
+        n = header.get("format", 1)
+        if isinstance(n, int) and n > 1:
+            raise ConfigError(f"{path} was written by a newer pyptr (format {n}).", hint="Update pyptr to resume it.")
         found = Stored(path, header, last=header["id"], thinking=header.get("thinking"))
         found.model, found.mode = header.get("model") or "", header.get("mode") or ""
         line = b"\n"
         for line in file:
             if (entry := _parse(line)) and entry.get("id") != found.last:
                 found.last = entry.get("id")
-                with suppress(AttributeError, KeyError, TypeError, ValueError):
+                try:
                     _apply(found, entry, pending)
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    found.unread += 1
         found.torn = not line.endswith(b"\n")
     found.rows += pending
     return found
@@ -183,7 +220,7 @@ def _apply(found: Stored, entry: dict[str, Any], pending: list[Usage]) -> None:
     elif not own:
         return
     elif kind == "settle":
-        found.rows += [Usage(**row) for row in entry.get("usage", ())]
+        found.rows += [build(Usage, row) for row in entry.get("usage", ())]
         pending.clear()
         found.status, found.reason = entry["status"], entry.get("reason")
     elif kind == "compact":
@@ -225,10 +262,11 @@ def _row(path: Path) -> dict[str, Any] | None:
             file.seek(max(0, size - WINDOW))
             tail = file.readlines()
             updated = os.fstat(file.fileno()).st_mtime
-        turns, end = None, {"type": "settle", "status": "idle"}
+        turns, undone, end = None, False, {"type": "settle", "status": "idle"}
         for entry in map(_parse, reversed(tail)):  # from the end: mostly the last line says all
             if entry and "session" not in entry:
                 turns = entry.get("turn") if turns is None else turns
+                undone = undone or entry["type"] == "rewind"
                 if entry["type"] in ("settle", "message"):
                     end = entry
                     break
@@ -239,7 +277,7 @@ def _row(path: Path) -> dict[str, Any] | None:
             "updated": datetime.fromtimestamp(updated, UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
             "turns": 0 if turns is None and size <= WINDOW else turns,
             "model": end.get("model") or header.get("model"),
-            "status": end["status"] if end["type"] == "settle" else "interrupted",
+            "status": "idle" if undone else end["status"] if end["type"] == "settle" else "interrupted",
             "title": _title(next((e["message"] for e in head if e["type"] == "message"), {})),
             "live": False,
         }
@@ -288,7 +326,7 @@ def sessions(*, project: bool = True) -> list[dict[str, Any]]:
                 "status": session.status,
                 "live": True,
             }
-    return sorted(rows.values(), key=lambda row: row["updated"], reverse=True)
+    return _text.Listing(sorted(rows.values(), key=lambda row: row["updated"], reverse=True))
 
 
 def jobs(*, kill: bool = False) -> list[dict[str, Any]]:
@@ -318,11 +356,13 @@ def jobs(*, kill: bool = False) -> list[dict[str, Any]]:
         for app in apps:
             artifacts(app["id"], stop=True)
     status = "stopped" if kill else "running"
-    return [
-        *({"kind": "session", "id": x.id, "name": x.name, "status": x.status} for x in sessions),
-        *({"kind": "program", "id": x.id, "name": x.name, "status": x.status} for x in programs),
-        *({"kind": "app", "id": app["id"], "name": app["title"], "status": status} for app in apps),
-    ]
+    return _text.Listing(
+        [
+            *({"kind": "session", "id": x.id, "name": x.name, "status": x.status} for x in sessions),
+            *({"kind": "program", "id": x.id, "name": x.name, "status": x.status} for x in programs),
+            *({"kind": "app", "id": app["id"], "name": app["title"], "status": status} for app in apps),
+        ]
+    )
 
 
 # ---------------------------------------------------------------- finding a session
@@ -344,7 +384,8 @@ def last() -> Session | None:
 
 
 def resume(which: str | Path | None = None, *, ns: dict[str, Any] | None = None) -> Session:
-    """Go on with an earlier session. The conversation comes back; the objects do not.
+    """Go on with an earlier session. The conversation comes back; the objects do not. In a notebook the next `%peter`
+    goes on with it.
 
     Args:
         which: The id of a session or its start, or the path of its file. None is the last used of this project.
@@ -355,23 +396,24 @@ def resume(which: str | Path | None = None, *, ns: dict[str, Any] | None = None)
         it: then you get a new one, as the file tells it now.
 
     Raises:
-        ConfigError: There is no such session.
+        ConfigError: There is no such session, or a newer pyptr wrote it.
 
     Examples:
         >>> session = pyptr.resume()
         >>> session("Now plot the residuals")
     """
+    from ._jupyter import go_on_with
     from ._session import Session
     from ._workspace import caller_frame, of_frame
 
-    if isinstance(which, Session):
-        return which
-    if (session := _here(which)) is not None:
-        return session
-    stored = read(find(which))
-    if (session := _here(stored.header["id"])) is not None:
-        return session
-    return Session.restored(stored, of_frame(caller_frame()) if ns is None else ns)
+    session = which if isinstance(which, Session) else _here(which)
+    if session is None:
+        stored = read(find(which))
+        session = _here(stored.header["id"])
+        if session is None:
+            session = Session.restored(stored, of_frame(caller_frame()) if ns is None else ns)
+    go_on_with(session)
+    return session
 
 
 def _here(id: Any) -> Session | None:
@@ -391,7 +433,7 @@ def find(which: str | Path | None) -> Path:
     given = Path(which).expanduser()
     if given.suffix in (".jsonl", ".ipynb"):
         given = given.with_suffix(".jsonl")
-        if given.is_file():
+        if os.path.isfile(given):  # `is_file()` fails in a folder that is closed to the person
             return given
     elif ID.fullmatch(str(which)):
         found = [path for path in _files() if path.stem.rpartition("_")[2].startswith(str(which))]

@@ -206,7 +206,7 @@ your [permission mode](configuration.md#modes), can be undone and is recorded. W
 get the model that the command itself is set to. Name another after a slash, `claude-code/<model>`;
 `pyptr.models("codex")` asks the command which ones your account has.
 
-Four things differ from an API provider:
+Five things differ from an API provider:
 
 - **Who pays.** Claude Code runs on your plan: pyptr removes the variables that would switch it to API
   billing, and stops a turn that would be billed to a key. Codex uses the login it has, which can be an API
@@ -217,6 +217,8 @@ Four things differ from an API provider:
 - **What is sent.** The commands add to each request what `pyptr.prompt()` cannot show: Claude Code the email
   address of your account, Codex your global `AGENTS.md` and several thousand tokens of its own instructions.
   Both also keep the conversation in their own folders.
+- **What is shown.** Newer Codex models call pyptr's tools from small JavaScript programs that Codex runs in its own
+  sandbox. pyptr sees and records the tool calls, not that code.
 - **Pace.** Each turn starts the command anew, and the answers of Codex arrive in whole pieces rather than
   word by word.
 
@@ -294,6 +296,13 @@ Add `scope="user"` to keep it. A model takes the fields of [`ModelInfo`](../refe
 say `"images": True` when it accepts images. `env` names the variable that holds the key; never put a key itself
 into settings. `headers` adds fixed request headers, and `api` names another protocol when the server speaks one:
 `anthropic`, `openai-responses`, `google` or `bedrock`.
+
+### Proxies and certificates
+
+pyptr follows the variables `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`; requests to this computer use no proxy. It
+trusts the certificates that your system trusts. If the one of your institution is not among them, name in `SSL_CERT_FILE`
+a file with all certificates to trust, which takes the place of the system's. Set these variables before Python starts,
+because pyptr reads them once. It follows no redirect, so give the final address in `url=`.
 
 ### A provider in code
 
@@ -408,7 +417,8 @@ round(slope_of(plates, model), 2)
 A run that does not end well raises: `ProviderError` for the model's side, `BudgetExceeded`,
 `MaxTurns` or `PermissionDenied`. All are `PyptrError`, and `error.session` holds the work so far. In a
 long loop, catch that one class, note the item and go on. Requests that fail for a passing reason, such
-as a rate limit, are tried again first, up to four times in all.
+as a rate limit, are tried again first, up to four times in all (`max_attempts`). A reply that breaks off part-way is
+asked for again, up to twice.
 
 Nobody can answer questions in a script. What would need your approval is refused, the model is told so
 and looks for another way; `pyptr.config(noninteractive_ask="stop")` ends the run instead. For a script
@@ -422,8 +432,8 @@ that must give the same result tomorrow, [replay the recorded code](replay.md) a
   work only for Anthropic's models.
 - Ollama may run a model with a smaller context than the model was trained for, and then cuts long
   prompts without an error. Set `num_ctx` in the model's Modelfile if answers ignore the start of a session.
-- A turn of Claude Code or Codex that uses tools, or that you stop, counts as unknown usage in the totals of
-  the session.
+- A turn of Claude Code or Codex that you stop, or that fails, counts as unknown usage in the totals of the
+  session.
 - pyptr's tests use simulated servers. With real chat models, only Claude Code, Codex, and OpenAI and Bedrock
   models behind a gateway have been tried so far. Run a short call with your own account before you rely on a
   route.

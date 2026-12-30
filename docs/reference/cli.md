@@ -53,7 +53,7 @@ This prints every [event](extension.md#messages-and-events) of the run as a line
 |---|---|
 | `type` | What happened: `text`, `tool_start`, `tool_end`, `usage`, `run_end` and others. |
 | `session`, `turn` | Which session, and which of its prompts. |
-| `data` | What belongs to this type, such as `delta` for `text`, or `name` and `args` for `tool_start`. |
+| `data` | What belongs to this type, such as `delta` for `text`, or `name` and `args` for `tool_start`. Left out when it is empty. |
 | `ts` | The time, in seconds since 1970. |
 
 ## `pyptr setup`

@@ -41,16 +41,18 @@ from prompt_toolkit.layout import (
     Window,
 )
 from prompt_toolkit.layout.menus import CompletionsMenu
-from prompt_toolkit.layout.processors import ConditionalProcessor, PasswordProcessor
+from prompt_toolkit.layout.processors import ConditionalProcessor, PasswordProcessor, TabsProcessor
 from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.output.vt100 import Vt100_Output
 from prompt_toolkit.styles import Style
+from rich.cells import cell_len
 from rich.text import Text
 
 from .._redact import redact
+from .._ui import safe
 from .complete import triggered
 from .grammar import clock, more
-from .markdown import BLUE, DIM, WIDTH, clean, render
+from .markdown import BLUE, DIM, WIDTH, render
 
 _STYLE = Style.from_dict(
     {
@@ -120,6 +122,7 @@ class Composer:
         self.live = ""  # the row still being written
         self.state = ""  # what Peter is doing
         self.spent = ""  # tokens and cost so far
+        self.steering = True  # whether Peter reads messages before his answer is done
         self.label = "peter> "
         self.more: Callable[[], str] = str  # the rows that Ctrl-O adds
         self.drain: Callable[[], None] = lambda: None
@@ -314,7 +317,7 @@ class Composer:
 
         def line(buffer: Buffer, label: Callable[[], str]) -> Window:
             return Window(
-                BufferControl(buffer, input_processors=[secret]),
+                BufferControl(buffer, input_processors=[secret, TabsProcessor(char1=" ", char2=" ")]),
                 wrap_lines=True,
                 dont_extend_height=True,
                 height=lambda: Dimension(max=max(1, self._size.rows // 2)),
@@ -326,7 +329,10 @@ class Composer:
         live = Window(FormattedTextControl(self._live), dont_extend_height=True)
         rows = [
             ConditionalContainer(live, Condition(lambda: bool(self.live))),
-            ConditionalContainer(Window(FormattedTextControl(self._status), height=1), Condition(self._works)),
+            ConditionalContainer(
+                Window(FormattedTextControl(self._status), height=1),
+                Condition(lambda: self._works() or (self.busy and self._waiting)),
+            ),
             ConditionalContainer(line(self.reply, lambda: "  \u203a "), self._asking),
             ConditionalContainer(line(self.draft, lambda: self.label), ~self._asking),
             CompletionsMenu(max_height=8),
@@ -396,7 +402,7 @@ class Composer:
     def _status(self) -> StyleAndTextTuples:
         queues = ((self._steers, "steer"), (self._next, "follow-up"))
         counts = [f"{len(q)} {kind} queued" for q, kind in queues if q]
-        state = "waiting for you" if self._answer else self.state
+        state = "waiting for you" if self._answer or not self.state else self.state
         words = [f"{state} {clock(time.monotonic() - self._since)}", *filter(None, [self.spent]), *counts]
         if self._answer:
             hint = "draft kept" if self.draft.text else ""
@@ -407,7 +413,13 @@ class Composer:
         elif counts and not self.draft.text:
             hint = "↑ takes it back · ctrl-c stop"
         else:
-            hint = "enter steer · tab follow-up · ctrl-c stop"
+            hint = f"enter {'steer · tab ' * self.steering}follow-up · ctrl-c stop"
+        columns = self._out.get_size().columns
+        while cell_len(f"▌ {' · '.join(words)}   {hint}".rstrip()) > columns and (hint or words[1:]):
+            if hint:
+                hint = hint.partition(" · ")[2]  # whole parts; how to stop stays longest
+            else:
+                words.pop()  # what is queued stands above too
         return [("class:state", "▌ "), ("", " · ".join(words)), ("class:hint", "   " + hint)]
 
     def _works(self) -> bool:
@@ -418,11 +430,11 @@ class Composer:
         self._typed, self._leaving = time.monotonic(), False
 
     def _echo(self, label: str, text: str) -> str:
-        return label + clean(text).replace("\n", "\n" + " " * len(label))
+        return label + safe(text).replace("\n", "\n" + " " * len(label))
 
     def _about(self, what: str, text: str) -> None:
         """Say what became of a message, with the start of it."""
-        row, width = Text(clean(f"↳ {what} · {' '.join(text.split())}"), DIM), self.width()
+        row, width = Text(safe(f"↳ {what} · {' '.join(text.split())}"), DIM), self.width()
         row.truncate(2 * min(width, WIDTH), overflow="ellipsis")
         self.write(render(row, width), self.live)
 
@@ -451,7 +463,7 @@ class Composer:
             return
         self.draft.append_to_history()
         self.draft.reset()
-        steer = steer and self._works() and not text.startswith(("/", "!"))
+        steer = steer and self.steering and self._works() and not text.startswith(("/", "!"))
         (self._steers if steer else self._next).append((time.monotonic(), text))
         if self._works():
             self.write(self._echo("steer> " if steer else "next> ", text), self.live)
@@ -489,6 +501,11 @@ class Composer:
                 self.draft.insert_text("    ")
             else:
                 self.draft.start_completion(insert_common_part=True)
+
+        @keys.add("escape", filter=drafting & has_completions, eager=True)
+        def _(event: KeyPressEvent) -> None:
+            self.draft.cancel_completion()
+            event.key_processor.feed(event.key_sequence[0], first=True)  # Escape Enter still starts a row
 
         @keys.add("up", filter=drafting & empty & queued)
         def _(event: KeyPressEvent) -> None:

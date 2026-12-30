@@ -178,7 +178,9 @@ print(model.requests[1].messages[-1].text.splitlines()[0])
 
 - Names become Python names: `find-genes` is `find_genes`, and an argument `max-results` is `max_results`. `help(peter.mcp.panel.find_genes)` shows
   the description.
-- A result is the structured value if the server sends one, and otherwise its text. A failure raises `pyptr.McpError`.
+- A result is the structured value if the server sends one, and otherwise its text. Pictures that come with it are in `.images`, and pictures alone
+  are a list. Audio and other binary data comes as bytes in `.files`, and the text names its place, such as
+  `[audio audio/wav: .files[0]]`. A failure raises `pyptr.McpError`.
 - A table, an array, a date or a path as an argument is sent as JSON.
 - What a server says about its tools, and what it returns, is data from outside. Peter is told so, but a model can still be
   misled by it. Connect servers that you would also install software from.
@@ -266,12 +268,13 @@ The agent gets seven tools:
 | `inspect` | lists your objects, describes some by name, or runs code that only reads |
 | `python` | runs code in your Python session and returns its output and figures |
 | `status` | tells the mode, the folder and what is running, with the last error at your prompt |
-| `history` | shows recent turns of Peter or of the agent itself |
+| `history` | shows turns of any session recorded in this project, and searches one of them |
 | `sessions` | lists the Python sessions that are served |
 | `steer` | sends a note to Peter while it works, marked as coming from another agent |
 | `setup_guide` | explains how to connect a model to pyptr, without a key passing through the agent |
 
-`pyptr.serve(tools=["status", "inspect"])` offers only some. What the agent did is recorded like a session of Peter: `pyptr.last()` returns it, and its
+`pyptr.serve(tools=["status", "inspect"])` offers only some. Nothing is printed at your prompt while the agent works. What it
+did is recorded like a session of Peter: `pyptr.last()` returns it, and its
 [notebook](replay.md) holds the code, and `pyptr.export(pyptr.last().notebook, "analysis.py")` writes a script of it.
 
 ### What the agent may do
@@ -286,8 +289,10 @@ The same permission check as for Peter judges each call, in the mode of `pyptr.s
 | `"auto"` | runs, except for [critical actions](configuration.md#modes) such as deleting files outside the project |
 
 Without `mode=` the server uses your configured mode. There is no `"yolo"` here; a configured `yolo` becomes `auto`. Nobody is asked while an agent of another program works, so what would need your approval is refused, and the agent is told to
-ask you. You can run it yourself, or allow it with a rule such as `pyptr.permissions(allow="write(results/**)")`. Calling `serve()` again with another mode
+ask you. You can run it yourself, or allow it with a rule such as `pyptr.permissions(allow="write(results/**)", scope="session")`. Calling `serve()` again with another mode
 restarts the server with that mode; without `mode=` it keeps the one it has.
+
+`steer` reaches Peter only when Peter's mode is not looser than the server's. Otherwise the agent is told to ask you.
 
 The server ends with `pyptr.serve(stop=True)`, or with Python:
 
@@ -329,6 +334,10 @@ codex plugin marketplace add Broccolito/pyptr && codex plugin add pyptr@pyptr
 codex mcp add pyptr -- pyptr mcp
 ```
 
+`codex exec` cannot ask you, so it cancels the tool `python`. For such runs use the second way and add
+`default_tools_approval_mode = "approve"` to `[mcp_servers.pyptr]` in `~/.codex/config.toml`. Codex then never asks about
+these tools; pyptr's own check still judges each call.
+
 **Biorouter**, with the file `pyptr.brxt` from the [release page](https://github.com/Broccolito/pyptr/releases):
 
 ```bash
@@ -368,13 +377,16 @@ Python session.
 ## Limits
 
 - The permission check is a guard against mistakes and not a sandbox. Everything the agent reads goes to the provider of its model, under the terms
-  of that agent. `inspect` hides an object with a name like `api_key`, but not a key inside a dict.
+  of that agent. The setting `context` does not limit it: `inspect` gives values and first rows, `status` the last error at your prompt, and `history`
+  the turns of every session recorded in the project. `inspect` hides a text under a name like `api_key` when it is asked for by name; code that
+  names it still shows it, and so does a key inside a dict. To offer less, serve with `pyptr.serve(tools=[...])`.
 - `inspect` runs code that the check takes for read-only. It reads the code, and unusual forms can slip through, for example
-  `list(map(xs.append, [1]))`, which changes `xs`. The modes `plan`, `manual` and `edits` rest on it too.
+  `next(it)`, which moves your iterator on, or `df.sort_values("a", **{"inplace": True})`, which sorts your table. The modes `plan`, `manual` and `edits` rest on it too.
 - Code runs for up to 280 seconds, or as long as the agent asks, at most an hour. If you stop the agent, code that it has already sent
   runs on until it ends or you press Ctrl-C in your Python session. While your own code runs, a call waits five seconds and is then refused; it is
   never run later.
 - As a client, pyptr uses the tools of a server. It has no resources, prompts, sampling or questions of the server to you, and does not
   connect to servers that offer only the old HTTP+SSE transport; the list calls them `unsupported (sse)`.
+- A key written as an argument of a server's command, as in `--token ...`, is not known to redaction. Put it into `env`.
 - After you change the entry of a server, a key that you stored for it has to be stored again.
 - Signing in is tested against a simulated server. Services differ, so try it before you depend on it.

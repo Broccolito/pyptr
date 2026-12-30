@@ -14,8 +14,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from pyptr import _config, _harness, _skills, _store
-from pyptr._errors import ConfigError
+import pyptr
+from pyptr import _config, _harness, _lane, _notebook, _registry, _replaying, _skills, _store
+from pyptr._errors import ConfigError, ReplayError
 from pyptr._gateway import peter
 from pyptr._harness import EMPTY, Harness, checked_coaching, checked_rules, tailor
 from pyptr._providers.fake import fake
@@ -58,6 +59,56 @@ def test_a_call_wins_over_the_harness_and_none_drops():
     assert tailor(h, mode="auto").args["mode"] == "auto" and h.args["mode"] == "plan"
 
 
+def load_a():
+    """Load a."""
+
+
+def load_b():
+    """Load b."""
+
+
+def test_the_id_tells_what_is_in_a_container_apart():
+    same = [{"tools": [load_a]}, {"tools": [load_a]}, {"tools": (load_a,)}]
+    assert len({tailor(**args).id for args in same}) == 1
+    others = [{"tools": [load_b]}, {"tools": [load_a, load_b]}, {"tools": [["load_a"]]}, {"tools": {load_a, load_b}}]
+    others += [{"returns": list[int]}, {"returns": list[str]}, {"returns": int}]
+    assert len({tailor(**args).id for args in (same[0], *others)}) == 8
+    assert tailor(tools={load_b, load_a}).id == tailor(tools={load_a, load_b}).id
+
+
+def test_code_of_the_model_may_call_a_harness(monkeypatch):
+    """What pyptr adds for it is pyptr's own, whoever makes the first call."""
+    seen, tables = [], {**_registry.tables, "hook": {}, "prompt_block": {}}
+    monkeypatch.setattr(_registry, "tables", tables)
+    public = _registry._add_public
+    monkeypatch.setattr(_registry, "_add_public", lambda *args: seen.append(_lane.in_agent()) or public(*args))
+    with _lane.agent_code():
+        _harness.install()
+        assert _lane.in_agent()
+    assert seen == [False] * 6 and len(_registry.tables["hook"]) == 5
+
+
+def test_a_recorded_call_answers_an_awaited_harness(tmp_path, monkeypatch):
+    monkeypatch.setattr(_notebook, "_bound", None)
+    _replaying.restart()
+    model = fake(["live", "again"])
+    h = tailor(model=model)
+
+    async def ask():
+        return await h.aio("Q", ns={})
+
+    _notebook.record(tmp_path / "a.ipynb")
+    assert h("Q", ns={}).text == "live"
+    _notebook.record(tmp_path / "a.ipynb")
+    for replay in ("auto", "replay"):
+        _replaying.restart()
+        with _config.override(replay=replay):
+            assert asyncio.run(ask()).text == "live" and len(model.requests) == 1
+    with _config.override(replay="replay"), pytest.raises(ReplayError, match="stream"):
+        list(h.stream("Q", ns={}))
+    _notebook.record(False)
+
+
 def test_a_system_1_harness_gives_answers():
     h = tailor(model=fake(0.9, kind="decision"))
     assert bool(h("Is it a dog?", "Rex barks")) is True
@@ -66,6 +117,24 @@ def test_a_system_1_harness_gives_answers():
 def test_stream():
     events = list(tailor(model=fake("Hi.")).stream("Go"))
     assert events[-1].type in ("run_end", "session_end")
+
+
+def test_a_question_cannot_be_streamed():
+    """As with `peter.stream()`: no chat model is asked in place of the System 1 model."""
+    model = fake("free text")
+    for harness in (tailor(model=model), tailor(model=model, returns=bool)):
+        with pytest.raises(ConfigError, match="is for one System 1 question"):
+            harness.stream("Which?", choices=["a", "b"])
+    with pytest.raises(ConfigError, match="no events to stream"):
+        tailor(returns=bool).stream("Is it?")
+    with pytest.raises(ConfigError, match=r"peter.stream\(\) takes no background="):
+        tailor(model=model).stream("Go", background=True)
+    assert model.requests == []
+
+
+def test_the_parts_of_a_harness_have_help():
+    for name in ("args", "rules", "coaching", "history"):
+        assert getattr(Harness, name).__doc__
 
 
 def test_await():
@@ -496,7 +565,7 @@ def test_objects_do_not_go_into_a_file(tmp_path):
 @pytest.mark.parametrize(
     "text",
     [
-        *("- 1", "a: 1", "!!python/object/apply:os.getcwd []", "pyptr: 1\nother: 2", "pyptr: 1\nargs: [1]", ": : ["),
+        *("- 1", "a: 1", "!!python/object/apply:os.getcwd []", "pyptr: 1\nargs: [1]", ": : ["),
         "pyptr: 1\nargs:\n  model: &a [*a]",
         "pyptr: 1\nargs:\n  model: 2020-99-99",
         "pyptr: 1\nhistory: [1]",
@@ -512,6 +581,16 @@ def test_other_files_are_refused(tmp_path, text):
     path.write_text(text)
     with pytest.raises(ConfigError, match="not a harness file"):
         tailor(path)
+
+
+def test_a_file_with_parts_of_another_version_names_them_and_both_versions(tmp_path):
+    path = tmp_path / "x.yaml"
+    path.write_text("pyptr: 0.9.0\ncoaching:\n  note: Hi.\nbudget_plan: 1\n2: b\n")
+    with pytest.raises(ConfigError) as caught:
+        tailor(path)
+    said = str(caught.value)
+    assert f"x.yaml has parts that pyptr {pyptr.__version__} does not know: 2, budget_plan." in said
+    assert "It was written by pyptr 0.9.0. Update pyptr if that is newer, or correct the names." in said
 
 
 def test_a_file_is_checked_like_a_call(tmp_path):
@@ -540,9 +619,9 @@ def test_a_file_that_this_process_wrote_needs_no_trust():
 
 def test_a_harness_that_loosens_checks_says_so(person, capsys):
     tailor(mode="auto")
-    assert "loosens checks" not in capsys.readouterr().out
+    assert "loosens checks" not in capsys.readouterr().err
     tailor(mode="yolo", system="Be brief.")
-    shown = capsys.readouterr().out
+    shown = capsys.readouterr().err
     assert "loosens checks" in shown and "mode = 'yolo'" in shown and "Be brief." in shown
 
 
