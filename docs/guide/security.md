@@ -61,7 +61,7 @@ session with `session.mode = "manual"`, and for good with `pyptr.config(mode="ma
 | Change a [file that configures](#protected-places-and-secret-files) Python, git, the shell, ssh or pyptr | refused | asks | asks | asks | runs |
 | Change `HOME`, or a variable that holds a provider's key, address or folder | refused | asks | asks | asks | runs |
 | Delete the project, the home folder, a top-level folder, a protected file, or a file outside the project | refused | asks | asks | asks | asks |
-| Delete a path that the shell computes, as in `rm "$OUT"` | refused | asks | asks | asks | asks |
+| Delete a path that the shell computes, as in `rm "$OUT"` or after `cd "$OUT"` | refused | asks | asks | asks | asks |
 | Leave the project folder, clear the namespace, or run a disk or power command | refused | asks | asks | asks | asks |
 | Connect after using a secret | refused | asks | asks | asks | asks |
 | Print a secret environment variable directly, show the whole environment, end Python, read the keyboard, or change pyptr's own settings | refused | refused | refused | refused | refused |
@@ -377,9 +377,10 @@ What the check cannot see:
   after the call. A rule for a git command also covers it with git's own options before the command.
 - **Wrappers, links and folders.** `env -C` and `env -S` are not opened. A command is read before it starts, so a link
   that it makes itself is not followed: `ln -s /data l; rm l/old.csv` deletes in `/data` without a question. A `cd` that
-  fails is taken as done, so `cd absent; rm ../x.csv` deletes a file beside the project without a question. A rule for a
-  file does not reach a program that takes a folder above it (`grep -r x data`, `cp -r data bak`, `chmod -R 700 data`),
-  nor a file that was moved first.
+  fails is taken as done, so `cd absent; rm ../x.csv` deletes a file beside the project without a question. In a text
+  for `sh -c` that uses `cd` itself, `$PWD` and `$OLDPWD` may be taken for another folder. A rule for a file does not
+  reach a program that takes a folder above it (`grep -r x data`, `cp -r data bak`, `chmod -R 700 data`), nor a file
+  that was moved first.
 - **Hosts of git.** In a command, a `net()` rule sees the host of an address with `://` and the hosts given to a network
   program such as `curl` or `ssh`. It does not see `git clone git@example.org:x.git`, or a remote given by its name, as
   in `git push origin`.
@@ -480,11 +481,12 @@ a session file is searched for known values, which become `[secret:NAME]`. The k
 variables with a secret-looking name and of keys you stored with pyptr, together with their URL, JSON and one-line base64
 forms. A key in the system's keyring becomes known when it is first used. Texts in the format of a key are replaced too,
 whatever their value: private key blocks, also with other text around each line (a last line under 40 characters then
-stays); keys that start with `sk-`, as those of Anthropic and OpenAI do; keys of Google, GitHub, Slack, Hugging Face,
-Groq, xAI, Cerebras, Fireworks, Together and the Vercel gateway; AWS access key ids; web tokens (JWT); `Bearer` and
-`Basic` headers; passwords in addresses; and values after an upper-case name such as `API_KEY=`. A key of another
-service is known only by its value, so keep it in the environment or store it with pyptr. Of a known value longer than
-4,000 characters, the start and the end can be seen in the description of an object.
+stays, and a hash or a long path soon after the first line is replaced as well); keys that start with `sk-`, as those of
+Anthropic and OpenAI do; keys of Google, GitHub, Slack, Hugging Face, Groq, xAI, Cerebras, Fireworks, Together and the
+Vercel gateway; AWS access key ids; web tokens (JWT); `Bearer` and `Basic` headers; passwords in addresses; and values
+after an upper-case name such as `API_KEY=`. A key of another service is known only by its value, so keep it in the
+environment or store it with pyptr. Of a known value longer than 4,000 characters, the start and the end can be seen in
+the description of an object.
 
 ```python
 pyptr.redact("Authorization: Bearer abcdef0123456789abcdef")

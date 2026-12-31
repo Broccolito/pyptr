@@ -3181,6 +3181,29 @@ def test_a_command_names_the_folder_it_runs_in_and_not_that_of_python(raw, monke
 
 
 @posix
+def test_above_a_folder_that_only_the_shell_knows_is_no_known_folder(raw, tmp_path, monkeypatch):
+    """`cd $X; cd ..` leads to where it began only when X is a plain name, and that is not known before."""
+    monkeypatch.delenv("X", raising=False)
+    (tmp_path / "data.csv").write_text("theirs")
+    commands = ["X=../other; cd $X && ls; cd .. && rm data.csv", 'X=../other/sub; cd "$X/.." && rm data.csv']
+    commands += [
+        "X=../other; cd $X; cd sub; cd ../..; mv data.csv x",
+        "X=../other/sub; git -C $X/.. clean -fd sub",
+        "cd -; cd ..; rm x",
+    ]
+    commands += ["for d in ../other; do cd $d; ls; cd ..; rm data.csv; done", "X=..; cd $X; eval 'cd ..'; rm data.csv"]
+    assert {command: check_command(command, guard()).action for command in commands} == dict.fromkeys(commands, "ask")
+    assert outcome(run(f"import os; os.system({commands[0]!r})")) == "ask" and (tmp_path / "data.csv").exists()
+    for command in (f"cd $X; cd ..; cd {raw}; rm a.txt", "cd $X; cd ..; cd -; cd -; ls", "(cd $X; cd ..); rm a.txt"):
+        assert check_command(command, guard()).action == "allow", command
+    (raw / ".env").write_text(DUMMY)
+    g = guard("yolo", rules=[("read(data/raw/**)", "deny"), ("write(data/raw/**)", "deny")])
+    for command in ("cat data/raw/p.csv", "cat data/raw/*", "sort a.txt -o data/raw/p.csv", "echo 1 > data/raw/p.csv"):
+        assert check_command(f"for d in data; do cd $d; ls; cd ..; done; {command}", g).action == "deny", command
+    assert check_command("for d in data; do cd $d; ls; cd ..; done; cat .e*", guard()).action == "ask"
+
+
+@posix
 def test_a_write_rule_knows_the_folder_of_the_shell(raw, monkeypatch):
     monkeypatch.setenv("PWD", os.path.abspath("../other"))
     monkeypatch.delenv("OLDPWD", raising=False)

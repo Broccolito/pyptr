@@ -1188,7 +1188,7 @@ class Checkpoints:
         if len(lost) > NOTES_MAX:
             notes.append(f"{len(lost) - NOTES_MAX} more files were changed without an undo copy.")
         gone = [e for e in point.files.entries if e.kind == "lost" and e.before]
-        # and perhaps one that the list of the project does not have
+        # and perhaps a file that the list of the project does not have
         gone += [Entry("", "lost", before=(0, 0, 0), after=(0, 0, 0))] * (point.files.blind and not point.files.whole)
         for earlier in self._done if gone else ():  # it may have made the only copy that is left
             if copies := [e for e in earlier.files.only(gone) if not e.stay]:

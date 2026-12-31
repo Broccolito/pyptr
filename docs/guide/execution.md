@@ -378,6 +378,8 @@ not cover the following, and the report or the approval question names the ones 
   a file that was read stays moved on, and the report may not name it;
 - new files that appeared in the project while a command or compiled code ran, unless the command names them or they are
   in a folder that the call made: they are named and not removed, because another program may have made them;
+- new files that Python code makes in the temporary folder or in a cache folder such as `~/.cache`: they stay, and the
+  report does not name them;
 - rows changed in an existing database, and files that may hold secrets;
 - files that a command changes without naming them or their folder (the home folder and the temporary folder do not
   count), and what comes after the first 1,000 files of the folders that it names; in a project of more than 5,000 files
@@ -389,10 +391,11 @@ not cover the following, and the report or the approval question names the ones 
 
 A rewind does not delete what may be the only copy of a file. When a call lost a file that undo cannot put back, the
 files that this call and earlier ones made stay, also with `force=True`, and so do those they wrote over with what may be
-its content. The new files of a call also stay when undo cannot tell whether one was lost: after a command in a project
-of more than 5,000 files, or one that names the home folder, the temporary folder or a folder above the project. A new
-file that is older than the call stays too, because it came from elsewhere. The report says `kept` for each of them: look
-into it, then move or delete it yourself.
+its content. The new files of a call also stay when undo cannot tell whether one was lost: after a command that names the
+home folder, the temporary folder or a folder above the project, and after any command in a project of more than 5,000
+files, where the new files of earlier calls stay as well. A command that only looks, such as `ls .. > files.txt`, takes
+nothing away and does not count. A new file that is older than the call stays too, because it came from elsewhere. The
+report says `kept` for each of them: look into it, then move or delete it yourself.
 
 A folder that a command names is put back as it was, also where another program changed a file in it during the call. A
 command that only names the whole project, such as `ruff format .`, is different: the files that it changed stay, and

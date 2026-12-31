@@ -1067,6 +1067,17 @@ def test_a_folder_that_a_command_names_is_put_back(box, monkeypatch, command):
 
 
 @posix
+def test_the_pwd_of_a_command_is_the_folder_it_runs_in(box, monkeypatch):
+    monkeypatch.setenv("PWD", str(box.parent))
+    results(box / "results")
+    before, calls = tree_of(box), Calls()
+    calls("""import subprocess
+subprocess.run('rm $PWD/fit.csv; echo 1 > ${PWD}/new.csv; cd deep; mv $PWD/b.csv ..', shell=True, cwd='results')""")
+    assert not (box / "results/fit.csv").exists() and (box / "results/new.csv").exists() and calls.notes == []
+    assert not calls.rewind().not_restored and tree_of(box) == before
+
+
+@posix
 @pytest.mark.skipif(not shutil.which("git"), reason="needs git")
 def test_a_folder_that_git_moved_is_put_back(box):
     results(box / "results")

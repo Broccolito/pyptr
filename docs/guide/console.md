@@ -329,8 +329,8 @@ peter> /plan How should I estimate the IC50 of @cells?
 
 `a`, `e` and `m` carry it out in that mode, which then stays. `y` or `yes` does so in the mode that the chat had before
 plan mode, or in `manual` when it was opened or resumed in plan mode; the question names it. `k` or `n` keeps plan mode,
-and a sentence sends the agent back to the plan. A command or `!` code does what it does at the prompt. The plan is also
-kept as a file, for your notes or a colleague. Editing that file does not change what the agent does.
+and a sentence sends the agent back to the plan. A command or one line of `!` code does what it does at the prompt. The
+plan is also kept as a file, for your notes or a colleague. Editing that file does not change what the agent does.
 
 ### Questions from Peter
 

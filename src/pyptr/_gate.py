@@ -611,7 +611,8 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Generator[_Simple
                     said = ""
                 if program_of(words) in ("cd", "pushd", "popd"):
                     to = words[-1] if len(words) > 1 else "~" if words[0] == "cd" else "-"
-                    cwd, before = before if to == "-" else real_path(_joined(cwd, to)), cwd
+                    to = before if to == "-" else _joined(cwd, to)
+                    cwd, before = to if "$" in to else real_path(to), cwd  # `$/..` may be anywhere
                 words, writes = [], []
             for sign in token:  # what a subshell does to the folder ends with it
                 if sign == "(":
@@ -755,7 +756,7 @@ def _command_rows(command: str | Sequence[str], cwd: str, guard: Guard, *, holds
                 option = rest[0].partition("=")[0]
                 configured |= option in ("-c", "--config-env", "--exec-path")  # it may start any program
                 if option == "-C" and len(rest) > 1:
-                    folder = real_path(_joined(folder, rest[1]))
+                    folder = _joined(folder, rest[1])
                 rest = rest[2 if rest[0] in ("-C", "-c", "--config-env") else 1 :]
         commands = tuple(dict.fromkeys((shlex.join([name, *rest]), line)))
         plain = [word for word in rest if not word.startswith("-")]
@@ -788,6 +789,7 @@ def _command_rows(command: str | Sequence[str], cwd: str, guard: Guard, *, holds
         elif name == "git" and plain[:1] == ["config"] and _sets_config(rest, plain):
             file = {"--global": "~/.gitconfig", "--system": "/etc/gitconfig"}
             into = [next((file[word] for word in rest if word in file), ".git/config")]
+        folder = real_path(folder)  # for the rest `$/..` is the folder above, which it mostly is
         ops += _writes(folder, into, guard)
         changes = name != "find" and _has_option("writing", name, rest, plain)  # what `find` starts has its own rows
         script = _script(name, rest, plain)
@@ -895,8 +897,7 @@ def _targets(folder: str, words: Iterable[str]) -> Iterator[str]:
 
 def _deletes(folder: str, words: Iterable[str]) -> list[Op]:
     """A path that the shell computes has no target."""
-    paths = _targets(folder, words)
-    return [Op("delete", "" if "$" in path else real_path(path, link=True)) for path in paths]
+    return [Op("delete", "" if "$" in path else real_path(path, link=True)) for path in _targets(folder, words)]
 
 
 def _writes(folder: str, words: Iterable[str], guard: Guard) -> list[Op]:
@@ -907,9 +908,7 @@ def _program_level(name: str, rest: list[str], plain: list[str]) -> int:
     known = table()
     key = f"{name} {plain[0]}" if plain and f"{name} {plain[0]}" in known["levels"] else name
     level = known["levels"].get(key, 2)
-    if name in known["delete"]:
-        return 3
-    if name in known["managers"] and plain and plain[0] in known["install_words"]:
+    if name in known["delete"] or (name in known["managers"] and plain and plain[0] in known["install_words"]):
         return 3
     given = [re.split("[A-Z]", word)[0] for word in rest]  # a capital may take the rest as its value: -Ccrc32
     if rest in (["--version"], ["--help"], ["-V"], ["-h"]) or _has_option("reading", name, given, plain):

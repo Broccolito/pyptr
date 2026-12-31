@@ -26,7 +26,7 @@ from . import _config, _gate, _lane, _registry, _store, _text
 from ._errors import Cancelled, ConfigError, PermissionDenied, PyptrError, warn
 from ._redact import redact
 from ._types import EVENTS, Answer, Approval, Event, Image, Message, Provider, Question, to_json
-from ._undo import Checkpoints, RewindReport
+from ._undo import Checkpoints, RewindReport, approved
 from ._usage import Ledger
 from ._workspace import Layer, caller_frame, shell, write_back
 
@@ -346,7 +346,7 @@ class Session:
         return f"<Session {' '.join(' | '.join(parts).split())}>"  # one line, whatever the reason is
 
     def __str__(self) -> str:
-        """The last answer. Where the last turn did not end well, that is said first: it did not give the answer."""
+        """The last answer, after a line on the last turn where that did not end well: the answer may be an older one."""
         well = self.status in ("idle", "running", "waiting", "done")
         return self.text if well else f"{self!r}\n\n{self.text}".rstrip()
 
