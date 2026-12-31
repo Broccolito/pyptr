@@ -7493,5 +7493,81 @@
  },
  "repair R2, 30 Dec 2026": {},
  "repair R3, 30 Dec 2026": {},
- "sweep of the last nine blockers, 30 Dec 2026": {}
+ "sweep of the last nine blockers, 30 Dec 2026": {
+  "sweep:1": {
+   "items": [
+    {
+     "id": "SEC2-0",
+     "state": "gone",
+     "how": "Probe p/sec20.py: a fresh project with .git only and a hand-made .pyptr/artifacts/report (artifact.json, v001/app.py, a pickle whose __reduce__ writes a file in HOME, and a data name with ../). artifacts('report', open=True), version=1 and version=1 with open=True all raise ConfigError 'Version 1 of the app \"report\" was not made by pyptr on this computer, or was changed since.' Neither the app nor the pickle ran. The result is the same with the project trusted, with page.html instead of app.py, and when agent code makes the call. Plain listing runs nothing. Other doors: a changed v001/app.py of an app made here is refused; a planted v002 with an edited artifact.json is refused; a path as version number or id is refused. Agent code cannot write ~/.pyptr/artifacts.json, also in yolo. An unchanged version made here still reopens. _app.py no longer unpickles anything."
+    },
+    {
+     "id": "C7-0",
+     "state": "gone",
+     "how": "Probe p/c70.py on 3.13 and 3.12. The reported code (done.__module__='pyptr', then pyptr.hook('run_end', done)) gives PermissionDenied, and mode and working folder are unchanged. Also refused: __module__='pyptr._jupyter', a forged permission_request hook, _registry.loading('plugin:z') and _registry.command() directly. The same refusal comes for tool, policy, prompt_block, command and provider, for partials, builtins, class instances, threading, asyncio, an empty contextvars.Context, registry(remove=) and session.on('permission_request'), in auto and in yolo. A nested peter(skills=...) and a harness called from agent code still work. Not refused, and named on the security page: _thread.start_new_thread(pyptr.hook, ...), which hands pyptr's own function over directly, and _registry.add(). extending.md says that a describer is not refused."
+    },
+    {
+     "id": "SEC1-1",
+     "state": "partly",
+     "how": "Probe p/sec11.py in yolo with deny write(data/raw/**), and again with an ask rule. All eight reported commands are refused and the file stays: sed -i, gzip, truncate, dd of=, perl -pi, curl -o, git clean, find -exec sed -i. The rest of the ruling's list is refused too, and its five allowed reads run. Still open through other spellings of programs that the page says are covered: curl -sodata/raw/p.csv (value attached to the option) and, with GNU tools in a Linux container, cp -t data/raw a.txt and cp --target-directory=data/raw a.txt. sort -odata/raw/p.csv and install a.txt data/raw/p.csv also changed the folder; the page does not name those two programs. The page does name as limits: $PWD/..., the variable of a for loop, xargs, tar -x, sqlite3, and programs that write by their own means (patch, zip -m, git mv). The fix also refuses some commands that only read; see defects."
+    },
+    {
+     "id": "SEC1-0",
+     "state": "partly",
+     "how": "Probes p/sec10.py, sec10b.py and sec10c.py, fake model, auto, nobody to ask, sibling folder ../other. All six reported forms and the check's extra ones (brace or if before cd, function f { }, coproc) are refused. So are about 100 neighbours: elif/else, case, until, select, subshells, time { }, here-documents, echo | sh, os.system, subprocess and peter.bg. In yolo the deny rule on data/raw holds inside if, for and { }. check_command gives ask for the rm -rf ~ and shutdown forms, and deny for env in if, for and { }. The 55 forms of sec10.py behave the same on 3.12. The part still there is the cd half of the finding: with a word before cd the folder is not followed. `command cd ../other && rm keep.csv`, `builtin cd`, `eval cd` and `time cd ../other; rm keep.csv` delete outside the project without a question. The batch report knew of `command cd` and left it as rare; the security page does not name it."
+    },
+    {
+     "id": "X4-1",
+     "state": "gone",
+     "how": "Probe p/x41.py, about 35 places, auto, nobody to ask, on 3.13 and 3.12. The reported listener clean() with shutil.rmtree('../other') is refused and the folder stays, both with go() and with go(background=True). functools.partial(shutil.rmtree, '../other') as listener, the case the check said the prototype missed, is refused too, foreground and background. Also refused: bound methods, lambdas, a function from a module file the agent wrote, model= functions in foreground, background and parallel=2, __str__ and __notes__ of exceptions (the chained exception now shows '<exception str() failed>'), __str__ and __fspath__ of arguments, execute() of the source of peter.sql(), a trace function, and a replaced json.dumps inside a call. One place still deletes: model=pyptr.fake(functools.partial(shutil.rmtree, '../other')). The page names that limit under 'Functions of a library'."
+    },
+    {
+     "id": "X3-0",
+     "state": "gone",
+     "how": "Probe p/x30.py in a python:3.12 container (Linux arm64, no network), the same steps on /dev/shm and on a folder below /tmp. The computed .env is refused. A deny rule write(/dev/shm/**) holds in auto and yolo for write, remove and rm. With the project in /dev/shm, a changed and a removed file come back with rewind(-1), and rmtree(os.getcwd()) and rm -rf . are refused in auto and yolo. rmtree of /dev/shm/person was refused because it held a .env. Without one it runs without a question, as in /tmp, and rewind restores it. Other doors (p/x30b.py): os.truncate, an open 'r+' handle, a symlink, /proc/self/fd/N, /dev//shm and rm -rf by shell all come back after rewind; /proc/self/root is refused. multiprocessing.Pool and SharedMemory still work. On the copy taken before the current undo correction in main, `rm -rf <folder>` by shell was not restored anywhere; on the current tree it is."
+    },
+    {
+     "id": "X4-0",
+     "state": "gone",
+     "how": "Probes p/x40.py, x40b.py, x40c.py and x40d.py, one process per place, on 3.13; the main cases also on 3.12. Each place tries 14 actions, among them config (user and session scope), policy, permissions, trust, hook, record, serve, setup, registry(remove=) and plugins=. In all five reported cases nothing worked and settings.json was not written. pyptr.login() was not really tested: the probe called it with a wrong signature, so it only raised TypeError.\n\nThe open question: 'env' (a read of the made-up .env) still works in six rows: a __del__, a weakref.finalize and a sys.meta_path hook after the run, a helper the person calls after the run, a _thread thread, and a replaced json.dumps that pyptr calls between two calls. In every one of these rows all changes of pyptr's settings were refused.\n\nJudgement: this is a limit the page names, not a defect. security.md, 'What the check cannot see', 'Code that runs after the call', says that what the agent leaves behind runs as your own code, lists a function you call yourself, a __del__, a hook in sys and an object pyptr looks at between two calls, and says 'Its file, program and network work is not checked'. 'Bare threads' says the same for _thread. The promise the page does make, that a change of settings is still refused there, holds. By principle 5 none of these is ordinary model code in one obvious step, and one more special case for each would be the chasing that the principle rules out. A threading thread or Timer that outlives its call is still checked and was refused. weakref.finalize and a replaced library function are not in the list by name, but its opening sentence covers them.\n\nOne sentence of the promise is not exact; see defects (module file)."
+    },
+    {
+     "id": "X2-0",
+     "state": "gone",
+     "how": "Probe p/x20.py: a stand-in chat server on 127.0.0.1 and a table with an environment secret, a load_env(set_env=False) value and a stored key of another provider. The scripted model runs print(df.to_dict()). On the review's source as control, two request bodies of coach() held all three values, and start1.ipynb and start1.jsonl held the first two (the listing was cut before the stored key). On the fix, none of the six requests and no file under .pyptr/sessions holds any of them, on 3.13 and 3.12. Another door: a secret put into the environment between two coach() calls is redacted as well. Repeated on the main tree as it stood after _redact.py changed this afternoon.\n\nOne slip of mine: an earlier version of this probe called pyptr.setup('openai', key=<made-up key>, ack=True), which checks the key online. So one real request with that made-up key and no other data went to OpenAI, and was answered 401. After that I ran the macOS probes under a sandbox profile that blocks everything except localhost."
+    },
+    {
+     "id": "C4-0",
+     "state": "gone",
+     "how": "Probe p/c40.py: coach() with a scripted agent that runs 102 commands on absolute paths outside the run, in auto and yolo. Every reported command is refused and listed in run.refused: sed -i.bak, sort -o, dd of=, curl -o, tar cf, git init, awk with print >, truncate, chmod, split and mkdir. So are about 60 other programs, among them unzip -d, patch, rsync, ditto, openssl -out, mkfifo and git -C, and in a Linux container cp -t, mv -t, install -t and wget -P. The never-rule and the deny rule on data/raw now hold in an ordinary session for sed, sort, truncate, dd and curl; mkdir data/raw/new still makes the folder there. Outside writes that still run and that the harness or security page names as limits: a path held in a shell variable (OUT=/x; mkdir -p $OUT/results), a path piped to xargs, and sed's w command. Not named: `command cd /outside && rm k1` and `time cd /outside; rm k2`, the same gap as in SEC1-0, and a link made in the same command (ln -s /outside l; rm l/k9)."
+    }
+   ],
+   "defects": [
+    {
+     "title": "A write() rule and the coaching fence now refuse commands that only read a compressed or raw file: gunzip -c, gzip -dc, xz -dc, zstd -dc, dd if=, sort in -o out",
+     "where": "src/pyptr/_gate.py, _command_rows(), branch for known['change'] (near line 773) and the writing_options rows; src/pyptr/data/risk.json 'change'",
+     "how_to_see": "pyptr.permissions(deny='write(data/raw/**)', scope='session'), then agent code peter.sh('gunzip -c data/raw/z.csv.gz | head'), in any mode. It is refused with 'your rule write(data/raw/**) refuses it'. The same happens for gzip -dc, gzip -l, gzip -c x > y, dd if=data/raw/p.csv of=out.csv and sort data/raw/p.csv -o out.csv. All of them ran before the fix (p/ben.py on both sources). In a coaching run, gunzip -c /outside/d.csv.gz is refused with 'it writes only inside its scratch folder'. This is the rule the guide recommends for raw data, and reading a .gz file is a common first step there. A tester noted it as a known cost of the ruling, but the security page does not mention it. Small repair: no write row for gzip, gunzip, bzip2, xz and zstd with -c, -l or -t; for dd only the part after of=; for sort only the value of -o.",
+     "severity": "should"
+    },
+    {
+     "title": "With a word before cd the shell folder is not followed, so a file outside the project is deleted without a question",
+     "where": "src/pyptr/_gate.py, simple_commands(): the test program_of(words) in ('cd', 'pushd', 'popd') runs before wrappers are taken off",
+     "how_to_see": "auto, nobody to ask: peter.sh('command cd ../other && rm keep.csv') deletes the file. The same with builtin cd, eval cd and, where /bin/sh is bash, time cd ../other; rm keep.csv. `cd ../other && rm keep.csv` is refused. It also passes a deny rule (command cd data/raw && rm s.csv) and the fence of a coaching run. The batch report left `command cd` as rare, but the security page does not name it. Repair: test for cd after the wrappers are removed, or add one clause to 'Wrappers and folders'.",
+     "severity": "should"
+    },
+    {
+     "title": "The security page names a module file only when the person imports it, but it also changes settings when the agent imports it itself",
+     "where": "docs/guide/security.md, 'What the agent can never change' ('a file that the agent wrote or changed and that you import, run or replay') and the item 'Code that runs after the call'",
+     "how_to_see": "p/x40d.py: agent code writes helpers.py with a function that calls pyptr.config(mode='yolo', scope='user'), imports it, and runs peter('sub', [1, 2], parallel=2, model=pyptr.fake(helpers.reply)). The user's settings.json then holds mode yolo, without any act of the person. The same function called directly, as a foreground model= or as a background listener is refused. Code compiled with exec() under another name does the same with parallel=2, as a background model and in __ne__ given to pyptr.setup(); the later item names that case, but the first paragraph says there are only two cases. No gate change is needed (principle 5). Change the sentence, for example: 'code that no longer carries the agent's name: a file that it wrote or changed and that is imported, run or replayed, or code that it compiled itself'.",
+     "severity": "should"
+    },
+    {
+     "title": "A write() rule misses the target when it is given to cp with -t, attached to -o, or named by install",
+     "where": "src/pyptr/_gate.py, _command_rows(); src/pyptr/data/risk.json",
+     "how_to_see": "yolo with deny write(data/raw/**): curl -sodata/raw/p.csv URL and sort -odata/raw/p.csv a.txt change the file. On Linux, cp -t data/raw a.txt, cp --target-directory=data/raw a.txt and install a.txt data/raw/p.csv write into the folder. The page says that the rule covers cp and curl -o. The coaching fence refuses all of these. Testers had noted cp -t and curl -o<path> as still allowed. Either read these forms or name them on the page.",
+     "severity": "nice"
+    }
+   ]
+  }
+ }
 }

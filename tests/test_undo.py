@@ -11,10 +11,12 @@ import linecache
 import os
 import random
 import re
+import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import tracemalloc
 import types
 import weakref
@@ -27,6 +29,7 @@ import pyptr._config as config
 from pyptr import _gate, _workspace
 from pyptr import _undo as U
 from pyptr._gate import Guard, Rules, armed, check_code
+from pyptr._types import Answer
 from pyptr._undo import CONFLICT_TEXT, Checkpoints, preimage
 
 np = pytest.importorskip("numpy")
@@ -63,6 +66,8 @@ count = iter(range(10**6))
 class Calls:
     """A session's python calls, as the tool makes them, in auto mode. `keep`: a folder for the files."""
 
+    ask = None
+
     def __init__(self, keep=None, **ns):
         self.ns, self.undo, self.turn = ns, Checkpoints(), 0
         if keep:
@@ -70,8 +75,8 @@ class Calls:
 
     def __call__(self, code, during=None, fails=None):
         self.turn += 1
-        g = Guard("auto", Path.cwd(), Rules(), None, self.undo.save_file, self.undo.save_command)
-        assert check_code(code, g, self.ns).action == "allow"
+        g = Guard("auto", Path.cwd(), Rules(), self.ask, self.undo.save_file, self.undo.save_command)
+        assert self.ask or check_code(code, g, self.ns).action == "allow"
         name = f"<peter-{next(count)}>"
         linecache.cache[name] = (len(code), None, code.splitlines(True), name)
         id = self.undo.before(self.ns, code, label=code.splitlines()[0][:30], turn=self.turn)
@@ -984,6 +989,304 @@ def test_a_new_file_that_a_partial_list_sees_is_named(box, monkeypatch):
     assert calls.notes == [f"note: new.md was created without an undo copy ({U.APPEARED_TEXT})."]
 
 
+def results(folder):
+    """A folder as an analysis leaves it."""
+    (folder / "deep/none").mkdir(parents=True)
+    (folder / "fit.csv").write_text("fit")
+    (folder / "deep/b.csv").write_text("deep fit")
+    (folder / "last").symlink_to("fit.csv")
+
+
+class Shell(Calls):
+    """Calls that run one command each, to all of which the person says yes."""
+
+    def ask(self, approval):
+        return Answer(allow=True)
+
+    def __call__(self, command):
+        return super().__call__(f"import subprocess; subprocess.run({command!r}, shell=True, check=True)")
+
+
+def held(*folders):
+    """What the files hold, wherever they are, also inside archives."""
+    found = set()
+    for path in (p for folder in folders for p in Path(folder).rglob("*") if ".pyptr" not in p.parts and p.is_file()):
+        found.add(path.read_bytes())
+        if tarfile.is_tarfile(path):
+            with tarfile.open(path) as archive:
+                found |= {archive.extractfile(m).read() for m in archive if m.isfile()}
+    return found
+
+
+@posix
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mv results old",
+        "mkdir -p bak && mv results bak/",
+        "mkdir done && find results -name '*.csv' -exec mv {} done/ \\;",
+        "tar czf results.tgz results && rm -r results",
+        f"{sys.executable} -m zipfile -c r.zip results && rm -rf results",
+        "rm -r results",
+        "find results -type f -delete",
+        "find . -name 'fit.csv' -exec mv {} new.csv \\;",
+        "mv results old && ln -s old results",
+        "mv results old && mkdir results && echo 1 > results/fit.csv",
+        "tar cf r results && rm -r results && mv r results",
+        "cd results && mv deep ../old && rm fit.csv",
+        "mv 'my results' old; mv my\\ results/none old/x || true",
+        "F=results; mv $F old",
+        "mv $PWD/results old",
+        "sh -c 'mv res*s old' > log.txt 2> /dev/null",
+        "mv results/last old; rm -r results/deep",
+    ],
+)
+def test_a_folder_that_a_command_names_is_put_back(box, monkeypatch, command):
+    monkeypatch.setenv("PWD", str(box))
+    results(box / "results")
+    results(box / "my results")
+    (box / "notes.md").write_text("mine")
+    before, calls = tree_of(box), Shell()
+    calls(command)
+    after = tree_of(box)
+    assert after != before and calls.notes == []
+    for _ in range(2):
+        assert not calls.rewind().not_restored and tree_of(box) == before
+        assert not calls.redo().not_restored and tree_of(box) == after
+
+
+@posix
+@pytest.mark.skipif(not shutil.which("git"), reason="needs git")
+def test_a_folder_that_git_moved_is_put_back(box):
+    results(box / "results")
+    git = ["git", "-c", "user.name=a", "-c", "user.email=a@example.com"]
+    for words in (["init", "-q"], ["add", "."], ["commit", "-qm", "x"]):
+        subprocess.run([*git, *words], check=True)
+    before, calls = {k: v for k, v in tree_of(box).items() if ".git" not in k}, Calls()
+    calls("import subprocess; subprocess.run(['git', 'mv', 'results', 'old'], check=True)")
+    assert (box / "old/fit.csv").exists() and not (box / "results/fit.csv").exists()
+    assert not calls.rewind().not_restored
+    assert {k: v for k, v in tree_of(box).items() if ".git" not in k} == before
+
+
+MOVES = [
+    "mv results old",
+    "mkdir -p bak && mv results bak/",
+    "mkdir done && find results -type f -exec mv {} done/ \\;",
+    "tar czf results.tgz results && rm -r results",
+    "mv results old && ln -s old results",
+    "F=results; tar czf x.tgz $F && rm -r $F",
+    "tar czf x.tgz `ls -d r*` && rm -r `ls -d r*`",
+]
+
+
+@posix
+@pytest.mark.parametrize("command", MOVES)
+@pytest.mark.parametrize("why", ["number", "size", "kind", "large project"])
+def test_no_file_of_the_person_is_gone_after_a_rewind(box, monkeypatch, command, why):
+    results(box / "results")
+    for n in range(12):
+        (box / f"results/deep/{n}.csv").write_text(f"{n}" * 90)
+    if why == "number":
+        monkeypatch.setattr(U, "NAMED_MAX", 5)
+    elif why == "size":
+        monkeypatch.setattr(U, "_clone", lambda src, dst: False)
+        setting("undo.capture_max", 500)
+    elif why == "kind":
+        (box / "results/x.sqlite").write_text("a database")
+        (box / "results/deep/.env").write_text("KEY=1")
+    else:
+        monkeypatch.setattr(U, "NAMED_MAX", 5)
+        monkeypatch.setattr(U, "SCAN_MAX", 9)
+    before, calls = held(box), Shell()
+    calls(command)
+    after = held(box)
+    assert before <= after
+    preview, report = calls.rewind(preview=True), calls.rewind()
+    assert before <= held(box), report
+    assert preview.not_restored == report.not_restored and U.KEPT_TEXT in report.not_restored.values()
+    calls.redo()
+    assert held(box) == after
+    assert calls.rewind(force=True).not_restored == report.not_restored and before <= held(box)
+
+
+@posix
+@pytest.mark.parametrize(
+    "command", ["mv {} old", "tar czf old -C {} . && rm -r {}", "cd {}/.. && mv it ../project/old"]
+)
+@pytest.mark.parametrize("most", [1000, 3])
+def test_a_folder_outside_the_project_is_put_back_or_what_became_of_it_stays(box, tmp_path, monkeypatch, command, most):
+    away = tmp_path / "their data/it"
+    results(away)
+    before, calls = tree_of(away), Shell()
+    monkeypatch.setattr(U, "NAMED_MAX", most)
+    calls(command.replace("{}", str(away).replace(" ", "\\ ")))
+    assert not away.exists() and (box / "old").exists()
+    report = calls.rewind(confirm=lambda path: False)  # the person does not want it back there
+    assert {b"fit", b"deep fit"} <= held(tmp_path), report
+    calls.redo()
+    report = calls.rewind(confirm=lambda path: True)
+    assert {b"fit", b"deep fit"} <= held(tmp_path), report
+    if most == 1000:
+        assert not report.not_restored and tree_of(away) == before and not (box / "old").exists()
+    else:
+        assert "at most 3 files" in report.not_restored[f"file {away}"]
+
+
+@posix
+def test_a_copy_that_an_earlier_call_made_stays_when_its_original_is_gone(box, tmp_path, monkeypatch):
+    monkeypatch.setattr(U, "NAMED_MAX", 2)
+    keep = tmp_path / "undo/s1"
+    for later in (False, True):  # also in a later process
+        shutil.rmtree(box / "results", ignore_errors=True)
+        results(box / "results")
+        (box / "results/more.csv").write_text("more")
+        calls = Shell(keep)
+        first = calls("tar czf results.tgz results")
+        Calls.__call__(calls, "open('plot.png', 'w').close()")
+        calls("rm -r results")
+        calls = Shell(keep) if later else calls
+        assert calls.rewind().not_restored["file results"].startswith("undo keeps at most 2 files")
+        calls = Shell(keep) if later else calls
+        report = calls.rewind(first)
+        assert report.not_restored == {"file results.tgz": U.KEPT_TEXT, "file plot.png": U.KEPT_TEXT}
+        assert {b"fit", b"deep fit", b"more"} <= held(box)
+        for name in ("results.tgz", "plot.png"):
+            (box / name).unlink()
+
+
+@posix
+@pytest.mark.parametrize("how", ["the person made a new one", "the copy is gone", "no space"])
+def test_what_a_command_made_stays_when_the_old_file_does_not_come_back(box, monkeypatch, how):
+    (box / "a.csv").write_text("mine")
+    (box / "b.csv").write_text("mine too")
+    calls = Shell()
+    calls("mv a.csv new.csv && mkdir out && mv b.csv out/")
+    if how == "the person made a new one":
+        (box / "a.csv").write_text("newer")
+    elif how == "the copy is gone":
+        shutil.rmtree(calls.undo._folder())
+    else:
+
+        def full(*args):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(U, "_clone", lambda src, dst: False)
+        monkeypatch.setattr("shutil.copyfile", full)
+    report = calls.rewind()
+    assert report.not_restored["file new.csv"] == U.KEPT_TEXT and {b"mine", b"mine too"} <= held(box)
+
+
+def test_a_backup_of_a_file_without_an_undo_copy_stays(box):
+    (box / "data.sqlite").write_text("mine")
+    (box / "a.txt").write_text("old")
+    calls = Calls()
+    calls("""import shutil
+shutil.copy('data.sqlite', 'backup')
+open('data.sqlite', 'w').write('worse')
+open('a.txt', 'w').write('new')""")
+    report = calls.rewind()
+    assert report.not_restored == {"file data.sqlite": "it is a database", "file backup": U.KEPT_TEXT}
+    assert (box / "backup").read_text() == "mine" and (box / "a.txt").read_text() == "old"
+
+
+@posix
+def test_a_file_without_an_undo_copy_that_replaced_another_stays(box, monkeypatch):
+    monkeypatch.setattr(U, "_clone", lambda src, dst: False)
+    setting("undo.capture_max", 1000)
+    (box / "large.csv").write_text("x" * 5000)
+    (box / "data.csv").write_text("small")
+    calls = Shell()
+    calls("mv large.csv data.csv")
+    assert (
+        calls.rewind().not_restored["file data.csv"].startswith("kept: ") and (box / "data.csv").stat().st_size == 5000
+    )
+    calls.redo()
+    calls.rewind(force=True)
+    assert (box / "data.csv").read_text() == "small"
+
+
+@posix
+def test_what_several_commands_of_one_call_did_is_put_back(box):
+    results(box / "results")
+    (box / "a.csv").write_text("a")
+    before, calls = tree_of(box), Calls()
+    calls("""import os, subprocess
+def sh(command): subprocess.run(command, shell=True, check=True)
+sh("mkdir out && mv results/*.csv out/")
+sh("mv out out2; tar czf out.tgz out2")
+sh("mv results rest")
+sh("mv rest/deep a.csv out2/")
+sh("rm -r out2 rest")""")
+    assert not calls.rewind().not_restored and tree_of(box) == before
+    calls.redo()
+    calls.rewind()
+    calls("""import os, subprocess
+os.rename('results', 'moved')
+subprocess.run('mv moved old; mv a.csv b.csv', shell=True, check=True)""")
+    calls.rewind()
+    assert before.items() <= tree_of(box).items()
+
+
+@posix
+def test_a_file_that_a_command_changed_unseen_is_not_taken_for_the_old_one_later(box):
+    results(box / "results")
+    (box.parent / "clean.py").write_text("open('results/fit.csv', 'w').write('worse')")
+    calls = Calls(sys=sys)
+    calls("""import subprocess
+subprocess.run([sys.executable, '../clean.py'])
+subprocess.run(['mv', 'results', 'old'])""")
+    report = calls.rewind()
+    assert report.not_restored["file results/fit.csv"] == "it was changed by a command or compiled code"
+    assert report.not_restored["file old/fit.csv"] == U.KEPT_TEXT and (box / "results/deep/b.csv").exists()
+
+
+@posix
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo 1 > new.csv 2> /dev/null",
+        "ls . > new.csv; cd results",
+        "echo '3 / 4' '~ x' > new.csv",
+        "cp -r results new.csv",
+        "cd results && echo 1 > new.csv",
+        "rm results/last",
+        "rm results/last && ln -s deep results/last",
+    ],
+)
+def test_nothing_else_keeps_what_a_command_made(box, command, monkeypatch):
+    results(box / "results")
+    before, calls = tree_of(box), Shell()
+    calls(command)
+    assert calls.notes == [] and not calls.rewind().not_restored and tree_of(box) == before
+
+
+@posix
+def test_the_files_of_the_session_are_not_put_back(box):
+    folder = box / ".pyptr/sessions"
+    folder.mkdir(parents=True)
+    (folder / "s1.jsonl").write_text("one line\n")
+    calls = Shell()
+    calls("cp -r .pyptr copy; echo 'another line' >> .pyptr/sessions/s1.jsonl")
+    calls.rewind()
+    assert (folder / "s1.jsonl").read_text() == "one line\nanother line\n" and not (box / "copy").exists()
+
+
+def test_what_undo_keeps_of_a_folder_is_limited(box, monkeypatch):
+    monkeypatch.setattr(U, "NAMED_MAX", 20)
+    for n in range(30):
+        (box / f"many/{n}").mkdir(parents=True)
+        (box / f"many/{n}/f").touch()
+    (box / "one.txt").write_text("old")
+    read, scandir = [], os.scandir
+    files = U.Journal(lambda: box.parent / "kept", str(box), 1000)
+    files.scan = {}  # the list of the project has a limit of its own
+    monkeypatch.setattr(os, "scandir", lambda path: read.append(path) or scandir(path))
+    files.watch([("many", str(box)), ("many/*", str(box)), ("one.txt", str(box))])
+    assert len(files.entries) <= 20 + 31 + 1 and len(read) < 60, "no more is read than is kept"
+    assert files.seen[str(box / "one.txt")].kind == "file"
+
+
 def test_undo_never_removes_a_file_somebody_else_made(box):
     def user_saves():
         with unseen():
@@ -997,7 +1300,7 @@ def test_undo_never_removes_a_file_somebody_else_made(box):
 
 def test_calls_that_start_nothing_never_list_the_project(monkeypatch):
     listed = []
-    monkeypatch.setattr(U, "_inventory", lambda root: listed.append(root) or {})
+    monkeypatch.setattr(U, "_inventory", lambda root: listed.append(root) or ({}, True))
     calls = Calls(sys=sys)
     calls("open('a', 'w').close(); x = 1")
     assert not listed
@@ -1421,7 +1724,8 @@ def test_a_list_of_the_project_is_limited_in_one_folder_too(box, monkeypatch):
     monkeypatch.setattr(U, "SCAN_MAX", 10)
     for i in range(40):
         (box / f"f{i}").touch()
-    assert len(U._inventory(box)) <= 11
+    found, whole = U._inventory(box)
+    assert len(found) <= 11 and not whole and U._inventory(None) == ({}, False)
 
 
 def test_a_file_is_changed_also_when_its_copy_cannot_be_stored(box, monkeypatch):
