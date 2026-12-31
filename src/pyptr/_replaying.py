@@ -353,7 +353,7 @@ def _index(cells: list[Cell]) -> _Index:
         turn.cells.append(cell["id"])
         if noted.get("undone"):  # with its answer, a call that stayed is gone too
             turn.undone, turn.answer = True, None
-        elif cell["cell_type"] == "code" and kind == "code":
+        elif cell["cell_type"] == "code" and kind == "code" and not ("by" in noted and turn.noted.get("undone")):
             output = _notebook.printed(cell)
             step = {"source": cell["source"], "failed": failed(cell), "output": output, "value": noted.get("value")}
             turn.steps.append(step)

@@ -41,7 +41,7 @@ YOLO_TEXT = (
 )
 _AT_WORK = "running", "waiting"
 _HIDDEN = (type, type(lambda: 0), type(len))  # classes and functions are not listed as objects
-_MODES = {"a": "auto", "e": "edits", "m": "manual"}
+_MODES = "auto", "edits", "manual"
 
 
 # ---------------------------------------------------------------- output
@@ -229,6 +229,7 @@ class Chat:
         _registry.prompt_block("user_ran", _ran, when="turn")
         _registry.prompt_block("user_skills", _wanted, when="turn")
         self.left = False  # /quit
+        self.usual = "manual"  # the mode before the mode plan: a yes to a plan means it
         self._off: Callable[[], None] = lambda: None
         self.unrecorded: list[dict[str, Any]] = []  # code of the person, until the session has a file
         self.session = session
@@ -239,6 +240,8 @@ class Chat:
     def begin(self, session: Session) -> None:
         """Start with a session, or change to another one."""
         self._off()
+        # The mode of /clear and /fork is that of the chat. A session that is resumed may have had a stricter one.
+        self.usual = self.usual if session.begun in ("new", "fork") else "manual"
         if ran := self.session.state.pop("ran", None):  # the next prompt tells of it, whichever session gets it
             session.state["ran"] = [*session.state.get("ran", []), *ran]
         self.session = session
@@ -324,6 +327,8 @@ class Chat:
         from .commands import command
 
         entry = parse(text)
+        if self.session.mode != "plan":
+            self.usual = self.session.mode
         if entry.kind == "command":
             command(self, entry.text, entry.args)
         elif not entry.text.strip():
@@ -429,11 +434,11 @@ class Chat:
     def _after_plan(self) -> None:
         width = self.term.width()
         question = render(Text("? Carry out the plan?", "bold"), width)
-        keys = "[a]uto · [e]dits · [m]anual · [k]eep planning, or say what to change"
+        keys = f"[y]es, in {self.usual} · [a]uto · [e]dits · [m]anual · [k]eep planning, or say what to change"
         self.renderer.kind = "question"
         text = self.term.ask("\n" + question + render(Text(keys), width, 4))
-        choice = choices(text, [*_MODES.values(), "keep planning"])
-        if choice in _MODES.values():
+        choice = self.usual if text.strip().lower() in ("y", "yes") else choices(text, [*_MODES, "keep planning"])
+        if choice in (self.usual, *_MODES):
             self.session.mode = choice
             self.prompt(GO_TEXT)
         elif choice and choice != "keep planning":
@@ -501,7 +506,7 @@ class Chat:
             "record": True,
         }
         self.unrecorded.append(entry)
-        if session.messages:  # else the first prompt makes the file
+        if session.messages or session.file:  # else the first prompt makes the file
             self._record()
         if interrupt:
             raise interrupt

@@ -205,6 +205,37 @@ def test_mode_and_plan(chat):
     assert "Carry out the plan?" in c.type("/plan fit it", "keep") and c.session.turns == 2
 
 
+@pytest.mark.parametrize(
+    "opened, typed, mode",
+    [
+        ("auto", [], "auto"),
+        ("manual", [], "manual"),
+        ("auto", ["/mode manual", "/mode plan", "/plan"], "manual"),
+        ("auto", ["/mode yolo", "/plan", "/clear", "/fork"], "yolo"),
+        ("plan", [], "manual"),
+    ],
+)
+@pytest.mark.parametrize("answer", ["y", "Yes "])
+def test_yes_carries_a_plan_out_in_the_mode_before_it(chat, opened, typed, mode, answer):
+    c = chat(["<proposed_plan>\n1. Fit it.\n</proposed_plan>", "It is fitted."], mode=opened)
+    for text in typed:
+        c.type(text)
+    shown = c.type("/plan fit it", answer)
+    assert f"    [y]es, in {mode} · [a]uto · [e]dits · " in shown and "It is fitted." in shown
+    assert c.session.mode == mode and c.model_.requests[1].messages[-1].text.endswith("Go ahead.")
+
+
+def test_yes_to_a_plan_of_a_resumed_session_asks_about_each_change(chat):
+    plan = "<proposed_plan>\n1. Fit it.\n</proposed_plan>"
+    c = chat([plan, plan, "It is fitted."])
+    c.type("/plan fit it", "keep")
+    id = c.session.id
+    c.type("/clear")
+    c.type("/mode auto")
+    c.type(f"/resume {id}")
+    assert "[y]es, in manual ·" in c.type("fit it so", "y") and c.session.mode == "manual"
+
+
 def test_permissions(chat):
     c = chat([python("import os\nos.remove('pyproject.toml')"), "ok"], mode="manual")
     assert "Added allow rule python(fn:os.remove)" in c.type("/permissions allow python(fn:os.remove)")
@@ -300,10 +331,43 @@ def test_an_undo_leaves_the_persons_own_code_in_the_recordings(chat, isolated, n
     record(False)
     for n, file in enumerate(files):
         ns, script = {}, export(file, f"{n}.py")
-        replay(file, ns)
+        assert [row["action"] for row in replay(file, ns).rows] == ["skipped", "replayed"]
         assert (ns["extra"], ns["total"]) == (41, 42) and "ic50" not in ns, file
         exec(compile(script.read_text(), "script", "exec"), ns := {})
         assert (ns["extra"], ns["total"]) == (41, 42) and "ic50" not in ns, file
+
+
+def test_the_persons_code_after_the_first_turn_was_undone_is_recorded(chat):
+    c = chat([python("ic50 = 4.33"), "Fitted."])
+    for typed in ("fit", "/undo", "!extra = 41"):
+        c.type(typed)
+    replay(c.session.notebook, ns := {})
+    assert ns["extra"] == 41 and "ic50" not in ns
+    c.type("/redo")
+    replay(c.session.notebook, ns := {})
+    assert (ns["extra"], ns["ic50"]) == (41, 4.33)
+
+
+@pytest.mark.parametrize("name", ["a.ipynb", "a.py", "a.qmd"])
+def test_a_turn_is_undone_whatever_the_person_ran_in_it(chat, name):
+    record(name)
+    c = chat([python("x = 1"), python("x = 2"), "Done.", "Asked again."])
+    c.type("fit")
+    c.type("!extra = 41")
+    c.session.rewind()  # the last call
+    record(False)
+    record(name)
+    peter("fit", ns=(ns := {}))
+    assert (ns["x"], ns["extra"]) == (1, 41)
+    c.type("/undo")
+    record(False)
+    rows = replay(name, ns := {}, live=True, model=c.model_).rows
+    assert [row["action"] for row in rows] == ["skipped"] and ns["extra"] == 41
+    record(name)
+    c.term.text = ""
+    session = peter("fit", ns=(ns := {}))
+    assert 'The recorded code for "fit" was undone, so nothing ran.' in " ".join(c.term.text.split())
+    assert "x" not in ns and session.text == "" and session.turns == 0
 
 
 def test_undo_leaves_code_that_was_kept_before(chat):

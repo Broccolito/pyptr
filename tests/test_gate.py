@@ -3159,20 +3159,22 @@ BEFORE = ("$OLDPWD", "${OLDPWD}", "~-")
 
 @posix
 def test_a_command_names_the_folder_it_runs_in_and_not_that_of_python(raw, monkeypatch):
-    """The two differ after os.chdir(), with cwd=, and in a kernel from its start."""
+    """The two differ after os.chdir(), with cwd=, and in a kernel from its start. Some shells start without OLDPWD."""
     monkeypatch.setenv("PWD", str(raw))
-    monkeypatch.setenv("OLDPWD", os.path.abspath("../other"))
+    monkeypatch.setenv("OLDPWD", str(raw / "data"))
     commands = [f"cd ../other && rm {name}/data.csv" for name in HERE]
     commands += [f"rm {name}/data.csv" for name in BEFORE] + ["rm -r ~-", "mv ~-/data.csv .", "cd ~-; rm data.csv"]
     commands += ["cd - && rm data.csv", "cd ../other; cd ..; rm $OLDPWD/data.csv", "cd data; rm ${OLDPWD%/*}/other/a"]
     commands += ["X=../other; rm $X/data.csv", "X=$PWD/..; rm $X/other/data.csv", "PWD=../other; rm $PWD/data.csv"]
     commands += ["sh -c 'cd ../other; rm $PWD/data.csv'", "(cd ../other; rm $PWD/data.csv)", "rm `ls`", 'rm "`ls`"']
+    commands += [f"cd ../other; cd {raw}; (cd data; ls); {x}" for x in ("rm $OLDPWD/data.csv", "cd -; rm data.csv")]
+    commands += ["cd -; rm ../data.csv", "cd ../other; sh -c 'cd ..; cd -; rm data.csv'"]
     assert {command: check_command(command, guard()).action for command in commands} == dict.fromkeys(commands, "ask")
     for name in HERE:
         assert check_command(f"rm {name}/data.csv", guard(), cwd="../other").action == "ask", name
         assert check_command(f"cd data; rm {name}/raw/p.csv", guard()).action == "allow", name
     commands = ["cd data; rm ~-/a.txt", "cd ../other; cd $OLDPWD; rm a.txt", "(cd ../other); rm $PWD/a.txt"]
-    for command in (*commands, "cd ../other; eval 'cd -'; rm a.txt", "sh -c 'cd data; rm $OLDPWD/a.txt'"):
+    for command in (*commands, "cd ../other; cd -; rm a.txt", "sh -c 'cd data; cd -; rm a.txt'"):
         assert check_command(command, guard()).action == "allow", command
     code = "import subprocess; subprocess.run('rm $PWD/data.csv', shell=True, cwd='../other')"
     assert outcome(run(code)) == "ask" and Path("../other/data.csv").exists()

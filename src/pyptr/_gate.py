@@ -554,7 +554,7 @@ _SPELLINGS = {  # and the usual one: a line written on two, `command`, the folde
     r"(?<=\s)\\\n": " ",
     r"(?<!\\)`([^`]*)`": r"$(\1)",
     r"\$\(pwd\)|(?<=[\s=<>])~\+(?![^/\s;&|)'\"])": "$PWD",
-    r"(?:(?<=[\s=<>])~|(?<=\bcd ))-(?![^/\s;&|)'\"])": "$OLDPWD",
+    r"(?<=[\s=<>])~-(?![^/\s;&|)'\"])": "$OLDPWD",
 }
 _INTERPRETER = re.compile(r"python[\d.]*|uvx?|rscript|julia|node|ruby|(ba|z)?sh")
 _HERE_TEXT = re.compile(
@@ -597,7 +597,7 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Generator[_Simple
         tokens = re.sub(r"([;&|<>()`]+)", r" \1 ", command).split()
     words: list[str] = []
     writes: list[str] = []
-    ahead, before, outer, said = "", "$OLDPWD", [], ""
+    ahead, before, outer, said = "", "$", [], ""  # `$`: a folder that only the shell knows
     assigned: set[str] = set()  # the shell gives these variables another value than this process has
     for token in [*tokens, ";"]:
         if token and not set(token) - set("();<>|&`"):
@@ -615,9 +615,9 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Generator[_Simple
                 words, writes = [], []
             for sign in token:  # what a subshell does to the folder ends with it
                 if sign == "(":
-                    outer.append(cwd)
+                    outer.append((cwd, before))
                 elif sign == ")" and outer:
-                    cwd = outer.pop()
+                    cwd, before = outer.pop()
             continue
         token = re.sub(r"\$(OLDPWD\b|\{OLDPWD\})", lambda _: before, token.replace("\0", ""))  # noqa: B023
         token = _VARIABLE.sub(lambda m: "$" if (m[1] or m[2]) in assigned else m[0], token)

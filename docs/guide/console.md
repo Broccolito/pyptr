@@ -322,13 +322,15 @@ peter> /plan How should I estimate the IC50 of @cells?
   done · fake/scripted · 2 requests · 2.9k tokens · 99% context left
 
   ? Carry out the plan?
-    [a]uto · [e]dits · [m]anual · [k]eep planning, or say what to change
+    [y]es, in auto · [a]uto · [e]dits · [m]anual · [k]eep planning, or say what
+    to change
   ›
 ```
 
-`a`, `e` and `m` carry it out in that mode, which then stays. `k` keeps plan mode, and a sentence sends the agent
-back to the plan. The plan is also kept as a file, for your notes or a colleague. Editing that file does not change
-what the agent does.
+`a`, `e` and `m` carry it out in that mode, which then stays. `y` or `yes` does so in the mode that the chat had before
+plan mode, or in `manual` when it was opened or resumed in plan mode; the question names it. `k` keeps plan mode, and a
+sentence sends the agent back to the plan. The plan is also kept as a file, for your notes or a colleague. Editing that
+file does not change what the agent does.
 
 ### Questions from Peter
 
