@@ -550,7 +550,7 @@ _STREAM = re.compile(  # the 2 of 2>, and comments
 )
 _QUOTED_SIGNS = re.compile(r"""^(?:\\|(['"]))([();<>|&`]+)(?(1)\1)$""")
 _SUBSTITUTED = re.compile(r"(?<!\\)\$\((?!\()((?:[^()]|\([^()]*\))*)(?:\)|$)")  # $(command)
-_SPELLINGS = {  # of a line written on two, of $(command), and of the folder and the one before it
+_SPELLINGS = {  # and the usual one: a line written on two, `command`, the folder, and the folder before it
     r"(?<=\s)\\\n": " ",
     r"(?<!\\)`([^`]*)`": r"$(\1)",
     r"\$\(pwd\)|(?<=[\s=<>])~\+(?![^/\s;&|)'\"])": "$PWD",

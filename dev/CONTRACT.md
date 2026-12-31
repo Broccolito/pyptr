@@ -154,7 +154,7 @@ def json_in(text: str) -> Any  # The JSON object in a text, from its first `{` t
 def count(n: int | None) -> str  # A count for people: 950, 1.2k, 3.4M, or "unknown"
 def money(x: float | None) -> str  # An amount in US dollars, or "unknown"
 def closest(word: str, options: Iterable[str], *, distance: int = 2) -> str | None  # The option a misspelled word most likely means, or None
-class Listing(list[dict[str, Any]]):  # Rows as dicts. Prints as a table whose rows have at most about 95 characters: a path by its name, a time to the minute, a cost with four digits, the widest column cut first, a name whole up to 40, and without `file` and `created`; the dicts hold all in full
+class Listing(list[dict[str, Any]]):  # Rows as dicts. Prints as a table that aims at 95 characters a row: a time to the minute, a cost with four digits, the widest column cut first, a name whole up to 40, and without `file`, `path` and `created`; the dicts hold all in full
     footer: str  # A line below the table
 # _lane
 CODE_PREFIX = '<peter-'
@@ -277,6 +277,7 @@ def permissions(*, allow: str | Iterable[str] | None = None, ask: str | Iterable
 def secret_file(path: str) -> bool  # Whether a file with this path usually holds keys
 def is_inside(path: str, folders: Iterable[str]) -> bool
 def real_path(path: str, *, link: bool = False) -> str  # The real path. With `link` the last part keeps its name, as when it is deleted
+def expanded(cwd: str, word: str) -> str  # A word of a command with the values of its variables. The `$PWD` of a shell is the folder it runs in, not Python's
 class Guard:  # The gate of one run
     mode: str; root: Path | None; rules: Rules; ask: Callable[[Approval], Answer] | None; on_write: Callable[..., None] | None
     on_spawn: Callable[[str, str], None] | None; emit: Callable[..., list[dict[str, Any]]] | None; notes: list[str]; spawned: bool; waited: float

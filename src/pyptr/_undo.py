@@ -1537,7 +1537,9 @@ class Checkpoints:
             done[name] = f"{done[name]} ({SAMPLED_TEXT})".replace(") (", "; ")
         back.images += point.rest[0]
         back.names |= point.rest[1]
-        back.files.entries += point.rest[2]
+        # what a rewind left half done goes back to what it was before the call
+        half = {e.path for e in point.rest[2] if e.kind not in ("lost", "moved")}
+        back.files.entries = [e for e in back.files.entries if e.path not in half] + point.rest[2]
         for kind, good, bad in (("object", done, failed), ("file", restored, lost)):
             for item, how in good.items():
                 report.add(f"{kind} {_shown(item) if kind == 'file' else item}", how)

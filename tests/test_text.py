@@ -141,4 +141,4 @@ def test_the_rows_of_a_listing_fit_and_the_items_stay_whole():
     name, noisy = "bioinformatics-pipeline-reviewer", 0.1 + 0.2
     agent = {"name": name, "description": "word " * 40, "tools": "read, " * 20, "path": "/agents/qc.md", "cost": noisy}
     line = repr(Listing([agent])).splitlines()[1]  # the name, which a person types, is not cut
-    assert len(line) == 94 and line.startswith(f"{name}  word") and line.endswith("  qc.md  0.3")
+    assert len(line) == 94 and line.startswith(f"{name}  word") and line.endswith("…  0.3") and "qc.md" not in line
