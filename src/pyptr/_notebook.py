@@ -738,7 +738,7 @@ class _Recorder:
                 self.count += 1
                 return [self._cell("compaction", defang(f"## Compaction · {_time(entry)}\n\n{entry['summary']}"))]
             case "code":
-                return self._ran(entry)
+                return [*self._origin(), *self._ran(entry)]
             case "verdict":
                 more = {"verdict": entry["verdict"], "reason": entry["reason"]}
                 return [self._cell("verdict", defang(f"**{entry['text']}**"), **more)]

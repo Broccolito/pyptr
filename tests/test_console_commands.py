@@ -384,6 +384,15 @@ def test_the_persons_code_before_a_fork_is_replayed_with_the_fork(chat, prompts,
     assert (ns["extra"], ns["total"]) == (41, 42)
 
 
+@pytest.mark.parametrize("typed", [["!d = ic50 * 2", "add"], ["add", "!d = ic50 * 2"], ["!d = ic50 * 2"]])
+def test_the_persons_code_after_a_fork_is_replayed_after_the_first_session(chat, typed):
+    c = chat([python("ic50 = 4.33"), "Fitted.", "Added."])
+    for text in ["fit", "/fork", *typed]:
+        c.type(text)
+    replay(c.session.notebook, ns := {})
+    assert (ns["ic50"], ns["d"]) == (4.33, 8.66)
+
+
 @pytest.mark.parametrize("name", ["a.ipynb", "a.py", "a.qmd"])
 def test_what_finished_of_the_persons_code_before_a_stop_is_recorded(chat, name):
     record(name)
