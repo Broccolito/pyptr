@@ -128,7 +128,7 @@ Mice on the rich diet gained 0.75 g a week more.
 ```
 
 The file is written while the session runs, one cell at a time. Open it in Jupyter or VS Code and run
-all its cells: the code is plain Python and does not need pyptr, unless the agent's own code called
+all its cells: the code is plain Python and does not need pyptr, unless the agent's code or your own called
 `peter`. Jupyter hides folders whose name begins with a dot, so start it on the file itself, as in
 `jupyter lab .pyptr/sessions/<name>.ipynb`, or record into a file of your own with
 `pyptr.record("name.ipynb")`. Both editors look for a relative path such as `growth.csv` beside the
@@ -613,6 +613,8 @@ It is model text, so check it against the notebook. The mode stays for the next 
   diff first.
 - **`peter.stream()` and `run=False`** are never answered from a recording. With `replay="replay"` they raise
   `ReplayError`; otherwise they ask the model.
+- **`peter()` in your own `!` code.** `pyptr.replay()` of the recording stops at that cell with a `ReplayError`: the call
+  was recorded as a session of its own. Delete the cell to replay the rest.
 - **Not in a recording:** objects you made yourself, files written with the file tools, package
   versions, environment variables and external data. A replay checks none of them.
 - **Same code is not same bits.** Unseeded random numbers, clocks, thread scheduling and new package

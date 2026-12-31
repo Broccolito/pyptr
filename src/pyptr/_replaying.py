@@ -643,7 +643,7 @@ def _replay_recording(
     for cell in cells:
         noted, turn = about(cell), owner.get(cell["id"])
         kind, above = noted.get("kind"), str(noted.get("parent", ""))
-        if kind == "prompt" and not noted.get("undone") and noted.get("turn", 0) > upto:
+        if kind == "prompt" and not noted.get("undone") and noted.get("turn", 0) > upto:  # an undone one is no turn
             break
         if ID.fullmatch(above):  # a fork: what it was forked from may be in a file of its own
             if all(about(other).get("session") != above for other in cells):
