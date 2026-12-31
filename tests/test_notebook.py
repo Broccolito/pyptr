@@ -8,6 +8,7 @@ import signal
 import sys
 import threading
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -17,6 +18,7 @@ from pyptr._errors import ConfigError, PermissionDenied
 from pyptr._gateway import peter
 from pyptr._notebook import defang, export, read, record, recordings
 from pyptr._providers.fake import fake
+from pyptr._types import Message, Text, ToolCall, Usage
 
 nbformat = pytest.importorskip("nbformat")
 
@@ -134,6 +136,31 @@ def test_file_changes_are_noted_after_the_code_that_made_them():
     assert "The code above changed `" in code["source"]
 
 
+def test_a_changed_file_is_named_without_the_folders_above_the_project(tmp_path):
+    """They would name the account of the person who sends the notebook to a colleague."""
+    folder = _config.project_root()
+    (folder / "data").symlink_to(tmp_path, target_is_directory=True)
+    paths = [str(folder / "sub/a.txt"), "~/b.txt", "data/c.txt"]
+    session = ask(*({"name": "write", "args": {"path": path, "content": "x"}} for path in paths), "Done.")
+    named = ["sub/a.txt", "~/b.txt", "data/c.txt"]
+    found = cells(session.notebook, "file")
+    assert [_notebook.about(cell)["path"] for cell in found] == named
+    assert [re.search("`(.*?)`", cell["source"])[1] for cell in found] == named
+    kept = [json.loads(line) for line in session.file.read_text().splitlines()]
+    kept = [entry["path"] for entry in kept if entry["type"] == "file"]
+    assert kept == [paths[0], os.path.expanduser("~/b.txt"), str(folder / "data/c.txt")]
+
+
+def test_a_folder_that_is_reached_through_a_link_is_the_same_project_or_home(tmp_path, monkeypatch):
+    (tmp_path / "link").symlink_to(tmp_path, target_is_directory=True)
+    monkeypatch.setenv("HOME", str(tmp_path / "link/home"))
+    assert _notebook._near(str(tmp_path / "link/project/a.txt")) == "a.txt"
+    assert (
+        _notebook._near(str(tmp_path / "home/b.txt")) == _notebook._near(str(tmp_path / "link/home/b.txt")) == "~/b.txt"
+    )
+    assert _notebook._near(str(tmp_path / "c.txt")) == str(tmp_path / "c.txt")
+
+
 def test_the_code_of_a_sub_agent_is_kept_in_metadata():
     model = fake([py("s = peter('Sub <b>task</b>')\ny = s.objects['z']"), py("z = 7"), "z is 7.", "Done."])
     session = peter("Go", ns={}, model=model)
@@ -144,6 +171,16 @@ def test_the_code_of_a_sub_agent_is_kept_in_metadata():
     assert (noted["prompt"], noted["text"]) == ("Sub <b>task</b>", "z is 7.")
     assert [step["source"] for step in noted["code"]] == ["z = 7"]
     assert "&lt;b>" in agent["source"]
+
+
+def test_a_file_that_a_tool_of_a_sub_agent_changed_is_not_said_to_come_from_code():
+    """A replay runs the code of a sub-agent again, and not its other tools."""
+    write = {"name": "write", "args": {"path": "tool.txt", "content": "x"}}
+    sub = [write, py("peter.write('code.txt', 'x')"), "Sub done."]
+    session = peter("Go", ns={}, model=fake([py("s = peter('Sub')"), *sub, "Done."]), mode="yolo")
+    tool, code = cells(session.notebook, "file")
+    assert tool["source"] == "A file tool changed `tool.txt`, which a replay does not do."
+    assert code["source"] == "The code above changed `code.txt`."
 
 
 def test_an_undone_call_does_not_run_again():
@@ -531,7 +568,7 @@ def test_two_sessions_share_a_chosen_file_and_go_on_with_it():
     path = _config.project_root() / "a.ipynb"
     valid(path)
     assert sorted(_notebook.about(cell)["prompt"] for cell in cells(path, "prompt")) == prompts
-    assert record(False) == record("a.ipynb") or record() is not None
+    assert record(False) == path and record("a.ipynb") is None
     ask("More.")
     assert len(cells(path, "prompt")) == 9
 
@@ -591,8 +628,12 @@ def test_record_refuses(monkeypatch):
     monkeypatch.setenv("JPY_SESSION_NAME", str(root / "open.ipynb"))
     with pytest.raises(ConfigError, match="the notebook you have open"):
         record("open.ipynb")
-    with pytest.raises(PermissionDenied), _lane.agent_code():
+    with pytest.raises(PermissionDenied, match="the model wrote"), _lane.agent_code():
         record("a.ipynb")
+    ns = {"record": record}
+    exec(compile("def later(): record('a.ipynb')", "<peter-1>", "exec"), ns)
+    with pytest.raises(PermissionDenied):  # nor can a function of it that runs later
+        ns["later"]()
     with _config.override(record=False), pytest.raises(ConfigError, match="Recording is off"):
         record("a.ipynb")
     assert record() is None and (root / "mine.py").read_text() == "x = 1\n"
@@ -848,3 +889,239 @@ def test_a_carriage_return_ends_a_line_of_code(tmp_path):
     ns = {}
     exec(export(wrong, tmp_path / "wrong.py").read_text(encoding="utf-8"), ns)  # the error is let pass
     assert (ns["a"], ns["b"]) == (1, 2)
+
+
+# ---------------------------------------------------------------- what an output may hold
+
+
+def recorded_output(data):
+    (output,) = _notebook._outputs(
+        [{"output_type": "display_data", "metadata": {}, "data": {"text/plain": "x"} | data}]
+    )
+    return output["data"]
+
+
+def test_the_table_of_a_frame_stays_in_the_recording():
+    pandas = pytest.importorskip("pandas")
+    plain = pandas.DataFrame({"a": [1, 2], "b": ["<b>x", "c:\\url(x)"]})
+    levels = plain.set_index(["a", "b"]).assign(c=pandas.array([1, None], dtype="Int64"))
+    levels.columns = pandas.MultiIndex.from_tuples([("u", "v")])
+    for frame in (plain, levels, plain.describe()):
+        assert recorded_output({"text/html": frame._repr_html_()})["text/html"] == frame._repr_html_()
+
+
+def test_the_table_of_a_polars_frame_stays_in_the_recording():
+    html = pytest.importorskip("polars").DataFrame({"a": [1, None], "b": ["x", "<y>"]})._repr_html_()
+    assert recorded_output({"text/html": html})["text/html"] == html
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "<script>alert(1)</script>",
+        "<img src=http://x/a.png>",
+        '<td onclick="alert(1)">1</td>',
+        '<td style="background:url(http://x/a)">1</td>',
+        '<td style="background:ur&#108;(http://x/a.png)">1</td>',
+        "<div style=\"background:image-set('http://x/a.png' 1x)\">x</div>",
+        "<style>p{background:image-set('http://x/a.png' 1x)}</style>",
+        "<style>@import 'http://x/a.css';</style>",
+        "<b onclick=x",
+        "<!-- a -->",
+        "<table><tr><td>1</td></tr></table><iframe src='http://x'></iframe>",
+        "<p>" + "x" * 200_000,
+    ],
+)
+def test_html_that_could_run_or_fetch_is_not_recorded(html):
+    assert recorded_output({"text/html": html}) == {"text/plain": "x"}
+
+
+def test_scripts_and_svg_are_not_recorded_and_markdown_is_made_harmless():
+    active = {"image/svg+xml": "<svg onload=alert(1)/>", "application/javascript": "alert(1)", "text/html": ["<b>"]}
+    assert recorded_output(active | {"image/png": "AAAA"}) == {"text/plain": "x", "image/png": "AAAA"}
+    assert _notebook._outputs([{"output_type": "display_data", "metadata": {}, "data": active}]) == []
+    text = "<script>x</script> ![a](http://x/b.png)"
+    assert recorded_output({"text/markdown": text})["text/markdown"] == defang(text) != text
+
+
+def test_an_active_output_of_a_session_is_not_in_its_notebook():
+    code = "class A:\n    def _repr_html_(self):\n        return '<script>alert(1)</script>'\nA()"
+    path = ask(py(code), "Done.").notebook
+    (output,) = cells(path, "code")[0]["outputs"]
+    assert list(output["data"]) == ["text/plain"]
+
+
+# ---------------------------------------------------------------- files that cannot be written
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="limits of a process are of Unix")
+@pytest.mark.parametrize("name", ["a.ipynb", "a.py"])
+@pytest.mark.parametrize("size", [3_000, 20_000])
+def test_a_cell_that_does_not_fit_on_the_disk_leaves_the_recording_whole(size, name, tmp_path):
+    import resource
+
+    book = (_notebook._Notebook if name == "a.ipynb" else _notebook._Script)(tmp_path / name, {})
+    book.add([_notebook._code("code", "x = 1")])
+    before = book.path.read_bytes()
+    limits, handler = resource.getrlimit(resource.RLIMIT_FSIZE), signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (len(before) + 1000, limits[1]))
+    try:
+        with pytest.raises(OSError):
+            book.add([_notebook._code("code", "x" * size)])
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+        signal.signal(signal.SIGXFSZ, handler)
+    assert book.path.read_bytes() == before
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder that cannot be written")
+def test_a_recording_needs_no_home_folder(tmp_path, monkeypatch):
+    home = tmp_path / "closed"
+    home.mkdir(mode=0o555)
+    monkeypatch.setattr(_config, "home", lambda: home / ".pyptr")
+    book = tmp_path / "a.ipynb"
+    monkeypatch.setattr(_notebook, "_bound", _notebook._Notebook(book, {}))
+    recorder = _notebook._Recorder.__new__(_notebook._Recorder)
+    recorder.book, recorder.lost = _notebook._Notebook(tmp_path / "b.ipynb", {}), ""
+    recorder._each(lambda file: file.add([_notebook._code("code", "x = 1")]))
+    assert recorder.lost == "" and [cell["source"] for cell in read(book)] == ["x = 1"]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder that cannot be written")
+@pytest.mark.parametrize("name", ["a.ipynb", "a.py"])
+def test_record_refuses_a_file_that_cannot_be_written(name, tmp_path):
+    folder = tmp_path / "closed"
+    folder.mkdir()
+    folder.chmod(0o555)
+    with pytest.raises(ConfigError, match="cannot be written"):
+        record(folder / name)
+    assert record() is None and not (folder / name).exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder that cannot be read")
+@pytest.mark.parametrize("use", [read, record])
+def test_a_file_in_a_folder_that_cannot_be_read_is_a_config_error(use, tmp_path):
+    folder = tmp_path / "closed"
+    folder.mkdir()
+    folder.chmod(0)
+    try:
+        with pytest.raises(ConfigError):
+            use(folder / "a.ipynb")
+    finally:
+        folder.chmod(0o700)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder that cannot be written")
+def test_a_recording_that_is_only_replayed_need_not_be_writable(tmp_path, monkeypatch):
+    folder = tmp_path / "closed"
+    folder.mkdir()
+    record(folder / "a.ipynb")
+    ask("Done.")
+    record(False)
+    (folder / "a.ipynb").chmod(0o444)
+    folder.chmod(0o555)
+    monkeypatch.setenv("PYPTR_REPLAY", "replay")
+    record(folder / "a.ipynb")
+    model = fake(["Not this."])
+    assert peter("Go", ns={}, model=model).text == "Done." and not model.requests
+
+
+def test_scrub_and_the_recorder_take_the_same_lock(monkeypatch):
+    held = []
+    real = _notebook._alone
+    monkeypatch.setattr(_notebook, "_alone", lambda path: held.append(path.suffix) or real(path))
+    ask("Done.")
+    assert ".ipynb" in held
+
+
+# ---------------------------------------------------------------- the import of peter
+
+
+@pytest.mark.parametrize("name", ["a.ipynb", "a.py"])
+def test_a_cell_put_before_others_has_its_import_above_it(name, tmp_path):
+    book = (_notebook._Notebook if name == "a.ipynb" else _notebook._Script)(tmp_path / name, {})
+    first, second = _notebook._code("code", "a = 1"), _notebook._code("code", "b = bool(peter)")
+    book.add([first])
+    book.add([second])
+    book.add([_notebook._code("code", "a = bool(peter)")], first["id"])
+    assert [cell["source"] for cell in read(book.path)] == [
+        "from pyptr import peter",
+        "a = bool(peter)",
+        "a = 1",
+        "from pyptr import peter",
+        "b = bool(peter)",
+    ]
+
+
+@pytest.mark.parametrize("name", ["a.ipynb", "a.py"])
+def test_an_import_in_code_of_the_model_does_not_count_for_a_later_process(name, tmp_path):
+    kind = _notebook._Notebook if name == "a.ipynb" else _notebook._Script
+    kind(tmp_path / name, {}).add([_notebook._code("code", "from pyptr import peter\na = 1")])
+    kind(tmp_path / name, {}).add([_notebook._code("code", "b = bool(peter)")])
+    assert [cell["source"] for cell in read(tmp_path / name)][1:] == ["from pyptr import peter", "b = bool(peter)"]
+
+
+def test_the_format_of_an_export_is_named():
+    with pytest.raises(TypeError):
+        export("a.ipynb", "b.py", "peter")
+
+
+@pytest.mark.parametrize("mark", ["", '<!-- pyptr {"kind": "answer"} -->\n'])
+def test_the_options_of_a_quarto_chunk_count(mark):
+    text = (
+        "```{python}\nx = 1\n```\n\n```{python}\n#| echo: true\n#| eval: false\ny = 1\n```\n\n"
+        "```{python}\n#| echo: false\n#|error:  True\n1 / 0\n```\n"
+    )
+    code = [cell for cell in _notebook._script_cells(mark + text, ".qmd") if cell["cell_type"] == "code"]
+    assert [_notebook.failed(cell) for cell in code] == [False, True] and code[1]["source"].endswith("1 / 0")
+
+
+@pytest.mark.parametrize("name", ["b.ipynb", "b.qmd", "b.IPYNB"])
+def test_an_export_is_not_named_as_a_notebook(name):
+    path = ask("One.").notebook
+    with pytest.raises(ConfigError, match=r"writes a Python script[^$]*ends in \.py"):
+        export(path, name)
+    assert not os.path.exists(name)
+
+
+def test_a_recording_of_a_later_format_is_refused(tmp_path):
+    path = ask("One.").notebook
+    book = json.loads(path.read_text(encoding="utf-8"))
+    book["metadata"]["pyptr"]["format"] = 99
+    later = tmp_path / "later.ipynb"
+    later.write_text(json.dumps(book), encoding="utf-8")
+    before = later.read_bytes()
+    for use in (record, pyptr.replay, pyptr.turns, export):
+        with pytest.raises(ConfigError, match=r"recorded by a newer pyptr \(format 99\)"):
+            use(later)
+    assert record() is None and later.read_bytes() == before
+
+
+@pytest.mark.parametrize("metadata", [None, {}, {"pyptr": None}, {"pyptr": {}}, {"pyptr": {"format": "2"}}, []])
+def test_a_notebook_without_our_metadata_is_read(metadata, tmp_path):
+    book = {"cells": [], "nbformat": 4, "nbformat_minor": 5} | ({} if metadata is None else {"metadata": metadata})
+    (tmp_path / "mine.ipynb").write_text(json.dumps(book), encoding="utf-8")
+    assert read(tmp_path / "mine.ipynb") == []
+
+
+@pytest.mark.parametrize("cost", [0.25, None])
+def test_the_cost_of_a_route_that_runs_its_tools_is_in_the_recording(cost):
+    class Route(type(fake())):
+        """It tells what all of its steps cost at the end, as the Claude Code one does."""
+
+        runs_tools = True
+
+        def models(self):
+            return [replace(model, price_in=None, price_out=None) for model in super().models()]
+
+        def stream(self, request):
+            call = ToolCall("c1", "python", {"code": "x = 1"})
+            yield Message("assistant", [call], "fake", "scripted", stop_reason="tool_use")
+            result = request.options["call_tool"](call)
+            yield Message("tool", list(result.content), tool_call_id=call.id, tool_name=call.name)
+            usage = Usage(input=1, output=1, cost=cost)
+            yield Message("assistant", [Text("Done.")], "fake", "scripted", stop_reason="stop", usage=usage)
+
+    session = peter("Go", ns={}, model=Route(["-"], "fake", "chat"))
+    (answer,) = cells(session.notebook, "answer")
+    assert _notebook.about(answer)["cost"] == cost == pyptr.turns(session.notebook)[0]["cost"]

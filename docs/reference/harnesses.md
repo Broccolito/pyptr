@@ -30,7 +30,7 @@ attributes:
 | Attribute | What it holds |
 |---|---|
 | `value` | What the agent returned with `peter.ret()`, or `None` |
-| `objects` | What the run made, by name: plain data, NumPy arrays and pandas tables as they were, other objects as their description |
+| `objects` | What the run made, by name: plain data, NumPy arrays and pandas tables as they were (extension types change, see the [Limits](../guide/harnesses.md#limits) of the guide), other objects as their description |
 | `text` | The answer |
 | `files` | The files that the run wrote, by path: their text, or their size |
 | `turns`, `usage` | How many model requests it took, and what each used |

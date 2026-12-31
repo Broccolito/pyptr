@@ -20,8 +20,8 @@ from .._errors import ProviderError, SetupError
 from .._redact import redact
 from .._types import Delta, Image, Message, ModelInfo, Request, Thinking, ToolCall
 from . import _catalog, _http, key_for
-from .anthropic import Anthropic, Reply, plan_thinking, same_model, tool_id, with_own, without_thinking
-from .openai import NO_IMAGES_TEXT, b64, compact, schema_text
+from .anthropic import Anthropic, Reply, plan_thinking, same_model, signed_text, tool_id, with_own, without_thinking
+from .openai import NO_IMAGES_TEXT, b64, compact, schema_text, until_stop
 
 CACHES = ("anthropic", "amazon")  # makers whose models take cache points; others cache by themselves or not at all
 CACHE_POINT = {"cachePoint": {"type": "default"}}
@@ -43,8 +43,9 @@ class Bedrock(Anthropic):
         body = compact(_body(request)).encode("utf-8", "replace")
         sent = self._headers(url, body)
         silence = _config.get("first_byte_timeout")  # for the whole reply: Bedrock sends nothing while a model thinks
-        for headers, payload in frames(
-            _http.stream_bytes("POST", url, headers=sent, json=body, cancel=request.cancel, timeout=silence)
+        for headers, payload in until_stop(  # the stream has no name here: an error would keep it open
+            frames(_http.stream_bytes("POST", url, headers=sent, json=body, cancel=request.cancel, timeout=silence)),
+            reply,
         ):
             if headers.get(":message-type", "event") != "event":
                 raise _error(headers, payload)
@@ -63,6 +64,8 @@ class Bedrock(Anthropic):
             elif kind == "metadata":
                 cached = "cacheReadInputTokens", "cacheWriteInputTokens"
                 reply.count(event.get("usage"), "inputTokens", "outputTokens", *cached, "hour")
+                if reply.stop:  # nothing comes after them, and some servers keep the connection open
+                    return
 
     def _headers(self, url: str, body: bytes) -> dict[str, str]:
         """The request headers, signed anew for each attempt when there is no API key."""
@@ -222,7 +225,7 @@ def _body(request: Request) -> dict[str, Any]:
         _append(messages, message.role, _content(message, model, bool(tools)))
     if request.schema is not None:
         _append(messages, "user", [{"text": schema_text(request.schema)}])
-    if cached:  # the end of this request and that of the one before it
+    if cached and "ergo" not in model.id:  # the end of this request and that of the one before it
         for entry in [m for m in messages if m["role"] == "user"][-2:]:
             entry["content"].append(CACHE_POINT)
     return body | {"messages": messages}
@@ -254,7 +257,7 @@ def _content(message: Message, model: ModelInfo, tools: bool) -> list[dict[str, 
             if block.data:
                 out.append({"reasoningContent": {"redactedContent": block.data}})
             elif block.signature:
-                text = {"text": block.text, "signature": block.signature}
+                text = {"text": signed_text(block), "signature": block.signature}
                 out.append({"reasoningContent": {"reasoningText": text}})
         elif block.text.strip():
             out.append({"text": block.text})
@@ -264,6 +267,6 @@ def _content(message: Message, model: ModelInfo, tools: bool) -> list[dict[str, 
     if not tools:
         return [{"text": f"[tool result of {message.tool_name}]"}, *out]
     result: dict[str, Any] = {"toolUseId": tool_id(message.tool_call_id or ""), "content": out}
-    if message.is_error:
+    if message.is_error and all("text" in part for part in out):  # it goes with text only
         result["status"] = "error"
     return [{"toolResult": result}]

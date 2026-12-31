@@ -46,11 +46,13 @@ The first text among the unnamed arguments is the prompt, and the others are the
 `cohort.pipe(peter, "Summarize this cohort.")` works too. The model is told the name each object has in your
 code. An expression without a name of its own gets one, `cohort_head` for `cohort.head()` and `data` when nothing
 better is known, and a keyword gives the name: `peter("Compare the arms.", trial=result.frame)`. A keyword that is
-almost an option, such as `modle=`, raises `TypeError`.
+almost an option, such as `modle=`, raises `TypeError`. A later release can add options, and a keyword of that name is
+then the option. An object given by position is always data.
 
 The agent works on the objects themselves. At the top level of a module, script or notebook, the names it
 assigns become yours. In a function, only the variables the function already has are rebound; all names the
-agent made are in `session.objects`.
+agent made are in `session.objects`. A background run (`background=True`) writes nothing back: its names are
+in `session.objects`.
 
 ### Options by kind of call
 
@@ -61,15 +63,17 @@ agent made are in `session.objects`.
 - **Teams** (`agents=` with several, `parallel=`) also refuse `background`.
 - **Stream and async calls** (`peter.stream`, `peter.aio`) refuse `background`, `run`, `agents`, `parallel` and
   `until`.
-- **Later turns of a session** keep `model`, `mode`, `tools`, `skills` and `thinking` until you change them.
-  `budget`, `max_turns`, `timeout`, `returns`, `context`, `quiet` and `replay` hold for one call. `system` and
-  `record` are for a new session only.
+- **Later turns of a session** keep `model`, `mode`, `tools`, `skills`, `thinking` and `context` until you change them.
+  A `context` given to a call wins over a later `pyptr.config(context=...)`. It is not stored with the session: after
+  `pyptr.resume()` the setting counts again. `budget`, `max_turns`, `timeout`, `returns`, `quiet` and `replay` hold for
+  one call. `system` and `record` are for a new session only.
 
 ### Runs that do not end well
 
 A run that ends as `error`, `blocked`, `budget` or `max_turns` raises the matching
 [exception](results.md#errors), and its `.session` holds what was done until then. After Ctrl-C the session is `aborted`
-and `KeyboardInterrupt` goes on to your code.
+and `KeyboardInterrupt` goes on to your code. A reply that was stopped is no answer: `session.text` stays the last finished one, or
+empty, and what had arrived is in `session.messages`.
 
 ## Events and async
 
@@ -93,9 +97,6 @@ and `KeyboardInterrupt` goes on to your code.
       toc_label: "Session"
       heading_level: 3
       members: [text, objects, plan, turns, mode, cost, file, notebook, __call__]
-
-A session also has `name`, `model`, `messages` (the conversation), `parent` and `children` (sub-agents), `checkpoints`
-(what `rewind()` can go back to) and `error`, the exception of a run that failed.
 
 `repr(session)` is one line with the status, turns, tokens, cost and model, and `str(session)` is the answer.
 `session | "next prompt"` is `session("next prompt")`. A session has no truth value, so `if session:` raises

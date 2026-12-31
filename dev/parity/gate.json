@@ -235,7 +235,7 @@
   {
    "feature": "Model code cannot change settings, rules, trust, consent, hooks or credentials",
    "gptr": "asks a person, runs in yolo (control class, one-shot token)",
-   "pyptr": "always refused: _config._refuse_agent, _registry._add_public, _gate.py:798",
+   "pyptr": "always refused: _config.refuse_agent, _registry._add_public",
    "status": "adapted",
    "note": "pyptr is stricter: refused in every mode, yolo included."
   },

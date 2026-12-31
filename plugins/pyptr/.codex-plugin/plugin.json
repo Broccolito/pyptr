@@ -11,13 +11,13 @@
   "interface": {
     "displayName": "pyptr",
     "shortDescription": "Work in your live Python session",
-    "longDescription": "Work in the Python session you already have open (Jupyter, IPython or a terminal): inspect, analyse, plot and fix the objects in memory without loading data again. pyptr checks every call against your permission settings and records the code that ran as a notebook. Needs uv; serve the session with pyptr.serve().",
+    "longDescription": "Work in the Python session you already have open (Jupyter, IPython or a terminal): inspect, analyze, plot and fix the objects in memory without loading data again. pyptr checks every call against your permission settings and records the code that ran as a notebook. Needs uv; serve the session with pyptr.serve().",
     "developerName": "Wanjun Gu",
     "category": "Data & Analytics",
     "capabilities": ["Interactive", "Read", "Write"],
     "websiteURL": "https://broccolito.github.io/pyptr/",
     "defaultPrompt": [
-      "Summarise the data frames in my Python session and suggest a first analysis",
+      "Summarize the data frames in my Python session and suggest a first analysis",
       "Find out why my last cell failed and fix it",
       "Plot the two main variables of my data"
     ],

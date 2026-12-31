@@ -210,8 +210,9 @@ Answer in German.
 | another agent altogether | `SYSTEM.md` |
 
 pyptr's own text tells the model how to use its helpers, so a `SYSTEM.md` has to say what it needs of that. In the file,
-`{modes}` becomes the text about permissions and `{more}` the lines about decision models, apps and your own helpers.
-Tools, project instructions and the permission check stay as they are. A project's file counts while you trust the
+`{modes}` becomes the text about permissions and `{more}` the lines about sub-agents, decision models, apps and your own
+helpers. `{names}` becomes what holds for the names in the namespace, and `{reader}` who reads the last message: both
+differ for a sub-agent. Tools, project instructions and the permission check stay as they are. A project's file counts while you trust the
 project, and a change to it ends that trust.
 
 ## Prompt templates
@@ -347,7 +348,7 @@ found. `labtools = "labtools.peter:register"` calls that function instead, so th
 only import the package.
 
 A single Python file is a plugin too. `pyptr.config(plugins=["-labtools"], scope="user")` turns one off, also an installed package. One that is
-loaded already stays until Python ends.
+loaded already is taken back at the next call; an installed package stays until Python ends.
 
 `pyptr.plugins()` lists all of them with what they registered, without running any code of theirs. Code is loaded when the
 first session starts. A changed folder or file is loaded again at the next call; a changed package needs a new Python process. If the code fails, everything it had registered is taken back,
@@ -361,7 +362,7 @@ written for another program.
 ## Share through Git
 
 The first session puts a `.gitignore` into `.pyptr/` that leaves everything there out of Git, because the recorded sessions
-are there too. `pyptr.setup("project")` opens it for `PETER.md`, `skills/` and `agents/`. For the rest, add lines to
+are there too. pyptr writes it again when it is missing or empty, and leaves your own lines alone. `pyptr.setup("project")` opens it for `PETER.md`, `skills/` and `agents/`. For the rest, add lines to
 `.pyptr/.gitignore`:
 
 ```text
@@ -398,9 +399,12 @@ pyptr.trust()
 ['project']
 ```
 
-A changed agent file or plugin in `.pyptr/` ends trust, also when you changed it yourself. A changed skill, template or `AGENTS.md` does not,
-nor does an agent file or a plugin in another folder. pyptr names the file at the next call and uses nothing from the project until you have
-called `pyptr.trust()` again. [Configuration](configuration.md#trust-a-project) has the full list.
+A changed agent file or plugin in `.pyptr/` ends trust, also when you changed it yourself. A changed skill, template or
+`AGENTS.md` does not, nor does an agent file in another folder. A plugin that the project's settings name in another
+folder of the project ends trust when its code (`extensions/*.py` or the one file), `plugin.json`, `.mcp.json` or
+another file that `mcpServers` in `plugin.json` names changes. pyptr names the file at the next call and uses nothing
+from the project until you have called `pyptr.trust()` again. [Configuration](configuration.md#trust-a-project) has the
+full list.
 
 Where names collide, the nearer one wins: the project before your home folder, that before plugins, and those before what
 comes with pyptr. A plugin never replaces something that you have registered yourself.

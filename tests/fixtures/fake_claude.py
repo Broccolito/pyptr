@@ -103,7 +103,7 @@ def call(step):
             content = [{"type": "tool_result", "tool_use_id": one["id"], **result}]
             say({"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None})
 
-    if step.get("early"):
+    if step.get("early", True):  # the real program asks while the message is still arriving
         write(blocks, "tool_use", run)
     else:
         write(blocks, "tool_use")

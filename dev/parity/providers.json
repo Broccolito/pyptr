@@ -284,7 +284,7 @@
   {
    "feature": "Model code cannot change keys, settings or consent",
    "gptr": "permission gate on login, config, env and trust",
-   "pyptr": "PermissionDenied from login, config, load_env, trust; `setup(name)` only after the person agrees (_auth.py:51, _config.py _refuse_agent)",
+   "pyptr": "PermissionDenied from login, config, load_env, trust; `setup(name)` only after the person agrees (_auth.py, _config.refuse_agent)",
    "status": "same",
    "note": "Run on the fake provider: each call from agent code was refused with a plain message."
   },

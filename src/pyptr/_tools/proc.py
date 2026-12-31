@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any
 
-from pyptr import _redact, _text
+from pyptr import _config, _lane, _redact, _text
 from pyptr._tools.files import resolve
 from pyptr._tools.output import cap, clean
 
@@ -99,6 +99,7 @@ def sh(
             source.seek(0)
         process = spawn(cmd, cwd, env, stdin=subprocess.DEVNULL if input is None else source, stdout=out, stderr=err)
         try:
+            _waited[process] = os.getpid()
             while (code := process.poll()) is None:
                 spent = time.monotonic() - begun
                 if timeout is not None and spent >= timeout:
@@ -111,6 +112,7 @@ def sh(
         finally:
             if code is None:
                 kill(process)
+            _waited.pop(process, None)
         return ShResult(_content(out), _content(err), code, time.monotonic() - begun, note)
 
 
@@ -122,11 +124,16 @@ def spawn(cmd: Command, cwd: Any, env: Mapping[str, str] | None, **streams: Any)
     if folder and not folder.is_dir():
         raise FileNotFoundError(f"The folder given as `cwd` does not exist: {folder}")
     environment = _redact.child_env(env)
-    # `python` and `pip` mean the ones of this process, also when its environment is not activated
+    if _lane.in_agent():  # a second Python then changes no stored settings
+        environment[_config.AGENT_ENV] = "1"
+    # `python` and `pip` mean the ones of this process, also when its environment is not activated or comes later
     here = os.path.dirname(sys.executable or "")
     path = environment.get("PATH", os.defpath)
-    if here and here not in path.split(os.pathsep):
-        environment["PATH"] = path = here + os.pathsep + path
+    if here:
+        own = {name: shutil.which(name, path=here) for name in ("python", "python3", "pip")}
+        listed = here in path.split(os.pathsep)
+        if not listed or any(file and file != shutil.which(name, path=path) for name, file in own.items()):
+            environment["PATH"] = path = here + os.pathsep + path
     if not isinstance(cmd, str):
         program = cmd[0]
         if not os.path.dirname(program) and not (program := shutil.which(program, path=path) or ""):
@@ -185,6 +192,7 @@ def _decode(data: bytes) -> str:
 # ---------------------------------------------------------------- jobs
 
 _jobs: dict[str, Job] = {}
+_waited: dict[subprocess.Popen[bytes], int] = {}  # the programs that `sh` waits for, and the process that started them
 
 
 class Job:
@@ -300,11 +308,13 @@ class Job:
             kill(self._process)
 
     def __repr__(self) -> str:
-        return f"<job {self.id} {self.name} {self.status} {self.seconds:.1f}s pid {self.pid}>"
+        return f"<job {self.id} {self.name} {self.status} {self.seconds:.1f} s pid {self.pid}>"
 
 
 def bg(cmd: Command, *, name: str | None = None, cwd: str | os.PathLike[str] | None = None, stdin: bool = False) -> Job:
     """Start a program in the background. It is killed when Python exits.
+
+    Do not end the command with `&`: what it leaves behind when it ends is not killed.
 
     Args:
         cmd: A list of arguments, or a string for the shell, as in `sh`.
@@ -322,8 +332,6 @@ def bg(cmd: Command, *, name: str | None = None, cwd: str | os.PathLike[str] | N
         >>> job = peter.bg(["python", "-m", "http.server"]).wait(30, until="Serving")  # doctest: +SKIP
     """
     job = Job(cmd, name, cwd, stdin)
-    if not _jobs:
-        atexit.register(stop_all)
     _jobs[job.id] = job
     return job
 
@@ -338,8 +346,12 @@ def jobs() -> list[Job]:
     return list(_jobs.values())
 
 
+@atexit.register
 def stop_all() -> None:
-    """Kill the jobs, at exit. A forked child has the list too, but the jobs are not its own."""
+    """Kill the jobs and what `sh` still waits for, at exit. A forked child has the lists too, but owns none of them."""
+    for process, owner in list(_waited.items()):
+        if owner == os.getpid():
+            kill(process)
     for job in jobs():
         if job._owner == os.getpid():
             job.kill()

@@ -1,0 +1,10 @@
+{
+ "unit": "fix round",
+ "parity_lines": [
+  "Decisions leave no trace in the session file, the events or the document | left: not in 0.1.0; decisions replay from the cache and the guide says the recording does not show them",
+  "No way to serve without writing the record, and no client snippets | done | docs/guide/mcp.md has the section Connect an agent; there is no switch for the record, because the bridge finds sessions only by it",
+  "README says a client can only read in manual mode, but it can create names | done | the README says that in manual mode the other agent can read objects and add names",
+  "No check of an extension before it is used | left: not in 0.1.0; a plugin that does not load is reported by pyptr.plugins() in its state and error columns, and gptr's own plan reduces gptr_check()",
+  "App versions do not keep their data | left: adapted; reading a Python pickle runs code, so a version keeps its app.py or page.html and no snapshot of the objects. A later session brings them back first, for example by replaying the notebook"
+ ]
+}

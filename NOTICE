@@ -4,4 +4,4 @@ Copyright 2026 Wanjun Gu
 Licensed under the Apache License, Version 2.0.
 
 The wordmark in docs/assets uses outlines of IBM Plex Mono (Copyright 2017 IBM Corp.,
-SIL Open Font License 1.1). Other third-party notices are in src/pyptr/data/COPYRIGHTS.
+SIL Open Font License 1.1). Other third-party notices are in the file COPYRIGHTS in pyptr/data.

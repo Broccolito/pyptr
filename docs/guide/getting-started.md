@@ -19,15 +19,21 @@ notebook that anyone can run again. It works without a key: a scripted model sta
 
 ## Install
 
-pyptr needs Python 3.12 or later:
+pyptr needs Python 3.12 or later.
+
+--8<-- "README.md:status"
+
+The released version installs from PyPI:
 
 ```bash
 pip install pyptr
 ```
 
---8<-- "README.md:status"
-
 The [home page](../index.md#installation) lists the optional extras.
+
+`pip uninstall pyptr` removes the program. Your keys and settings stay in `~/.pyptr`, and the recordings and settings of
+a project in its `.pyptr/`; delete those folders to remove them. A key that you stored with `scope="keyring"` is in the
+credential store of your system: remove it with `pyptr.logout("<provider>")` before you uninstall.
 
 ## Connecting a real model
 
@@ -45,14 +51,15 @@ descriptions of your data leave the computer, and the key, which stays hidden wh
 answer was 1, for Anthropic:
 
 ```text
-Number (blank cancels): 1
+Name or number (blank cancels): 1
 Prompts and session context will go to Anthropic. Allow this from now on? [y/N] y
 Anthropic API key (or the path of a file that holds it):
 Anthropic is ready. The key is in auth.json on this computer.
 Default chat model: anthropic/claude-sonnet-5-6
 ```
 
-The provider checks the key before it is saved, which costs nothing. The default model is saved too, so
+The provider checks the key before it is saved, which costs nothing. If the provider cannot be reached, the key is
+saved unchecked and pyptr says so. The default model is saved too, so
 later Python sessions need no setup. There are three kinds of route:
 
 | Route | Setup |
@@ -258,7 +265,7 @@ tells the agent what to do instead:
 
 ```text
   ▎ python  assay['g_per_l'] = assay.conc / 1000
-    [2 object] changes assay['g_per_l']
+    changes assay['g_per_l']
     manual mode asks before code that is not known to be read-only · mutating
   ? Allow python?
     y yes · n no, or n and what to do instead
@@ -417,6 +424,7 @@ Recording and replay work as in the terminal, `pyptr.replay(pyptr.last().noteboo
 - In your home folder, sessions are kept in a temporary folder that is removed when Python ends. Start
   Python in the folder of your project, or name a file with `pyptr.record()`.
 - pyptr's tests run on Linux with Python 3.12 to 3.15 and on macOS with Python 3.13. Windows has not been tested.
+  Free-threaded builds of Python are not supported: a stopped call can block later imports.
 
 ## Where to go next
 

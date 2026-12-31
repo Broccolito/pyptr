@@ -8,21 +8,24 @@ import ctypes
 import functools
 import os
 import sys
+import types
 import zlib
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from inspect import CO_OPTIMIZED
 from types import BuiltinFunctionType, CodeType, FrameType, FunctionType, ModuleType
 from typing import Any
 
 from . import _config
 from ._describe import CODE, PLAIN, fields_of, nbytes, parts_of, sample, shape_of, size_text
-from ._redact import redact
+from ._redact import redact, secret_text
 from ._text import tokens
 from ._typed import typed
 from ._types import Changes
 
 _MISSING: Any = object()
+_MODULES = (ModuleType, getattr(types, "LazyImportType", ModuleType))  # the second: `lazy import` of Python 3.15
 _ROWS = 12  # objects listed one by one in the workspace block
 _RAN = 20  # statements of the person listed
 _PACKAGE = os.path.dirname(os.path.abspath(__file__))
@@ -71,10 +74,19 @@ def globals_of(frame: FrameType) -> dict[str, Any]:
     return sys.modules["__main__"].__dict__ if run is None else run.session.ns
 
 
+def has_locals(frame: FrameType) -> bool:
+    """Whether a frame has variables of its own beside its globals: a function, a class body, exec() with locals.
+
+    While a comprehension at module level runs, `f_locals` is not the globals but a new object at each look.
+    """
+    own = frame.f_locals
+    return own is not frame.f_globals and (bool(frame.f_code.co_flags & CO_OPTIMIZED) or own is frame.f_locals)
+
+
 def of_frame(frame: FrameType) -> dict[str, Any]:
     """The namespace of a caller: its globals, or in a function a flat dict of the globals, then the variables."""
     names = globals_of(frame)
-    if names is not frame.f_globals or frame.f_locals is names:
+    if names is not frame.f_globals or not has_locals(frame):
         return names
     return {**names, **frame.f_locals}
 
@@ -136,16 +148,20 @@ class Layer:
 
 
 def _used_names(values: Iterable[Any], ns: Mapping[str, Any]) -> set[str]:
-    """The global names that functions and classes among `values` use, and those that these use."""
+    """The global names that functions and classes among `values` use, and those that these use.
+
+    Of a list or dict with more than a thousand items, some are looked at, and of all of them together 10,000.
+    """
     names: set[str] = set()
-    todo = list(values)
+    todo = deque(values)
     seen: set[int] = set()
+    room = 10_000
     while todo:
-        x = todo.pop()
-        if id(x) in seen:
+        x = todo.popleft()
+        kind = type(x)  # isinstance() would ask the object, which may refuse anything
+        if id(x) in seen or issubclass(kind, PLAIN):
             continue
         seen.add(id(x))
-        kind = type(x)  # isinstance() would ask the object, which may refuse anything
         if issubclass(kind, CodeType):
             new = {n for n in x.co_names if n in ns} - names
             names |= new
@@ -155,12 +171,24 @@ def _used_names(values: Iterable[Any], ns: Mapping[str, Any]) -> set[str]:
         elif issubclass(kind, type):
             if x.__module__ == ns.get("__name__"):
                 todo += [*vars(x).values(), *x.__bases__]
+        elif issubclass(kind, (list, tuple, set, frozenset, dict)):
+            with contextlib.suppress(Exception):  # of a subclass
+                items = sample(dict.values(x) if issubclass(kind, dict) else x, min(1000, room)) if room else []
+                room -= len(items)
+                todo += items
+        elif issubclass(kind, functools.partial):
+            todo += [x.func, x.args, x.keywords]
+        elif issubclass(kind, FunctionType):
+            todo += [x.__code__, x.__defaults__, x.__kwdefaults__, vars(x).get("__wrapped__")]
+            for cell in x.__closure__ or ():
+                with contextlib.suppress(ValueError):  # empty
+                    todo.append(cell.cell_contents)
         else:
             with contextlib.suppress(Exception):
                 todo.append((fields_of(x) or {}).get("__wrapped__"))  # what a decorator such as `cache` was given
-                code = getattr(getattr(x, "__func__", x), "__code__", None)
-                if isinstance(code, CodeType):  # some objects answer to any attribute, each time with a new object
-                    todo.append(code)
+                function = getattr(x, "__func__", None)
+                if issubclass(type(function), FunctionType):  # some objects answer to any attribute with a new object
+                    todo.append(function)
     return names
 
 
@@ -291,12 +319,15 @@ def listed(names: Iterable[str], most: int = 12) -> str:
 
 
 def add_assigned(changes: Changes, before: Snapshot, body: Iterable[ast.stmt]) -> None:
-    """Add to `changes` the names that statements assign to or into, which a signature may miss: `df.loc[0, "a"] = 1`."""
+    """Add to `changes` the names that statements assign into, which a signature may miss: `df.loc[0, "a"] = 1`."""
     known = {*changes.added, *changes.modified, *changes.removed}
     for node in _outside_functions(body):
         target: ast.AST | None = None
-        if isinstance(getattr(node, "ctx", None), (ast.Store, ast.Del)):
+        if isinstance(node, (ast.Attribute, ast.Subscript)) and not isinstance(node.ctx, ast.Load):
             target = node
+        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
+            if before.rows.get(node.target.id, (0, 0))[1] not in map(id, PLAIN):  # of these diff() sees every change
+                target = node.target
         elif isinstance(node, ast.Call) and any(
             k.arg == "inplace" and isinstance(k.value, ast.Constant) and k.value.value is True for k in node.keywords
         ):
@@ -327,7 +358,7 @@ def _public(ns: Mapping[str, Any]) -> Iterator[tuple[str, Any]]:
             not isinstance(name, str)
             or not name.isidentifier()  # code cannot use it, and it may hold any text
             or name[:1] == "_"
-            or issubclass(type(x), ModuleType)  # isinstance() asks the object, and a dead weak reference then raises
+            or issubclass(type(x), _MODULES)  # isinstance() asks the object, and a dead weak reference then raises
             or (name in hidden and hidden[name] is x)
             or (name == "peter" and type(x).__module__.startswith("pyptr."))
         ):
@@ -341,7 +372,7 @@ _WHOLE = 1_000_000  # bytes of an array that are read in full; of a larger one, 
 
 
 @typed
-def _signature(x: Any) -> Any:
+def _signature(x: Any, /) -> Any:
     """What shows that an object changed in place, or None. Cheap, and it holds no reference.
 
     One value changed in the middle of an array or a column of more than a megabyte can be missed.
@@ -381,7 +412,7 @@ def _(x: Any) -> Any:
     step = x.size // max(1, len(x)) // 100 + 1
     found = {}
     for block in x._mgr.blocks:
-        where, values = block.mgr_locs.as_array, block.values
+        where, values = block.mgr_locs.as_array[: None if x.ndim == 2 else 1], block.values  # of a series, all rows
         for i in (where % step == 0).nonzero()[0]:
             found[int(where[i])] = (
                 _column(values[i]) if getattr(values, "ndim", 1) == 2 else (id(values), _column(values))
@@ -554,9 +585,27 @@ def user_ran(since: Any) -> list[str]:
                 continue
             if isinstance(node, ast.Expr) and isinstance(node.value, ast.Name | ast.Constant):
                 continue  # only a look, or an answer to a question
-            line = " ".join(redact(ast.get_source_segment(cell, node) or "").split())  # before a cut hides a key
+            text = ast.unparse(node) if _hide(node) else ast.get_source_segment(cell, node) or ""
+            line = " ".join(redact(text).split())  # before a cut hides a key
             ran.append(line if len(line) <= 120 else line[:117] + "...")
     return ran[-_RAN:]
+
+
+def _hide(statement: ast.stmt) -> bool:
+    """Replace the texts that a statement assigns or passes under a secret-looking name, and whether it had any."""
+    found = False
+    for node in ast.walk(statement):
+        if isinstance(node, ast.Assign | ast.AnnAssign):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names = [getattr(target, "id", None) or getattr(target, "attr", None) for target in targets]
+        elif isinstance(node, ast.keyword):
+            names = [node.arg]
+        else:
+            continue
+        value = node.value
+        if isinstance(value, ast.Constant) and any(name and secret_text(name, value.value) for name in names):
+            node.value, found = ast.Name("[a secret]"), True
+    return found
 
 
 def _cells() -> list[str]:

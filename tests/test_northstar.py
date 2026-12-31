@@ -11,14 +11,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from textwrap import dedent
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
 import pyptr
-from conftest import unbuilt
 from pyptr import _config, _providers, _registry
 from pyptr._providers.fake import fake
-
-pd = pytest.importorskip("pandas")
 
 
 def code(text):
@@ -40,9 +38,6 @@ def play(monkeypatch):
     monkeypatch.setattr(_registry, "tables", {kind: dict(table) for kind, table in _registry.tables.items()})
 
     def play(example, script=None, /, answers=0.9, **names):
-        if missing := unbuilt(example):
-            pytest.skip(f"not built yet: {', '.join(sorted(missing))}")
-
         def reply(request):
             prompt, steps = asked(request)
             work = next((work for start, work in (script or {}).items() if prompt.startswith(start)), None)
@@ -194,7 +189,6 @@ def test_7_recording_and_replay(play, mice):
 
 
 def test_8_artifacts(play, mice):
-    pytest.importorskip("shiny")
     r = play(
         'app = peter("Build me an explorer for the marker table with a gene search box and a volcano plot", markers)',
         {"Build me": "import inspect\nhow = str(inspect.signature(peter.app))"},

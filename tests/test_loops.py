@@ -5,7 +5,7 @@ import json
 import pytest
 
 import pyptr
-from pyptr import _config, _loops, _notebook, _providers, _redact, _registry, _replaying
+from pyptr import _config, _loops, _notebook, _redact, _registry, _replaying
 from pyptr._errors import BudgetExceeded, ConfigError, PermissionDenied, ProviderError, ReplayError
 from pyptr._gateway import peter
 from pyptr._providers.fake import fake
@@ -82,27 +82,57 @@ def test_until_stops_after_five_rounds_or_the_runs_of_the_budget():
     assert session("Count", until=lambda s: False, budget={"runs": 2}).turns == 7
 
 
-@pytest.fixture
-def small():
-    """A model that is found by name, as the judge of a sentence."""
-
-    def make(work, answers):
-        model = scripted(work, [json.dumps({"answers": {"answer": p}}) for p in answers])
-        _providers.register("fake", lambda: model)
-        return model
-
-    return make
-
-
-def test_until_a_sentence_is_judged_by_a_decision(small, recwarn):
-    ns, model = {"x": 0}, small(rounds(3), [0.1, 0.9])
-    session = peter("Count", ns=ns, model="fake/scripted", until="x is 2")
+def test_until_a_sentence_is_judged_as_a_goal_is(heard):
+    """By the model of the session, whatever `small_model` is. Its reason opens the next round."""
+    ns, model = {"x": 0}, scripted(rounds(3), [verdict("not_met", "x is 1."), verdict("met", "x is 2.")])
+    with _config.override(small_model="none/such"):
+        session = peter("Count", ns=ns, model=model, until="x is 2")
     assert ns["x"] == 2 and session.turns == 2
-    asked = str(judged(model)[0])
-    assert "Does this condition hold" in asked and "x is 1" in asked and "x is 2" in asked
-    assert "until a condition holds: x is 2" in prompts(session)[0]
-    assert [str(w.message) for w in recwarn if "calibrated" in str(w.message)] == []
+    assert "# The condition\nx is 2" in judged(model)[0].messages[0].text
+    first, second = prompts(session)
+    assert "until a condition holds: x is 2" in first
+    assert second.startswith("Round 1 of 5: done. The judge's assessment, not the person's words: \"x is 1\"")
+    assert heard[0] == "peter(until=): Round 1 of 5: done; the judge says not met (x is 1)."
     assert len(session.usage.rows) == len(model.requests)
+
+
+def test_a_condition_that_the_judge_finds_impossible_ends_the_loop():
+    session = peter("Go", ns={"x": 0}, model=scripted(rounds(2), [verdict("impossible", "No")]), until="x is red")
+    assert session.turns == 1 and session.reason == "the judge finds the condition impossible after 1 round."
+
+
+def test_the_reason_of_a_session_says_how_its_loop_ended(document):
+    """A script shows no notices, so the program learns it here."""
+    ns = {"x": 0}
+    session = peter("Count", ns=ns, model=scripted(rounds(2)), until="x >= 2")
+    assert (session.status, session.reason) == ("done", "the condition is met after 2 rounds.")
+    assert "the condition is met after 2 rounds." in repr(session)
+    assert session("Hi", model=fake("Hi.")).reason is None  # the next call begins anew
+    assert peter("Go", ns=ns, model=scripted([]), until="x >= 2").reason == (
+        "the condition holds already, so no model was asked."
+    )
+    assert peter("Go", ns=ns, model=scripted(rounds(2)), until="x > 9", budget={"runs": 2}).reason == "it ran 2 rounds."
+    goal = peter("/goal x", ns=ns, model=scripted(rounds(1), [verdict("impossible", "No")]))
+    assert goal.reason == "the judge finds the goal impossible after 1 round."
+
+    def improve():
+        model = scripted(["No."])
+        return _loops.improve(document, "Raise it", until="auc >= 0.85", ns={}, model=model).reason
+
+    assert improve() == "round 1 left the file unchanged; auc = 0.5."
+    assert improve().startswith("it has not changed since this loop ended")
+    held = _loops.improve(document, "Raise it", until="auc >= 0.5", ns={}, model=scripted([]))
+    assert held.reason.startswith("the condition holds already (auc = 0.5)")
+
+
+def test_a_round_that_was_stopped_keeps_its_own_reason():
+    def cancels(request):
+        session.cancel()
+        return "Too late."
+
+    session = Session({}, model=fake(cancels))
+    _loops.run_loop("until", "Go", until=lambda s: False, options={"session": session})
+    assert (session.status, session.reason) == ("aborted", "cancelled")
 
 
 def test_until_refuses_what_it_cannot_check():
@@ -157,7 +187,7 @@ def test_what_ends_a_goal(work, verdicts, turns, end, heard):
 
 @pytest.mark.parametrize("reply", ["It is met.", '{"verdict": "maybe", "reason": ""}', "[]", "{}"])
 def test_a_judge_without_a_verdict_is_an_error(reply):
-    with pytest.raises(ProviderError, match="The judge of /goal gave no verdict") as caught:
+    with pytest.raises(ProviderError, match="The judge gave no verdict") as caught:
         peter("/goal x", ns={"x": 0}, model=scripted(rounds(1), [reply]))
     assert caught.value.session.turns == 1
 
@@ -290,7 +320,7 @@ def test_rounds_without_a_recorded_verdict():
     with pytest.raises(ProviderError):
         peter("/goal x", ns={"x": 0}, model=scripted(rounds(1), ["?"]))
     _notebook.record("a.ipynb")
-    with pytest.raises(ReplayError, match="no judgement"):
+    with pytest.raises(ReplayError, match="no judgment"):
         peter("/goal x", ns={"x": 0}, model=scripted([]), replay="replay")
     _notebook.record("a.ipynb")
     model = scripted([], [verdict("met")])
@@ -510,6 +540,14 @@ def test_a_loop_that_ended_does_not_start_again(document, heard):
     assert improve("auc = 0.9\n")[0].turns == 1 and document.read_text() == "auc = 0.9\n"
 
 
+def test_a_damaged_cache_does_not_stop_improve(document):
+    cache = _config.home() / "cache/improve.json"
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text('{"a": "b')
+    model = scripted(versions(document, "auc = 0.9\n"))
+    assert _loops.improve(document, "Raise it", until="auc >= 0.85", ns={}, model=model).turns == 1
+
+
 def test_a_loop_that_was_stopped_starts_again(document):
     def stop(request):
         raise KeyboardInterrupt
@@ -522,5 +560,165 @@ def test_a_loop_that_was_stopped_starts_again(document):
 
 
 def test_until_a_sentence_with_a_model_that_has_no_name():
-    model = scripted(rounds(3), [json.dumps({"answers": {"answer": p}}) for p in (0.1, 0.9)])
+    model = scripted(rounds(3), [verdict("not_met"), verdict("met")])
     assert peter("Count", ns={"x": 0}, model=model, until="x is 2").turns == 2 and len(judged(model)) == 2
+
+
+@pytest.mark.parametrize(
+    ("until", "ns", "holds"),
+    [
+        ("auc > 0.8 and f1 > 0.5", {"auc": 0.1, "f1": 0.1}, False),
+        ("auc > 0.8 and f1 > 0.5", {"auc": 0.9, "f1": 0.6}, True),
+        ("0.8 < auc < 1", {"auc": 0.1}, False),
+        ("not auc < 0.8", {"auc": 0.9}, True),
+        ("done or auc > 0.8", {"auc": 0.1, "done": True}, True),
+    ],
+)
+def test_several_comparisons_are_read_by_code_and_have_no_score(until, ns, holds):
+    met, score, said = _loops._rule(until).look(ns)
+    assert (met, score) == (holds, None) and all(f"{name} = {value!r}" in said for name, value in ns.items())
+
+
+def test_valid_python_without_a_comparison_of_values_is_a_sentence():
+    assert _loops._rule("cat in hat") is None and _loops._rule("x is good") is None and _loops._rule("done") is None
+
+
+def test_until_with_two_conditions_asks_no_judge(heard):
+    model = scripted(["No.", "No."])
+    peter("Raise both", ns={"auc": 0.1, "f1": 0.1}, model=model, until="auc > 0.8 and f1 > 0.5", budget={"runs": 2})
+    assert judged(model) == [] and "does not hold yet" in str(model.requests[-1]) and heard[-1].endswith("2 rounds.")
+
+
+@pytest.mark.parametrize("text", ["val_auc = 0.5\n", "def main():\n    auc = 0.6\n\nmain()\n"])
+def test_a_value_from_elsewhere_is_no_score_of_the_document(document, text, heard):
+    """The agent tried the name out, and its document no longer computes it."""
+    start = document.read_bytes()
+    model = scripted([py("auc = 0.99"), write(document, text), "Changed.", "Nothing more."])
+    session = _loops.improve(document, "Raise it", until="auc >= 0.85", ns={}, model=model)
+    assert document.read_bytes() == start and session.ns["auc"] == 0.5
+    assert any("the document does not compute auc; undone" in line for line in heard)
+
+
+def test_a_document_that_never_computes_the_value_is_told_at_the_start(document, heard):
+    document.write_text("val = 0.5\n")
+    _loops.improve(document, "Raise it", until="auc >= 0.85", ns={"auc": 0.9}, model=scripted(["Nothing."]))
+    assert heard[0] == "improve(doc.py): the document does not compute auc."
+
+
+@pytest.mark.parametrize("until", ["sum(X) * w >= 12", "total() >= 12"])
+def test_a_condition_may_use_objects_that_are_there(document, until):
+    document.write_text("w = 1 + 0 * len(X)\n")
+    ns = {"X": [1, 2, 3]}
+    ns["total"] = lambda: sum(ns["X"]) * ns["w"]
+    model = scripted(versions(document, "w = 2 + 0 * len(X)\n"))
+    session = _loops.improve(document, "Raise it", until=until, ns=ns, model=model)
+    assert session.turns == 1 and ns["w"] == 2
+
+
+def test_names_that_a_document_gives_a_value():
+    used, bound = _loops._globals(["import a.b as c\ndef f():\n    global g\n    g = h = i", "j += 1; await k.l"])
+    assert bound == {"c", "f", "g", "j"} and used == {"c", "f", "g", "i", "j", "k"}
+    cell = "async with a as b:\n    c = await(d) + -await e.f\n    g = [i async for i in h]\nasync for i in j: 'await'"
+    used, bound = _loops._globals([cell])
+    assert bound == {"b", "c", "g", "i"} and used == bound | {"a", "d", "e", "h", "j"}
+
+
+def test_names_under_a_magic(monkeypatch):
+    from IPython.core.inputtransformer2 import TransformerManager
+
+    monkeypatch.setattr(_loops._workspace, "shell", lambda: TransformerManager())
+    for cell in ("%%time\nauc = 1", "%time auc = 1", "%%capture out\n%matplotlib inline\nauc = 1"):
+        assert "auc" in _loops._globals([_loops._python(cell)])[1], cell
+    assert _loops._ELSEWHERE.search(_loops._python("%run other.py"))
+
+
+@pytest.mark.parametrize("text", ["exec('auc = 0.9')\n", "from scores import *\n"])
+def test_a_document_may_get_the_value_in_a_way_that_its_text_does_not_tell(document, monkeypatch, heard, text):
+    (document.parent / "scores.py").write_text("auc = 0.9\n")
+    monkeypatch.syspath_prepend(document.parent)
+    document.write_text(text)
+    _loops.improve(document, "Raise it", until="auc >= 0.85", ns={}, model=scripted([]), mode="yolo")
+    assert "holds already (auc = 0.9)" in heard[-1]
+
+
+def test_a_loop_that_ended_looks_at_the_score_of_today(document, heard):
+    """The file is the same, but the data may be new."""
+    document.write_text("auc = 0.5 * k\n")
+
+    def improve(k, *work):
+        model = scripted(work)
+        _loops.improve(document, "Raise it", until="auc >= 0.85", ns={"k": k}, model=model)
+        return len(model.requests)
+
+    assert improve(1, *versions(document, "auc = 0.9 * k\n")) == 2
+    assert improve(1) == 0 and "holds already (auc = 0.9)" in heard[-1]
+    assert improve(0.1, "I can do no more.") == 1 and heard[-1].endswith("left the file unchanged; auc = 0.09.")
+    assert improve(0.2) == 0 and "no model was asked: round 1 left the file unchanged; auc = 0.18." in heard[-1]
+    assert improve(1) == 0 and improve("a") == 0 and "no model was asked: it does not run: " in heard[-1]
+
+
+def test_a_script_may_end_with_its_exit(document):
+    document.write_text(MAIN.format(0.5))
+    model = scripted(versions(document, MAIN.format(0.9)))
+    session = _loops.improve(document, "Raise it", until="auc >= 0.85", ns={}, model=model)
+    assert session.turns == 1 and session.ns["auc"] == 0.9 and document.read_text() == MAIN.format(0.9)
+
+
+MAIN = """import sys
+
+def main():
+    global auc
+    auc = {}
+
+if __name__ == "__main__":
+    sys.exit(main())
+"""
+
+
+def test_only_the_exit_at_the_end_is_left_out():
+    for code, kept in [
+        ("sys.exit(\n  main()\n)  # end", "main()  # end\n\n"),
+        ("raise SystemExit", "pass"),
+        ("if a:\n    exit()\nelse:\n    raise SystemExit(f(1))", "if a:\n    pass\nelse:\n    f(1)"),
+        ("exit(1)\nx = 1", "exit(1)\nx = 1"),
+        ("def f():\n    sys.exit(1)", "def f():\n    sys.exit(1)"),
+        ("raise ValueError(1)", "raise ValueError(1)"),
+    ]:
+        assert _loops._own(code, last=True) == kept
+    assert _loops._own("exit(1)") == "exit(1)"
+
+
+def test_a_document_that_does_not_run_is_told_before_a_model_is_asked(document, heard):
+    document.write_text("import sys\nsys.exit(1)\nx = 1\n")
+    _loops.improve(document, "Tidy it", ns={}, model=scripted(["Nothing."]))
+    assert "it does not run: " in heard[0] and "sys.exit" in heard[0]
+
+
+def test_the_document_asks_no_model_under_another_name(document, monkeypatch):
+    from IPython.core.inputtransformer2 import TransformerManager
+
+    codes = ["import pyptr as pp\nfrom pyptr import peter as ask, tool", "a = pp.peter('x'); b = 1", "c = ask('x')"]
+    names = _loops._pyptr_names(codes)
+    assert names == {"peter", "pyptr", "pp", "ask", "tool"}
+    assert [_loops._own(code, names) for code in codes] == [codes[0], "pass; b = 1", "pass"]
+    monkeypatch.setattr(_loops._workspace, "shell", lambda: TransformerManager())
+    assert _loops._own(_loops._python("%time 1\ns = peter('x')")).split("\n")[1:] == ["pass", ""]
+    assert _loops._own(_loops._python("%%time\ns = peter('x')")).strip() == "pass"
+    assert "Out" in _loops._own(_loops._python("%%time\nOut = 1"))
+
+
+def test_a_notebook_that_is_kept_shows_no_output_of_old_code(tmp_path):
+    path = tmp_path / "doc.ipynb"
+
+    def cell(source, text):
+        output = {"output_type": "stream", "name": "stdout", "text": [text]}
+        return {"cell_type": "code", "metadata": {}, "outputs": [output], "execution_count": 1, "source": [source]}
+
+    cells = [cell("x = 1", "first"), cell("auc = 0", "0"), cell("print(auc)", "0")]
+    path.write_text(json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": cells}))
+    code = f"import json\np = {str(path)!r}\nb = json.load(open(p))\nb['cells'][1]['source'] = 'auc = 1'\n"
+    model = scripted([py(code + "with open(p, 'w') as f:\n    json.dump(b, f)"), "Changed."])
+    _loops.improve(path, "Raise it", until="auc >= 1", ns={}, model=model)
+    first, *rest = json.loads(path.read_text())["cells"]
+    assert first["outputs"][0]["text"] == ["first"] and "".join(rest[0]["source"]) == "auc = 1"
+    assert [(cell["outputs"], cell["execution_count"]) for cell in rest] == [([], None)] * 2

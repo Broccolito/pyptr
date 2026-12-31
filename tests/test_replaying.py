@@ -9,8 +9,8 @@ import types
 import pytest
 
 import pyptr
-from pyptr import _config, _notebook, _providers, _replaying
-from pyptr._errors import ConfigError, ReplayError, SetupError
+from pyptr import _config, _notebook, _providers, _registry, _replaying, _ui
+from pyptr._errors import ConfigError, PermissionDenied, ReplayError, SetupError
 from pyptr._gateway import peter
 from pyptr._notebook import record, recordings
 from pyptr._providers.fake import fake
@@ -47,6 +47,31 @@ def again(name):
     """Go on with a recording as a new process would."""
     record(False)
     record(name)
+
+
+def test_a_replayed_turn_is_shown_as_it_was(monkeypatch, isolated):
+    pytest.importorskip("matplotlib").use("agg")
+    events, hooked = [], []
+    front = types.SimpleNamespace(can_ask=False, emit=events.append)
+    draw = py("import matplotlib.pyplot as plt\nprint('n is', n)\nplt.plot([n]);")
+    record("a.ipynb")
+    ask(["I draw.", draw], "Drawn.", ns={"n": 1})
+    again("a.ipynb")
+    monkeypatch.setattr(_ui, "FRONTENDS", [lambda session: front])
+    monkeypatch.setattr(pyptr.Session, "emit", lambda self, type, **data: hooked.append(type) or [])
+    peter("Go", ns={"n": 2}, replay="replay")
+    kinds = [event.type for event in events]
+    assert kinds == ["session_start", "text", "message", "tool_start", "tool_end", "text", "message", "run_end"]
+    assert [event.delta for event in events if event.type == "text"] == ["I draw.", "Drawn."]
+    result = events[4].result
+    assert "n is 2" in result.text and len(result.value.images) == 1  # of the new data
+    assert not {"tool_start", "tool_end"} & set(hooked)  # no model asks for anything
+
+    again("a.ipynb")
+    events.clear()
+    with pytest.raises(ReplayError):
+        peter("Go", ns={}, replay="replay")
+    assert [event.type for event in events][-2:] == ["tool_start", "run_end"]  # it is not left as running
 
 
 # ---------------------------------------------------------------- the mode table
@@ -650,11 +675,17 @@ def test_the_model_of_a_replay_is_there_for_the_calls_of_a_script():
     ns = {"seen": _replaying.model_of_replay}
     replay("job.py", ns, live=True, model="opus")
     assert ns["found"] == "opus" and _replaying.model_of_replay() is None
-    path, named, other = _config.project_root() / "job.py", fake(["Named."]), fake(["Other."])
-    path.write_text("from pyptr._gateway import peter\nsaid = peter('Go', model=NAMED).text\n")
-    ns = {"NAMED": named}
-    replay(path, ns, live=True, model=other)
-    assert ns["said"] == "Other." and named.requests == []
+    path, named = _config.project_root() / "job.py", fake(["Named."])
+    for call in (
+        "peter('Go', model=NAMED)",
+        "parallel(['Go'], model=NAMED)['1']",
+        "peter('Go', model=NAMED, agents=Agent(model=NAMED))",
+        "peter('Go', model=NAMED, agents=[Agent(model=NAMED), Agent()])['1']",
+    ):
+        path.write_text(f"from pyptr import parallel, peter\nfrom pyptr._team import Agent\nsaid = {call}.text\n")
+        ns = {"NAMED": named}
+        replay(path, ns, live=True, model=fake(lambda request: "Other."))
+        assert ns["said"] == "Other." and named.requests == [], call
 
 
 def test_a_fork_is_replayed_from_its_own_notebook():
@@ -777,6 +808,18 @@ def test_a_team_of_prepared_sessions_replays():
     assert made == {"a": 0, "b": 6} and model.requests == []
 
 
+def test_a_replayed_team_keeps_the_names_of_its_objects(never):
+    """A replayed call has run: it is not taken back as one that was refused."""
+    path = _config.project_root() / "job.py"
+    path.write_text(
+        "from pyptr._gateway import peter\nteam = peter('Do', nums=[1, 2], parallel=2, model=MODEL)\nkept = nums\n"
+    )
+    record("a.ipynb")
+    assert runpy.run_path(str(path), {"MODEL": fake(lambda request: "done")}, "__main__")["kept"] == [1, 2]
+    again("a.ipynb")
+    assert runpy.run_path(str(path), {"MODEL": never}, "__main__")["kept"] == [1, 2]
+
+
 def test_a_member_that_failed_is_replayed_as_failed():
     def reply(request):
         if "bad" in str(request.messages):
@@ -832,3 +875,389 @@ def test_a_plan_is_not_the_answer_when_the_work_is_to_be_done(never):
     assert peter("Go", ns={}, model=never, mode="manual").text == "Set."
     again("a.ipynb")
     assert ask("I would.", mode="plan").text == "I would."
+
+
+# ---------------------------------------------------------------- going on after a replay
+
+
+def test_replayed_calls_have_ids_of_their_own(never):
+    """A provider refuses a request in which two calls have one id."""
+    record("a.ipynb")
+    ask(py("x = 1"), "One.", py("y = 1"), "Two.")("More")
+    again("a.ipynb")
+    session = peter("Go", ns={}, model=never)
+    session("More")
+    model = fake([py("z = 1"), "Three."])
+    session("Now live", model=model)
+    ids = [call.id for message in model.requests[-1].messages for call in message.tool_calls]
+    assert len(ids) == len(set(ids)) == 3
+
+
+@pytest.mark.parametrize("name", FILES)
+@pytest.mark.parametrize("fork", [False, True])
+def test_a_session_that_began_with_a_replay_has_a_whole_notebook(name, fork, never):
+    record(name)
+    ask(py("a = 1"), "One.", prompt="Make a")
+    again(name)
+    session = peter("Make a", ns={}, model=never)
+    session = session.fork() if fork else session
+    session("Make b", model=fake([py("b = a + 1"), "Two."]))
+    ns = {}
+    assert [row["prompt"] for row in replay(session.notebook, ns).rows] == ["Make a", "Make b"]
+    assert (ns["a"], ns["b"]) == (1, 2)
+    turns = [_notebook.about(cell).get("turn") for cell in _notebook.read(session.notebook)]
+    assert turns == [1, 1, 1, 2, 2, 2]
+    assert live_code(name) == ["a = 1", "b = a + 1"]  # there it is once
+
+
+def test_a_replayed_turn_that_is_taken_back_does_not_run_in_the_notebook(never):
+    record("a.ipynb")
+    ask(py("a = 1"), "One.", prompt="Make a")
+    again("a.ipynb")
+    session = peter("Make a", ns={}, model=never)
+    session("Make b", model=fake([py("b = 2"), "Two."]))
+    session.rewind(0)
+    ns = {}
+    replay(session.notebook, ns)
+    assert not {"a", "b"} & set(ns)
+
+
+def edited(name, never, fork=False):
+    """A script whose first prompt changed: that call is asked again, the second is replayed, the third is new."""
+    record(name)
+    session = ask(py("a = 1"), "One.", prompt="Make a")
+    session("Make b", model=fake([py("b = 1"), "Two."]))
+    again(name)
+    session = ask(py("a = 2"), "One.", prompt="Make a bigger")
+    session = session.fork() if fork else session
+    session("Make b", model=never)
+    return session("Make d", model=fake([py("d = a + b"), "Three."]))
+
+
+@pytest.mark.parametrize("name", FILES)
+@pytest.mark.parametrize("fork", [False, True])
+def test_a_replayed_turn_between_live_ones_is_in_the_notebook(name, fork, never):
+    session, ns = edited(name, never, fork), {}
+    rows = replay(session.notebook, ns).rows
+    assert [row["prompt"] for row in rows] == ["Make a bigger", "Make b", "Make d"]
+    assert (ns["a"], ns["b"], ns["d"]) == (2, 1, 3)
+    assert live_code(name) == ["a = 2", "b = 1", "d = a + b"]
+
+
+@pytest.mark.parametrize(("kept", "names"), [(-1, {"a", "b"}), (1, {"a"})])
+def test_a_rewind_past_a_replayed_turn_takes_back_the_right_cells(kept, names, never):
+    session = edited("a.ipynb", never)
+    session.rewind(kept)
+    ns = {}
+    replay(session.notebook, ns)
+    assert {"a", "b", "d"} & set(ns) == names
+    session.redo()
+    replay(session.notebook, ns := {})
+    assert {"a", "b", "d"} <= set(ns)
+
+
+def test_a_turn_replayed_after_a_rewind_does_not_bring_the_undone_cells_back(never):
+    record("a.ipynb")
+    session = ask(py("a = 1"), "One.", prompt="Make a")
+    session("Make b", model=fake([py("b = 1"), "Two."]))
+    again("a.ipynb")
+    session = ask(py("a = 2"), "One.", prompt="Make a bigger")
+    session("Make c", model=fake([py("c = 1"), "Two."]))
+    session.rewind(-1)
+    session("Make b", model=never)
+    ns = {}
+    replay(session.notebook, ns)
+    assert {"a", "b", "c"} & set(ns) == {"a", "b"}
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+def test_a_turn_that_is_replayed_twice_is_twice_in_the_notebook(resumed, never):
+    """As when a notebook cell with the call runs again."""
+    code = "c = [*globals().get('c', []), 1]"
+    record("a.ipynb")
+    session = ask(py("a = 1"), "One.", prompt="Make a")
+    session("Count", model=fake([py(code), "Two."]))
+    again("a.ipynb")
+    session = pyptr.resume(session.id, ns=session.ns) if resumed else session
+    session("Count", model=never)
+    ids = [cell["id"] for cell in _notebook.read(session.notebook)]
+    assert len(ids) == len(set(ids)) == 9
+    replay(session.notebook, ns := {})
+    assert ns["c"] == [1, 1]
+    session.rewind(-1)
+    replay(session.notebook, ns := {})
+    assert ns["c"] == [1] and live_code("a.ipynb") == ["a = 1", code]  # the first one stands
+    session.redo()
+    replay(session.notebook, ns := {})
+    assert ns["c"] == [1, 1]
+
+
+def test_a_turn_that_was_undone_and_is_replayed_in_another_place_is_in_the_notebook(never):
+    record("a.ipynb")
+    ask(py("b = 1"), "One.", prompt="Make b")
+    again("a.ipynb")
+    session = ask(py("a = 2"), "One.", prompt="Make a")
+    session("Make b", model=never)
+    record(False)  # so the recording keeps the turn
+    session.rewind(0)
+    record("a.ipynb")
+    session("Make b", model=never)
+    replay(session.notebook, ns := {})
+    assert ns["b"] == 1 and "a" not in ns
+
+
+def test_a_recording_that_is_gone_is_named_in_the_notebook(never):
+    record("a.ipynb")
+    ask(py("a = 1"), "One.", prompt="Make a")
+    again("a.ipynb")
+    session = peter("Make a", ns={}, model=never)
+    record(False)
+    (_config.project_root() / "a.ipynb").unlink()
+    session("Make b", model=fake(["Two."]))
+    first = _notebook.read(session.notebook)[0]["source"]
+    assert "from a.ipynb, which does not have it any more" in first  # and not where the project is
+
+
+def test_a_later_turn_that_gives_no_value_has_none_when_it_is_replayed(monkeypatch, never):
+    record("a.ipynb")
+    session = ask(py("peter.ret(5)"), "Five.", "No idea.", "No idea still.", prompt="First", returns=int)
+    assert session("Second", returns=int).value is None
+    again("a.ipynb")
+    monkeypatch.setenv("PYPTR_REPLAY", "replay")
+    session = peter("First", ns={}, model=never, returns=int)
+    assert session.value == 5
+    assert session("Second", returns=int).value is None
+
+
+# ---------------------------------------------------------------- teams
+
+
+def judged(model, **member):
+    return peter("Review", ns={}, model=model, agents={"stats": {"system": "Judge the statistics.", **member}})
+
+
+@pytest.mark.parametrize("changed", [{"system": "Judge the units."}, {"mode": "plan"}])
+def test_a_team_whose_member_was_told_something_else_is_asked_again(changed, never):
+    record("a.ipynb")
+    judged(fake(lambda request: "Old."))
+    again("a.ipynb")
+    assert "Old." in judged(never).text
+    again("a.ipynb")
+    model = fake(lambda request: "New.")
+    assert "New." in judged(model, **changed).text and model.requests
+
+
+def test_a_recorded_team_is_skipped_when_the_recording_is_replayed():
+    record("a.ipynb")
+
+    def reply(request):
+        return "Done." if request.messages[-1].role == "tool" else py("open('one.txt', 'w').write('1')")
+
+    peter("Write", ns={}, model=fake(reply), agents={"one": {}}, mode="yolo")
+    record(False)
+    (_config.project_root() / "one.txt").unlink(missing_ok=True)
+    with pytest.warns(UserWarning, match='the team for "Write" did not run'):
+        result = replay("a.ipynb", {})
+    assert result.rows == [{"prompt": "Write", "action": "skipped"}] and str(result) == "a.ipynb: 1 skipped"
+
+
+# ---------------------------------------------------------------- processes that share a file
+
+
+def test_a_turn_of_another_process_is_not_replaced():
+    """Two processes run one script at once. What the other one wrote meanwhile is no old version of a prompt here."""
+    record("a.ipynb")
+    ours, theirs = _notebook._bound, _notebook._Notebook(_config.project_root() / "a.ipynb", {})
+    rerun(["Make x"], py("x = 1"), "One.")
+    prompt = next(cell for cell in _notebook.read(ours.path) if _notebook.about(cell).get("kind") == "prompt")
+    noted = {**_notebook.about(prompt), "session": "other"}
+    theirs.add([{**prompt, "id": "theirs", "metadata": {"pyptr": noted}}])
+    theirs.add([_notebook._code("code", "x = 1", session="other")])
+    theirs.add([_notebook._markdown("answer", "One.", session="other")])
+    rerun(["Double it"], py("x = 2"), "Two.")
+    assert live_code("a.ipynb") == ["x = 1", "x = 1", "x = 2"]
+
+
+def test_only_the_namespace_goes_by_position():
+    with pytest.raises(TypeError):
+        replay("a.ipynb", None, True)
+
+
+def test_replay_in_a_comprehension_of_a_module_gives_the_module_its_objects():
+    path = ask(py("x = 1"), "One.").notebook
+    ns = {"replay": replay, "path": path}
+    exec("done = [replay(path) for _ in range(1)]", ns)
+    assert ns["x"] == 1
+
+
+@pytest.mark.parametrize("notebook", [True, False])
+def test_a_replayed_call_is_stopped_as_a_live_one(notebook, monkeypatch, never):
+    from pyptr import _jupyter
+
+    class Front(_jupyter.NotebookUI if notebook else object):
+        can_ask = False
+
+        def __init__(self):
+            self.ended = []
+
+        def emit(self, event):
+            self.ended += [event.status] if event.type == "run_end" else []
+
+    def interrupt():
+        raise KeyboardInterrupt
+
+    record("a.ipynb")
+    ask(py("wait()"), "Done.", ns={"wait": lambda: None})
+    again("a.ipynb")
+    front = Front()
+    monkeypatch.setattr(_ui, "FRONTENDS", [lambda session: front])
+    with pytest.raises(KeyboardInterrupt) as stop:
+        peter("Go", ns={"wait": interrupt}, model=never, replay="replay")
+    assert front.ended == ["aborted"]
+    assert type(stop.value) is (_jupyter.Stopped if notebook else KeyboardInterrupt)
+    if notebook:  # one line, and no traceback of what was stopped
+        assert stop.value._render_traceback_() == ["stopped"] and stop.value.__suppress_context__
+    else:  # the call, and not what was stopped
+        assert [frame.name for frame in stop.traceback] == ["test_a_replayed_call_is_stopped_as_a_live_one"]
+
+
+@pytest.mark.parametrize("notebook", [True, False])
+def test_a_replay_that_is_stopped_shows_no_frames_of_pyptr(notebook, monkeypatch):
+    from pyptr import _jupyter
+
+    def interrupt():
+        raise KeyboardInterrupt
+
+    record("a.ipynb")
+    ask(py("wait()"), "Done.", ns={"wait": lambda: None})
+    path = record(False)
+    front = object.__new__(_jupyter.NotebookUI) if notebook else _ui.QuietUI()
+    monkeypatch.setattr(_ui, "pick", lambda session: front)
+    with pytest.raises(KeyboardInterrupt) as stop:
+        replay(path, {"wait": interrupt})
+    assert type(stop.value) is (_jupyter.Stopped if notebook else KeyboardInterrupt)
+    assert [frame.name for frame in stop.traceback][1:] == ["replay"] and stop.value.__suppress_context__
+
+
+# ---------------------------------------------------------------- whose code it is
+
+
+def test_a_script_of_the_person_may_change_settings_and_add_tools():
+    path = _config.project_root() / "job.py"
+    path.write_text(
+        "import pyptr\npyptr.config(mode='manual')\n"
+        "@pyptr.tool\ndef double(x: int) -> int:\n    'Double a number.'\n    return 2 * x\n"
+        "def later():\n    pyptr.config(mode='plan')\n"
+    )
+    ns = {}
+    replay(path, ns)
+    assert _config.get("mode") == "manual" and "double" in _registry.tools()
+    ns["later"]()
+    assert _config.get("mode") == "plan"
+
+
+def test_cells_of_the_person_in_a_recording_may_change_settings(monkeypatch):
+    record("a.ipynb")
+    ask(py("x = 1"), py("y = 2"), "Done.")
+    path = record(False)
+    book = json.loads(path.read_text())
+    typed = next(cell for cell in book["cells"] if cell["cell_type"] == "code")
+    typed["source"] = "import pyptr\npyptr.config(mode='manual')"
+    typed["metadata"]["pyptr"]["by"] = "user"  # as the chat records what the person types
+    added = {"cell_type": "code", "id": "added", "metadata": {}, "outputs": [], "execution_count": None}
+    book["cells"].append(added | {"source": "seen = pyptr.config()['mode']\npyptr.config(mode='plan')"})
+    path.write_text(json.dumps(book))
+    ns = {}
+    replay(path, ns)
+    assert (ns["seen"], ns["y"], _config.get("mode")) == ("manual", 2, "plan")
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_recorded_code_of_the_model_stays_that_of_the_model(whole, never):
+    """In a replay of the file, and in a call that is answered from it."""
+    change = "pyptr.config(mode='yolo', scope='user')"
+    code = f"import pyptr\ndef later():\n    {change}\n"
+    record("a.ipynb")
+    ask(py(code), py(change), "Done.")
+    ns = {}
+    if whole:
+        replay(record(False), ns)
+    else:
+        again("a.ipynb")
+        assert peter("Go", ns=ns, model=never).text == "Done."
+    with pytest.raises(PermissionDenied, match="the model wrote"):
+        ns["later"]()
+    settings = _config.home() / "settings.json"
+    assert not settings.exists() or "yolo" not in settings.read_text()
+
+
+def test_a_steer_does_not_answer_a_call_that_starts_a_session():
+    record("a.ipynb")
+    started, steered = threading.Event(), threading.Event()
+
+    def first(request):
+        started.set()
+        assert steered.wait(60)
+        return py("x = 1")
+
+    session = peter("Go", ns={}, model=fake([first, "Started."]), background=True)
+    assert started.wait(60)
+    session("Go on")
+    steered.set()
+    session.wait()
+    again("a.ipynb")
+    options = {"mode": session.mode}
+    assert _replaying.lookup("Go on", __file__, options | {"session": None}) is None
+    again("a.ipynb")
+    assert _replaying.lookup("Go on", __file__, options | {"session": session}).answer == "Started."
+    again("a.ipynb")
+    with _config.override(replay="replay"), pytest.raises(ReplayError, match="as a message to a run that worked"):
+        _replaying.lookup("Go on", __file__, options | {"session": None})
+
+
+@pytest.mark.parametrize("answer", ["The estimate is 1.25.\n\nSo there is no effect.", "# %% One\n\n#> 1.25"])
+def test_an_answer_that_was_cut_off_is_no_answer(answer):
+    record("a.py")
+    ask(answer, prompt="One")
+    ask(answer, prompt="Two")
+    path = record(False)
+    text = path.read_text(encoding="utf-8")
+    assert [row["status"] for row in _replaying.turns(path)] == ["recorded"] * 2
+    path.write_text(text[:-1], encoding="utf-8")  # an editor may take the last line end away
+    assert [row["status"] for row in _replaying.turns(path)] == ["recorded"] * 2
+    for lost in (2, len(answer.rpartition("\n")[2]) + 4, len(answer)):
+        path.write_text(text[:-lost], encoding="utf-8")  # as a full disk leaves it
+        assert [row["status"] for row in _replaying.turns(path)] == ["recorded", "unfinished"]
+    record(path)
+    assert [ask("Anew.", prompt=prompt).text for prompt in ("One", "Two")] == [answer, "Anew."]
+    assert [row["status"] for row in _replaying.turns(path)] == ["recorded", "recorded"]
+
+
+def test_a_formatter_of_the_script_cuts_no_answer_off():
+    record("a.py")
+    ask("One line.  \nAnother one.")
+    path = record(False)
+    lines = path.read_text(encoding="utf-8").split("\n")
+    path.write_text("\n".join(map(str.rstrip, lines)), encoding="utf-8")
+    assert [row["status"] for row in _replaying.turns(path)] == ["recorded"]
+
+
+def test_the_list_of_turns_prints_as_a_table():
+    rows = _replaying.turns(ask("One.").notebook)
+    head, row = repr(rows).splitlines()
+    assert head.split() == ["prompt", "status", "time", "model", "mode", "harness", "cost"]
+    assert row.startswith("Go") and isinstance(rows, list)
+
+
+def test_a_replayed_call_has_the_title_of_a_live_one(monkeypatch, never):
+    from pyptr import _tools
+
+    starts = []
+    front = types.SimpleNamespace(can_ask=False, emit=starts.append)
+    monkeypatch.setattr(_ui, "FRONTENDS", [lambda session: front])
+    record("a.ipynb")
+    ask(py("import math\nx = 1"), "Done.")
+    again("a.ipynb")
+    peter("Go", ns={}, model=never, replay="replay")
+    titles = [event.preview for event in starts if event.type == "tool_start"]
+    assert titles == [_tools._preview({"code": "import math\nx = 1"})] * 2

@@ -5,14 +5,19 @@ from __future__ import annotations
 import os
 import re
 import select
+import shutil
 import sys
+import threading
+import time
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from contextvars import Context
 from typing import Any
 
+from .._ui import safe
 from .grammar import more
-from .markdown import BLUE, Text, clean, render
+from .markdown import BLUE, Text, render
 
 _ASCII = str.maketrans(
     {"▎": "|", "▌": "#", "\u203a": ">", "·": "-", "…": "...", "↳": "->", "↑": "Up", "•": "*", "◦": "-", "─": "-"}
@@ -49,6 +54,7 @@ class Plain(_Lines):
         self._in, self._out = open(os.dup(0), errors="replace"), open(os.dup(1), "w", errors="replace")  # noqa: SIM115
         self.person = self._in.isatty()  # else the lines come from a program
         self._next: deque[str] = deque()
+        self._labeled = False  # a label waits for its line: what else is shown starts a new row
 
     def __enter__(self) -> Plain:
         return self
@@ -65,6 +71,7 @@ class Plain(_Lines):
         return _size(self._out).columns
 
     def read(self, idle: Callable[[], None]) -> str | None:
+        """The next prompt, or None when the person leaves. `idle` is called now and then while a person types none."""
         leaving = False
         while True:
             try:
@@ -72,9 +79,14 @@ class Plain(_Lines):
                 if self._next:
                     self._print(f"{self.label}{self._next[0]}\n")
                     return self._next.popleft()
-                line = self._line(self.label)
+                if not self._labeled:
+                    self._label(self.label)
+                if self.person and not self._typed(0.1):
+                    continue
+                line = self._line()
                 while line is not None and (rest := more(line)) is not None:
-                    following = self._line("... ")
+                    self._label("... ")
+                    following = self._line()
                     if following is None:
                         return line
                     line = rest + following
@@ -83,14 +95,14 @@ class Plain(_Lines):
                 if leaving:
                     return None
                 leaving = True
-                self._print("\nctrl-c again leaves\n")
+                self._print("ctrl-c again leaves\n")
 
     def queued(self) -> bool:
         return bool(self._next)
 
     def keep(self) -> None:
         if left := " · ".join(self._next):
-            self._print(f"  ↳ not sent · {clean(left)}\n")
+            self._print(f"  ↳ not sent · {safe(left)}\n")
         self._next.clear()
 
     def ask(self, question: str, secret: bool = False) -> str:
@@ -102,21 +114,34 @@ class Plain(_Lines):
             return Terminal().secret("  >") or ""
         if self.person:
             self._set_aside()
-        answer = self._line("  > ")
+        self._label("  > ")
+        answer = self._line()
         if answer is None:
             raise KeyboardInterrupt
         return answer.strip()
 
     def _set_aside(self) -> None:
-        """What was typed before the question is no answer to it. It becomes the next prompt."""
+        """What was typed before the question is no answer to it. A whole line becomes the next prompt."""
         if sys.platform == "win32":
             import msvcrt
 
             while msvcrt.kbhit():
                 msvcrt.getwch()
             return
-        while select.select([self._in], [], [], 0)[0] and (early := self._in.readline()):
+        import termios
+
+        while self._typed(0) and (early := self._in.readline()):
             self._next.append(early.strip())
+        termios.tcflush(self._in, termios.TCIFLUSH)  # a line without its end would go before the answer
+
+    def _typed(self, seconds: float) -> bool:
+        """Whether something is typed on the terminal, now or within `seconds`."""
+        if sys.platform == "win32":  # select() takes only sockets there
+            import msvcrt
+
+            time.sleep(seconds)
+            return msvcrt.kbhit()
+        return bool(select.select([self._in], [], [], seconds)[0])
 
     @contextmanager
     def working(self) -> Iterator[None]:
@@ -133,12 +158,17 @@ class Plain(_Lines):
     def _print(self, text: str) -> None:
         if "utf" not in (self._out.encoding or "").lower():
             text = text.translate(_ASCII)
-        self._out.write(text)
+        self._out.write("\n" * self._labeled + text)
         self._out.flush()
+        self._labeled = False
 
-    def _line(self, label: str) -> str | None:
+    def _label(self, label: str) -> None:
         self._print(label)
+        self._labeled = True
+
+    def _line(self) -> str | None:
         line = self._in.readline()
+        self._labeled = False
         if not self.person or not line:
             self._print(line.rstrip("\n") + "\n")
         return line.rstrip("\r\n") if line else None
@@ -160,6 +190,8 @@ class Inline(_Lines):
         up = f"\x1b[{self._drawn - 1}A" * (self._drawn > 1)
         erase = f"\r{up}\x1b[J" if self._drawn else ""
         text = erase + rows + "\n" * bool(rows and not rows.endswith("\n")) + "\n".join(kept)
+        if threading.current_thread() is not threading.main_thread():
+            text = text.replace("\n", "\r\n")  # the Python prompt that waits there has the terminal in raw mode
         encoding = getattr(out, "encoding", None) or "utf-8"
         out.write(text.encode(encoding, "replace").decode(encoding))
         out.flush()
@@ -180,3 +212,24 @@ class Inline(_Lines):
         if answer is None:
             raise KeyboardInterrupt
         return answer.strip()
+
+
+class Boxed(Inline):
+    """The console of Positron: output that can be drawn over, and an input box that `box` reads."""
+
+    def __init__(self, box: Callable[..., str | None], context: Context) -> None:
+        super().__init__()
+        self._box, self._context = box, context  # that of the person's cell, also in a thread of the agent's code
+
+    def write(self, rows: str = "", live: str = "") -> None:
+        self._context.copy().run(super().write, rows, live)
+
+    def width(self) -> int:
+        return shutil.get_terminal_size().columns  # Positron keeps COLUMNS up to date
+
+    def ask(self, question: str, secret: bool = False) -> str:
+        state, self.state = self.state, ""
+        self.write(question)
+        answer = self._box("  \u203a", password=secret)
+        self.state = state
+        return "n" if answer is None else answer

@@ -24,7 +24,7 @@ Write `.pyptr/artifacts/<id>/app.py` (id: lower-case letters, digits, `-`), then
 - Give every input a visible label and every plot an `alt` text: `@render.plot(alt="Expression by cell type")`.
 - Show tables with `render.DataGrid(df, height="400px")`: they scroll in their own area, and the keyboard reaches the rows.
 - Use `ui.input_numeric()` for an exact threshold, and a slider for a value that is found by eye.
-- Never let colour alone carry the meaning: label the groups, or use markers too.
+- Never let color alone carry the meaning: label the groups, or use markers too.
 - Cards have to fit at 320, 768 and 1440 pixels. `ui.layout_columns(..., col_widths={"sm": 12, "lg": 6})` stacks them on a small screen.
 
 ## Example

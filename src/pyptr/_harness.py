@@ -11,16 +11,17 @@ import os
 import re
 import tempfile
 import time
+import typing
 import unicodedata
 from collections.abc import Coroutine, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import _config, _gate, _registry, _store, _text
+from . import _config, _gate, _lane, _registry, _store, _text
 from ._errors import ConfigError
-from ._gateway import OPTIONS, Call, Peter, peter, split, undone
+from ._gateway import OPTIONS, Call, Peter, peter, split
 from ._redact import redact
-from ._session import ONE_CALL, Input, Session, is_answer
+from ._session import Input, Session, is_answer
 from ._types import Event
 
 if TYPE_CHECKING:
@@ -212,6 +213,19 @@ def label(x: Any) -> str:
     return _text.middle(redact(repr(x) if _plain(x) else f"<{name}>"), 40)[0]
 
 
+def _named(x: Any) -> Any:
+    """What stands for a fixed argument in the id: plain values, and of others the name, also inside a container."""
+    if _plain(x):
+        return x
+    if isinstance(x, Mapping):
+        return {str(key): _named(value) for key, value in x.items()}
+    if isinstance(x, list | tuple):
+        return [_named(value) for value in x]
+    if isinstance(x, set | frozenset):
+        return sorted(json.dumps(_named(value), sort_keys=True) for value in x)
+    return re.sub(r" at 0x\w+", "", repr(x)) if typing.get_origin(x) else label(x)
+
+
 def checked_args(given: Mapping[str, Any]) -> dict[str, Any]:
     for name in given:
         if name not in _FIXED:
@@ -271,8 +285,7 @@ class Harness:
         coaching: dict[str, Any],
         history: Iterable[dict[str, Any]] = (),
     ) -> None:
-        shown = {key: value if _plain(value) else label(value) for key, value in args.items()}
-        content = json.dumps([shown, rules, coaching], sort_keys=True)
+        content = json.dumps([_named(args), rules, coaching], sort_keys=True)
         parts = [part or {} for part in (rules, coaching["rules"])]
         deny = [
             _deny_rule(rule["rule"], f"{mark}{rule['why']})")
@@ -291,18 +304,22 @@ class Harness:
 
     @property
     def args(self) -> dict[str, Any]:
+        """A copy of the fixed arguments."""
         return _copied(self._args)
 
     @property
     def rules(self) -> dict[str, Any] | None:
+        """A copy of your rules, `never` and `require`, or None."""
         return copy.deepcopy(self._rules)
 
     @property
     def coaching(self) -> dict[str, Any]:
+        """A copy of the coaching: `note`, `skills`, `review` and `rules`."""
         return copy.deepcopy(self._coaching)
 
     @property
     def history(self) -> list[dict[str, Any]]:
+        """A copy of what `coach()` did, one entry per round: the decision, the reason and the runs."""
         return copy.deepcopy(self._history)
 
     def __setattr__(self, name: str, value: Any = None) -> None:
@@ -350,29 +367,15 @@ class Harness:
         Raises:
             PyptrError: As with `peter()`.
         """
-        call = self._call(prompt, data, options)
-        if call.is_question():
-            from ._system1 import decide
-
-            with call.asking() as asked:
-                return decide(call.prompt or "", call.data, call.named, **asked)
-        return call.start()
+        return self._call(prompt, data, options).run()
 
     def stream(self, /, prompt: Any, *data: Any, **options: Any) -> Iterator[Event]:
         """Like `peter.stream()`: the events while the run goes on."""
-        session, back = self._call(prompt, data, options).build()
-        with undone(session, back):
-            return session.events()
+        return self._call(prompt, data, options).events()
 
     def aio(self, /, prompt: Any, *data: Any, **options: Any) -> Coroutine[Any, Any, Any]:
         """Like `peter.aio()`: for `await`."""
-        import asyncio
-
-        call = self._call(prompt, data, options)
-        if call.is_question():
-            return asyncio.to_thread(self, prompt, *data, **options)
-        session, _ = call.build()
-        return peter.aio(session, **{key: session.settings[key] for key in ONE_CALL if key in session.settings})
+        return self._call(prompt, data, options).aio()
 
     def _call(self, prompt: Any, data: tuple[Any, ...], options: Mapping[str, Any]) -> Call:
         named = split(options)[0]
@@ -446,6 +449,8 @@ def as_yaml(data: Any) -> str:
 def _load(path: Path) -> Harness:
     import yaml
 
+    from . import __version__
+
     path = path.expanduser().resolve()
     try:
         with open(path, encoding="utf-8") as file:
@@ -459,9 +464,15 @@ def _load(path: Path) -> Harness:
         given = yaml.safe_load(text) if ours else None
     except (yaml.YAMLError, ValueError, RecursionError) as error:
         raise ConfigError(f"{path} is not a harness file: {type(error).__name__}.") from None
-    parts = ("args", "rules", "coaching", "history")
-    if not isinstance(given, dict) or "pyptr" not in given or given.keys() - {"pyptr", *parts}:
+    if not isinstance(given, dict) or "pyptr" not in given:
         raise ConfigError(f"{path} is not a harness file.")
+    parts = ("args", "rules", "coaching", "history")
+    if unknown := sorted(map(str, given.keys() - {"pyptr", *parts})):
+        raise ConfigError(
+            f"{path} has parts that pyptr {__version__} does not know: {', '.join(unknown)[:200]}.",
+            hint=f"It was written by pyptr {str(given['pyptr'])[:20]}. Update pyptr if that is newer, or correct "
+            "the names.",
+        )
     args, rules, coaching, history = (given.get(part) for part in parts)
     if not isinstance(args or {}, dict) or not (_plain([args, history]) and isinstance(history or [], list)):
         raise ConfigError(f"{path} is not a harness file: args or history are not plain data.")
@@ -520,7 +531,8 @@ def tailor(
 
     Examples:
         >>> h = pyptr.tailor(mode="auto", note="Report units.")
-        >>> h = pyptr.tailor(h, rules={"never": [{"rule": "write(data/raw/**)", "why": "Raw data stays as it is."}]})
+        >>> raw = {"rule": "write(data/raw/**)", "why": "Raw data stays as it is."}
+        >>> h = pyptr.tailor(h, rules={"never": [raw]})
         >>> h("Describe cars", cars)
     """
     from ._tools import gated
@@ -574,12 +586,13 @@ def tell(text: str) -> None:
 
 def install() -> None:
     """Have the sessions of harnesses follow their rules and coaching. For other sessions this does nothing."""
-    _registry.hook("run_start", _begin)
-    _registry.hook("tool_start", _before)
-    _registry.hook("tool_end", _after)
-    _registry.hook("turn_end", _finish)
-    _registry.hook("run_end", _end)
-    _registry.prompt_block("coaching", _guidance, when="system")
+    with _lane.person():  # these are pyptr's own, also when code of the model calls a harness
+        _registry.hook("run_start", _begin)
+        _registry.hook("tool_start", _before)
+        _registry.hook("tool_end", _after)
+        _registry.hook("turn_end", _finish)
+        _registry.hook("run_end", _end)
+        _registry.prompt_block("coaching", _guidance, when="system")
 
 
 def _session(event: Event) -> tuple[Session | None, Harness | None]:

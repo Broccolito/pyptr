@@ -42,7 +42,7 @@ Each word has one meaning in these pages and in pyptr's messages.
 - **Tool and helper:** a tool is what the model can call by name, such as `python`. A helper is a function that agent code
   calls on `peter`, such as `peter.sh()`.
 - **App and artifact:** an app is what `peter.app()` serves on your live objects. The artifact is the folder with its
-  file, versions and data, which `pyptr.artifacts()` lists.
+  file and versions, which `pyptr.artifacts()` lists.
 
 ## Decisions
 

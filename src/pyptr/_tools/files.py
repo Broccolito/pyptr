@@ -12,6 +12,7 @@ import stat
 import unicodedata
 from bisect import bisect_left, bisect_right
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from io import BytesIO
 from itertools import pairwise
 from pathlib import Path
@@ -385,11 +386,23 @@ def _dimensions(data: bytes, media_type: str) -> tuple[int, int] | None:
     return None
 
 
+_ENDS = {"image/png": b"IEND\xaeB`\x82", "image/jpeg": b"\xff\xd9", "image/gif": b"\0;"}
+
+
+def _accepted(data: bytes, media_type: str, size: tuple[int, int] | None) -> bool:
+    """Whether providers take an image as it is: within their limits, and not cut off."""
+    if not size or not min(size) or max(size) > MAX_IMAGE_SIDE or len(data) > MAX_IMAGE_BYTES:
+        return False
+    if media_type == "image/webp":
+        return len(data) >= 8 + int.from_bytes(data[4:8], "little")
+    return _ENDS[media_type] in data[-64:]  # a few bytes may follow
+
+
 def _read_image(data: bytes, media_type: str, p: Path) -> ToolResult:
     """An image the providers accept: unchanged when small enough, else resized with Pillow."""
     note = f"Read image file [{media_type}]"
     size = _dimensions(data, media_type)
-    if size is None or max(size) > MAX_IMAGE_SIDE or len(data) > MAX_IMAGE_BYTES:
+    if not _accepted(data, media_type, size):
         if importlib.util.find_spec("PIL") is None:
             sides = f", {size[0]}x{size[1]} px" if size else ""
             note += (
@@ -398,7 +411,7 @@ def _read_image(data: bytes, media_type: str, p: Path) -> ToolResult:
             )
             return ToolResult.of(note, path=str(p))
         try:
-            data, new_type, resized = _shrink(data, media_type)
+            data, new_type, resized = _shrink(data)
         except Exception:  # Pillow raises many kinds of error on a damaged file
             note += "\n[Image omitted: could not be converted to a supported inline image format.]"
             return ToolResult.of(note, path=str(p))
@@ -409,7 +422,21 @@ def _read_image(data: bytes, media_type: str, p: Path) -> ToolResult:
     return ToolResult([Text(note), Image(data, media_type)], details={"path": str(p)})
 
 
-def _shrink(data: bytes, media_type: str) -> tuple[bytes, str, str]:
+def accepted_image(image: Image) -> Image | Text:
+    """An image as providers accept it, whatever type a tool gave it, or a line in its place."""
+    from pyptr._mcp.config import ours
+
+    data, kind = image.data, sniff(image.data[:4096])
+    if kind:
+        if _accepted(data, kind, _dimensions(data, kind)):
+            return Image(data, kind)
+        with suppress(Exception), ours():  # Pillow raises many kinds, or is not there
+            data, kind, _ = _shrink(data)
+            return Image(data, kind)
+    return Text(f"[{image.media_type}, {len(image.data):,} bytes, not shown]")
+
+
+def _shrink(data: bytes) -> tuple[bytes, str, str]:
     """The image within the size limits, its type, and a note about the new size."""
     from PIL import Image as Pillow
     from PIL import ImageOps
@@ -492,7 +519,7 @@ def edit(path: str | os.PathLike[str], edits: Sequence[Mapping[str, str]]) -> To
     diff, first_line = _diff(base, spans, shown)
     message = f"Successfully replaced {len(pairs)} block(s) in {shown}."
     if fuzzy:
-        message += f" [matched after whitespace, quote or dash normalisation]\n{_text.middle(diff, 400)[0]}"
+        message += f" [matched after whitespace, quote or dash normalization]\n{_text.middle(diff, 400)[0]}"
     return ToolResult.of(message, path=str(p), diff=diff, first_line=first_line)
 
 
@@ -542,13 +569,13 @@ def _locate(base: str, pairs: list[tuple[str, str]], shown: str) -> tuple[list[S
     for i, (old, new) in enumerate(pairs):
         if not old:
             raise _Refused(f"{f'edits[{i}].' if many else ''}oldText must not be empty in {shown}.")
-        exact = base.count(old)
+        exact = _count(base, old)
         # The end of the last line may be mid-line in the file, so its spaces count when they can.
         *full, tail = old.split("\n")
         needle = "\n".join([*map(_fold, full), _plain(tail)])
         if not exact and needle not in loose:
             needle = "\n".join([*map(_fold, full), _fold(tail)])
-        count = max(exact, loose.count(needle) if needle else 0)
+        count = max(exact, _count(loose, needle) if needle else 0)
         if count > 1:
             what, each = (f"edits[{i}]", "Each oldText") if many else ("the text", "The text")
             raise _Refused(
@@ -579,6 +606,14 @@ def _locate(base: str, pairs: list[tuple[str, str]], shown: str) -> tuple[list[S
                 f"edits[{i}] and edits[{j}] overlap in {shown}. Merge them into one edit or target disjoint regions."
             )
     return [(start, end, new) for start, end, new, _ in found], fuzzy
+
+
+def _count(text: str, piece: str) -> int:
+    """How often a piece occurs, also where two places overlap."""
+    count, at = 0, text.find(piece)
+    while at >= 0:
+        count, at = count + 1, text.find(piece, at + 1)
+    return count
 
 
 def _plain(text: str) -> str:
@@ -717,22 +752,32 @@ def write(path: str | os.PathLike[str], content: str) -> ToolResult:
 
 
 def _store(p: Path, data: bytes) -> None:
-    """Replace a file in one step, through links, keeping its mode."""
+    """Replace a file in one step, through links, keeping its mode and owner. Where the system refuses that, as for a
+    file in a protected folder or one mounted by itself, write into the file."""
+    from pyptr._tools import active_run
+    from pyptr._undo import _give
+
     target = Path(os.path.realpath(p))
     target.parent.mkdir(parents=True, exist_ok=True)
-    mode = None
-    if target.exists():
-        if not os.access(target, os.W_OK):
-            raise PermissionError(errno.EACCES, _REASONS["EACCES"])
-        mode = stat.S_IMODE(target.stat().st_mode)
+    old = target.stat() if target.exists() else None
+    if old and not os.access(target, os.W_OK):
+        raise PermissionError(errno.EACCES, _REASONS["EACCES"])
     draft = target.with_name(f".pyptr-{os.urandom(6).hex()}.tmp")
     try:
         # 0o666 lets the umask decide the mode of a new file
         with open(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666), "wb") as f:
             f.write(data)
-        if mode is not None:
-            os.chmod(draft, mode)
+        if old:
+            _give(str(draft), (old.st_uid, old.st_gid))  # first: it can take bits of the mode away
+            os.chmod(draft, stat.S_IMODE(old.st_mode))
         os.replace(draft, target)
-    except BaseException:
+    except OSError as error:
+        if not old or error.errno not in (errno.EACCES, errno.EPERM, errno.EBUSY):
+            raise
+        if (run := active_run()) and run.guard.on_write:
+            run.guard.on_write(target)  # undo may hold only a link to the file, which would change with it
+        with open(target, "r+b") as f:
+            f.write(data)
+            f.truncate()
+    finally:
         draft.unlink(missing_ok=True)
-        raise

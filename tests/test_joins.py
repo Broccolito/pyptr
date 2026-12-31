@@ -15,7 +15,7 @@ from pyptr import _config, fake, peter
 from pyptr._mcp import server
 from pyptr._types import Answer
 
-LONG = 180  # seconds: only what hangs gets there
+LONG = 110  # seconds: only what hangs gets there
 SERVER = Path(__file__).parent / "fixtures/mcp_server.py"
 
 

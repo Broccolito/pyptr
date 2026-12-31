@@ -92,7 +92,7 @@ memory.
 
 Agent code makes an app with [`peter.app()`](agent-code.md#apps-and-mcp-servers); see the guide
 [Tools and apps](../guide/tools-and-apps.md). An app and its versions stay in `.pyptr/artifacts/`, so one that is not running can be
-opened again later.
+opened again later, once the objects it uses are in the session.
 
 ::: pyptr._app.artifacts
     options:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import rlcompleter
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -69,4 +70,4 @@ def _files(word: str) -> list[str]:
     except (OSError, RuntimeError):
         return []
     head = word[: len(word) - len(name)]
-    return [head + p.name + "/" * p.is_dir() for p in found if p.name[:1] != "." or name[:1] == "."]
+    return [head + p.name + "/" * os.path.isdir(p) for p in found if p.name[:1] != "." or name[:1] == "."]

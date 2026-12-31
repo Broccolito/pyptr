@@ -29,7 +29,8 @@ def fake(script: Any = None, *, name: str = "fake", kind: str = "chat") -> Fake:
 
             For `kind="decision"`, a function `(state, question)`, or one answer or a list of answers in the same
             way. An answer is the probability of yes, a dict or list of probabilities per choice or level, or the
-            name of a choice.
+            name of a choice. For a score, a level is its position from 0: `[[0.1, 0.2, 0.7]]` (the outer list
+            holds the replies), `{"0": 0.1, "1": 0.2, "2": 0.7}` or `"2"`.
         name: The provider's name in references, sessions and usage.
         kind: `chat` or `decision`.
 
@@ -146,7 +147,7 @@ class Fake:
         try:
             wire = _wire(answer, question)
         except (TypeError, ValueError):
-            kind = question.get("type", "noul")
+            kind = question.get("type", "noul").replace("noul", "yes or no")
             raise ConfigError(f"The script answered {answer!r}, which does not fit a {kind} question.") from None
         return {
             "model": "scripted",

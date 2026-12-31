@@ -160,6 +160,13 @@ def test_an_answer_that_does_not_fit():
     for answer, question in ((0.9, CHOICE), ([0.5, 0.5], CHOICE), ("horse", CHOICE), ("dog", YES_NO), (None, SCORE)):
         with pytest.raises(ConfigError, match="does not fit a"):
             decide(lambda s, q, answer=answer: answer, question)
+    with pytest.raises(ConfigError, match="does not fit a yes or no question"):
+        decide("dog", YES_NO)
+
+
+def test_the_ways_to_script_a_score():
+    for script in ([[0.0, 0.0, 1.0]], {"0": 0.0, "1": 0.0, "2": 1.0}, "2"):
+        assert decide(script, SCORE) == {"type": "score", "score": 2, "probabilities": {"0": 0, "1": 0, "2": 1}}
 
 
 # ---------------------------------------------------------------- as a real provider behaves

@@ -754,7 +754,7 @@ def start(this: Task, options: argparse.Namespace, folder: Path, arguments: list
     (project / "pyproject.toml").write_text('[project]\nname = "demo"\n')
     env = {name: value for name, value in os.environ.items() if not NOT_PASSED_ON.search(name)}
     env |= {"PYPTR_HOME": str(folder / f"{this.name}-settings"), "BATTERY_HOME": str(home)}
-    env |= {"MPLBACKEND": "Agg", "MPLCONFIGDIR": str(home / "matplotlib")}
+    env |= {"MPLBACKEND": "Agg", "MPLCONFIGDIR": env.get("MPLCONFIGDIR") or str(home / "matplotlib")}
     env |= {"PYPTR_LIVE_TESTS": os.environ.get("PYPTR_LIVE_TESTS", "")}
     if this is TASKS["figure"]:  # the first import looks at every font, which can take a minute
         subprocess.run([sys.executable, "-c", "import matplotlib.pyplot"], env=env, cwd=project, check=True)

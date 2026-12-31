@@ -13,11 +13,13 @@ pyptr uses only what every IPython kernel has: the output of the cell, its input
 extension to install in JupyterLab, VS Code or Positron, and the same cells are meant to work in all of them.
 [Limits](#limits) says where they have been tried.
 
+--8<-- "README.md:status"
+
+The released version installs from PyPI:
+
 ```bash
 pip install "pyptr[jupyter]"
 ```
-
---8<-- "README.md:status"
 
 The extra adds `ipykernel`. A kernel that already runs notebooks needs only pyptr without the extra. `pyptr.setup()` in a
 cell [connects a model](models.md); its questions appear under the cell, and a key stays hidden while you type it.
@@ -107,7 +109,7 @@ also sends a description of it.
 The output grows while the agent works: the answer as formatted text, and each call as one line that you can unfold.
 
 ```text
-▸ python · x = np.log10(cells.dose) · 0.0s
+▸ python · x = np.log10(cells.dose) · 0.0 s
 
 Viability falls by 36 points per tenfold dose. The IC50 is in ic50.
 
@@ -140,7 +142,7 @@ Add the logit of viability to cells.
 ```
 
 ```text
-▾ python · [2 object] changes cells['logit'] · waiting for you
+▾ python · changes cells['logit'] · waiting for you
   cells['logit'] = np.log(cells.viability / (100 - cells.viability))
 
 It needs your approval: manual mode asks before code that is not known to be read-only.
@@ -170,7 +172,8 @@ Paused. Enter continues, text steers, stop ends the run:
 | A text, such as `only the top doses` | It goes on with your text, which it reads before its next step. |
 | `stop`, or the stop button again | The run ends. The session is kept, and the next `%peter` goes on from there. |
 
-After a stop the queued cells do not run, as after any interrupted cell.
+After a stop the queued cells do not run, as after any interrupted cell. A stopped cell assigns nothing: after
+`session = peter(...)`, `session` is still what it was before, and `pyptr.last()` is the stopped session.
 
 A kernel runs one cell at a time, so another cell cannot reach the agent while it works. With ipykernel 7, JupyterLab has a
 second way in. Before you start the run, choose *New Subshell Console for Notebook* in the right-click menu of a cell. A
@@ -205,10 +208,15 @@ print(session.turns, list(session.objects))
 - `await peter.aio("...")` runs in the loop of the notebook, so several calls can share one cell. It shows nothing while it
   works.
 
+After a restart of the kernel, `pyptr.resume()` brings back the conversation, and the next `%peter` goes on with it. The objects are
+gone until your cells, or a [replay](replay.md), make them again. Without `pyptr.resume()`, `%peter` starts a new conversation with your
+default model.
+
 ### A chat in one cell
 
 `peter()` alone, or `%peter` without text, asks in the input box again and again, for quick questions that need no cell of
-their own. An empty answer ends it and returns the session.
+their own. An empty answer or `/exit` ends it and returns the session. VS Code and a notebook in Positron ask in a box at the
+top of the window, so there the cell shows each question as `you> ...`, with secrets replaced by their names.
 
 `%peter` goes on with the current conversation, `peter()` starts a new one. The box takes prompts, `/goal` and `/loop`. The
 other commands of the [console](console.md#commands) do not exist here, and would go to Peter as a prompt. What they do is in
@@ -223,6 +231,12 @@ Python:
 | `/model`, `/mode` | options of `%%peter` |
 | `!code` | a cell |
 
+## Positron's console
+
+In the Python console of Positron, `peter("...")` shows the rows of the [terminal](console.md#follow-the-tool-calls), and its
+questions and `peter()`, the chat, use the console's own input line. What the agent makes is in the Variables pane, which is
+updated when the call or the chat ends, and its figures are also in the Plots pane. The stop button ends the run; it does not pause it.
+
 ## Record a notebook
 
 pyptr records every session as a notebook of its own in `.pyptr/sessions/`, with the prompts, the code that ran, its output and
@@ -236,8 +250,8 @@ import pyptr
 pyptr.record("analysis-record.ipynb")
 ```
 
-From then on, running a cell again replays it: the recorded code runs again on your data, the recorded answer is shown, and no model
-is asked. *Restart Kernel and Run All Cells* then repeats the analysis without a key and without cost, also for a colleague who has
+From then on, running a cell again replays it: the recorded code runs again on your data, the calls, the new figures and the recorded
+answer are shown, the last line says `replayed from a recording`, and no model is asked. *Restart Kernel and Run All Cells* then repeats the analysis without a key and without cost, also for a colleague who has
 both files. A cell whose prompt you changed asks the model. `%%peter replay="live"` asks again on purpose.
 
 The objects are computed anew and the words are not. If the data has changed since, `ic50` is the new value while the answer above it
@@ -251,13 +265,23 @@ notebook with `nbconvert`.
 
 ## Limits
 
-- **A team shows its progress, not its answers.** The cell names each member and says when it is done. Show the session in the
-  next cell, `pyptr.last()`, to read what they wrote.
 - **There is no plan menu.** With `mode="plan"` the plan appears in the cell, and `pyptr.last().plan` holds it. To carry it out, go on with
   `%%peter mode="auto"` and a prompt such as `Go ahead.`
-- **Long runs share their last output.** After about 40 blocks, the rest of a cell's output is drawn in one block.
+- **Long runs share their last output.** After about 40 blocks, the rest of a cell's output is drawn in one block, whose start is
+  left out when it grows too long. Figures that come later stand below it, so with many figures the answer is above the
+  last ones.
 - **A reloaded browser page** shows what had arrived until then. The run goes on in the kernel; `pyptr.last()` has the answer.
+- **HTML that the agent's code displays is not drawn,** because it can hold scripts: the call shows only a line for the
+  object. Put the object on the last line of a cell of your own to see it.
+- **`nbconvert` leaves out what you typed into the input box.** For a page to share, ask in `%%peter` cells.
 - **A run started in the subshell console** cannot be paused with the stop button.
-- **Two notebooks are two processes.** They share the project's settings and recordings, but no objects.
-- The magics were tried by hand with ipykernel 7 in JupyterLab 4 on macOS. Jupyter Notebook, VS Code, Positron, Colab
-  and JupyterHub have not been tried yet. In VS Code, the first press of the stop button is expected to end the run instead of pausing it.
+- **Two notebooks are two processes.** They share the project's settings and recordings, but no objects. When both run one
+  session, its file keeps what both did. The one that was overtaken is told so, and its next run is refused:
+  `pyptr.resume(id)` goes on from the file, `session.fork()` from its own part.
+- **`jupyter console` shows the rows of the terminal.** It cannot redraw an output, so a line of the answer comes when it is
+  finished, and a call when it has ended.
+- **In VS Code, the first press of the stop button ends the run** instead of pausing it.
+- **In a Positron notebook,** a press of the stop button right after you answered in the input box can be lost; press it
+  again. A box that was open at a stop can stay: press Escape, what you type there is ignored.
+- This page was tried by hand on macOS with ipykernel 7 in JupyterLab 4, Jupyter Notebook 7, `jupyter console` and VS Code 1.151,
+  and in Positron 2025.11, whose kernel is ipykernel 6. Colab and JupyterHub have not been tried yet.

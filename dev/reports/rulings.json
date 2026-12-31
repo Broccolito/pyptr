@@ -728,7 +728,8 @@
    "docs/reference/sessions.md",
    "dev/CONTRACT.md"
   ],
-  "ruler": "R2"
+  "ruler": "R2",
+  "amended": "Amended 30 Dec 2026 (orchestrator): the sentence was false, because peter.ret() sets the value without returns= too. It reads: \"`value` is the object last passed to `peter.ret()`. A call with `returns=` starts with `value` None, so a value you read after it is its own.\""
  },
  {
   "id": "PARITY-1",
@@ -777,7 +778,8 @@
    "tests/test_console_commands.py",
    "docs/guide/console.md"
   ],
-  "ruler": "R2"
+  "ruler": "R2",
+  "amended": "Amended 30 Dec 2026 (orchestrator): `/doc` names the file that is written: the one of record(), else the session's own notebook; `Not recording.` only when neither is written. `/doc off` stops the file of record() and then says the same."
  },
  {
   "id": "PARITY-5",

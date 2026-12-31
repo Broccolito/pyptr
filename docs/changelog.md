@@ -60,9 +60,17 @@ It contains:
 ### Where you work
 
 - A chat in the terminal, with `peter()` or the `pyptr` command, and `%peter` and `%%peter` in Jupyter.
+- When standard output is not a terminal (`> file`, `| tee log`), the lines of a run go to standard error and questions
+  go to the terminal, so the file holds only what the script prints.
 - MCP in both directions: Peter calls the tools of MCP servers as Python functions, and `pyptr.serve()` lets
   Claude Code, Codex and Biorouter work on your live objects through `pyptr mcp`.
 - Skills, agent files and plugins, and decorators for tools, hooks, commands, providers and describers.
+
+### What is public
+
+Public are the names in `pyptr.__all__`, the members of `peter`, and what the reference pages describe, with the files
+they describe. Names that begin with an underscore, the modules `pyptr._*`, and attributes that the reference does not
+list are internal and can change in any release.
 
 ### Known limits
 

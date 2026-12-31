@@ -76,14 +76,14 @@
    "gptr": "structuredContent as R data, else text; an MCP error becomes an R error",
    "pyptr": "dicts and lists, else text; McpError",
    "status": "adapted",
-   "note": "JSON stays dicts and lists instead of becoming data frames; images are in .images of the text."
+   "note": "JSON stays dicts and lists instead of becoming data frames; images are in .images of the text or the dict."
   },
   {
    "feature": "Images returned by a tool called in code",
    "gptr": "text with [image image/png] in it (mcp_result_parse, mcp_value)",
-   "pyptr": "TextResult with .images (_mcp/client.py)",
+   "pyptr": "TextResult or DictResult with .images (_mcp/client.py)",
    "status": "adapted",
-   "note": "gptr's function call keeps only a marker while pyptr keeps the image, except when the result also has structured content."
+   "note": "gptr's function call keeps only a marker while pyptr keeps the image, also beside structured content."
   },
   {
    "feature": "Exposure modes for the model",
@@ -144,7 +144,7 @@
   {
    "feature": "Model code cannot change the MCP configuration",
    "gptr": "needs a person's approval except in yolo (ext_control_guard)",
-   "pyptr": "always refused with 'Ask the user to run it' (_mcp/config.py _refuse_agent)",
+   "pyptr": "always refused with 'Ask the user to run it' (_mcp/config.py, _config.refuse_agent)",
    "status": "adapted",
    "note": "pyptr is stricter: gptr's agent can add a server after a yes, pyptr's agent can only tell the user the line to run."
   },

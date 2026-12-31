@@ -9,14 +9,12 @@ import hashlib
 import html
 import http.client
 import importlib.util
-import io
-import itertools
+import json
 import logging
 import os
-import pickle
-import pickletools
 import re
 import secrets
+import shutil
 import socket
 import symtable
 import sys
@@ -27,13 +25,13 @@ import traceback
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import FunctionType, ModuleType
+from types import ModuleType
 from typing import Any, overload
 from urllib.parse import parse_qs, urlsplit
 
-from . import _config, _describe, _gate, _lane, _store, _text, _ui, _workspace
+from . import _config, _gate, _lane, _store, _text, _ui, _workspace
 from ._errors import ConfigError, Denied, PermissionDenied, PyptrError, SetupError
-from ._redact import child_env, is_secret_name, redact
+from ._redact import child_env, redact
 
 START_LIMIT = 30  # seconds until the server is up, and until it answers
 PAGE_LIMIT = 20  # seconds for the page to load, and then to become idle
@@ -41,14 +39,14 @@ STOP_LIMIT = 5  # seconds for the requests that are running
 PAGE_SIZE = {"width": 1000, "height": 700}
 ERROR_LIMIT = 10
 ERROR_TOKENS = 500
-KEEP_LIMIT = 200_000_000  # bytes of the objects kept with one version
-LOST_TEXT = "{} is not kept with this version ({}): opened again, the app uses what the session has then."
+LOAD_HINT = "Load the objects, for example by replaying the notebook, then open it again."
 INSTALL_TEXT = 'pip install "pyptr[app]"'
 ID_TEXT = (
     "`id` must be 1-63 lower-case letters, digits or '-', start with a letter or a digit, and not be a Windows device "
     "name (con, aux, nul, prn, com1-com9, lpt1-lpt9)."
 )
 _ID = re.compile(r"(?!(con|prn|aux|nul|com[1-9]|lpt[1-9])$)[a-z0-9][a-z0-9-]{0,62}")
+_UNDEFINED = re.compile(r"\bname '\w+' is not defined")
 _CHECKS = ("parse", "launch", "http", "session")
 ONE_SHINY_TEXT = (
     "Shiny can run one app at a time in a Python process, and {0} is running. To stop it: "
@@ -56,7 +54,7 @@ ONE_SHINY_TEXT = (
 )
 _running: dict[str, Artifact] = {}
 _shiny: Artifact | None = None  # the last Shiny app
-_replacing = threading.Lock()
+_replacing = _lane.fork_safe(threading.Lock())
 _serving = _lane.Mark("pyptr_serving", False)  # on the threads of the servers
 
 
@@ -79,6 +77,8 @@ class Artifact:
     notes: list[str] = field(default_factory=list)
     screenshot: Path | None = None
     _server: Any = field(default=None, repr=False)
+    _door: Any = field(default=None, repr=False)
+    _hint: str | None = field(default=None, repr=False)  # for a name that the app does not find
     _thread: threading.Thread | None = field(default=None, repr=False)
 
     @property
@@ -107,6 +107,8 @@ class Artifact:
         if (text := _clean(text)) not in self.errors:
             self.errors.append(text)
             del self.errors[:-ERROR_LIMIT]
+            if self._hint and self._hint not in self.notes and _UNDEFINED.search(text):
+                self.notes.append(self._hint)
 
     def __str__(self) -> str:
         where = (self.url if self.running else None) or (_shown(self.path) if self.path else "")
@@ -149,7 +151,7 @@ def app(
     stop: bool = False,
     launch: bool = True,
 ) -> Artifact:
-    """Serve an app on the live objects of this session, check it, and return its address. This is `peter.app`.
+    """Serve an app on the live objects of this session, check it, and return its address.
 
     The app runs in a thread of this process and listens on 127.0.0.1 only; the address carries a token. Calling it
     again with the same `id` replaces the running app. The app ends with the process.
@@ -158,9 +160,8 @@ def app(
         id: Lower-case letters, digits and '-'.
         app: A Shiny for Python app or any ASGI application. Without it, the file `app.py` in
             `.pyptr/artifacts/<id>/` is kept as a new version and served. That file assigns `app = App(app_ui,
-            server)` and uses the session's objects by name, as they are when it starts. Copies of those objects
-            are kept with the version, up to 200 MB, so that `pyptr.artifacts()` can serve it again as it was, also
-            in a new Python process. A file `page.html` is served as it is when there is no `app.py`.
+            server)` and uses the session's objects by name, as they are when it starts. A version keeps the file and
+            not the objects. A file `page.html` is served as it is when there is no `app.py`.
         title: A short title for the listing.
         port: The port. The default is a free one.
         open: Open the app in the browser. The default is to do so when a person is here.
@@ -199,13 +200,15 @@ def artifacts(id: str | None = None, *, open: bool = False, stop: bool = False, 
         id: The app. Without it, all apps of the project and of this process are listed.
         open: Open it in the browser. An app that is not running is started again from its current version.
         stop: Stop it.
-        version: Serve this version, with the objects kept with it, and make it the current one.
+        version: Serve this version, on the objects that the session has now, and make it the current one.
 
     Returns:
         One dict per app (id, title, url, version, running), which prints as a table, or the `Artifact` of `id`.
 
     Raises:
         ValueError: There is no such app or version, or the arguments do not go together.
+        ConfigError: The version was not made by pyptr on this computer, or was changed since.
+        PyptrError: The app did not start.
 
     Examples:
         >>> pyptr.artifacts("markers", version=2)
@@ -258,7 +261,7 @@ def _shown(path: Path) -> str:
 
 def _file(folder: Path) -> Path:
     page = folder / "page.html"
-    return page if page.is_file() and not (folder / "app.py").is_file() else folder / "app.py"
+    return page if os.path.isfile(page) and not os.path.isfile(folder / "app.py") else folder / "app.py"
 
 
 def _find(id: str) -> Artifact:
@@ -276,15 +279,16 @@ def _find(id: str) -> Artifact:
 
 
 def _version(id: str, stored: Mapping[str, Any], number: int) -> dict[str, Any]:
-    for row in stored.get("versions", ()):
-        if row["n"] == number:
-            return row
+    try:
+        for row in stored.get("versions", ()):
+            if row["n"] == number:
+                return row
+    except (KeyError, TypeError):
+        raise ConfigError(f"{artifacts_dir() / id / 'artifact.json'} is damaged.") from None
     raise ValueError(f"Artifact {id} has no version {number}.")
 
 
 def _listing() -> list[dict[str, Any]]:
-    from ._mcp.namespace import Listing
-
     found, unreadable = dict(_running), []
     for file in artifacts_dir().glob("*/artifact.json"):
         id = file.parent.name
@@ -292,7 +296,7 @@ def _listing() -> list[dict[str, Any]]:
             found.setdefault(id, _find(id))
         except (ConfigError, ValueError):
             unreadable.append(id)
-    rows = Listing(
+    rows = _text.Listing(
         {"id": a.id, "title": a.title, "url": a.url if a.running else None, "version": a.version, "running": a.running}
         for _, a in sorted(found.items())
     )
@@ -301,8 +305,8 @@ def _listing() -> list[dict[str, Any]]:
     return rows
 
 
-def _write(artifact: Artifact, keep: Callable[[Path], None] | None = None, **facts: Any) -> None:
-    """Write the version, its checks and `facts` to artifact.json. `keep` lets undo save the file first."""
+def _write(artifact: Artifact) -> None:
+    """Write the version and its checks to artifact.json. It becomes the current one when it is new or has started."""
     assert artifact.path
     file = artifact.path.with_name("artifact.json")
     now = _store.now()
@@ -311,14 +315,37 @@ def _write(artifact: Artifact, keep: Callable[[Path], None] | None = None, **fac
         stored.setdefault("id", artifact.id)
         stored.setdefault("created", now)
         versions = stored.setdefault("versions", [])
-        if all(row["n"] != artifact.version for row in versions):
-            versions.append({"n": artifact.version, "created": now})
-        _version(artifact.id, stored, artifact.version).update(checks=artifact.checks, **facts)
-        stored.update(title=artifact.title, current=artifact.version, updated=now)
+        try:
+            row = _version(artifact.id, stored, artifact.version)
+        except ValueError:
+            versions.append(row := {"n": artifact.version, "created": now})
+            stored["current"] = artifact.version
+        row["checks"] = artifact.checks
+        stored.update(title=artifact.title, updated=now)
+        if artifact.checks["launch"]:
+            stored["current"] = artifact.version
 
-    if keep:
-        keep(file)
     _config.update_object(file, change, private=False)
+
+
+def _digest(id: str, number: int, source: str) -> str:
+    return hashlib.sha256(json.dumps([id, number, source]).encode()).hexdigest()
+
+
+def _made_file() -> Path:
+    """Holds the digests of the versions made on this computer, where agent code cannot write."""
+    return _config.home() / "artifacts.json"
+
+
+def _check_made(id: str, number: int, source: str, name: str) -> None:
+    """ConfigError unless pyptr made this version on this computer and its file is unchanged."""
+    if _digest(id, number, source) in _config.read_object(_made_file()).get("made", ()):
+        return
+    raise ConfigError(
+        f'Version {number} of the app "{id}" was not made by pyptr on this computer, or was changed since.',
+        hint=f'Read .pyptr/artifacts/{id}/{name} first. peter.app("{id}") then runs that file on the '
+        "objects of this session.",
+    )
 
 
 def _claim(folder: Path) -> int:
@@ -329,96 +356,6 @@ def _claim(folder: Path) -> int:
             (folder / f"v{number:03d}").mkdir()
             return number
         number += 1
-
-
-# ---------------------------------------------------------------- the objects of a version
-
-
-class _Pickler(pickle.Pickler):
-    """Writes objects that another Python process can load."""
-
-    def reducer_override(self, obj: Any) -> Any:
-        if isinstance(obj, ModuleType):
-            return importlib.import_module, (obj.__name__,)
-        if isinstance(obj, type | FunctionType) and obj.__module__ == "__main__":
-            raise pickle.PicklingError(f"{obj.__qualname__} is defined in the session; define it in app.py")
-        return NotImplemented
-
-
-class _TooLarge(Exception):
-    pass
-
-
-class _Bounded(io.BytesIO):
-    def __init__(self, limit: int) -> None:
-        super().__init__()
-        self.limit = limit
-
-    def write(self, data: Any) -> int:
-        if self.tell() + memoryview(data).nbytes > self.limit:
-            raise _TooLarge
-        return super().write(data)
-
-
-def _from_session(source: str) -> set[str]:
-    """The names that an app file reads and has not bound itself by then. A function reads when the file has run."""
-    bound: set[str] = set()
-    found: set[str] = set()
-    later: set[str] = set()
-    for statement in ast.parse(source).body:
-        tables, reads = [symtable.symtable(ast.unparse(statement), "app.py", "exec")], set()
-        bound_here = {s.get_name() for s in tables[0].get_symbols() if s.is_assigned() or s.is_imported()}
-        for table in tables:
-            reads |= {s.get_name() for s in table.get_symbols() if s.is_referenced() and s.is_global()}
-            tables += table.get_children()
-        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
-            later |= reads
-        else:
-            found |= reads - bound
-        bound |= bound_here
-    return found | later - bound
-
-
-def _keep(
-    source: str, ns: Mapping[str, Any], folder: Path, guard: _gate.Guard
-) -> tuple[dict[str, str], dict[str, str]]:
-    """Save the objects that an app file takes from the session, each content once for all versions. Gives their
-    files by name, and why the others are not kept."""
-    files, lost, left = {}, {}, KEEP_LIMIT
-    for name in sorted(name for name in _from_session(source) & ns.keys() if name != "app" and name[:2] != "__"):
-        buffer = _Bounded(left)
-        try:
-            with _gate.armed(guard):  # objects may bring their own code for this
-                if (_describe.nbytes(ns[name]) or 0) > left:  # known without a copy
-                    raise _TooLarge
-                _Pickler(buffer, 5).dump(ns[name])
-            data = buffer.getvalue()
-            if is_secret_name(name) or _holds_secret(data):
-                raise ValueError("it holds a secret")
-        except _TooLarge:
-            lost[name] = f"a version keeps at most {_describe.size_text(KEEP_LIMIT)}"
-            continue
-        except (Exception, Denied) as error:  # objects fail in every way
-            lost[name] = _clean(_first_line(error) or type(error).__name__)
-            continue
-        left -= len(data)
-        file = folder / f"{hashlib.sha256(data).hexdigest()[:32]}.pickle"
-        if not file.exists():
-            file.parent.mkdir(exist_ok=True)
-            if guard.on_write:
-                guard.on_write(file)
-            part = file.with_suffix(f".{os.getpid()}")
-            part.write_bytes(data)
-            part.replace(file)
-        files[name] = file.name
-    return files, lost
-
-
-def _holds_secret(data: bytes) -> bool:
-    """Whether one of the first texts in an object, such as a client or its settings, is a key."""
-    parts = itertools.islice(pickletools.genops(data), 1_000_000)
-    text = "\n".join(str(value) for _, value, _ in parts if isinstance(value, str))
-    return redact(text) != text
 
 
 # ---------------------------------------------------------------- the static check
@@ -496,24 +433,35 @@ def _publish_file(
     """Serve app.py or page.html as a new version, or a version that was kept."""
     folder = artifacts_dir(create=True) / id
     stored = _config.read_object(folder / "artifact.json")
-    row = {} if version is None else _version(id, stored, version)
-    path = _file(folder / f"v{row['n']:03d}" if row else folder)
+    if version is not None:
+        version = _version(id, stored, version)["n"]
+    path = _file(folder if version is None else folder / f"v{version:03d}")
     if not path.is_file():
         raise ConfigError(f"Artifact {id}: there is no app.py: write {path} first.")
     source = _source(id, path)
+    if version is not None:
+        _check_made(id, version, source, path.name)
     code = source if path.name == "app.py" else ""
     guard = _guard(code, ns)
+    _config._private_dir(folder)
     artifact = Artifact(id, title or stored.get("title") or id, version or _claim(folder), folder / path.name)
-    data, lost = row.get("data", {}), row.get("lost", {})
     if version is None:
-        path = folder / f"v{artifact.version:03d}" / path.name  # runs from the copy, so that errors quote its lines
+        original, path = path, folder / f"v{artifact.version:03d}" / path.name  # errors quote the lines of the copy
         if guard.on_write:
             guard.on_write(path)
-        _config.write_file(path, source)
-        data, lost = _keep(code, ns, folder / "data", guard)
-    artifact.notes += [LOST_TEXT.format(name, why) for name, why in lost.items()]
+        shutil.copyfile(original, path)  # the bytes, whatever encoding the file declares
+    else:
+        artifact._hint = LOAD_HINT
     artifact.checks["parse"] = True
-    _write(artifact, guard.on_write, data=data, lost=lost)
+    if guard.on_write:
+        guard.on_write(folder / "artifact.json")
+    if version is None:
+        _write(artifact)
+        digest = _digest(id, artifact.version, source)
+        try:
+            _config.update_object(_made_file(), lambda stored: stored.setdefault("made", []).append(digest))
+        except ConfigError as error:
+            artifact.notes.append(f"This version cannot be opened again: {error}")
     if folder.parent.parent.name != ".pyptr":
         artifact.notes.append(
             f"Artifact {id} is in a temporary folder ({folder}) that is deleted when Python exits; work in a project "
@@ -523,10 +471,7 @@ def _publish_file(
         return artifact
 
     def load() -> Any:
-        if not code:
-            return _page(source)
-        kept = {name: pickle.loads((folder / "data" / file).read_bytes()) for name, file in row.get("data", {}).items()}
-        return _load(path, source, {**ns, **kept})
+        return _load(path, source, ns) if code else _page(source)
 
     return _launch(artifact, guard, load, port, open)
 
@@ -587,7 +532,7 @@ def _load(path: Path, source: str, ns: Mapping[str, Any]) -> Any:
             importlib.import_module("matplotlib.pyplot")
     sys.modules[module.__name__] = module  # where dataclasses look up the names in annotations
     try:
-        exec(compile(source, str(path), "exec", dont_inherit=True), names)
+        exec(compile(source, str(path), "exec", dont_inherit=True, optimize=0), names)
     finally:
         sys.modules.pop(module.__name__, None)
     if not callable(found := names.get("app")):
@@ -598,7 +543,7 @@ def _load(path: Path, source: str, ns: Mapping[str, Any]) -> Any:
 def _launch(
     artifact: Artifact, guard: _gate.Guard | None, load: Callable[[], Any], port: int | None, open: bool | None
 ) -> Artifact:
-    """Load the app, stop the one it replaces, serve it and check it."""
+    """Load the app, serve it in place of the one it replaces, and check it."""
     from ._tools import active_run
 
     artifact.checks["launch"] = False
@@ -608,14 +553,13 @@ def _launch(
             if guard:
                 guard.ask = guard.on_write = None  # the server's thread stays gated, with nobody to ask
             with _replacing:
-                if old := _running.get(artifact.id):
-                    old._close()
-                _serve(artifact, found, port)
+                _serve(artifact, found, port, _running.get(artifact.id))
     except (Exception, SystemExit, Denied) as error:
         if artifact.version:
             _write(artifact)
         why = _clean(str(error) if isinstance(error, PyptrError) else explain(error))
-        raise PyptrError(f"{artifact._name} did not start (stage launch): {why}") from None
+        hint = artifact._hint if _UNDEFINED.search(why) else None
+        raise PyptrError(f"{artifact._name} did not start (stage launch): {why}", hint=hint) from None
     artifact.checks["launch"] = True
     _check(artifact)
     if artifact.version:
@@ -628,9 +572,12 @@ def _launch(
 
 
 def _open_page(artifact: Artifact) -> None:
+    """Open it with a token that is good once: other users can read the arguments of the browser program."""
     from ._auth import open_browser
 
-    open_browser(artifact.url or "")
+    token = secrets.token_hex(16)
+    artifact._door.once.add(token)
+    open_browser((artifact.url or "").replace(artifact._door.token, token))
 
 
 def explain(error: BaseException) -> str:
@@ -644,18 +591,34 @@ def _clean(text: str) -> str:
     return _text.middle(redact(text), ERROR_TOKENS)[0]
 
 
-def _serve(artifact: Artifact, app: Any, port: int | None) -> None:
-    """Start the server's thread and wait until it is up."""
+def _check_shiny(old: Artifact | None = None) -> None:
+    """Refuse a second Shiny app. `old` will be stopped first."""
+    if _shiny and _shiny is not old and _shiny._thread and _shiny._thread.is_alive():
+        raise PyptrError(ONE_SHINY_TEXT.format(_shiny.id))
+
+
+def _serve(artifact: Artifact, app: Any, port: int | None, old: Artifact | None) -> None:
+    """Stop the old app once nothing stands in the way of the new one, start its thread and wait until it is up."""
     global _shiny
     import uvicorn
 
-    if (shiny := sys.modules.get("shiny")) and isinstance(app, shiny.App):
-        if _shiny and _shiny._thread and _shiny._thread.is_alive():
-            raise PyptrError(ONE_SHINY_TEXT.format(_shiny.id))
-        _shiny = artifact
+    is_shiny = (shiny := sys.modules.get("shiny")) and isinstance(app, shiny.App)
+    if is_shiny:
+        _check_shiny(old)
+    if old and port and urlsplit(old.url or "").port == port:
+        old._close()
     listener = socket.create_server(("127.0.0.1", port or 0))
+    try:
+        if old:
+            old._close()
+        if is_shiny:
+            _check_shiny()  # a request may still hold the old one
+            _shiny = artifact
+    except BaseException:
+        listener.close()
+        raise
     port = listener.getsockname()[1]
-    door = _Door(app, port, artifact._error)
+    door = artifact._door = _Door(app, port, artifact._error)
     config = uvicorn.Config(door, log_config=None, access_log=False, server_header=False, timeout_graceful_shutdown=2)
     logging.getLogger("uvicorn.error").addFilter(_is_not_ours)
     server = artifact._server = uvicorn.Server(config)
@@ -713,6 +676,7 @@ class _Door:
     def __init__(self, app: Any, port: int, report: Callable[[str], None]) -> None:
         self.app, self.report = app, report
         self.token = secrets.token_hex(16)
+        self.once: set[str] = set()  # tokens that are good for one request, which gets the cookie
         self.cookie = f"pyptr_{port}={self.token}"
         self.startup = ""  # why the app failed to start
 
@@ -736,6 +700,9 @@ class _Door:
 
     def _has_token(self, scope: Any) -> bool:
         given = parse_qs(scope["query_string"].decode("latin-1")).get("pyptr_token", [""])[0]
+        if given in self.once:
+            self.once.remove(given)
+            return True
         return secrets.compare_digest(given.encode(), self.token.encode())
 
     def _has_cookie(self, scope: Any) -> bool:
@@ -784,7 +751,11 @@ _STATE_JS = """() => ({
   connected: !window.Shiny || !!(Shiny.shinyapp && Shiny.shinyapp.isConnected()),
   disconnected: !!document.getElementById('shiny-disconnected-overlay'),
   outputs: Array.from(document.querySelectorAll('.shiny-output-error:not(.shiny-output-error-validation)'))
-    .map(e => [e.id, e.textContent.trim()]),
+    .map(e => {
+      const copy = e.cloneNode(true);
+      copy.querySelectorAll('style, script').forEach(x => x.remove());
+      return [e.id, copy.textContent.trim()];
+    }),
 })"""
 
 
@@ -805,6 +776,9 @@ def _look(artifact: Artifact, done: threading.Event) -> None:
         why = _request(url)
         artifact.checks["http"] = not why
         if why:
+            until = time.monotonic() + 1
+            while not artifact.errors and time.monotonic() < until:  # Starlette raises after it has answered HTTP 500
+                time.sleep(0.02)
             artifact.errors.insert(0, f"{artifact._name} failed at stage http: {why}.")
         else:
             _browse(artifact, url, done)
@@ -883,7 +857,7 @@ def _browse(artifact: Artifact, url: str, done: threading.Event) -> None:
             elif not state["connected"]:
                 report(f"the Shiny session did not connect within {PAGE_LIMIT} s")
             file = artifacts_dir() / artifact.id / "run" / f"screenshot-v{artifact.version:03d}.png"
-            file.parent.mkdir(parents=True, exist_ok=True)
+            _config._private_dir(file.parent)
             page.screenshot(path=file)
             artifact.screenshot = file
         except Exception as error:

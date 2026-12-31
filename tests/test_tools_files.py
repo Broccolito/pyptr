@@ -16,9 +16,10 @@ import time
 
 import pytest
 
+import pyptr
 from pyptr._tools import files
 from pyptr._tools.files import edit, read, write
-from pyptr._types import Image
+from pyptr._types import Image, Text
 
 posix = pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes and links")
 not_root = pytest.mark.skipif(hasattr(os, "getuid") and os.getuid() == 0, reason="root may do everything")
@@ -223,6 +224,46 @@ def test_read_damaged_image():
     assert len(result.content) == 1
 
 
+def test_an_image_of_a_tool_becomes_one_that_providers_accept():
+    png = picture("PNG")
+    assert files.accepted_image(Image(png, "image/x-any")) == Image(png, "image/png")
+    assert files.accepted_image(Image(picture("BMP"), "image/png")).media_type == "image/png"
+    for data in (b"<svg/>", b"", png[:20]):
+        assert files.accepted_image(Image(data, "image/svg+xml")).text == (
+            f"[image/svg+xml, {len(data)} bytes, not shown]"
+        )
+
+
+@pytest.mark.parametrize("kind", ["PNG", "JPEG", "GIF", "WEBP"])
+def test_an_image_that_is_cut_off_is_not_sent(kind, monkeypatch):
+    """A provider would refuse the request, and every later one of the conversation."""
+    data = picture(kind, (60, 60))
+    monkeypatch.setitem(sys.modules, "PIL", None)  # which may mend it, or is not there
+    for whole in (data, data + b"\0\0"):
+        assert files.accepted_image(Image(whole, "image/x-any")) == Image(whole, f"image/{kind.lower()}")
+    for cut in (data[: len(data) // 2], data[:-4]):
+        assert isinstance(files.accepted_image(Image(cut, f"image/{kind.lower()}")), Text)
+
+
+def test_the_end_of_an_image_is_looked_for_where_it_ends(monkeypatch):
+    """The bytes of an end mark can also stand in the middle: in the preview inside a photo, and by chance."""
+    gif, jpeg = (picture(kind, (600, 400), noise=True) for kind in ("GIF", "JPEG"))
+    small = b"Exif\0\0" + picture("JPEG", (16, 12))
+    photo = jpeg[:2] + b"\xff\xe1" + (len(small) + 2).to_bytes(2, "big") + small + jpeg[2:]
+    monkeypatch.setitem(sys.modules, "PIL", None)
+    for whole, kind, end in ((gif, "image/gif", b"\0;"), (photo, "image/jpeg", b"\xff\xd9")):
+        cut = whole[: len(whole) // 2]
+        assert end in cut
+        assert files.accepted_image(Image(whole, kind)) == Image(whole, kind)
+        assert isinstance(files.accepted_image(Image(cut, kind)), Text)
+
+
+def test_read_an_image_that_is_cut_off():
+    result = read(put("a.png", picture("PNG", (60, 60))[:-30]))
+    assert "[Image omitted: could not be converted" in result.text
+    assert len(result.content) == 1
+
+
 def test_images_without_pillow(monkeypatch):
     small, large = picture("JPEG"), picture("JPEG", (3000, 10))
     monkeypatch.setattr(files.importlib.util, "find_spec", lambda name: None)
@@ -299,6 +340,14 @@ def test_edit_errors_change_nothing(edits, message):
     assert get("p") == b"one two two"
 
 
+@pytest.mark.parametrize("old", ["  }\n  }", "  }  \n  }"])
+def test_a_text_that_occurs_twice_with_an_overlap_is_refused(old):
+    text = "a {\n  }\n  }\n  }\n"
+    result = edit(put("p", text), one(old, "  X"))
+    assert result.text.startswith("Found 2 occurrences of the text in p.")
+    assert get("p") == text.encode()
+
+
 def test_edit_files_that_cannot_be_edited():
     assert edit("none", one("a", "b")).text == "Could not edit file: none. Error code: ENOENT."
     assert edit(".", one("a", "b")).text == "Could not edit file: .. Error code: EISDIR."
@@ -316,7 +365,7 @@ def test_fuzzy_edit_changes_only_the_match():
     put("p", "say \u201chi\u201d \u2013 now   \nnext\u00a0line \u201ckeep\u201d\t\nend  \n")
     result = edit("p", one('"hi" - now\nnext line', "bye"))
     assert get("p").decode() == "say bye \u201ckeep\u201d\t\nend  \n"
-    assert "[matched after whitespace, quote or dash normalisation]\n--- p\n+++ p\n@@" in result.text
+    assert "[matched after whitespace, quote or dash normalization]\n--- p\n+++ p\n@@" in result.text
 
 
 def test_fuzzy_edit_at_line_ends():
@@ -509,6 +558,71 @@ def test_write_modes_and_links():
     assert "it names no file" in write("dangling", "x").text
 
 
+@posix
+@not_root
+def test_a_file_in_a_folder_that_is_not_writable_is_written_in_place():
+    os.mkdir("ro")
+    put("ro/f", "one, and more")
+    inode = os.stat("ro/f").st_ino
+    os.chmod("ro", 0o555)
+    try:
+        assert not edit("ro/f", one("one, and", "no")).is_error
+        assert get("ro/f") == b"no more"
+        assert not write("ro/f", "x").is_error
+        assert get("ro/f") == b"x"
+        assert write("ro/new", "x").is_error
+    finally:
+        os.chmod("ro", 0o755)
+    assert os.stat("ro/f").st_ino == inode
+    assert os.listdir("ro") == ["f"]
+
+
+@pytest.mark.parametrize("code", [errno.EBUSY, errno.EPERM])
+def test_a_file_that_cannot_be_renamed_over_is_written_in_place(monkeypatch, code):
+    def mounted(*_):
+        raise OSError(code, "no")
+
+    put("p", "one")
+    monkeypatch.setattr(files.os, "replace", mounted)
+    assert not edit("p", one("one", "x")).is_error
+    assert get("p") == b"x"
+    assert not [name for name in os.listdir() if name.endswith(".tmp")]
+
+
+@pytest.mark.parametrize("as_code", [False, True])
+def test_what_is_written_in_place_can_be_undone(monkeypatch, as_code):
+    """Undo holds a link to a file that is to be replaced; the text written in place must not reach it."""
+    replace = os.replace
+
+    def mounted(old, new):
+        if os.path.basename(new) == "p":
+            raise OSError(errno.EBUSY, "no")
+        replace(old, new)
+
+    put("p", "one")
+    monkeypatch.setattr(files.os, "replace", mounted)
+    tool = {"name": "write", "args": {"path": "p", "content": "x"}}
+    code = {"name": "python", "args": {"code": "peter.write('p', 'x')"}}
+    model = pyptr.fake([code if as_code else tool, "ok"])
+    session = pyptr.peter("Go", ns={"peter": pyptr.peter}, model=model, mode="yolo", quiet=True)
+    assert get("p") == b"x"
+    session.rewind()
+    assert get("p") == b"one"
+
+
+@posix
+def test_a_file_that_is_replaced_keeps_its_group():
+    put("p", "one")
+    other = next((group for group in os.getgroups() if group != os.stat("p").st_gid), None)
+    if other is None:
+        pytest.skip("the user has one group")
+    os.chown("p", -1, other)
+    os.chmod("p", 0o664)
+    assert not write("p", "x").is_error
+    assert os.stat("p").st_gid == other
+    assert stat.S_IMODE(os.stat("p").st_mode) == 0o664
+
+
 def test_tool_texts():
     assert files.READ_TEXT.startswith("Read the contents of a file. Supports text files and images")
     assert files.EDIT_SCHEMA["properties"]["edits"]["items"]["required"] == ["oldText", "newText"]
@@ -584,9 +698,9 @@ def test_loose_edits_keep_every_other_character():
 
 def test_loose_matching_of_a_large_file_is_quick():
     put("p", "\u6f22\u5b57\uff0c\u201cx\u201d\n" * 300_000 + "end\n")
-    begun = time.perf_counter()
+    begun = time.process_time()
     assert not edit("p", one("end", "fin")).is_error
-    assert time.perf_counter() - begun < 10
+    assert time.process_time() - begun < 10
 
 
 def test_write_looks_only_at_the_start_of_a_large_file(monkeypatch):

@@ -8,19 +8,22 @@ from __future__ import annotations
 
 import io
 import re
-import unicodedata
 from collections import deque
 from collections.abc import Callable
+from functools import partial
+from itertools import zip_longest
 
 from markdown_it import MarkdownIt
 from pygments.token import Comment, Keyword, Name, Number, String, Token
 from rich.cells import cell_len
-from rich.console import Console, ConsoleRenderable, RichCast
+from rich.console import Console, ConsoleRenderable, JustifyMethod, RichCast
 from rich.padding import Padding
 from rich.style import Style
 from rich.syntax import ANSISyntaxTheme, Syntax
 from rich.table import Table
 from rich.text import Text
+
+from .._ui import safe
 
 RED, BLUE, GOLD, DIM = "#b85450", "#4f81b6", "#d9a53a", "#878787"
 WIDTH = 100  # of prose, without the margin
@@ -41,17 +44,6 @@ _STYLES = {"strong": "bold", "em": "italic", "s": "strike", "link": BLUE}
 _FENCE = re.compile(r"\s*(`{3,}(?!.*`)|~{3,})\s*([\w+-]*)")
 PLAN = "<proposed_plan>", "</proposed_plan>"  # rows of their own around the plan of plan mode
 _BLOCK = re.compile(r"(\s*)(#{1,6} |> ?|[-*+] |\d+[.)] )?(.*)")
-
-
-def clean(text: str) -> str:
-    """Text with its control, direction and invisible characters as visible codes: it cannot drive the terminal."""
-    text = text.replace("\r\n", "\n")
-    if text.replace("\n", "").replace("\t", "").isprintable():
-        return text
-    return "".join(
-        c if c in "\n\t\u200c\u200d" or unicodedata.category(c) not in ("Cc", "Cf", "Cs") else f"<U+{ord(c):04X}>"
-        for c in text
-    )
 
 
 def code(text: str, language: str = "python") -> Text:
@@ -104,13 +96,13 @@ class MarkdownStream:
 
     @property
     def live(self) -> str:
-        line = clean(self.line.removesuffix("\r"))
+        line = safe(self.line.removesuffix("\r"))
         raw = bool(self.table) or (line.startswith("|") and not self.fence)
         block = Text("\n".join([*self.table, line]), no_wrap=True) if raw else self._block(line)
         return render(block, self.width(), whole=False).rstrip("\n") if line or raw else ""
 
     def _line(self, line: str) -> str:
-        line = clean(line.removesuffix("\r"))
+        line = safe(line.removesuffix("\r"))
         if line.strip() in PLAN:
             return ""
         if not self.fence and line.startswith("|"):
@@ -155,11 +147,13 @@ class MarkdownStream:
         if not cells:
             return ""
         grid = Table(box=None, pad_edge=False, padding=(0, 2, 0, 0), header_style="bold")
-        for name in cells[0]:
-            grid.add_column(inline(name))
-        for row in cells[1:]:
-            if not all(re.fullmatch(r":?-+:?", c) for c in row):
-                grid.add_row(*(inline(c) for c in row[: len(cells[0])]))
+        ruled = len(cells) > 1 and all(re.fullmatch(r":?-+:?", cell) for cell in cells[1])
+        marks = cells[1] if ruled else []  # they say how each column is aligned
+        for name, mark in zip_longest(cells[0], marks[: len(cells[0])], fillvalue=""):
+            side: JustifyMethod = "left" if mark[-1:] != ":" else "center" if mark[0] == ":" else "right"
+            grid.add_column(inline(name), overflow="fold", justify=side)
+        for row in cells[1 + ruled :]:
+            grid.add_row(*(inline(c) for c in row[: len(cells[0])]))
         return render(grid, self.width())
 
 
@@ -170,7 +164,11 @@ def render(renderable: ConsoleRenderable | RichCast, width: int = WIDTH, margin:
     Else no row is wider than `width`, and code is cut there.
     """
     out, width = io.StringIO(), min(width, WIDTH + margin)
-    console = Console(file=out, force_terminal=True, width=width, highlight=False)
+    # Without a height rich takes 80 columns where TERM is dumb, and cuts the rest of a row.
+    make = partial(Console, file=out, force_terminal=True, force_jupyter=False, width=width, height=25, highlight=False)
+    console = make()
+    if console.color_system == "standard":  # TERM=xterm or screen, which show the 256 colours of the input line too
+        console = make(color_system="256")
     if whole and isinstance(renderable, Text):
         rows: list[Text] = []
         room = max(1, width - margin)

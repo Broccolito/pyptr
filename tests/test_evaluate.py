@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import collections
 import contextvars
 import gc
 import inspect
@@ -10,6 +11,7 @@ import logging
 import os
 import re
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -25,14 +27,6 @@ from pyptr._evaluate import evaluate, real_stdout, result_text
 
 os.environ["MPLCONFIGDIR"] = os.path.join(tempfile.gettempdir(), "pyptr-tests-matplotlib")  # its font cache is slow
 SOURCE = os.path.dirname(os.path.dirname(_evaluate.__file__))
-
-
-@pytest.fixture(autouse=True)
-def ctrl_c():
-    """A shell starts background jobs with SIGINT ignored."""
-    before = signal.signal(signal.SIGINT, signal.default_int_handler)
-    yield
-    signal.signal(signal.SIGINT, before)
 
 
 def ev(code, ns=None, **options):
@@ -79,6 +73,27 @@ def test_last_expression(code, shown):
     run = ev(code, ns)
     assert (run.status, run.output) == ("ok", shown)
     assert "__doc__" not in ns
+
+
+def test_asserts_run_also_under_python_o():
+    code = (
+        "from pyptr._evaluate import evaluate\nr = evaluate(\"total = 3\\nassert total == 4, 'wrong total'\", {})\n"
+        "print(__debug__, r.status, r.n_done, r.output.splitlines()[-1])"
+    )
+    done = subprocess.run(
+        [sys.executable, "-O", "-c", f"import sys; sys.path.insert(0, {SOURCE!r})\n{code}"],
+        capture_output=True,
+        text=True,
+    )
+    assert done.stdout == "False error 1 AssertionError: wrong total\n", done.stderr
+
+
+def test_a_large_dict_is_shown_in_its_own_order():
+    top = {f"k{i:04}": i for i in reversed(range(2000))}
+    assert ev("top", {"top": top}).output.startswith("{'k1999': 1999, 'k1998': 1998, ")
+    assert ev("rows", {"rows": [{"b": 1, "a": 2}] * 1001}).output.startswith("[{'b': 1, 'a': 2}, ")
+    assert ev("s", {"s": set(range(2000))}).output.endswith(", ...}\n")
+    assert ev("top", {"top": top}).output.endswith(", ...}\n")
 
 
 def test_value():
@@ -154,7 +169,14 @@ def test_traceback_of_earlier_call_and_getsource():
     ev("def g():\n    raise KeyError('k')", ns)
     assert "raise KeyError('k')" in ev("g()", ns).output
     assert "raise KeyError" in ev("import inspect\ninspect.getsource(g)", ns).output
-    assert ns["g"].__code__.co_filename.startswith(_evaluate.CODE_PREFIX)
+    assert ns["g"].__code__.co_filename.startswith(_lane.CODE_PREFIX)
+
+
+def test_code_of_the_person_has_a_name_of_its_own_and_a_traceback():
+    ns = {}
+    run = ev("def f(): 1 / 0\nf()", ns, prefix=_lane.PERSON_PREFIX)
+    assert run.output.count('File "<cell-') == 2 and "1 / 0" in run.output and "_evaluate.py" not in run.output
+    assert ns["f"].__code__.co_filename.startswith("<cell-")
 
 
 @pytest.mark.parametrize("code", ["x = ", "a = 1\nreturn 3", "a = 1\nbreak", "a=1\n  b=2", "a = 1\n'\0'", "a = 1\n!ls"])
@@ -177,7 +199,10 @@ def test_exits_and_the_keyboard():
     for code in ("raise SystemExit(3)", "import sys; sys.exit(1)", "quit()", "exit()", "breakpoint()"):
         assert ev(code).status == "error", code
     for code in ("input('? ')", "import sys\nsys.stdin.read()", "import sys\nlist(sys.stdin)"):
-        assert "Agent code cannot read the keyboard" in ev(code).output, code
+        assert "Write the value into the code" in ev(code).output, code  # the person's own, after `!` in the chat
+        with _lane.agent_code():
+            assert "Agent code cannot read the keyboard" in ev(code).output, code
+    assert "Code that runs here cannot open a debugger" in ev("breakpoint()").output  # also after `!` in the chat
     assert not sys.__stdin__ or not sys.__stdin__.closed
 
 
@@ -325,6 +350,19 @@ def test_everything_is_put_back():
     assert before == state()
 
 
+def test_the_streams_are_put_back_after_a_nested_call_inside_a_redirect():
+    before = sys.stdout, sys.stderr
+    code = """
+import contextlib, io
+with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(out):
+    evaluate("print(1)", {})
+    print("kept")
+out.getvalue()
+"""
+    assert ev(code, {"evaluate": evaluate}).value == "kept\n"
+    assert (sys.stdout, sys.stderr) == before
+
+
 def test_two_threads_and_the_user(capsys):
     code = "import time\nfor i in range(40):\n    print(tag, i)\n    time.sleep(.001)"
     runs = [None, None]
@@ -395,6 +433,114 @@ subprocess.run(['echo', 'six'], stdout=sys.stdout, stderr=sys.stderr);
     assert capfd.readouterr().out == ""
 
 
+def test_the_output_of_child_processes_keeps_its_place_inside_a_statement():
+    code = """
+import subprocess
+for n in "ab":
+    print("file", n)
+    subprocess.run(["echo", "content of " + n])
+    print("read", n)
+    subprocess.run(["echo", "more"])
+"""
+    assert ev(code).output == "".join(f"file {n}\ncontent of {n}\nread {n}\nmore\n" for n in "ab")
+
+
+def test_child_processes_of_agent_code_carry_a_mark(monkeypatch):
+    monkeypatch.setenv("OWN", "1")
+    code = """
+import os, subprocess, sys
+command = [sys.executable, "-c", "import os; print(os.environ.get('PYPTR_AGENT'), os.environ.get('OWN'))"]
+subprocess.run(command)
+subprocess.run(command, env=dict(os.environ))
+subprocess.run(command, env={"PATH": os.environ["PATH"]})
+subprocess.Popen(command, -1, None, None, None, None, None, True, False, None, {"OWN": "2"}).wait()
+os.system('echo "$PYPTR_AGENT"');
+"""
+    assert ev(code).output == "1 1\n1 1\n1 None\n1 2\n1\n"
+    assert "PYPTR_AGENT" not in os.environ
+    mine = "import os; print(os.environ.get('PYPTR_AGENT'))"
+    assert subprocess.run([sys.executable, "-c", mine], capture_output=True, text=True).stdout == "None\n"
+
+
+def test_which_reads_of_environment_variables_are_judged(monkeypatch):
+    """Those by a name. A listing gives out its own names, and the gate judges a copy before the code runs."""
+    read = []
+    monkeypatch.setattr("pyptr._gate.read_variable", read.append)
+    monkeypatch.setenv("LAB_API_KEY", "q8Vt-abcdefgh")
+    before = type(os.environ)
+    ns = {"n": "LAB_API_KEY", "p": "LAB"}
+    ev("import os, shutil", ns)
+    for code in (
+        "os.environ['LAB_API_KEY']",
+        "os.environ[n]",
+        "for each in [n]: os.environ.get(each)",
+        "(lambda name: os.getenv(name))(n)",
+        "os.environ[f'{p}_API_KEY']",
+        "os.environ.get(key=n)",
+        "os.path.expandvars('$LAB_API_KEY')",
+        "getattr(os, 'environ')[n]",
+        "os.environb[n.encode()]",
+        "env = dict(os.environ); os.environ[n]",
+    ):
+        read.clear()
+        assert ev(code, ns).status == "ok" and read == ["LAB_API_KEY"], code
+    for code in (
+        "os.environ.copy()",
+        "dict(os.environ)",
+        "{**os.environ, 'X': '1'}",
+        "os.environ | {'X': '1'}",
+        "list(os.environ.items()), list(os.environ.values())",
+        "os.environ['LAB_API_KEY'] = 'other'",
+    ):
+        read.clear()
+        assert ev(code, ns).status == "ok" and "LAB_API_KEY" not in read, code
+    assert type(os.environ) is type(os.environb) is before
+    assert os.environ["LAB_API_KEY"] == "other" and "LAB_API_KEY" not in read
+
+
+def test_reads_of_environment_variables_are_judged_after_many_calls(monkeypatch):
+    read = []
+    monkeypatch.setattr("pyptr._gate.read_variable", read.append)
+    monkeypatch.setenv("LAB_API_KEY", "q8Vt-abcdefgh")
+    ns = {"n": "LAB_API_KEY"}
+    for _ in range(600):
+        ev("import os; os.environ.get('HOME')", ns)
+    for _ in range(200_000):
+        os.environ.get("HOME")
+    read.clear()
+    ev("os.environ.get(n)", ns)
+    assert read == ["LAB_API_KEY"]
+
+
+@pytest.mark.parametrize("guard, told", [("if True:", "Use threads"), ("if __name__ == '__main__':", "[1, 2]")])
+def test_a_spawned_worker_does_not_run_the_script_and_its_call_again(tmp_path, guard, told):
+    agent = (
+        "import multiprocessing\nwith multiprocessing.get_context('spawn').Pool(1) as p: r = p.map(abs, [-1, -2])\nr"
+    )
+    script = tmp_path / "script.py"
+    script.write_text(
+        f"import sys\nsys.path.insert(0, {SOURCE!r})\n{guard}\n    print('body', flush=True)\n"
+        f"    from pyptr._evaluate import evaluate\n    print(evaluate({agent!r}, {{}}, timeout=60).output)\n"
+    )
+    done = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=100)
+    assert done.stdout.count("body") == 1 and told in done.stdout, done.stderr
+
+
+def test_the_result_does_not_keep_who_listened():
+    class Listener:
+        def __call__(self, text): ...
+
+    listener = Listener()
+    gone = weakref.ref(listener)
+    gc.disable()
+    try:
+        ev("print(1)", on_output=listener)
+        del listener
+        assert gone() is None
+    finally:
+        gc.enable()
+
+
 def test_child_processes_when_another_package_has_replaced_popen(capfd, monkeypatch):
     start = subprocess.Popen.__init__
     monkeypatch.setattr(subprocess.Popen, "__init__", lambda self, *args, **kwargs: start(self, *args, **kwargs))
@@ -424,6 +570,8 @@ def test_output_of_a_child_that_still_runs():
 def test_no_file_stays_open():
     with pytest.MonkeyPatch.context() as patch:
         left = []
+        patch.setattr(sys, "unraisablehook", lambda unraisable: None)
+        gc.collect()  # what earlier tests left
         patch.setattr(sys, "unraisablehook", left.append)
         ev("import subprocess\nsubprocess.run(['echo', 'one']);")
         gc.collect()
@@ -468,19 +616,19 @@ class R:
     def __repr__(self): return 'R!'
     def _repr_html_(self): return '<b>R</b>'
     def _repr_markdown_(self): return '**R**'
-    def _repr_png_(self): return b'\\x89PNG'
+    def _repr_png_(self): return picture
     def _repr_svg_(self): 1/0
     def _repr_latex_(self): return 'x' * 5000
 R()"""
     monkeypatch.setattr(_evaluate, "RICH_LIMIT", 1000)
-    run = ev(code)
+    run = ev(code, {"__name__": "__main__", "picture": png(1)})
     assert run.output == "R!\n" and run.outputs[0]["data"] == {
         "text/plain": "R!",
         "text/html": "<b>R</b>",
         "text/markdown": "**R**",
-        "image/png": base64.b64encode(b"\x89PNG").decode(),
+        "image/png": base64.b64encode(png(1)).decode(),
     }
-    assert [(i.data, i.media_type) for i in run.images] == [(b"\x89PNG", "image/png")]
+    assert [(i.data, i.media_type) for i in run.images] == [(png(1), "image/png")]
     assert set(ev("R", {"R": type("R", (), {"_repr_html_": lambda s: "x"})}).outputs[0]["data"]) == {"text/plain"}
 
 
@@ -550,6 +698,20 @@ def test_await_in_a_plain_process():
     assert run.status == "error" and "_evaluate.py" not in run.output and "asyncio/" not in run.output
 
 
+def test_a_script_whose_agent_code_awaits_ends_without_a_message():
+    code = (
+        "import gc, threading\nfrom pyptr._evaluate import _loops, evaluate\nkept = []\n"
+        "def run(): print(evaluate('import asyncio\\nawait asyncio.sleep(0, 1)', {}).output); "
+        "kept.append(_loops.kept[0].loop)\n"
+        "run()\nthread = threading.Thread(target=run); thread.start(); thread.join(); gc.collect()\n"
+        "print([loop.is_closed() for loop in kept])"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", f"import sys; sys.path.insert(0, {SOURCE!r})\n{code}"], capture_output=True, text=True
+    )
+    assert (done.stdout, done.stderr) == ("1\n\n1\n\n[False, True]\n", "")
+
+
 def test_await_in_a_running_loop():
     async def main():
         ns = {"marked": _lane.in_agent}
@@ -571,6 +733,20 @@ def test_await_in_a_running_loop():
             assert ev(code, ns, timeout=0.1).status == "timeout"
 
     asyncio.run(main())
+
+
+def test_an_object_bound_to_its_thread_in_code_that_awaits():
+    async def main():
+        ns = {"c": sqlite3.connect(":memory:")}
+        assert (
+            "runs on another thread here"
+            in ev("import asyncio\nawait asyncio.sleep(0)\nc.execute('select 1')", ns).output
+        )
+        assert ev("c.execute('select 1').fetchone()", ns).value == (1,)
+        ns["c"].close()
+
+    asyncio.run(main())
+    assert "another thread here" not in ev("raise ValueError('created in a thread')").output
 
 
 def test_a_sub_agent_awaits_inside_code_that_awaits():
@@ -676,6 +852,83 @@ def test_cancel_reaches_code_in_another_thread():
     assert runs[0].status == "interrupt"
 
 
+def handler(marks, seconds=0.01):
+    def on_output(text):
+        marks.append("begin")
+        time.sleep(seconds)
+        marks.append("end")
+
+    return on_output
+
+
+ENDLESS = "while True: print('x')"
+
+
+@pytest.mark.parametrize("where", ["main", "thread"])
+@pytest.mark.parametrize("code", [ENDLESS, "import asyncio\nawait asyncio.sleep(0)\n" + ENDLESS])
+def test_a_stop_waits_for_the_end_of_the_output_handler(where, code):
+    runs, marks = [], []
+
+    def work():
+        runs.append(ev(code, timeout=0.1, on_output=handler(marks)))
+
+    if where == "main":
+        work()
+    else:
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+        thread.join(20)
+    assert runs[0].status == "timeout" and runs[0].elapsed < 10
+    assert marks[-1] == "end" and marks.count("begin") == marks.count("end") > 1
+
+
+def test_a_stop_of_the_outer_call_waits_for_the_output_handler_of_the_inner_one():
+    marks = []
+    ns = {"evaluate": evaluate, "on_output": handler(marks)}
+    assert ev(f"evaluate({ENDLESS!r}, {{}}, on_output=on_output)", ns, timeout=0.1).status == "timeout"
+    assert marks[-1] == "end" and marks.count("begin") == marks.count("end") > 1
+
+
+def test_what_cleanup_prints_is_not_stopped_again():
+    code = "import time\ntry: time.sleep(60)\nfinally:\n    print('closing')\n    closed = True"
+    run = ev(code, ns := {}, timeout=0.1, on_output=handler([]))
+    assert (run.status, run.output, ns.get("closed")) == ("timeout", "closing\n", True)
+
+
+def test_ctrl_c_waits_for_the_output_handler_and_a_second_one_does_not():
+    def press(*after):
+        for seconds in after:
+            threading.Timer(seconds, signal.pthread_kill, (threading.main_thread().ident, signal.SIGINT)).start()
+
+    marks = []
+    press(0.1)
+    with pytest.raises(KeyboardInterrupt) as caught:
+        ev(ENDLESS, on_output=handler(marks))
+    assert caught.value.result.status == "interrupt" and marks.count("begin") == marks.count("end") > 1
+    marks.clear()
+    press(0.1, 0.2)
+    with pytest.raises(KeyboardInterrupt) as caught:
+        ev(ENDLESS, on_output=handler(marks, 30))
+    assert caught.value.result.elapsed < 20 and marks == ["begin"]
+
+
+def test_a_stop_goes_on_when_the_loop_of_the_caller_is_closed():
+    """Code that catches the first stop gets another one."""
+    loop = asyncio.new_event_loop()
+    ready, runs = threading.Event(), []
+    code = "import time\nn = 0\nready.set()\nwhile n < 2:\n    try:\n        while True: time.sleep(.01)\n    except BaseException: n += 1\nn = 9"
+
+    def work():
+        run = _evaluate._Evaluation(code, {"ready": ready}, None, None, loop, _lane.CODE_PREFIX)
+        runs.append(run.run(0.1)[0])
+
+    loop.close()
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    thread.join(20)
+    assert runs and runs[0].status == "timeout" and runs[0].n_done == 4
+
+
 def test_ctrl_c_is_raised_with_the_result():
     pressed = []
 
@@ -724,7 +977,7 @@ def test_ctrl_c_during_our_own_work_waits_for_its_end(monkeypatch):
 def test_a_stop_press_before_the_code_starts_can_be_taken_back(monkeypatch):
     """As in Jupyter, where the stop button opens a box and Enter goes on."""
     pressed = []
-    signal.signal(signal.SIGINT, lambda *args: pressed.append(1))
+    before = signal.signal(signal.SIGINT, lambda *args: pressed.append(1))
     snapshot = _evaluate._workspace.snapshot
 
     def press(ns):
@@ -734,14 +987,23 @@ def test_a_stop_press_before_the_code_starts_can_be_taken_back(monkeypatch):
         return snapshot(ns)
 
     monkeypatch.setattr(_evaluate._workspace, "snapshot", press)
-    run = ev("x = 1\nx + 1")
+    try:
+        run = ev("x = 1\nx + 1")
+    finally:
+        signal.signal(signal.SIGINT, before)
     assert (run.status, run.output, pressed) == ("ok", "2\n", [1])
 
 
-def test_a_stop_press_before_code_that_awaits_starts(monkeypatch):
+@pytest.mark.parametrize("this_thread", ["waits", "begins to wait", "starts the other"])
+def test_a_stop_press_before_code_that_awaits_starts(monkeypatch, this_thread):
     """Where a loop runs already, as in Jupyter, the code runs in another thread than the one a signal reaches."""
     import asyncio
 
+    if this_thread == "begins to wait":  # then the signal does not wake it, as here one that another thread gets
+        monkeypatch.setattr(signal, "pthread_kill", lambda _, number: (time.sleep(0.5), signal.raise_signal(number)))
+    elif this_thread == "starts the other":
+        start = threading.Thread.start
+        monkeypatch.setattr(threading.Thread, "start", lambda thread: (start(thread), time.sleep(0.5)))
     snapshot = _evaluate._workspace.snapshot
     presses = [signal.SIGINT]
 
@@ -760,6 +1022,7 @@ def test_a_stop_press_before_code_that_awaits_starts(monkeypatch):
     result = loop.run_until_complete(call())
     loop.close()
     assert result.status == "interrupt" and result.elapsed < 50
+    assert not [thread for thread in threading.enumerate() if thread.name.startswith("ThreadPool")]
 
 
 @pytest.mark.parametrize("timeout", ["a", -1, float("nan")])
@@ -777,19 +1040,49 @@ def test_a_timeout_that_limits_nothing_is_refused(timeout):
     reason="without the GIL the thread moves on between the look at it and the stop",
 )
 def test_a_stop_leaves_no_import_locked():
-    code = "import sys\nwhile True:\n    sys.modules.pop('colorsys', None)\n    import colorsys\n    sum(range(20000))"
+    """It never lands in the import system, except at the start of a function there: see the next test."""
+    done = python(  # apart, as a lock that is kept hangs every later import
+        """
+import os, threading
 
-    def work():
-        for i in range(40):
-            evaluate(code, {}, timeout=0.001 + i % 5 / 1000)
+inside = []
+sys.setswitchinterval(1e-6)
 
-    threads = [threading.Thread(target=work, daemon=True) for _ in range(3)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(60)
-    assert not any(thread.is_alive() for thread in threads)
-    assert ev("import colorsys").status == "ok"
+def work(name):
+    code = f"import importlib._bootstrap as b\\nwhile True:\\n    b._lock_unlock_module({name!r})\\n    sum(range(1000))"
+    for _ in range(40):
+        tb = evaluate(code, {}, timeout=.001).error.__traceback__  # None when it was stopped before it began
+        while tb and tb.tb_next:
+            tb = tb.tb_next
+        if tb and "importlib" in tb.tb_frame.f_code.co_filename and tb.tb_lineno != tb.tb_frame.f_code.co_firstlineno:
+            inside.append(tb.tb_frame.f_code.co_name)
+
+threads = [threading.Thread(target=work, args=(name,), daemon=True) for name in "abc"]
+for thread in threads: thread.start()
+for thread in threads: thread.join(30)
+print(inside, sum(thread.is_alive() for thread in threads), flush=True)
+os._exit(0)
+"""
+    )
+    assert done == "[] 0\n"
+
+
+def test_the_lock_of_all_imports_is_given_back_after_a_stop():
+    """A stop that was sent while a finder ran can land at the start of the function that gives the lock back."""
+    code = "import _imp\n_imp.acquire_lock()\nwhile True: pass"
+    assert python(f"import _imp\nprint(evaluate({code!r}, {{}}, timeout=.05).status, _imp.lock_held())") == (
+        "timeout False\n"
+    )
+
+
+def test_a_script_whose_code_awaited_ends_without_a_traceback():
+    """Python takes asyncio apart at its end, and the event loop that is kept must be closed before."""
+    call = {"name": "python", "args": {"code": "import asyncio\nawait asyncio.sleep(0)"}}
+    code = f"import pyptr\npyptr.peter('go', model=pyptr.fake([{call}, 'done']))"
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, env=os.environ | {"PYTHONPATH": SOURCE}
+    )
+    assert (done.returncode, done.stderr) == (0, "")
 
 
 def test_interrupted_await_does_not_go_on():
@@ -853,6 +1146,59 @@ def test_large_figures_are_made_smaller(plt):
     assert max(image.open(io.BytesIO(run.images[0].data)).size) <= _config.get("result.image_side")
 
 
+@pytest.mark.parametrize("place", [1.3, 30, 1000])
+def test_a_label_far_outside_does_not_make_a_figure_huge_or_a_line(plt, place):
+    run = ev(f"fig, ax = plt.subplots()\nax.plot([0, 1], [0, 1])\nax.text({place}, 0.5, 'x');", {"plt": plt})
+    size = run.images[0].data[16:24]
+    assert int.from_bytes(size[:4]) <= _config.get("result.image_side") + 1 and int.from_bytes(size[4:]) > 300
+
+
+def test_images_are_within_what_providers_accept(monkeypatch):
+    image = pytest.importorskip("PIL.Image")
+    from pyptr._tools import files
+    from pyptr._types import Image
+
+    ns = {"wide": image.new("RGB", (4000, 100), "red"), "noise": image.effect_noise((2000, 2000), 100)}
+    run = ev("wide", ns)
+    assert files._dimensions(run.images[0].data, "image/png") == (2000, 50)
+    assert files._dimensions(base64.b64decode(run.outputs[0]["data"]["image/png"]), "image/png") == (4000, 100)
+    monkeypatch.setattr(files, "MAX_IMAGE_BYTES", 2_000_000)
+    assert len(ev("noise", ns).images[0].data) <= 2_000_000
+    monkeypatch.setitem(sys.modules, "PIL", None)  # not installed
+    run = ev("sent", {"sent": Image(base64.b64decode(run.outputs[0]["data"]["image/png"]))})
+    assert not run.images and "[Image left out (image/png)" in run.output and "needs Pillow" in run.output
+
+
+class Slow:
+    """An artist that takes long to draw."""
+
+    @staticmethod
+    def add(plt):
+        from matplotlib.artist import Artist
+
+        class Sleeps(Artist):
+            def draw(self, renderer):
+                for _ in range(200):
+                    time.sleep(0.05)
+
+        plt.figure().add_artist(Sleeps())
+
+
+def test_a_stop_ends_the_drawing_of_figures(plt):
+    ns = {"plt": plt, "add": Slow.add}
+    run = ev("add(plt)", ns, timeout=0.3)
+    assert run.status == "timeout" and run.elapsed < 5 and run.n_done == 1
+    cancel = threading.Event()
+    threading.Timer(0.3, cancel.set).start()
+    run = ev("add(plt); add(plt)", ns, cancel=cancel)
+    assert run.status == "interrupt" and run.elapsed < 5 and not run.images
+
+
+def test_figures_are_shown_after_an_error(plt):
+    run = ev("plt.plot([1, 2])\n1 / 0", {"plt": plt})
+    assert run.status == "error" and len(run.images) == 1
+
+
 def test_the_person_sets_the_size_of_figures(plt, monkeypatch):
     from pyptr import _config
 
@@ -861,11 +1207,66 @@ def test_the_person_sets_the_size_of_figures(plt, monkeypatch):
     assert max(int.from_bytes(size[:4]), int.from_bytes(size[4:])) <= 210
 
 
+def png(n):
+    """A picture of n x 1 pixels, as far as a header and an end say so."""
+    return b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + n.to_bytes(4) + b"\0\0\0\1" + b"IEND\xaeB`\x82"
+
+
 def test_an_image_of_a_tool_is_shown_as_a_picture():
     from pyptr._types import Image
 
-    run = ev("x", {"x": Image(b"\x89PNG" * 1000)})
-    assert run.output == "<Image image/png>\n" and run.images == [Image(b"\x89PNG" * 1000)]
+    run = ev("x", {"x": Image(png(3))})
+    assert run.output == "Image(media_type='image/png')\n" and run.images == [Image(png(3))]
+
+
+def test_the_pictures_of_an_mcp_tool_are_shown():
+    from pyptr._mcp.client import Result
+    from pyptr._types import Image
+
+    dots = [Image(png(n)) for n in (1, 2)]
+    for structured, text in (None, ""), (None, "two dots"), ({"n": 2}, ""):
+        run = ev("x", {"x": Result(text, structured, dots).value})
+        assert run.images == dots and "x89" not in run.output
+    run = ev("print(x)", {"x": dots})
+    assert run.output == "[Image(media_type='image/png'), Image(media_type='image/png')]\n" and not run.images
+
+
+def test_the_model_gets_an_image_with_its_real_type_or_a_line_that_says_it_was_left_out():
+    from pyptr._types import Image
+
+    gif = b"GIF89a\1\0\1\0" + b"\0;"
+    for data, claimed, real in (
+        (png(1), "IMAGE/PNG", "image/png"),
+        (png(1), "png", "image/png"),
+        (gif, "image/png", "image/gif"),
+    ):
+        run = ev("x", {"x": Image(data, claimed)})
+        assert run.images == [Image(data, real)] and real in run.outputs[0]["data"]  # there for the notebook
+    for data, claimed in (b"<html>error", "image/png"), (b"", "image/png"), (b"<svg/>", "image/svg+xml"):
+        run = ev("x", {"x": Image(data, claimed)})
+        assert not run.images and f"[Image left out ({claimed}): " in run.output
+
+    class Drawing:
+        def _repr_svg_(self):
+            return "<svg/>"
+
+    assert "[Image left out (image/svg+xml): " in ev("x", {"x": Drawing()}).output
+
+
+def test_json_without_a_number_is_not_stored():
+    kept = _evaluate._bounded({"text/plain": "x", "application/json": {"a": float("nan")}})
+    assert kept == {"text/plain": "x"}  # a browser cannot open a notebook with NaN
+
+
+def test_a_dict_that_gives_its_items_as_attributes_is_shown_and_not_changed():
+    class Strict(dict):
+        __getattr__ = dict.__getitem__
+
+    class Filling(collections.defaultdict):
+        __getattr__ = collections.defaultdict.__getitem__
+
+    for x in (Strict(a=1), Filling(list, a=1)):
+        assert ev("x", {"x": x}).status == "ok" and dict(x) == {"a": 1}
 
 
 def test_figures_of_the_user(plt):
@@ -1121,6 +1522,8 @@ def read(client, msg_id):
             out.append((content["name"], content["text"]))
         elif kind in ("display_data", "execute_result"):
             out.append((kind, content["data"]["text/plain"]))
+        elif kind == "clear_output":
+            out.append((kind, ""))
         elif kind == "error":
             out.append(("error", content["ename"] + ": " + content["evalue"]))
         elif kind == "status" and content["execution_state"] == "idle":
@@ -1179,6 +1582,25 @@ def test_kernel_display(kernel):
     _, client = kernel
     code = "from IPython.display import HTML, Markdown\ndisplay(HTML('<b>x</b>'))\nMarkdown('**m**')"
     assert agent(client, code).startswith("ok|[['text/html', 'text/plain'], ['text/markdown', 'text/plain']]|<IPython")
+
+
+def test_kernel_clear_output(kernel):
+    """The agent's progress loop does not empty the cell of the person, who can still do that."""
+    _, client = kernel
+    loop = "from IPython.display import clear_output\nfor i in range(2):\n    clear_output(wait=True)\n    print(i)"
+    assert agent(client, loop) == "ok|[]|0\n1\n"
+    assert cell(client, "from IPython.display import clear_output; clear_output()") == [("clear_output", "")]
+
+
+def test_kernel_display_updates(kernel):
+    """An update takes the place of what it updates, in the outputs and in the text."""
+    _, client = kernel
+    code = (
+        "print('a', end='')\nh = display('state 0', display_id=True)\nprint('b')\n"
+        "for i in range(1, 30): h.update(f'state {i}')\nprint('c')"
+    )
+    assert agent(client, code) == "ok|[['text/plain']]|a\n'state 29'\nb\nc\n"
+    assert agent(client, "h.update('later')\nh.update('last')") == "ok|[['text/plain']]|'last'\n"
 
 
 def test_kernel_figures(kernel):
@@ -1258,5 +1680,5 @@ def test_kernel_history(kernel):
 def test_signature_is_the_contract():
     assert str(inspect.signature(evaluate)) == (
         "(code: 'str', ns: 'dict[str, Any]', *, timeout: 'float | None' = None, cancel: 'threading.Event | None' = None, "
-        "on_output: 'Callable[[str], None] | None' = None, loop: 'Any' = None) -> 'EvalResult'"
+        "on_output: 'Callable[[str], None] | None' = None, loop: 'Any' = None, prefix: 'str' = '<peter-') -> 'EvalResult'"
     )

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import enum
 import os
+import re
 import sqlite3
 import sys
 import typing
@@ -19,8 +20,9 @@ import pytest
 
 import pyptr
 from pyptr import _gate, _lane, _registry, _store
+from pyptr._auth import Dismissed
 from pyptr._errors import PermissionDenied, PyptrError
-from pyptr._tools.members import Members, _mismatch
+from pyptr._tools.members import METHODS, Members, _mismatch
 from pyptr._types import Answer, Image, Text, Tool, ToolResult
 from test_tools import Person, clean, make_run, python  # noqa: F401
 
@@ -301,6 +303,7 @@ def test_ret_gives_the_object_itself(agent):
     run = agent()
     result = python(run, "x = [1, 2]\npeter.ret(x)")
     assert run.session.value is run.session.ns["x"]
+    assert run.session._valued == len(run.session.messages) == 1  # `rewind()` past this takes the value back
     assert "[Value returned to the caller: list" in result.text
     assert run.session.entries[0] == {"type": "value", "name": "x", "class": "list"}
 
@@ -371,6 +374,18 @@ def test_the_type_a_caller_asks_for(value, hint, problem):
     assert _mismatch(value, hint, "x") == problem
 
 
+def test_a_search_of_the_agent_follows_the_rules_of_its_run(agent, isolated):
+    for name in ("data/raw/p.csv", "data/q.csv"):
+        (isolated / name).parent.mkdir(parents=True, exist_ok=True)
+        (isolated / name).write_text("needle")
+    run = agent()
+    run.guard.rules.append(_gate.Rule("read(data/raw/**)", "deny"))  # as a harness adds one
+    for code in ("peter.grep('needle', 'data')", "peter.find('*.csv')"):
+        text = python(run, code).text
+        assert "q.csv" in text and "p.csv" not in text and "a permission rule" in text
+    assert "your rule read(data/raw/**) refuses it" in python(run, "peter.grep('needle', 'data/raw')").text
+
+
 # ---------------------------------------------------------------- sql
 
 
@@ -410,6 +425,20 @@ def test_sql_on_an_sqlite_file(isolated):
     assert peter.sql("SELECT sum(a) AS s FROM t", Path("a.db"))["s"].tolist() == [3]
     with pytest.raises(FileNotFoundError):
         peter.sql("SELECT 1", "none.db")
+
+
+@pytest.mark.parametrize("library", [None, "pandas", "polars"])
+def test_sql_keeps_columns_of_the_same_name(isolated, monkeypatch, library):
+    for name in ("pandas", "polars"):
+        if name != library:
+            monkeypatch.delitem(sys.modules, name, raising=False)
+    with sqlite3.connect("a.db") as connection:
+        connection.executescript("CREATE TABLE a (id, v); CREATE TABLE b (id, v)")
+        connection.executescript("INSERT INTO a VALUES (1, 10); INSERT INTO b VALUES (1, 20)")
+    connection.close()
+    rows = peter.sql("SELECT a.id, a.v, b.v, 30 AS v_1 FROM a JOIN b USING (id)", "a.db")
+    rows = {"pandas": lambda: rows.to_dict("records"), "polars": lambda: rows.to_dicts()}.get(library, lambda: rows)()
+    assert rows == [{"id": 1, "v": 10, "v_1": 20, "v_1_1": 30}]  # the names of DuckDB's df()
 
 
 def test_sql_on_a_file_has_the_tables_of_the_file(isolated, duckdb):
@@ -567,6 +596,12 @@ def test_setup_from_agent_code_asks_the_person_first(agent, monkeypatch):
     assert ask.confirm("Sure?")
     ui.answers = ["b"]
     assert ask.choose("Which?", ["a", "b"]) == 1
+    answers = iter(["c", "B", "c", "/cancel"])
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ui, "ask", lambda questions: [next(answers)])
+        assert ask.choose("Which?", ["a", "b"]) == 1
+        with pytest.raises(Dismissed):
+            ask.choose("Which?", ["a", "b"])
     ui.answers = []
     assert ask.choose("Which?", ["a", "b"]) is None
     assert ask.text("What?") is None
@@ -612,9 +647,10 @@ def test_the_result_of_a_tool_record():
 
 
 def test_an_image_of_a_tool_is_shown_to_the_model(agent):
-    picture = ToolResult([Text("A dot."), Image(b"\x89PNG", "image/png")])
+    dot = b"GIF89a\1\0\1\0\0\0\0,\0\0\0\0\1\0\1\0\0\2\2D\1\0;"
+    picture = ToolResult([Text("A dot."), Image(dot, "image/gif")])
     _registry.add_tool(Tool("dot", "Draw.", {"type": "object"}, lambda ctx: picture, readonly=True, source="user"))
-    assert peter.dot()._repr_mimebundle_() == {"image/png": b"\x89PNG"}
+    assert peter.dot()._repr_mimebundle_() == {"image/gif": dot}
     result = python(agent(), "peter.dot()")
     assert result.text.startswith("A dot.")
     assert len(result.content) == 2
@@ -659,13 +695,18 @@ def test_search_and_help_know_skills(monkeypatch, isolated):
 
 def test_search_and_help_know_mcp_tools(monkeypatch):
     from pyptr import _mcp
-    from pyptr._mcp import client, config
 
-    spec = SimpleNamespace(name="files", problem="", exposed=lambda name: "hidden" if name == "drop" else "direct")
-    listed = [{"name": "stat", "description": "Size of a file."}, {"name": "drop", "description": "Size zero."}]
-    monkeypatch.setattr(config, "load", lambda: {"files": spec})
-    monkeypatch.setattr(client, "known_tools", lambda spec: listed)
-    assert "files/stat  # Size of a file." in peter.search("size of a file")
+    namespace = sys.modules["pyptr._mcp.namespace"]  # the package has a function of this name
+    spec = SimpleNamespace(name="my-files", problem="", exposed=lambda name: "hidden" if name == "drop" else "direct")
+    schema = {"properties": {"deep": {}, "path": {"type": "string"}}, "required": ["path"]}
+    listed = [
+        {"name": "stat!", "description": "Size of a file.", "schema": schema},
+        {"name": "drop", "description": "Size zero.", "schema": schema},
+    ]
+    monkeypatch.setattr(namespace, "load", lambda: {"my-files": spec})
+    monkeypatch.setattr(namespace, "known_tools", lambda spec: listed)
+    call = "peter.mcp.my_files.stat_(path, deep=None)"
+    assert f"{call}  # Size of a file." in peter.search("size of a file")
     assert not any("drop" in line for line in peter.search("size zero"))
 
     def stat(path):
@@ -686,6 +727,35 @@ def test_help():
     assert peter.help("sql").startswith("peter.sql(query, source=None, **tables)\n\n")
     with pytest.raises(LookupError, match=r"nothing called sqll\. Did you mean sql\?"):
         peter.help("sqll")
+
+
+def test_help_and_search_know_every_member():
+    from pyptr import peter as whole
+
+    for name in dir(whole):
+        assert peter.help(name).startswith(f"peter.{name}")
+    assert peter.help("peter.stream").startswith("peter.stream(prompt, *data, **options)\n\n")
+    assert any(line.startswith("peter.aio(") for line in peter.search("await in an event loop"))
+
+
+def test_search_does_not_build_the_added_members():
+    built = []
+
+    def shelf():
+        """Books in the shelf."""
+        built.append(1)
+        return shelf
+
+    _registry.member("shelf", shelf)
+    assert peter.search("books shelf") == ["peter.shelf  # Books in the shelf."]
+    assert built == []
+
+
+def test_help_and_search_know_the_methods_of_a_session():
+    assert any(line.startswith("session.rewind(turn=None, *, to=None,") for line in peter.search("rewind"))
+    assert peter.help("session.rewind") == peter.help("Session.rewind()") == peter.help("pyptr.Session.rewind")
+    page = Path(__file__).parents[1] / "docs" / "reference" / "sessions.md"
+    assert re.findall(r"^- `Session\.(\w+)`", page.read_text(encoding="utf-8"), re.MULTILINE) == [*METHODS]
 
 
 def test_help_and_search_know_security_data_and_settings(agent):

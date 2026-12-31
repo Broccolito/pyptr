@@ -173,15 +173,18 @@ slopes.value
 The members are named by the keys of a dictionary or the index of a table when these are texts, else by position
 from `"1"`. A DataFrame is split into rows, and each `item` is a table of one row.
 
+`parallel=` starts one paid agent for each element or row, so give a large table a `budget=`. Once it is used up, the
+elements that wait are not started.
+
 ### What each member sees
 
 - **Its own conversation.** A member gets the prompt, its instructions and a description of the objects. It
   does not see your earlier session or the other members, so put what it must know into the prompt.
 - **Your objects, not copies.** Nothing is sent or duplicated for a large table.
 - **Its own assignments.** A name that a member assigns stays with it, in `member.objects`. Bring results back with
-  `peter.ret()`, which fills `value`. In a team, code that would change a shared object in place is
+  `peter.ret()`, which fills `value`. In a team of two or more, code that would change a shared object in place is
   refused, in every mode, and the member is told to work on a copy. Only its own `item` of `parallel=` may be changed.
-  A single sub-agent and a fork are not refused: what they change in place changes for you too.
+  A single sub-agent, a team of one and a fork are not refused: what they change in place changes for you too.
 - **One call at a time.** Members wait for their models side by side, but only one piece of agent code runs
   at a moment, so two of them never touch an object together. A fan-out saves the time of the models, not that of
   long computations. For those, let the agent start programs with
@@ -281,7 +284,25 @@ asyncio.run(main())
 ('A dose series.', 'The site.')
 ```
 
-A notebook already runs a loop, so write `await peter.aio(...)` in a cell.
+`await session.aio("...")` goes on with a session. Calling the session itself would stop the loop until the answer
+is there.
+
+```python
+async def twice():
+    session = await peter.aio("Name the design.", trial, model=pyptr.fake(["A dose series.", "The site."]))
+    await session.aio("Name the unit.")
+    return session.turns, session.text
+
+
+asyncio.run(twice())
+```
+
+```text
+(2, 'The site.')
+```
+
+A notebook already runs a loop, so write `await peter.aio(...)` in a cell. `peter.stream()` is for synchronous
+code: in a web service, call it and read it inside one worker thread.
 
 ## Follow a run event by event
 
@@ -308,10 +329,17 @@ done
 [Extending pyptr](extending.md#a-hook) lists the events. Leaving the loop early stops the run, and `pyptr.last()` is its
 session. A team, `parallel=`, `until=` and `background=True` cannot be streamed.
 
+The events of a tool call come together when the call has ended. To hear them at once, build the session with
+`run=False` and listen with `session.on("tool_start", fn)` and `session.on("tool_output", fn)`.
+
+While an answer streams, a stretch of more than 4,096 letters, digits and ASCII signs without a space or line break is
+shown as `[...]`, because a key could be in it. `session.text` has the whole answer, with secrets replaced.
+
 ## Background work
 
 `background=True` returns the session at once, and you keep the prompt. What the agent assigns appears in your
-Python session when its code runs.
+Python session when its code runs. In a function, a background run writes nothing back to the function's variables: its
+names are in `session.objects`.
 
 ```python
 means = pyptr.fake([
@@ -407,6 +435,7 @@ of turn 1, and `share=True` lets the fork assign your names.
 
 To go back instead of sideways, use `rewind(-1)`. It restores the objects and files that the last turn changed and
 takes the turn out of the conversation; `rewind()` without a number undoes only the last call that changed something.
+A rewind also restores the objects that sub-agents changed in place during the call.
 `preview=True` just tells what would happen, and `redo()` takes the rewind back.
 
 ```python
@@ -475,10 +504,12 @@ To let several sessions work on one task and keep what helped, use [coaching](ha
   can pass its budget by the requests that were under way.
 - **`cancel()` cannot interrupt a call that blocks**, such as `time.sleep()` or a long computation in compiled code,
   in a background session. The run ends when that call returns.
+- **`cancel()` acts only on a session that runs.** A member of a team that still waits for its turn starts all the
+  same; cancel the team instead.
 - **Your own code does not wait for a background job.** Only agent code takes turns, so do not change an object
   that a running job works on.
 - **A background job whose code stops halfway for an approval holds up other agent code.** Answer it with
-  `job.wait()` before you start another run.
+  `job.wait()` before you start another run. If you have started one already, Ctrl-C gives the prompt back.
 - **A message sent just as a run ends** may arrive too late. It then waits for your next call.
 - **`peter.aio()` shows nothing while it works.** Use `peter.stream()`, or listen with `run=False` and `session.on()`.
 - **The report of a member to a continuing team is cut** at 2,000 tokens, and all reports together at 20,000. Keep long

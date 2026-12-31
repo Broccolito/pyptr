@@ -1,11 +1,13 @@
-"""Token estimates, truncation, and how numbers are shown."""
+"""Token estimates, truncation, and how numbers and tables are shown."""
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from bisect import bisect_right
 from collections.abc import Iterable
+from typing import Any
 
 _WORD_BYTES = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ \n"
 _CJK = re.compile("[\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]")
@@ -61,6 +63,11 @@ def middle(text: str, budget: int, *, head: float = 0.4) -> tuple[str, bool]:
     return f"{first}[... {size} omitted ...]\n{last}", True
 
 
+def json_in(text: str) -> Any:
+    """The JSON object in a text, from its first `{` to its last `}`. ValueError when there is none."""
+    return json.loads(text[text.index("{") : text.rindex("}") + 1])
+
+
 def count(n: int | None) -> str:
     """A count for people: 950, 1.2k, 3.4M, or "unknown"."""
     if n is None:
@@ -81,7 +88,7 @@ def money(x: float | None) -> str:
 
 
 def closest(word: str, options: Iterable[str], *, distance: int = 2) -> str | None:
-    """The option a misspelt word most likely means, or None.
+    """The option a misspelled word most likely means, or None.
 
     Counts typed-wrong, missing, extra and swapped letters. Short words are allowed fewer mistakes than
     `distance`, one for about three letters, so that `df` is not taken for `ns`.
@@ -93,7 +100,7 @@ def closest(word: str, options: Iterable[str], *, distance: int = 2) -> str | No
 
 
 def _edits(a: str, b: str) -> int:
-    """Edit distance where swapping two neighbours counts once."""
+    """Edit distance where swapping two neighbors counts once."""
     before: list[int] = []
     row = list(range(len(b) + 1))
     for i, x in enumerate(a, 1):
@@ -104,3 +111,31 @@ def _edits(a: str, b: str) -> int:
                 cost = min(cost, last[j - 2] + 1)
             row.append(cost)
     return row[-1]
+
+
+# ---------------------------------------------------------------- tables
+
+
+def _printable(text: str) -> str:
+    """Without the control codes a server could send to a terminal."""
+    return "".join(c if c.isprintable() or c == "\n" else " " for c in text)
+
+
+class Listing(list[dict[str, Any]]):
+    """Rows as dicts. Prints as a table."""
+
+    footer = ""
+
+    def __repr__(self) -> str:
+        if not self:
+            return "\n".join(filter(None, ["(none)", self.footer]))
+        cells = [list(self[0]), *([self._cell(value) for value in row.values()] for row in self)]
+        widths = [max(map(len, column)) for column in zip(*cells, strict=True)]
+        lines = ["  ".join(map(str.ljust, row, widths)).rstrip() for row in cells]
+        return "\n".join(filter(None, [*lines, self.footer]))
+
+    @staticmethod
+    def _cell(value: Any) -> str:
+        text = "" if value is None else {True: "yes", False: "no"}[value] if isinstance(value, bool) else str(value)
+        text = _printable(text).replace("\n", " ")
+        return text if len(text) <= 100 else text[:97] + "..."

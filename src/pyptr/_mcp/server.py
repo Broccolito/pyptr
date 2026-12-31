@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from .. import _config, _lane
 from .._errors import ConfigError, PermissionDenied, PyptrError
-from .._redact import is_secret_name, redact, register_secret
+from .._redact import redact, register_secret
 from .._text import middle
 from .._types import Image, Message, Text, Tool, ToolCall, ToolResult
 from .client import LEGACY, META, MODERN, client_info, encoded
@@ -58,10 +58,10 @@ INSTRUCTIONS = (
 )
 NOBODY_TEXT = (
     "Nobody can approve it while pyptr serves other agents. Tell the user: they can run it themselves, or allow it "
-    'with pyptr.permissions(allow="...").'
+    'with pyptr.permissions(allow="...", scope="session").'
 )
 READS_TEXT = "inspect runs only code that is known to read, as plan mode does; python runs the rest."
-LOOSER_TEXT = ' To allow changes in general, they can serve again with mode="auto".'
+LOOSER_TEXT = 'To allow changes in general, they can serve again with mode="auto".'
 STUCK_TEXT = (
     "The code did not stop at its time limit of {:g} s and still runs. Do not run it again; the user can stop it."
 )
@@ -103,8 +103,8 @@ class _Job:
         self.work, self.future, self.started = work, Future[ToolResult](), threading.Event()
 
     def attempt(self) -> None:
-        """Run it on the main thread, unless agent code runs somewhere or the prompt is one inside a run."""
-        if self.started.is_set() or _foreground() is not None or not _lane.EXEC_LOCK.acquire(False):
+        """Run it on the main thread, unless code of the person or of an agent has not ended there."""
+        if self.started.is_set() or _in_cell or _foreground() is not None or not _lane.EXEC_LOCK.acquire(False):
             return
         try:
             if not self.future.set_running_or_notify_cancel():
@@ -123,6 +123,7 @@ class _Job:
 
 _jobs: list[_Job] = []
 _queued = threading.Event()
+_in_cell = False  # whether a cell of the notebook runs: one that awaits leaves the event loop free
 
 
 def drain() -> None:
@@ -169,10 +170,30 @@ def _connect() -> tuple[str, Callable[[], None], Callable[[], None]]:
 
     def nothing() -> None: ...
 
-    shell: Any = sys.modules["IPython"].get_ipython() if "IPython" in sys.modules else None
+    from .. import _workspace
+
+    shell = _workspace.shell()
     if hasattr(shell, "kernel"):  # its event loop is free between cells
         loop = shell.kernel.io_loop.asyncio_loop
-        return "jupyter", lambda: loop.call_soon_threadsafe(drain), nothing
+
+        def begins(info: Any) -> None:
+            global _in_cell
+            _in_cell = True
+
+        def ends(result: Any) -> None:
+            global _in_cell
+            _in_cell = False
+
+        def leave() -> None:
+            for event, function in (("pre_run_cell", begins), ("post_run_cell", ends)):
+                with suppress(ValueError):  # it is gone already
+                    shell.events.unregister(event, function)
+            ends(None)
+
+        shell.events.register("pre_run_cell", begins)
+        shell.events.register("post_run_cell", ends)
+        begins(None)  # serve() is called in a cell
+        return "jupyter", lambda: loop.call_soon_threadsafe(drain), leave
     if getattr(shell, "pt_app", None):  # an event loop that lives only at the prompt
 
         def wake() -> None:
@@ -183,6 +204,8 @@ def _connect() -> tuple[str, Callable[[], None], Callable[[], None]]:
         return "ipython", wake, nothing
     if hasattr(sys, "ps1") or sys.flags.interactive:
         return "terminal", nothing, _hook_prompt()
+    if getattr(sys.modules.get("pyptr._console"), "_open", None):  # it calls drain() while it waits
+        return "chat", nothing, nothing
     return "script", nothing, nothing
 
 
@@ -193,13 +216,20 @@ def _hook_prompt() -> Callable[[], None]:
     """Have plain Python call `drain()`, about ten times a second while it waits at the prompt."""
     import ctypes
 
+    from .._workspace import place
+
     kind = ctypes.PYFUNCTYPE(ctypes.c_int)
     slot = ctypes.c_void_p.in_dll(ctypes.pythonapi, "PyOS_InputHook")
     before = slot.value
     earlier = kind(before) if before else None  # it keeps plot windows alive
 
     def hook() -> int:
-        drain()
+        if _jobs:
+            frame = sys._getframe().f_back
+            while frame and place(frame.f_code.co_filename) != "user":
+                frame = frame.f_back
+            if frame is None:  # else code of the person waits in input()
+                drain()
         return earlier() if earlier else 0
 
     _hooks.append(kind(hook))
@@ -333,7 +363,7 @@ def _status(target: Target) -> ToolResult:
         "Sessions of the user's agent:",
     ]
     for session in sorted(_all(), key=lambda session: session.used):
-        if session is not own and session.messages:
+        if session.kind != "served" and session.messages:  # those are of other agents
             turns = f"{session.turns} turn{'' if session.turns == 1 else 's'}"
             state = f"{session.status}{_doing(session)}"
             lines.append(f"  {session.id}: {state}, {turns}, model {session.model or 'unknown'}, mode {session.mode}")
@@ -363,8 +393,7 @@ def _inspect(
     parts, missing = [], [name for name in names if name not in ns]
     for name in names:
         if name in ns:
-            hidden = is_secret_name(name) and isinstance(ns[name], str | bytes)
-            parts.append(f"{name}: {'[a secret]' if hidden else _describe.describe(ns[name], budget=300)}")
+            parts.append(_describe.named(name, ns[name], budget=300))
     if missing:
         parts.append(f"Not in the namespace: {', '.join(missing)}.")
     return ToolResult.of(middle(redact("\n\n".join(parts)), _RESULT)[0], is_error=len(missing) == len(names))
@@ -379,10 +408,13 @@ def _python(target: Target, *, code: str, timeout: float, cancel: threading.Even
 
     session, call = target.session, ToolCall(f"mcp_{secrets.token_hex(6)}", "python", {"code": code})
     result = run_call(session, call, SERVED_TEXT, timeout=timeout, cancel=cancel, mode="plan" if reads else None)
-    if reads and result.is_error and "plan mode" in result.text:
-        result.content.append(Text(f"\n{READS_TEXT}"))
+    if result.is_error and "plan mode" in result.text:
+        if reads:
+            result.content.append(Text(f"\n{READS_TEXT}"))
+        elif session.mode == "plan":
+            result.content.append(Text(f"\nTell the user: {LOOSER_TEXT}"))
     if "no one can approve this action" in result.text:
-        looser = LOOSER_TEXT if session.mode in ("manual", "edits") else ""
+        looser = f" {LOOSER_TEXT}" if session.mode in ("manual", "edits") else ""
         result.content.append(Text(f"\n{NOBODY_TEXT}{looser}"))
     return result
 
@@ -440,7 +472,7 @@ def _sessions(target: Target) -> ToolResult:
 
 
 def _steer(target: Target, *, text: str, id: str | None = None) -> ToolResult:
-    from .._session import Input
+    from .._session import Input, _looser
 
     running = [session for session in _running() if session is not target.session and id in (None, session.id)]
     if not running:
@@ -449,6 +481,13 @@ def _steer(target: Target, *, text: str, id: str | None = None) -> ToolResult:
     if len(running) > 1:
         ids = ", ".join(session.id for session in running)
         return ToolResult.of(f"Several sessions run: {ids}. Give the id of one. Nothing was sent.", is_error=True)
+    if _looser(running[0].mode, target.session.mode):
+        text = (
+            f"Session {running[0].id} works in mode {running[0].mode}, which is looser than the mode "
+            f"{target.session.mode} of this server, so a note could have it do what you may not. Nothing was sent. "
+            "Ask the user to tell Peter."
+        )
+        return ToolResult.of(text, is_error=True)
     if not text.strip():
         raise ConfigError("There is no text to send.")
     running[0].put(Input("extension", text, name="pyptr MCP server"))  # the model must not take it for the user's word
@@ -728,8 +767,10 @@ def records() -> list[dict[str, Any]]:
 
     Each has the fields of its file and `here`: whether it belongs to the project of the working directory.
     """
-    found, project = [], _project()
-    for path in (_config.home() / "serve").glob("serve-*.json"):
+    found, project, paths = [], _project(), list[Path]()
+    with suppress(OSError):  # a folder above is closed
+        paths = list((_config.home() / "serve").glob("serve-*.json"))
+    for path in paths:
         with suppress(Exception):  # whatever the file holds
             record = _read(path)
             if _alive(record["pid"], record["port"]):
@@ -740,22 +781,30 @@ def records() -> list[dict[str, Any]]:
 
 
 def _read(path: Path) -> dict[str, Any]:
-    """A record, if it is the person's own private file and is what `ServerHandle` writes. ValueError otherwise."""
+    """A record, if it is the person's own private file and is what `ServerHandle` writes. ValueError otherwise.
+
+    Of a later format only what `listing()` says of it is checked: it is there to be named, not to be used.
+    """
     name = RECORD.fullmatch(path.name)
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     with open(os.open(path, flags), "rb") as file:
         about = os.fstat(file.fileno())
         private = os.name == "nt" or (about.st_uid == os.geteuid() and not about.st_mode & 0o077)
         record = json.loads(file.read(65536)) if private and stat.S_ISREG(about.st_mode) else {}
-    texts = ("host", "started", "wd", "label", "mode", "python_version", "pyptr_version", "front_end")
+    texts = ["host", "started", "wd", "pyptr_version"]
+    if record["format"] == 1:
+        texts += ["label", "mode", "python_version", "front_end"]
     if (
         not name
-        or record["format"] != 1
         or record["pid"] != int(name[1])
         or not 0 < record["port"] < 65536
-        or record["url"] != f"http://127.0.0.1:{record['port']}/mcp"
-        or not re.fullmatch(r"[0-9a-f]{48}", record["token"])
         or not all(isinstance(record[key], str) and record[key].isprintable() for key in texts)
+        or record["format"] < 1
+    ):
+        raise ValueError
+    if record["format"] == 1 and (
+        record["url"] != f"http://127.0.0.1:{record['port']}/mcp"
+        or not re.fullmatch(r"[0-9a-f]{48}", record["token"])
         or not all(name.isidentifier() for name in record["tools"])
     ):
         raise ValueError
@@ -782,7 +831,10 @@ def _alive(pid: int, port: int) -> bool:
 def listing(found: Iterable[Mapping[str, Any]], marked: int | None = None) -> str:
     """One line for each record."""
     rows = [
-        f"- session {each['pid']}: {each['label'] and each['label'] + ', '}folder {each['wd']}, "
+        f"- session {each['pid']}: folder {each['wd']}, served by pyptr {each['pyptr_version']}, which pyptr "
+        f"{client_info()['version']} cannot reach: the user has to update the plugin or program that starts `pyptr mcp`"
+        if each["format"] != 1
+        else f"- session {each['pid']}: {each['label'] and each['label'] + ', '}folder {each['wd']}, "
         f"Python {each['python_version']}, {each['front_end']}, mode {each['mode']}, since {each['started']}"
         + (" (this one)" if each["pid"] == marked else "")
         for each in found
@@ -803,13 +855,10 @@ class ServerHandle:
         mode: The permission mode of the calls.
     """
 
-    def __init__(self, target: Target, port: int | None, undo: Callable[[], None], label: str) -> None:
+    def __init__(self, server: _Server, undo: Callable[[], None], label: str) -> None:
         from .._store import now
 
-        try:
-            self._server = _Server(port or 0, target)
-        except (OSError, OverflowError) as error:
-            raise ConfigError(f"Port {port} cannot be used: {error}.", hint="Leave out port=.") from None
+        self._server, target = server, server.target
         self.pid, self._undo, self.mode = os.getpid(), undo, target.session.mode
         self.port, self.token = self._server.server_port, self._server.token
         self.url = f"http://127.0.0.1:{self.port}/mcp"
@@ -853,7 +902,8 @@ class ServerHandle:
 
     def stop(self) -> None:
         """Stop serving. A call that runs now is asked to stop."""
-        if _lane.in_agent():
+        global _handle
+        if _lane.by_agent():
             raise PermissionDenied(MODEL_TEXT)
         if self.stopped:
             return
@@ -865,6 +915,8 @@ class ServerHandle:
         if os.getpid() == self.pid:
             self._server.shutdown()
         self._server.server_close()
+        if _handle is self:  # else it would keep the namespace
+            _handle = None
 
     def __repr__(self) -> str:
         state = "stopped" if self.stopped else f"mode {self.mode}; other agents reach it through `pyptr mcp`"
@@ -876,6 +928,7 @@ _handle: ServerHandle | None = None
 
 def serve(
     tools: Iterable[str] | None = None,
+    *,
     ns: dict[str, Any] | None = None,
     port: int | None = None,
     stop: bool = False,
@@ -905,14 +958,14 @@ def serve(
 
     Raises:
         ConfigError: An option is wrong.
-        PermissionDenied: Code of a model made the call.
+        PermissionDenied: Code that the model wrote made the call.
 
     Examples:
         >>> pyptr.serve()
         >>> pyptr.serve(stop=True)
     """
-    global _handle
-    if _lane.in_agent():
+    global _handle, _in_cell
+    if _lane.by_agent():
         raise PermissionDenied(MODEL_TEXT)
     if block and threading.current_thread() is not threading.main_thread():
         raise ConfigError("pyptr.serve(block=True) works only on the main thread.")
@@ -937,16 +990,24 @@ def serve(
 
         records()  # removes what dead processes left
         target = Target(of_frame(caller_frame()) if ns is None else ns, tools=names, mode=mode, label=label or "")
-        if replaced:
+        if replaced and port == replaced.port:
+            replaced.stop()
+        try:
+            server = _Server(port or 0, target)
+        except (OSError, OverflowError) as error:
+            raise ConfigError(f"Port {port} cannot be used: {error}.", hint="Leave out port=.") from None
+        if replaced:  # only now: with a port that cannot be used it goes on
             replaced.stop()
         target.front_end, target.wake, undo = _connect()
         try:
-            running = _handle = ServerHandle(target, port, undo, label or "")
+            running = _handle = ServerHandle(server, undo, label or "")
         except BaseException:
             undo()
+            server.server_close()
             raise
     if not block:
         return running
+    _in_cell = False  # a cell that calls this only waits
     try:
         pump(lambda: running.stopped)
     except KeyboardInterrupt:

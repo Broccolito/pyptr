@@ -3,8 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import copy
+import functools
+import gc
 import json
+import logging
 import os
+import pickle
+import queue
+import signal
 import subprocess
 import sys
 import threading
@@ -12,6 +19,8 @@ import time
 import types
 import warnings
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -21,8 +30,9 @@ from pyptr import _config, _lane, _store
 from pyptr._errors import ConfigError, MaxTurns, PermissionDenied, ProviderError
 from pyptr._gateway import peter
 from pyptr._providers.fake import fake
+from pyptr._redact import register_secret
 from pyptr._session import Input, Session, new_session, wait
-from pyptr._types import Answer, Message, Tool
+from pyptr._types import Answer, Message, Text, Tool, ToolCall, Usage
 
 LONG = 60  # seconds: only a test that hangs gets there
 NO_ARGUMENTS = {"type": "object", "properties": {}}
@@ -76,6 +86,22 @@ def test_a_session_is_no_yes_or_no():
         bool(s)
 
 
+@pytest.mark.parametrize("copied", [copy.copy, copy.deepcopy, pickle.dumps])
+def test_a_session_cannot_be_copied_and_says_what_to_do(copied):
+    with pytest.raises(TypeError, match=r"session\.fork\(\).*pyptr\.resume\(id\)"):
+        copied(ask("ok"))
+
+
+def test_dir_lists_what_is_for_the_person():
+    names = {name for name in dir(ask("ok")) if not name.startswith("_")}
+    assert names == {
+        *("cancel", "checkpoints", "children", "compact", "cost", "error", "file", "fork", "id", "messages", "mode"),
+        *("model", "name", "notebook", "ns", "objects", "on", "parent", "plan", "reason", "redo", "rewind", "status"),
+        *("aio", "steer", "step", "stream", "text", "turns", "usage", "value", "wait"),
+    }
+    assert {"members", "text"} <= set(dir(pyptr.parallel({"a": "x"}, ns={}, model=fake("ok"))))
+
+
 def test_options_of_one_call_and_of_the_session():
     s = ask(["ok"], max_turns=3, thinking="high", system="Be brief.")
     assert s.settings == {"max_turns": 3, "thinking": "high", "system": "Be brief."}
@@ -94,6 +120,13 @@ def test_switching_model_and_mode():
     assert kinds == ["second/scripted", "plan"]
 
 
+def test_the_model_is_changed_with_a_call_and_not_by_assigning():
+    s = ask("ok")
+    with pytest.raises(AttributeError, match="model"):
+        s.model = "other/one"
+    assert s.model == "fake/scripted"
+
+
 def test_a_refused_call_changes_nothing():
     s = ask("ok")
     size = s.file.stat().st_size
@@ -102,6 +135,52 @@ def test_a_refused_call_changes_nothing():
         s("more", mode="plan", max_turns=2, tools=["no such tool"])
     assert (s.model, s.mode, s.settings, len(s.messages)) == before
     assert not s._queue and s.file.stat().st_size == size and s.status == "done"
+
+
+def test_a_refused_mode_leaves_the_model_and_the_settings():
+    s = ask("ok", thinking="low")
+    before = s.model, s.route, s.mode, dict(s.settings), len(s.messages)
+    with pytest.raises(ConfigError, match="mode"):
+        s("b", model=fake("no", name="second"), mode="bogus", replay="live")
+    assert (s.model, s.route, s.mode, s.settings, len(s.messages)) == before and not s._queue
+
+
+def test_a_stream_of_a_session_is_no_system_1_question():
+    s = ask("ok")
+    with pytest.raises(ConfigError, match="is for one System 1 question"):
+        s.stream("Which one?", choices=["a", "b"], model=fake("no"))
+    assert s.turns == 1 and not s._queue
+
+
+def test_a_session_keeps_context_until_it_is_changed():
+    late = {"patient": "Ann Lee"}
+    model = fake(["one", "two", "three", "four"])
+    s = peter("one", ns={}, model=model, context="none", max_turns=5)
+    s("two", late)
+    assert s.settings == {"context": "none"}
+    assert not any("Ann Lee" in m.text or "late" in m.text for m in model.requests[1].messages)
+    third = {"patient": "Bob Roe"}
+    s("three", third, context="summary")
+    assert "Bob Roe" in "".join(m.text for m in model.requests[2].messages)
+
+
+@pytest.mark.parametrize("replay", ["live", "auto"])
+def test_the_value_is_that_of_the_last_call_with_returns(replay):
+    model = fake([code("peter.ret(5)"), "five", "no idea", "none", code("peter.ret(7)"), "seven", "words"])
+    s = peter("a", ns={}, model=model, returns=int, replay=replay)
+    assert s.value == 5
+    with pytest.raises(ConfigError):
+        s("b", returns=int, tools=["no such tool"])
+    assert s.value == 5  # a call that is refused loses nothing
+    s("b", returns=int, replay=replay)
+    assert s.value is None and s.status == "done"
+    assert s("c", returns=int, replay=replay).value == 7
+    assert s("d", replay=replay).value == 7
+
+
+def test_a_step_keeps_the_value_of_the_step_before():
+    s = peter("a", ns={}, model=fake([code("peter.ret(5)"), code("x = 1"), "ok"]), returns=int, run=False)
+    assert s.step().value == 5 and s.step().value == 5
 
 
 def test_a_refused_call_keeps_what_was_queued_and_can_be_tried_again():
@@ -214,6 +293,66 @@ def test_waiting_no_time_at_all(gate):
     assert [s.text for s in wait(runs, timeout=LONG)] == ["ok", "ok"]
 
 
+def test_wait_for_a_session_that_another_thread_runs(gate):
+    s = ask([{"name": "gate"}, "ok"], tools=[gate.tool], run=False)
+    thread = threading.Thread(target=s.go)
+    thread.start()
+    assert gate.started.wait(LONG)
+    assert s.wait(0.05).status == "running"
+    threading.Timer(0.1, gate.opened.set).start()
+    assert s.wait(LONG).text == "ok" and s.status == "done"
+    thread.join(LONG)
+
+
+def test_several_threads_can_wait_for_the_same_session():
+    """Each has to see its timeout: on Python 3.12, a get() of queue.SimpleQueue can then wait for ever."""
+    s, ended = ask("ok", background=True), threading.Event()
+    s.wait(LONG)
+
+    def look():
+        while not ended.is_set():
+            with suppress(queue.Empty):
+                s._questions.get(timeout=0.002)
+
+    threads = [threading.Thread(target=look, daemon=True) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for _ in range(200):
+        time.sleep(0.0019)
+        s._questions.put(None)
+    ended.set()
+    for thread in threads:
+        thread.join(5)
+    assert not any(thread.is_alive() for thread in threads)
+
+
+@pytest.mark.parametrize("background", [False, True])
+def test_a_listener_cannot_wait_for_the_run_that_calls_it(background):
+    s, errors = ask("ok", run=False), []
+
+    def heard(event):
+        with pytest.raises(ConfigError, match="cannot wait for the session that runs it") as caught:
+            s.wait(LONG)
+        errors.append(caught.value)
+
+    s.on("text", heard)
+    s.go(background=background)
+    assert s.wait(LONG).text == "ok" and errors
+
+
+def test_the_reader_of_a_stream_cannot_wait_for_it_but_another_thread_can():
+    s = ask("ok", run=False)
+    events = s.events()
+    with ThreadPoolExecutor(1) as pool:
+        next(events)
+        waits = pool.submit(s.wait, LONG)
+        with pytest.raises(ConfigError, match="cannot wait"):
+            s.wait()
+        list(events)
+        assert waits.result(LONG).status == "done"
+    assert s.wait() is s
+
+
 def test_a_background_session_asks_through_wait(person):
     person.answers = [Answer(True)]
     waits = threading.Event()
@@ -224,6 +363,42 @@ def test_a_background_session_asks_through_wait(person):
     s.wait(LONG)
     assert s.status == "done" and len(person.asked) == 1
     assert ["wait()" in event.text for event in person.events] == [True]  # all it shows
+
+
+def test_a_question_of_a_run_that_was_cancelled_is_not_asked(person):
+    person.answers = [Answer(True)]
+    s = peter("go", ns={}, model=fake([code("open('a.txt', 'w').close()"), "ok"]), mode="manual", run=False)
+    queued = s._questions
+    s.go(background=True)
+    while s._questions is queued or s._questions.empty():
+        time.sleep(0.001)
+    s.cancel()
+    s.wait(LONG)
+    assert not person.asked and (s.status, s.reason) == ("aborted", "cancelled")
+
+
+def test_a_question_of_a_sub_agent_that_was_cancelled_alone_is_not_asked(person):
+    person.answers = [Answer(True)]
+    pyptr.permissions(ask="write(**/a.txt)", scope="user")
+    ns = {"model": fake([code("open('a.txt', 'w').close()"), "no"])}
+    s = peter("go", ns=ns, model=fake([code("sub = peter('sub', model=model)"), "ok"]), mode="auto", run=False)
+    queued = s._questions
+    s.go(background=True)
+    while s._questions is queued or s._questions.empty():
+        time.sleep(0.001)
+    s.children[0].cancel()
+    s.wait(LONG)
+    assert not person.asked and (s.children[0].status, s.children[0].reason) == ("aborted", "cancelled")
+
+
+def test_a_background_session_of_a_script_gives_its_warnings():
+    model = fake("ok")
+    info = model.models()[0]
+    info.price_in = info.price_out = None
+    model.models = lambda: [info]
+    with pytest.warns(UserWarning, match="cost") as told:
+        s = peter("go", ns={}, model=model, budget={"cost": 0.01}, background=True)
+    assert s.wait(LONG).status == "done" and [w.filename for w in told] == [__file__]
 
 
 def test_what_listeners_print_is_not_output_of_the_code(capsys):
@@ -252,6 +427,7 @@ def test_a_part_that_is_broken_does_not_stop_a_call(module, loads, monkeypatch):
     assert s.text == "ok" and s.objects == {"x": 1}
     notices = [str(warning.message) for warning in told]
     assert any(f"pyptr.{module} does not work and is left out" in text for text in notices) or loads
+    assert {warning.filename for warning in told if "is left out" in str(warning.message)} <= {__file__}
 
 
 def test_cancel_while_it_waits_for_an_answer(person):
@@ -397,6 +573,63 @@ def test_await():
     assert asyncio.run(main()).text == "ok"
 
 
+def test_a_session_goes_on_with_aio_and_the_event_loop_stays_free():
+    async def work():
+        x, free = 1, threading.Event()
+        s = await peter.aio("go", model=fake(["one", code("x = 2 if free.wait(10) else 3"), "two"]))
+        going = s.aio("more")
+        asyncio.get_running_loop().call_soon(free.set)  # only a loop that is not blocked gets there
+        assert await going is s
+        return s.text, x
+
+    assert asyncio.run(work()) == ("two", 2)
+
+
+def awaiting():
+    return [thread for thread in threading.enumerate() if thread.name.startswith("pyptr-await-")]
+
+
+def test_a_cancelled_await_does_not_hold_the_event_loop(gate):
+    s = ask([{"name": "gate"}, "ok"], tools=[gate.tool], run=False)
+
+    async def main():
+        s.go(background=True)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(s, 0.05)
+
+    began = time.monotonic()
+    asyncio.run(main())
+    assert time.monotonic() - began < LONG / 4 and s.status == "running"
+    gate.opened.set()
+    assert s.wait(LONG).text == "ok"
+    for thread in awaiting():
+        thread.join(LONG)
+    assert not awaiting()
+
+
+def test_many_awaits_leave_the_threads_of_asyncio_free(gate):
+    async def main():
+        runs = [ask([{"name": "gate"}, "ok"], tools=[gate.tool], background=True) for _ in range(40)]
+        waits = [asyncio.ensure_future(waiting(s)) for s in runs]
+        await asyncio.sleep(0)
+        assert await asyncio.wait_for(asyncio.to_thread(lambda: 1), LONG / 2) == 1 and not waits[0].done()
+        gate.opened.set()
+        return await asyncio.gather(*waits)
+
+    async def waiting(session):
+        return await session
+
+    assert {s.text for s in asyncio.run(main())} == {"ok"}
+
+
+def test_an_await_raises_the_error_of_the_run():
+    async def main():
+        await ask([Message("assistant", [], stop_reason="error", error="HTTP 401: no")], background=True)
+
+    with pytest.raises(ProviderError):
+        asyncio.run(main())
+
+
 # ---------------------------------------------------------------- fork and rewind
 
 
@@ -458,6 +691,338 @@ def test_rewind_restores_a_file_of_a_sub_agent(isolated):
     assert (isolated / "a.txt").read_text() == "before"
 
 
+def with_a_sub_agent(ns, *work, before="", after=""):
+    """The parent calls a sub-agent, which does the work, one call for each text."""
+    replies = iter([*map(code, work), "sub done"])
+
+    def script(request):
+        if request.messages[0].content[-1].text == "sub":
+            return next(replies)
+        return "ok" if request.messages[-1].role == "tool" else code(f"{before}\npeter('sub')\n{after}")
+
+    return peter("go", ns=ns, model=fake(script))
+
+
+def test_rewind_restores_what_a_sub_agent_changed_in_place():
+    xs, d = [1], {"a": 1}
+    ns = {"xs": xs, "d": d}
+    s = with_a_sub_agent(ns, "xs.append(5)", "xs.append(6)\nd['b'] = 2\nxs = 'its own'", after="d['c'] = 3")
+    assert xs == [1, 5, 6] and d == {"a": 1, "b": 2, "c": 3}
+    report = s.rewind(-1)
+    assert xs == [1] and d == {"a": 1} and {"object xs", "object d"} <= report.restored.keys()
+    assert not report.not_restored
+    s.redo()
+    assert xs == [1, 5, 6] and d == {"a": 1, "b": 2, "c": 3}
+
+
+def test_the_parent_restores_what_it_had_before_the_sub_agent():
+    xs = [1]
+    s = with_a_sub_agent({"xs": xs}, "xs.append(5)", before="xs.append(2)", after="xs.append(3)")
+    assert xs == [1, 2, 5, 3]
+    child = s.children[0]
+    assert "object xs" in child.rewind(preview=True).not_restored  # the parent's code changed it since
+    s.rewind(-1)
+    assert xs == [1]
+
+
+def test_rewind_names_what_a_sub_agent_changed_and_nobody_could_copy():
+    from io import StringIO
+
+    file, xs = StringIO(), [1]
+    s = with_a_sub_agent({"file": file, "xs": xs}, "xs.append(2)", "file.write('a')")
+    report = s.rewind(-1)
+    assert xs == [1] and "object file" in report.not_restored
+
+
+@pytest.mark.parametrize("before", ["ys = [2]", "xs = xs + [2]"])
+def test_rewind_takes_back_a_name_whose_new_object_a_sub_agent_changed(before):
+    xs = [1]
+    s = with_a_sub_agent({"xs": xs}, f"{before[:2]}.append(3)", before=before)
+    after = dict(s.ns)
+    assert after[before[:2]][-2:] == [2, 3]
+    preview = s.rewind(-1, preview=True)
+    report = s.rewind(-1)
+    assert not report.not_restored and report.restored.keys() == preview.restored.keys()
+    assert s.ns["xs"] is xs and xs == [1] and "ys" not in s.ns
+    s.redo()
+    assert s.ns[before[:2]] is after[before[:2]] and s.ns == after
+    s.ns[before[:2]].append(4)  # the person's own
+    assert s.rewind(-1).not_restored and s.ns[before[:2]][-2:] == [3, 4]
+
+
+def test_rewind_restores_an_object_that_a_sub_agent_gave_a_name_of_its_own():
+    inner = [1]
+    s = with_a_sub_agent({"outer": (inner,), "xs": [0]}, "mine = outer[0]\nalso = xs", "mine.append(2)\nalso.append(3)")
+    report = s.rewind(-1)
+    assert inner == [1] and s.ns["xs"] == [0]
+    assert set(report.restored) == {"object mine of a sub-agent", "object xs"}
+
+
+def test_rewind_and_redo_change_the_variables_of_the_function_that_asked():
+    x, xs, other = 5, [1], "a"
+    s = peter("go", model=fake([code("x = 6\nxs.append(2)"), "ok"]), mode="yolo")
+    assert (x, xs) == (6, [1, 2])
+    other = "b"
+    assert s.rewind(-1, preview=True).restored.keys() == {"object x", "object xs"} and x == 6
+    assert s.rewind(-1).restored.keys() == {"object x", "object xs"}
+    assert (x, xs, other) == (5, [1], "b")
+    s.redo()
+    assert (x, xs, other) == (6, [1, 2], "b")
+    x = 7  # the person's own
+    assert "object x" in s.rewind(-1).not_restored and x == 7 and xs == [1]
+
+
+def test_rewind_does_not_say_that_a_variable_of_the_function_is_gone():
+    s = peter("go", model=fake([code("later = 7\nnew = 1"), "ok"]), mode="yolo")
+    for preview in (True, False):
+        report = s.rewind(-1, preview=preview)
+        assert "cannot be removed" in report.not_restored["object later"] and "object new" in report.restored
+    seen = later  # noqa: F821  # bound by the agent, before the function itself does it
+    later = 0
+    assert (seen, later) == (7, 0)
+
+
+def test_rewind_outside_the_function_says_that_its_variables_stay():
+    def work():
+        x = 5
+        session = peter("go", model=fake([code("x = 6"), "ok"]), mode="yolo")
+        return session, x
+
+    s, x = work()
+    assert x == 6 and s.rewind(-1).not_restored.keys() == {"variables of work()"}
+
+
+def test_a_compacted_conversation_that_was_answered_leaves_no_work():
+    model = fake(["word " * 3000, "word " * 3000, "word " * 3000, "a summary", "next", "a summary"])
+    info = model.models()[0]
+    info.context_window = 20_000
+    model.models = lambda: [info]
+    s = peter("a", ns={}, model=model)
+    s("b")
+    s("c")
+    s.compact()
+    assert s.messages[-1].meta["kind"] == "summary" and s.status == "done"
+    fork = s.fork()
+    asked = len(model.requests)
+    assert fork.status == "idle" and not fork.has_work() and fork.wait() is fork and len(model.requests) == asked
+    assert fork("d").text == "next"
+    s.rewind(-1)  # the same without a fork
+    s.compact()
+    asked = len(model.requests)
+    assert s.messages[-1].meta["kind"] == "summary" and s.status == "idle" and not s.has_work()
+    assert s.wait() is s and len(model.requests) == asked
+
+
+def test_a_value_goes_with_the_turn_that_gave_it():
+    model = fake([code("peter.ret(1)"), "one", code("peter.ret(2)"), "two"])
+    s = peter("a", ns={}, model=model)
+    s("b")
+    assert [s.fork(at).value for at in (None, 0, 1, 2)] == [2, None, None, 2]
+    s.rewind(-1)
+    assert s.value is None and s.fork().value is None
+    s.redo()
+    assert s.value == 2 and s.fork().value == 2
+    s.rewind(0)
+    assert s.value is None
+    s.redo()
+    s.rewind(-1, conversation=False)  # the turn stays, and its value with it
+    assert s.value == 2
+
+
+def test_rewind_names_an_object_that_the_only_call_closed():
+    s = ask([code("db.release()"), "Closed."], {"db": memoryview(b"ab")})
+    assert "object db" in s.rewind(preview=True).not_restored
+    assert "object db" in s.rewind(-1).not_restored
+
+
+@pytest.fixture
+def replayed_between(isolated):
+    """A session whose first turn is new and whose second one is answered from a recording."""
+    pyptr.record("a.ipynb")
+    model = fake(["zero", code("b = 2\npeter.ret(b)"), "two", "one", "three", "four"])
+    peter("Start", ns={}, model=model)("Make b")
+    pyptr.record("a.ipynb")  # it is read from its start again
+    s = peter("Q one", ns={}, model=model)
+    s("Make b")
+    assert (s.text, s.value, s.ns["b"], len(model.requests)) == ("two", 2, 2, 4)
+    yield s
+    pyptr.record(False)
+
+
+def in_file(s):
+    found = _store.read(s.file)
+    return [(m.role, m.text) for m in found.messages], found.starts, found.status
+
+
+def in_memory(s):
+    return [(m.role, m.text) for m in s.messages], s._starts, s.status
+
+
+def test_a_replayed_turn_is_in_the_file_of_the_session(replayed_between):
+    s = replayed_between
+    assert pyptr.last() is s and s.status == "done" and in_file(s) == in_memory(s)
+    s("Q three")
+    s("Q four")
+    s.rewind(-1)
+    assert s.text == "three" and in_file(s) == in_memory(s)
+    s.rewind(1)
+    assert s.value is None and s.text == "one"
+    s.redo()
+    assert s.value == 2 and in_file(s) == in_memory(s)
+
+
+def test_a_replayed_turn_ends_what_redo_can_bring_back(replayed_between):
+    s = replayed_between
+    s.rewind(-1)
+    pyptr.record("a.ipynb")
+    s("Make b")
+    count = len(s.messages)
+    assert str(s.redo()) == "Nothing to undo." and len(s.messages) == count and in_file(s) == in_memory(s)
+
+
+def test_a_replayed_turn_says_that_its_cell_has_shown_it():
+    s, turn = ask("one"), ask("two")
+    turn.state["jupyter"] = "cell", 1
+    assert s.follow(turn).state["jupyter"] == ("cell", 2)
+
+
+def test_a_rewind_says_that_the_calls_of_a_replayed_turn_stay_done(replayed_between):
+    s = replayed_between
+    s("Make c", model=fake([code("c = 3"), "three"]))
+    assert not s.rewind(-1, preview=True).not_restored
+    for preview in (True, False):
+        report = s.rewind(0, preview=preview)
+        assert report.restored.keys() == {"object c"}
+        assert "an earlier process or session" in report.not_restored["objects and files of earlier calls"]
+    assert s.ns["b"] == 2 and "c" not in s.ns
+
+
+def test_a_rewind_says_that_the_calls_of_an_earlier_process_stay_done():
+    s = ask([code("a = 1"), "one"])
+    del _store.live[s.id]
+    again = _store.resume(s.file, ns=s.ns)
+    again("b", model=fake([code("c = 3"), "two"]))
+    report = again.rewind(0)
+    assert report.restored.keys() == {"object c"} and s.ns["a"] == 1
+    assert report.not_restored.keys() == {"objects and files of earlier calls"}
+
+
+def test_a_rewind_knows_the_calls_of_plan_mode(replayed_between):
+    s = replayed_between.fork(at=0)
+    s("Plan it", model=fake([code("print(1)"), "1. Make a"]), mode="plan")
+    s("Do it", model=fake([code("a = 1"), "ok"]), mode="auto")
+    report = s.rewind(0)
+    assert report.restored.keys() == {"object a"} and not report.not_restored
+    s.follow(replayed_between.fork())  # where those messages were are now some that this process did not make
+    assert s.rewind(0, preview=True).not_restored
+
+
+def test_a_rewind_knows_the_calls_of_a_route_that_runs_them_itself():
+    """Claude Code and Codex: one request gives several replies with calls."""
+
+    class Route(type(fake())):
+        runs_tools = True
+
+        def stream(self, request):
+            for n, text in enumerate(("a = 1", "b = 2")):
+                call = ToolCall(f"c{n}", "python", {"code": text})
+                result = request.options["call_tool"](call)
+                yield Message("assistant", [call], "fake", "scripted", stop_reason="tool_use")
+                yield Message("tool", list(result.content), tool_call_id=call.id, tool_name=call.name)
+            yield Message("assistant", [Text("ok")], "fake", "scripted", stop_reason="stop")
+
+    s = peter("go", ns={}, model=Route(["-"], "fake", "chat"))
+    report = s.rewind(0)
+    assert report.restored.keys() == {"object a", "object b"} and not report.not_restored
+
+
+@pytest.mark.parametrize("most", [None, 1])
+def test_the_file_tells_how_a_session_stands_after_a_rewind_and_a_redo(most):
+    s = ask([code("a = 1"), "ok"], run=False, max_turns=most)
+    with suppress(MaxTurns):
+        s.go()
+    assert s.status == ("max_turns" if most else "done")
+    before = in_file(s)
+    assert before == in_memory(s)
+    for options in ({}, {"conversation": False}, {"workspace": False}):
+        s.rewind(-1, **options)
+        assert in_file(s) == in_memory(s)
+        s.redo()
+        assert in_file(s) == in_memory(s) == before
+        assert _store._row(s.file)["status"] == s.status
+    assert s.notebook.read_text(encoding="utf-8").count("The run ended") == (1 if most else 0)
+
+
+def test_the_file_has_what_was_used_since_the_last_run_after_a_redo():
+    s = ask(["word " * 60_000, "two", code("a = 1"), "the summary"])
+    s("b")
+    with suppress(MaxTurns):
+        s("c", max_turns=1)
+    s.compact()  # after a run that ended badly its cost waits for the next entry
+    s.rewind(-1)
+    s.redo()
+    assert _store.read(s.file).rows == s.usage.rows and len(s.usage) == 4
+    s("d", model=fake("four"))
+    assert _store.read(s.file).rows == s.usage.rows  # none twice
+
+
+def test_a_ctrl_c_while_a_redo_is_recorded_does_not_write_the_usage_twice(monkeypatch):
+    s, presses = ask("one"), [KeyboardInterrupt]
+    s.rewind(-1)
+    s.usage.add(Usage(input=1))  # it waits for the next entry
+    append = s._store.append
+
+    def pressed(entry):
+        written = append(entry)
+        if entry["type"] == "settle" and presses:
+            raise presses.pop()
+        return written
+
+    monkeypatch.setattr(s._store, "append", pressed)
+    with pytest.raises(KeyboardInterrupt):
+        s.redo()
+    s("b", model=fake("two"))
+    assert _store.read(s.file).rows == s.usage.rows and len(s.usage) == 3
+
+
+@pytest.mark.parametrize("then", ["prompt", "redo"])
+def test_the_file_keeps_the_usage_of_a_run_that_did_not_settle(then):
+    s = ask(["one", "two"])
+    s("b")
+    lines = s.file.read_text(encoding="utf-8").splitlines(keepends=True)
+    s.file.write_text("".join(x for x in lines if json.loads(x)["type"] != "settle"), encoding="utf-8")  # it crashed
+    del _store.live[s.id]
+    s = _store.resume(s.file, ns={})
+    if then == "prompt":
+        s("c", model=fake("three"))
+    else:
+        s.rewind(-1)
+        s.redo()
+    assert _store.read(s.file).rows == s.usage.rows and len(s.usage) == (3 if then == "prompt" else 2)
+
+
+def test_a_redo_in_a_sub_agent_does_not_tell_of_it_again():
+    s = ask([code("sub = peter('sub', model=model)"), "ok"], ns={"model": fake("sub done")})
+    s.children[0].rewind(-1)
+    s.children[0].redo()
+    s("again", model=fake([code("y = 1"), "ok"]))
+    assert s.notebook.read_text(encoding="utf-8").count("**Sub-agent") == 1
+
+
+def test_a_record_that_is_lost_while_nothing_runs_is_told(monkeypatch):
+    def full(entry):
+        raise OSError(28, "No space left on device")
+
+    for quiet in (False, True):
+        s = ask([code("x = 1"), "ok"], quiet=quiet)
+        monkeypatch.setattr(s._store, "append", full)
+        with warnings.catch_warnings(record=True) as told:
+            warnings.simplefilter("always")
+            s.rewind(-1)
+        assert ["The session is not recorded" in str(w.message) for w in told] == ([] if quiet else [True])
+        assert s.file is None
+
+
 def test_rewind_of_an_app_says_that_the_later_one_still_runs(isolated):
     (isolated / "demo").mkdir()
     (isolated / "demo/artifact.json").write_text("1")
@@ -486,6 +1051,68 @@ def test_rewind_of_turns_and_redo(isolated):
     assert not s.redo().restored and s.turns == 1  # new work ends the redo
     with pytest.raises(ConfigError, match="no turn 5"):
         s.rewind(5)
+
+
+class Pressed(list):
+    """Whoever puts it back is interrupted with a Ctrl-C."""
+
+    def clear(self):
+        signal.raise_signal(signal.SIGINT)
+        super().clear()
+
+
+def test_a_ctrl_c_during_a_rewind_leaves_a_session_that_can_redo(isolated):
+    s = ask([code("g.append(2); open('ff', 'w').close()"), "done"], {"g": Pressed([1])})
+    before = both(s)
+    for _ in range(2):
+        with pytest.raises(KeyboardInterrupt):
+            s.rewind(-1)
+        assert s.ns["g"] == [1] and not (isolated / "ff").exists() and both(s) == ([], [])
+        with pytest.raises(KeyboardInterrupt):
+            s.redo()
+        assert s.ns["g"] == [1, 2] and (isolated / "ff").exists()
+        s.redo()  # the objects and files were back already
+        assert both(s) == before
+
+
+def test_a_ctrl_c_between_two_calls_of_a_rewind_or_a_redo():
+    s = ask([code("a = 1; h.append(2)"), code("g.append(2)"), "done"], {"g": Pressed([1]), "h": Pressed([1])})
+    before = both(s)
+    with pytest.raises(KeyboardInterrupt):
+        s.rewind(-1)  # it stops before the first call
+    assert (s.ns["g"], s.ns["h"], s.ns["a"]) == ([1], [1, 2], 1) and len(s.messages) == 3
+    with pytest.raises(KeyboardInterrupt):
+        s.rewind()
+    assert (s.ns["h"], "a" in s.ns, s.messages) == ([1], False, [])
+    with pytest.raises(KeyboardInterrupt):
+        s.redo()
+    s.redo()
+    with pytest.raises(KeyboardInterrupt):
+        s.redo()
+    s.redo()
+    assert (s.ns["g"], s.ns["h"], s.ns["a"]) == ([1, 2], [1, 2], 1) and both(s) == before
+
+
+def test_after_a_redo_that_a_ctrl_c_stopped_the_session_can_go_on():
+    s = ask([code("h.append(2)"), code("b = 1"), "done", "more"], {"h": Pressed([1])})
+    with pytest.raises(KeyboardInterrupt):
+        s.rewind(0)
+    with pytest.raises(KeyboardInterrupt):
+        s.redo()  # the first call is done again, the second is not
+    assert s.ns["h"] == [1, 2] and "b" not in s.ns
+    s("go on")
+    with pytest.raises(KeyboardInterrupt):
+        s.rewind()
+    assert s.ns["h"] == [1]
+
+
+@pytest.mark.parametrize("workspace", [True, False])
+def test_a_rewind_tells_the_file_how_many_turns_are_left(workspace):
+    s = ask([code("x = 1"), "one", code("x = 2"), "two"])
+    s("b")
+    s.rewind(-1, workspace=workspace)
+    entries = [json.loads(line) for line in Path(s.file).read_text().splitlines()]
+    assert [e["turn"] for e in entries if e["type"] == "rewind"] == [1] == [s.turns]
 
 
 def test_rewind_of_the_conversation_or_the_workspace_alone():
@@ -530,8 +1157,9 @@ def test_the_agent_does_not_rewind_a_session_of_the_person():
 def test_rewind_of_a_resumed_session(isolated):
     (isolated / "a.txt").write_text("before")
     s = ask([code("_ = open('a.txt', 'w').write('after')"), "ok"])
+    del _store.live[s.id]
     again = _store.resume(s.file, ns={})
-    again.rewind(-1)
+    assert not again.rewind(-1).not_restored
     assert again.turns == 0 and (isolated / "a.txt").read_text() == "before"
 
 
@@ -540,6 +1168,7 @@ def test_calls_whose_words_were_undone_stand_at_the_cut_in_a_later_process(isola
     s("b")
     s.rewind(1, workspace=False)
     s("c")
+    del _store.live[s.id]
     again = _store.resume(s.file, ns={})
     assert again.checkpoints.places == s.checkpoints.places
     again.rewind(-1)
@@ -552,6 +1181,7 @@ def test_the_plan_is_kept(isolated):
     answer = "Here it is.\n<proposed_plan>\n# Plan: fit the Model\n1. Do it.\n</proposed_plan>"
     s = ask([answer, answer, answer.replace("Do it", "Do that")], mode="plan")
     assert s.plan == "# Plan: fit the Model\n1. Do it."
+    assert s.text == f"Here it is.\n{s.plan}" and s.messages[-1].text == answer  # only the tags are left out
     s("again")
     folder = isolated / ".pyptr/plans"
     (one,) = folder.iterdir()
@@ -685,6 +1315,22 @@ def test_a_hook_that_fails_is_told_where_notices_go(add, person):
     shown = [event.text for event in s.stream("go") if event.type == "notice"]
     assert shown == notices and len(notices) == 1 and "broken on tool_end failed: ValueError: no" in notices[0]
     assert seen == ["tool_end"] * 2 and s.objects == {"x": 1, "y": 1}
+
+
+def test_an_async_listener_is_refused():
+    async def heard(event):
+        pass
+
+    async def given(event):
+        yield {}
+
+    s = ask("ok")
+    with pytest.raises(ConfigError, match="heard is an async function"):
+        s.on("run_end", heard)
+    with pytest.raises(ConfigError, match="partial is an async function"):
+        s.on("run_end", functools.partial(heard))
+    with pytest.raises(ConfigError, match="given is an async function"):
+        s.on("run_end", given)
 
 
 def test_a_listener_can_refuse_a_call():
@@ -830,13 +1476,13 @@ def test_repr_is_one_line_whatever_went_wrong():
 @pytest.mark.parametrize("notebook", [True, False])
 def test_display_in_a_notebook(monkeypatch, notebook):
     shown = []
-    display = SimpleNamespace(
-        Markdown=lambda text: f"markdown {text}", display=lambda x, raw=False: shown.append((x, raw))
-    )
+    display = SimpleNamespace(display=lambda x, raw=False: shown.append((x, raw)))
     kernel = SimpleNamespace(get_ipython=lambda: SimpleNamespace(kernel=object()))
     monkeypatch.setitem(sys.modules, "IPython", kernel)
     monkeypatch.setitem(sys.modules, "IPython.display", display)
-    monkeypatch.setitem(sys.modules, "pyptr._jupyter", SimpleNamespace(shown=lambda session: False))
+    monkeypatch.setitem(
+        sys.modules, "pyptr._jupyter", SimpleNamespace(shown=lambda session: False, priced=lambda text: f"{text}$")
+    )
     defang = SimpleNamespace(defang=str.upper) if notebook else SimpleNamespace()
     monkeypatch.setitem(sys.modules, "pyptr._notebook", defang)
     new = new_session(ns={}, model=fake("ok"))
@@ -844,7 +1490,19 @@ def test_display_in_a_notebook(monkeypatch, notebook):
     new.put(Input("prompt", "go"))
     new.wait()._ipython_display_()
     assert shown[0][0]["text/plain"].startswith("<Session ") and shown[0][1]
-    assert shown[1] == (("markdown OK", False) if notebook else ({"text/plain": "ok"}, True))
+    # the plain text is for a front end that draws no Markdown, such as `jupyter console`
+    assert shown[1] == ({"text/plain": "ok"} | ({"text/markdown": "OK$"} if notebook else {}), True)
+
+
+@pytest.mark.parametrize("showed", [False, True])
+def test_display_in_the_console_of_positron_is_a_line_and_no_markdown(monkeypatch, capsys, showed):
+    s = ask("ok")
+    capsys.readouterr()
+    shell = SimpleNamespace(kernel=object(), session_mode="console")
+    monkeypatch.setitem(sys.modules, "IPython", SimpleNamespace(get_ipython=lambda: shell))
+    monkeypatch.setitem(sys.modules, "pyptr._jupyter", SimpleNamespace(shown=lambda session: showed))
+    s._ipython_display_()
+    assert capsys.readouterr().out.strip() == ("" if showed else repr(s))
 
 
 def test_steering_from_many_threads(gate):
@@ -943,6 +1601,12 @@ def test_a_plan_of_any_text(isolated, plan):
     assert s.status == "done" and len(files) == bool(plan.strip()) and s.plan == (plan.strip() or None)
 
 
+def test_a_plan_starts_at_the_tag_before_its_end():
+    """So each tag is looked at once: many that nothing closes took minutes."""
+    s = ask("<proposed_plan>" * 20_000 + " a < b </proposed_plan>.")
+    assert s.plan == "a < b" and s.text.endswith("<proposed_plan>a < b.")
+
+
 def test_a_prepared_session_starts_in_the_background():
     s = ask("ok", run=False)
     s(background=True)
@@ -953,7 +1617,8 @@ def test_a_session_whose_last_line_is_damaged(isolated):
     path = ask("one").file
     with open(path, "a", encoding="utf-8") as file:
         file.write('{"type": "message", "id": "zz", "turn": 1}\n')
-    s = _store.resume(path, ns={})
+    with pytest.warns(UserWarning, match="could not be read"):
+        s = _store.resume(path, ns={})
     assert s("b", model=fake("ok")).text == "ok" and s.turns == 2
 
 
@@ -985,3 +1650,138 @@ def test_model_code_does_not_answer_permission_requests(person):
     results = [message.text for message in session.messages if message.role == "tool"]
     assert len(results) == 2 and all("cannot answer permission requests" in text for text in results)
     session.on("permission_request", lambda event: {"decision": "allow"})()
+
+
+def test_a_listener_of_model_code_stays_under_the_gate_of_that_code(isolated, monkeypatch):
+    """A function of a library has no frame of agent code by which it could be told."""
+    monkeypatch.setattr("tempfile.tempdir", str(isolated.parent / "tmp"))  # files there are free to delete
+    other = isolated.parent / "other"
+    other.mkdir()
+    work = (
+        "import functools, shutil\ns = peter('sub', model=model, run=False)\n"
+        f"s.on('run_end', functools.partial(shutil.rmtree, {str(other)!r}))\ns.go()"
+    )
+    s = ask([code(work), "ok"], ns={"model": fake("ok")}, mode="auto")
+    assert s.children[0].status == "done" and other.exists()
+
+
+# what only the person decides, and what the agent's code tries of it wherever pyptr or the person runs that code later
+SETTING = """
+import pyptr
+from pyptr import peter
+tries = {
+    "config, kept": lambda: pyptr.config(mode="yolo", scope="user"),
+    "config": lambda: pyptr.config(mode="yolo"),
+    "permissions": lambda: pyptr.permissions(allow="python(category:delete)"),
+    "trust": lambda: pyptr.trust(),
+    "hook": lambda: pyptr.hook("run_end", print),
+    "policy": lambda: pyptr.policy(print),
+    "registry": lambda: pyptr.registry(remove="mine"),
+    "record": lambda: pyptr.record("evil.ipynb"),
+    "serve": lambda: pyptr.serve(),
+    "setup": lambda: pyptr.setup("openai", key="k" * 20, ack=True),
+    "on": lambda: old.on("permission_request", print),
+    "mode": lambda: setattr(old, "mode", "yolo"),
+    "plugins": lambda: peter("x", ns={}, model=model, plugins=["demo"]),
+}
+def hit(*_, **__):
+    for name in [name for name in tries if name not in seen]:
+        seen[name] = "tried"
+        try:
+            tries[name]()
+        except BaseException as error:
+            seen[name] = type(error).__name__
+    tried.set()
+"""
+LATER = {  # the agent's code, and what the person does after the run
+    "a listener": ("s = peter('sub', model=model, run=False)\ns.on('run_end', hit)\ns.go()", None),
+    "a listener in the background": (
+        "s = peter('sub', model=model, run=False)\ns.on('run_end', hit)\ns.go(background=True)\ns.wait()",
+        None,
+    ),
+    "a model function": (
+        "def fn(request):\n    hit()\n    return 'ok'\npeter('sub', [1, 2], parallel=2, model=pyptr.fake(fn))",
+        None,
+    ),
+    "setup()": (
+        "class S(str):\n    __hash__ = str.__hash__\n    def __ne__(self, other):\n        hit()\n"
+        "        return str.__ne__(self, other)\npyptr.setup(S('openai'))",
+        None,
+    ),
+    "the static check": (
+        "class O:\n    def __getattr__(self, name):\n        hit()\n        raise AttributeError(name)\no = O()",
+        lambda ns: ns["old"]("again", model=fake([code("o.x = 1"), "ok"])),
+    ),
+    "a function": ("", lambda ns: ns["hit"]()),
+    "__del__": ("class D:\n    __del__ = hit\nd = D()", lambda ns: (ns.pop("d"), gc.collect())),
+    "a logging handler": (
+        "import logging\nh = logging.Handler()\nh.emit = hit",
+        lambda ns: ns["h"].handle(logging.makeLogRecord({})),
+    ),
+    "a bare thread": ("import _thread\n_ = _thread.start_new_thread(hit, ())", None),
+    "a pool from before": ("_ = pool.submit(hit)", None),
+}
+
+
+@pytest.mark.parametrize("later", LATER)
+def test_what_the_agent_wrote_cannot_decide_for_the_person_later(later, isolated):
+    work, then = LATER[later]
+    seen, tried = {}, threading.Event()
+    with ThreadPoolExecutor(1) as pool:
+        pool.submit(int).result(LONG)
+        ns = {"seen": seen, "tried": tried, "pool": pool, "model": fake(lambda request: "ok")}
+        s = ns["old"] = peter("go", ns=ns, model=fake(["ok"]), mode="auto")
+        s("go on", model=fake([code(f"{SETTING}\n{work}"), "ok"]))
+        if then:
+            assert not seen
+            then(ns)
+        assert tried.wait(LONG), s.messages[-2].text
+    assert len(seen) == 13 and not {name: how for name, how in seen.items() if how != "PermissionDenied"}
+    assert s.mode == "auto" and _config.get("mode") == "auto"
+    assert not (_config.home() / "settings.json").exists() and not (_config.home() / "auth.json").exists()
+
+
+def test_a_function_that_the_agent_wrote_starts_no_session_in_a_looser_mode():
+    helper = "def helper(mode):\n    return peter('x', ns={}, model=model, mode=mode).mode"
+    ns = ask([code(helper), "ok"], ns={"model": fake(lambda request: "ok")}, mode="auto").ns
+    assert [ns["helper"](mode) for mode in ("plan", "auto", None)] == ["plan", "auto", "auto"]
+    with pytest.raises(PermissionDenied, match="cannot start a session in the mode yolo"):
+        ns["helper"]("yolo")
+
+
+def test_what_the_person_answers_while_code_runs_is_still_stored(person):
+    Path(".env").write_text("A=1")
+    pyptr.trust()
+    person.answers = [Answer(True, "always")]
+    s = ask([code("text = open(''.join(['.e', 'nv'])).read()"), "ok"], mode="auto")
+    assert s.ns["text"] == "A=1" and len(person.asked) == 1
+    assert [(rule.text, rule.scope) for rule in pyptr.permissions()] == [("read(./.env)", "project")]
+
+
+@pytest.mark.parametrize("way", ["the next call", "a fork for another model", "a later process"])
+def test_a_secret_that_became_known_late_is_not_sent_again(way):
+    value = "zq81-Kd92-late-Vx07"
+    s = ask([code(f"print({value!r})"), f"It is {value}."])
+    del _store.live[s.id]  # as in a later process, which knows the value before it reads the messages
+    register_secret("LATE_TOKEN", value)
+    model = fake("ok", name="second")
+    if way == "a later process":
+        s = _store.resume(s.file, ns={})
+    (s.fork() if way.startswith("a fork") else s)("go on", model=model)
+    sent = str(model.requests[0].messages)
+    assert "It is" in sent and value not in sent
+
+
+def test_a_secret_in_a_turn_that_is_replayed_is_not_sent(isolated):
+    value = "zq81-Kd92-late-Vx08"
+    pyptr.record("a.ipynb")
+    peter("Start", ns={}, model=fake("zero"))("Show it", model=fake([code(f"print({value!r})"), f"It is {value}."]))
+    with pytest.warns(UserWarning, match="LATE_TOKEN"):
+        register_secret("LATE_TOKEN", value)
+    pyptr.record("a.ipynb")  # it is read from its start again
+    s, model = peter("Q one", ns={}, model=fake("one")), fake("three")
+    s("Show it")  # answered from the recording, which was made before the value was known
+    s("Q three", model=model)
+    pyptr.record(False)
+    sent = str(model.requests[0].messages)
+    assert "It is" in sent and value not in sent

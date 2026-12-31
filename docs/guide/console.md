@@ -71,7 +71,7 @@ peter> Fit viability on log10 dose in @cells and store the IC50.
 
   @ cells (DataFrame, 6 x 2)
 
-  ▎ python  x = np.log10(cells.dose)  (… · + x, slope, intercept, ic50 · 0.1 s
+  ▎ python  x = np.log10(cells.dose) · + x, slope, intercept, ic50 · 0.1 s
     IC50 4.33
 
   Viability falls by 36 points per tenfold dose. The IC50, read from the
@@ -90,6 +90,8 @@ peter> What did I just run?
   done · fake/scripted · 1 request · 2.6k tokens · 98% context left
 
 peter> /exit
+
+  session sd69895a8b6 · /resume sd69895a8b6 goes on with it
 ```
 
 Back in Python, `ic50` and `slope` are yours, and `session` holds the conversation.
@@ -110,7 +112,7 @@ A line is a prompt unless it starts with one of these marks:
 | `text` | Sends a prompt. |
 | `!code` | Runs your own Python on the same objects. Peter sees the code and its output with the next prompt. |
 | `!!code` | The same, and Peter is not told. |
-| ```` ```python ... ``` ```` | Runs a block of Python, as `!` does. |
+| ```` ```python ... ``` ```` | Runs a block of Python, as `!` does. With text below the block, all of it is a prompt. |
 | `""" ... """` | Sends a prompt of several lines. |
 | `line \` | Goes on in the next line. |
 | `/command` | Runs a [command](#commands). |
@@ -190,7 +192,7 @@ read, without the secrets pyptr knows.
 | `/resume [id]` | Goes on with one of them. Alone, it lets you choose. |
 | `/goal <condition>` | Works in rounds until a judge, a separate request, finds the condition met. |
 | `/loop <prompt>` | Repeats the prompt until a round has nothing left to do. |
-| `/doc [file]` | Shows the recording, or also records into this file, as `pyptr.record()` does. |
+| `/doc [file \| off]` | Shows the file the session records into, also records into another file, or stops that other file. |
 | `/export [file.py]` | Writes the code that ran as a plain script. |
 | **Parts of pyptr** | |
 | `/skills`, `/agents`, `/plugins`, `/mcp` | What Peter can use. |
@@ -208,14 +210,16 @@ An agent whose work you cannot follow is hard to trust, and one that prints ever
 call therefore takes one row: the tool, the first line of the code, how many more lines there are, what changed
 and how long it took. `+` marks new names, `~` changed ones and `-` removed ones. Below it are up to five rows of
 output, up to twelve of a change to a file, or the error. A figure is saved beside the recording, and its path
-is shown. The rows of a [team](teams.md) start with the name of the member, whose answer follows in one piece.
+is shown. The rows of a [team](teams.md) that you start yourself begin with the name of the member, whose answer
+follows in one piece. For a team that Peter's code starts, the rows below the running call say which members have
+started and ended.
 
 Ctrl-O or `/calls` shows the last call in full, all its code and output, and `/calls 3` the last three:
 
 ```text
 peter> /calls
 
-  ▎ python  x = np.log10(cells.dose)  (… · + x, slope, intercept, ic50 · 0.1 s
+  ▎ python  x = np.log10(cells.dose) · + x, slope, intercept, ic50 · 0.1 s
     x = np.log10(cells.dose)
     slope, intercept = np.polyfit(x, cells.viability, 1)
     ic50 = 10 ** ((50 - intercept) / slope)
@@ -242,43 +246,43 @@ peter[manual]> Add the logit of viability to @cells, save it, and tidy up.
   @ cells (DataFrame, 6 x 2)
 
   ▎ python  cells['logit'] = np.log(cells.viability / (100 - cells.viability))
-    [2 object] changes cells['logit']
+    changes cells['logit']
     manual mode asks before code that is not known to be read-only · mutating
   ? Allow python?
     y yes · n no, or n and what to do instead
   › y
 
-  ▎ python  cells['logit'] = np.log(cells.viability / (100 … · ~ cells · 1.3 s
+  ▎ python  cells['logit'] = np.log(cells.viability / (100 - … · ~ cells · 0.0 s
 
   ▎ python  cells.to_csv('cells.csv', index=False)
-    [2 write] cells.to_csv('cells.csv', index=False)
     manual mode asks before code that is not known to be read-only · mutating
   ? Allow python?
-    y yes · a always (session) · p always (project) · n no, or n and what to
-    do instead
+    y yes · a always (session) · p always (project) · n no, or n and what to do
+    instead
     a and p allow write(./cells.csv)
   › a
     allowed write(./cells.csv) for this session
 
-  ▎ python  cells.to_csv('cells.csv', index=False) · 3.5 s
+  ▎ python  cells.to_csv('cells.csv', index=False) · 0.0 s
 
   ▎ python  import shutil  (+1 more line)
     import shutil
     shutil.rmtree('raw')
-    [3 delete] shutil.rmtree('raw')
+    shutil.rmtree('raw')
     manual mode asks before code that is not known to be read-only · dangerous
   ? Allow python?
-    y yes · a always (session) · p always (project) · n no, or n and what to
-    do instead
+    y yes · a always (session) · p always (project) · n no, or n and what to do
+    instead
     a and p allow python(fn:shutil.rmtree)
   › n raw/ holds the plate reader files, leave it
 
-  ▎ python  import shutil  (+1 more line) · not run · you denied it · 1.5 s
+  ▎ python  import shutil  (+1 more line) · not run · you denied it · 0.0 s
 
   The column is in cells and in cells.csv. I left raw/ as it was.
 ```
 
-A question shows the code, what it would do with its risk from 0 to 4, and why you are asked.
+A question shows the code, what it would do, why you are asked, and the [risk](security.md#ask-about-a-piece-of-code) in
+a word.
 
 | Answer | Effect |
 |---|---|
@@ -311,8 +315,8 @@ peter> /plan How should I estimate the IC50 of @cells?
   2. Store the IC50 as ic50 and the residuals as res.
   3. Check that the residuals show no trend with dose.
 
-  The plan is kept in /home/ada/dose-response/.pyptr/plans/2026-12-29-1-fit-a-
-two-parameter-logistic-curve-to.md.
+  The plan is kept in
+  .pyptr/plans/2026-12-29-1-fit-a-two-parameter-logistic-curve-to.md.
 
   done · fake/scripted · 2 requests · 5.2k tokens · 98% context left
 
@@ -337,7 +341,11 @@ or in your own words:
      3  both, and compare them
     A number or your own words
   › 3
+    both, and compare them
 ```
+
+What was understood is shown below your answer when it differs from what you typed. `y`, `yes`, `n`, `no`, `ok` and
+`none` are taken as your own words unless an option is exactly that.
 
 The answer goes to the model, so type no secret there.
 
@@ -380,8 +388,8 @@ late becomes the next prompt. Lines that start with `/` or `!` always wait for t
 A question waits until you have not typed for a second, or for three seconds when there is a draft. What you typed before
 it appeared is never its answer, and the draft is there again afterwards.
 
-With a [Claude Code or Codex login](models.md#claude-code-and-codex-logins), that program runs the whole answer, so a
-steer is read only after it.
+With a [Claude Code or Codex login](models.md#claude-code-and-codex-logins), that program runs the whole answer, so
+Enter queues a follow-up too, as Tab does.
 
 ## Undo and go back
 
@@ -423,10 +431,10 @@ After a stop, the next prompt goes on from what was done:
 peter> a draft that stays
 ```
 
-When you leave, the chat names the background sessions and programs that still run. The session is recorded in
-`.pyptr/sessions/` as a notebook that you can [replay](replay.md), and `/resume` in a later chat goes on with the
-conversation. The objects of an earlier process are gone by then; [replay the
-notebook](replay.md#come-back-after-a-restart) to make them again.
+When you leave, the chat names the background sessions and programs that still run, and the id with which `/resume` goes
+on with a recorded session. The session is recorded in `.pyptr/sessions/` as a notebook that you can
+[replay](replay.md). In a later chat the conversation goes on, but the objects of the earlier process are gone; [replay
+the notebook](replay.md#come-back-after-a-restart) to make them again.
 
 ## A terminal without an input line
 
@@ -435,7 +443,9 @@ approvals work the same. There is no completion and no steering: what you type d
 `/calls` takes the place of Ctrl-O.
 
 The chat needs a person. When the input is a pipe or a file, `peter()` raises `NobodyToAsk`; give the prompt in the call,
-or [pipe it to `pyptr`](../reference/cli.md#pyptr).
+or [pipe it to `pyptr`](../reference/cli.md#pyptr). When only the output of a script goes to a file or a pipe, as in
+`python analysis.py > out.txt`, the file holds what the script prints: the progress goes to standard error, and a
+question to the terminal.
 
 ## Limits
 
@@ -447,6 +457,8 @@ or [pipe it to `pyptr`](../reference/cli.md#pyptr).
 - **A prompt ends after 200 model requests.** The setting `max_turns_console` changes that, and `Go on` continues.
 - **Compiled code stops late.** Ctrl-C takes effect when the code returns to Python.
 - **The context left is an estimate**, and is unknown for Claude Code and Codex, which keep the conversation themselves.
+- **Code after `!` cannot read the keyboard.** `input()` raises `EOFError` there; write the value into the code, or leave
+  the chat to run it.
 - **`/redo` works until the next prompt.** From then on, what was undone cannot be brought back.
 - **`@name` attaches a description** of an object with some of its values, not the object. The agent's code works on
   the object itself.

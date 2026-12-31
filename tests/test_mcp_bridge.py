@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
+import re
 import shutil
+import socket
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 import zipfile
@@ -16,6 +20,7 @@ from pathlib import Path
 import pytest
 
 import pyptr
+from pyptr import _config
 from pyptr._mcp import bridge, server
 from pyptr._mcp.client import LEGACY, MODERN, Connection
 from pyptr._mcp.config import ServerSpec
@@ -72,8 +77,8 @@ def start():
 
     yield begin
     for client in clients:
-        client.process.kill()
-        client.process.communicate()
+        with client.process:  # closes the pipes: what the bridge started may hold their other ends
+            client.process.kill()
 
 
 @pytest.fixture
@@ -174,6 +179,53 @@ def test_the_end_of_the_stream_stops_what_runs(start):
     client.end()
 
 
+@pytest.fixture
+def reading(monkeypatch):
+    """Runs the client's end in this process: the lines that `source` yields, until they end."""
+    monkeypatch.setattr(bridge, "LAST", 60)
+    monkeypatch.setattr(bridge, "GRACE", 0)
+    monkeypatch.setattr(os, "_exit", lambda code: None)
+    return bridge._Client
+
+
+def test_the_end_of_the_stream_waits_for_an_answer_that_is_being_written(reading):
+    writing, ended = threading.Event(), []
+
+    def source():
+        yield b'{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n'
+        assert writing.wait(60)
+
+    class Sink(io.BytesIO):
+        def write(self, data):
+            writing.set()
+            ended.append(client.done.wait(0.3))
+            return super().write(data)
+
+    client = reading(source(), sink := Sink())
+    client.read()
+    assert ended == [False] and json.loads(sink.getvalue())["id"] == 1
+
+
+def test_the_end_of_the_stream_does_not_wait_for_a_cancelled_call(reading, monkeypatch):
+    running, over, ended = threading.Event(), threading.Event(), []
+
+    def dispatch(message, target):  # a call in the user's session, which is not stopped from here
+        running.set()
+        ended.append(client.done.wait(20))
+        over.set()
+        return {"id": message["id"]}
+
+    def source():
+        yield b'{"jsonrpc": "2.0", "id": 1, "method": "tools/call"}\n'
+        assert running.wait(60)
+        yield b'{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}\n'
+
+    monkeypatch.setattr(bridge, "dispatch", dispatch)
+    client = reading(source(), sink := io.BytesIO())
+    client.read()
+    assert over.wait(60) and ended == [True] and sink.getvalue() == b""
+
+
 def test_it_ends_even_when_the_code_does_not_stop(start):
     command = "import pyptr._mcp.bridge as bridge; bridge.GRACE = 0.5; bridge.main([])"
     client = start(command=[sys.executable, "-c", command])
@@ -266,6 +318,48 @@ def test_several_sessions_are_listed_for_the_user_to_choose(start, session):
     text, failed = client.tool("python", code="who")  # it never goes over to the other by itself
     assert failed and f"Session {two.pid} is not served" in text and "'one'" not in text
     assert "'one'" in client.tool("python", code="who", session=one.pid)[0]
+    one.kill()
+    one.wait()
+    text, failed = client.tool("python", code="who")
+    assert failed and "pyptr.serve()" in text and "which one" not in text  # there is none to choose
+
+
+def test_a_session_of_a_newer_pyptr_is_named_and_not_passed_over(start):
+    pid = os.getpid()
+    with socket.create_server(("127.0.0.1", 0)) as listens:
+        record = {"format": 2, "pid": pid, "host": socket.gethostname(), "port": listens.getsockname()[1]}
+        record |= {"started": "t", "wd": os.getcwd(), "pyptr_version": "9.8.7"}
+        _config.write_file(_config.home() / "serve" / f"serve-{pid}.json", json.dumps(record), private=True)
+        client = start()
+        said = f"session {pid}: folder {os.getcwd()}, served by pyptr 9.8.7, which pyptr {pyptr.__version__} cannot"
+        text, failed = client.tool("python", code="n = 1")
+        assert failed and said in text and "Nothing ran" in text and "update" in text
+        assert said in client.tool("sessions")[0]
+        assert not client.tool("python", code="n = 1", session=client.process.pid)[1]  # on purpose
+
+
+def test_a_time_limit_given_as_text_counts(monkeypatch):
+    """The bridge waits as long as the session lets the code run."""
+    asked = []
+
+    class Session:
+        def __init__(self, spec):
+            self.spec = spec
+
+        def _request(self, method, params, headers):
+            asked.append((self.spec.timeout, params["arguments"]))
+            return {"content": []}
+
+    texts = dict.fromkeys(("label", "wd", "python_version", "front_end", "mode", "started", "token"), "")
+    record = {**texts, "pid": 5, "format": 1, "tools": ["python"], "here": True, "url": "http://127.0.0.1:9/mcp"}
+    monkeypatch.setattr(bridge, "records", lambda: [record])
+    monkeypatch.setattr(bridge, "Connection", Session)
+    client = bridge.Bridge()
+    for given in (600, "600"):
+        assert not client.call("python", {"code": "1", "timeout": given})["isError"]
+    assert asked[0] == asked[1] and asked[0][0] > 600
+    result = client.call("python", {"code": "1", "timeout": "soon"})
+    assert result["isError"] and "timeout must be of type number" in result["content"][0]["text"] and len(asked) == 2
 
 
 def test_a_session_of_another_project_is_not_taken(start, session, tmp_path):
@@ -350,6 +444,7 @@ def test_manifests():
         started = manifest["mcpServers"]["pyptr"]
         assert [started["command"], *started["args"]] == command
     listed = json.loads((folder / "server.json").read_text())
+    assert f"mcp-name: {listed['name']} " in (REPOSITORY / "README.md").read_text()  # the registry looks for it on PyPI
     package = listed["packages"][0]
     assert (listed["version"], package["version"], package["identifier"]) == (*[pyptr.__version__] * 2, "pyptr")
     assert [part["value"] for part in package["packageArguments"]] == ["mcp"]
@@ -370,9 +465,36 @@ def test_a_release_is_published_only_by_hand():
     import yaml
 
     text = (REPOSITORY / ".github/workflows/release.yml").read_text()
-    jobs = yaml.safe_load(text)["jobs"]
+    workflow = yaml.safe_load(text)
+    jobs = workflow["jobs"]
     assert jobs["github"]["if"] == "github.event_name == 'push'" and "publish" not in str(jobs["github"])
     assert jobs["pypi"]["if"] == "github.event_name == 'workflow_dispatch'" and jobs["pypi"]["environment"] == "pypi"
+    # The token that can write releases is not there while tests and packages run.
+    assert "env" not in workflow and "'persist-credentials': False" in str(jobs["build"])
+    assert jobs["build"]["permissions"] == {"contents": "read"} and "GH_TOKEN" not in str(jobs["build"])
+    assert not [step for step in jobs["github"]["steps"] if "uv" in step.get("run", "") + step.get("uses", "")]
+
+
+def test_the_site_is_deployed_from_main_alone():
+    import yaml
+
+    workflow = yaml.safe_load((REPOSITORY / ".github/workflows/docs.yml").read_text())
+    jobs, main = workflow["jobs"], "github.ref == 'refs/heads/main'"  # of a pull request it is refs/pull/<n>/merge
+    assert set(workflow[True]) == {"push", "pull_request", "workflow_dispatch"}  # YAML reads the key `on` as true
+    (upload,) = [step for step in jobs["build"]["steps"] if "upload-pages-artifact" in step.get("uses", "")]
+    assert upload["if"] == jobs["deploy"]["if"] == main and jobs["deploy"]["needs"] == "build"
+    assert workflow["permissions"] == {"contents": "read"} and "permissions" not in jobs["build"]
+    assert jobs["deploy"]["permissions"] == {"pages": "write", "id-token": "write"}
+    # Two runs for main wait for each other, and none is cancelled in the middle of a deploy.
+    rules = workflow["concurrency"]
+    assert rules["group"] == "docs-${{ github.ref }}"
+    assert rules["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+
+
+@pytest.mark.parametrize("name", ["ci", "docs", "release"])
+def test_every_action_of_a_workflow_is_pinned_to_a_commit(name):
+    used = re.findall(r"uses: *(\S+)", (REPOSITORY / f".github/workflows/{name}.yml").read_text())
+    assert used and not [action for action in used if not re.search("@[0-9a-f]{40}$", action)]
 
 
 def test_bundle(copy, tmp_path, session):
@@ -399,15 +521,17 @@ def test_bundle(copy, tmp_path, session):
 
     child = session("x = 1")
     params = {"name": "python", "arguments": {"code": "x"}}
-    done = subprocess.run(  # as Biorouter starts it: in the extension's own folder, without arguments
+    with subprocess.Popen(  # as Biorouter starts it: in the extension's own folder, without arguments
         [sys.executable, "-c", "from pyptr._mcp.bridge import main; raise SystemExit(main())"],
         cwd=unpacked,
         env={**os.environ, "PYTHONPATH": str(unpacked / "src")},
-        input=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}).encode(),
-        capture_output=True,
-        timeout=90,
-    )
-    text = json.loads(done.stdout)["result"]["content"][0]["text"]
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as bridge:
+        bridge.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}).encode())
+        bridge.stdin.write(b"\n")
+        bridge.stdin.flush()  # it stays open: a call gets only LAST seconds once the client has gone
+        text = json.loads(bridge.stdout.readline())["result"]["content"][0]["text"]
     assert text.startswith(f"[Python session {child.pid} in ") and text.endswith("\n1")
 
 

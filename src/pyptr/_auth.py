@@ -19,8 +19,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from . import _config
 from ._errors import ConfigError, ProviderError, SetupError
-from ._providers import LOOPBACK, ProviderRecord, origin_of, record
-from ._redact import is_secret_name, register_secret
+from ._providers import LOOPBACK, ProviderRecord, key_origin, origin_of, record
+from ._redact import is_secret_name, redact, register_secret
 
 if TYPE_CHECKING:
     from ._setup import Ask
@@ -29,6 +29,7 @@ SCOPES = ("user", "session", "keyring")
 SERVICE = "pyptr"  # the name of keyring items
 SIGN_IN_WAIT = 300.0  # seconds for the person to finish in the browser
 _FILE_MAX = 1_000_000  # bytes of a file with keys
+PLAIN_TEXT = "This address is not encrypted: what is sent to it, a key included, can be read on the way."
 
 
 class Dismissed(Exception):
@@ -43,9 +44,9 @@ def typed(answer: str | None) -> str:
     return "" if text.lower() == "/skip" else text
 
 
-def refuse_agent(what: str) -> None:
-    """Raise PermissionDenied while agent code runs."""
-    _config.refuse_agent(what, "credentials are the person's")
+def refuse_agent(what: str, *, stored: bool = True) -> None:
+    """Raise PermissionDenied for code that the agent wrote, and for what is `stored` also in a program that it started."""
+    _config.refuse_agent(what, "credentials are the person's", stored=stored)
 
 
 # ---------------------------------------------------------------- the store
@@ -68,9 +69,23 @@ def lookup(key: str) -> dict[str, Any] | None:
     `key` is a provider id, `mcp:<server>` or `mcp:<server>:env:<SLOT>`.
     """
     try:
-        record = dict(_memory.get(key) or _config.object_in(_config.read_object(_file()), key))
+        return _opened(key, _memory.get(key) or _config.object_in(_config.read_object(_file()), key))
     except ConfigError:
         return None
+
+
+def unreadable() -> str:
+    """Why `auth.json` cannot be read and what to do, '' when it can."""
+    try:
+        _config.read_object(_file())
+    except ConfigError as error:
+        return f"{error} Correct the file, or delete it and set your keys again."
+    return ""
+
+
+def _opened(key: str, stored: Mapping[str, Any]) -> dict[str, Any] | None:
+    """A stored record with its secret, which redaction knows from now on."""
+    record = dict(stored)
     field = _secret_field(record)
     if isinstance(item := record.pop("keyring", None), dict):
         with contextlib.suppress(Exception):  # no backend, or the store is locked: as if there were no credential
@@ -81,13 +96,18 @@ def lookup(key: str) -> dict[str, Any] | None:
     return None
 
 
-def known() -> None:
-    """Let redaction know every stored credential, also those that this process has not used."""
+def known(*, keyring: bool = False) -> None:
+    """Let redaction know every stored credential, also those that this process has not used.
+
+    Those in the system's keyring only when asked: the system may ask the person about each.
+    """
     from ._gate import trusted
 
     with contextlib.suppress(ConfigError), trusted():
-        for key in _config.read_object(_file()):
-            lookup(key)
+        raw = _config.read_object(_file())
+        for key in raw:
+            if keyring or not _item(raw, key):
+                _opened(key, _config.object_in(raw, key))
 
 
 def store(key: str, record: Mapping[str, Any], *, scope: str = "user") -> None:
@@ -116,6 +136,8 @@ def _save(key: str, record: Mapping[str, Any], scope: str) -> None:
     if scope == "session":
         _memory[key] = kept
         return
+    if why := unreadable():
+        raise ConfigError(why)
 
     def change(raw: dict[str, Any]) -> None:
         if scope == "keyring" or _item(raw, key):
@@ -202,6 +224,12 @@ def shown(url: str | None) -> str:
     return urlunsplit((parts.scheme, parts.netloc.rpartition("@")[2], parts.path, "", ""))
 
 
+def unencrypted(url: str | None) -> bool:
+    """Whether an address is http to another computer."""
+    scheme, host, _ = origin_of(url)
+    return scheme == "http" and bool(host) and host not in LOOPBACK
+
+
 def stored_key(provider: str) -> str | None:
     """The key of a provider that is not in the environment.
 
@@ -215,9 +243,8 @@ def key_of(rec: ProviderRecord) -> str | None:
     """`stored_key()` for a provider record, whose address may not be saved yet."""
     found = lookup(rec.name)
     if found and found.get("type") == "api_key":
-        home, now, domain = origin_of(found.get("resource")), origin_of(rec.base_url), rec.extra.get("key_domain")
-        same_cloud = domain and home[1].endswith(domain) and now[1].endswith(domain)
-        if not found.get("resource") or not rec.base_url or home == now or same_cloud:
+        resource = found.get("resource")
+        if not resource or not rec.base_url or key_origin(rec, resource) == key_origin(rec, rec.base_url):
             return found["key"]
     if not rec.env:
         return None
@@ -390,7 +417,7 @@ def apply_env(
 def _project_key(names: Sequence[str]) -> str | None:
     """A provider's key in `.pyptr/.env` or `.env` of the project, which must be trusted. Nothing is exported."""
     root = _config.project_root()
-    files = [file for file in (root / ".pyptr/.env", root / ".env") if file.is_file()] if root else []
+    files = [file for file in (root / ".pyptr/.env", root / ".env") if os.path.isfile(file)] if root else []
     if not files or not _config.trusted(root):
         return None
     for file in files:
@@ -410,6 +437,7 @@ class SignIn(NamedTuple):
     """Where and how to sign in for one resource."""
 
     resource: str
+    audience: str  # the resource as the server names it, which may be a parent of its address
     issuer: str
     metadata: dict[str, Any]
     scope: str
@@ -459,8 +487,13 @@ def discover(resource: str, *, challenge: str | None = None, scopes: Sequence[st
     about = next((m for m in map(_get, places) if m and m.get("authorization_servers")), None)
     if about is None:
         return None
-    named = about.get("resource")
-    if named is not None and str(named).rstrip("/") != resource.rstrip("/"):
+    if unencrypted(resource):
+        raise SetupError(
+            f"The server {shown(resource)} has no https address, so pyptr does not sign in.",
+            hint='Store a token for it instead, with method="key".',
+        )
+    named = str(about.get("resource") or resource)
+    if origin_of(named) != origin_of(resource) or not _folder(resource).startswith(_folder(named)):
         raise SetupError(
             f"{shown(base)} describes the sign-in of another address ({named}), so pyptr does not sign in."
         )
@@ -468,7 +501,12 @@ def discover(resource: str, *, challenge: str | None = None, scopes: Sequence[st
     issuer = str(servers[0] if isinstance(servers, list) else servers)
     offered = about.get("scopes_supported")
     wanted = [*scopes, *asked.get("scope", "").split()] or (offered if isinstance(offered, list) else [])
-    return SignIn(resource, issuer, _metadata(issuer), " ".join(dict.fromkeys(map(str, wanted))))
+    meta = _metadata(issuer)
+    return SignIn(resource, named, meta["issuer"], meta, " ".join(dict.fromkeys(map(str, wanted))))
+
+
+def _folder(url: str) -> str:
+    return urlsplit(url).path.rstrip("/") + "/"
 
 
 def _metadata(issuer: str) -> dict[str, Any]:
@@ -486,7 +524,7 @@ def _metadata(issuer: str) -> dict[str, Any]:
     problem = ""
     ends = [meta.get("authorization_endpoint"), meta.get("token_endpoint"), meta.get("registration_endpoint") or issuer]
     methods = meta.get("code_challenge_methods_supported")
-    if meta.get("issuer") != issuer:
+    if str(meta.get("issuer")).rstrip("/") != issuer.rstrip("/"):
         problem = "answers for another server"
     elif not isinstance(methods, list) or "S256" not in methods:
         problem = "does not support PKCE with S256"
@@ -533,7 +571,7 @@ def _callback(path: str, state: str | None, port: int | None) -> Iterator[tuple[
                 return 400, "This page does not belong to the current sign-in."
             taken.append(query)
             done.set()
-        return 200, "Signed in. You can close this page and return to Python."
+        return 200, "Done. You can close this page and return to Python."
 
     class Page(BaseHTTPRequestHandler):
         timeout = 10
@@ -613,7 +651,9 @@ def _code(address: str, redirect: str, issuer: str, *, state: str | None = None,
         raise refused("the browser did not come back to the address pyptr gave")
     query = dict(parse_qsl(urlsplit(address).query, keep_blank_values=True))
     if "error" in query:
-        raise refused("the sign-in server declined it")
+        reason = ": ".join(filter(None, map(query.get, ("error", "error_description"))))
+        reason = "".join(c if c.isprintable() else " " for c in redact(reason))[:200]
+        raise refused(f"the sign-in server declined it ({reason})")
     if query.get("state") != state:
         raise refused("the answer belongs to another sign-in (state)")
     if query.get("iss", None if needs_issuer else issuer) != issuer:
@@ -686,7 +726,7 @@ def sign_in(
             "state": state,
             "code_challenge": challenge,
             "code_challenge_method": "S256",
-            "resource": server.resource,
+            "resource": server.audience,
         }
         page = meta["authorization_endpoint"]
         page += ("&" if "?" in page else "?") + urlencode({name: value for name, value in query.items() if value})
@@ -703,7 +743,7 @@ def sign_in(
         "redirect_uri": redirect,
         "code_verifier": verifier,
         "client_id": client,
-        "resource": server.resource,
+        "resource": server.audience,
     }
     answer = _post(meta["token_endpoint"], fields, "access_token", form=True)
     refresh = answer.get("refresh_token")
@@ -713,6 +753,7 @@ def sign_in(
         "client_id": client,
         "token_endpoint": meta["token_endpoint"],
         "resource": server.resource,
+        "audience": server.audience,
         "scope": server.scope,
         "refresh": refresh or "",
     }
@@ -815,8 +856,12 @@ def _refresh(key: str, resource: str) -> str | None:
     record = lookup(key)
     if not record or record.get("resource") != resource or not (record.get("refresh") and record.get("token_endpoint")):
         return None
-    fields = {"grant_type": "refresh_token", "refresh_token": record["refresh"]}
-    fields |= {name: record.get(name) for name in ("client_id", "resource")}
+    fields = {
+        "grant_type": "refresh_token",
+        "refresh_token": record["refresh"],
+        "client_id": record.get("client_id"),
+        "resource": record.get("audience", resource),
+    }
     try:
         answer = _post(record["token_endpoint"], fields, "access_token", form=True)
     except ProviderError as error:

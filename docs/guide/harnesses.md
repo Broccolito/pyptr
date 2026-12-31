@@ -82,8 +82,10 @@ A `never` rule refuses a matching action in every mode, `yolo` included, and in 
 agent reads the refusal with your reason. It uses the [permission rules](security.md): `write(data/raw/**)`
 for files, `python(fn:NAME)` for functions, `python(category:net)` for a kind of action, `sh(git push*)`,
 `sql(DROP)`, `net(HOST)` or `mcp(SERVER.TOOL)`. A rule about files looks at the real path when the file is
-opened, so a path that the code computes does not slip past it. A rule about a function reads the code
-before it runs, and misses a function whose name the code puts together from pieces.
+opened, so a path that the code computes does not slip past it, except for files that compiled code opens
+(Polars, PyArrow, DuckDB, HDF5, and pandas when it writes Parquet) and what another program writes: see
+[What the check cannot see](security.md#not-a-sandbox). A rule about a function reads the code before it
+runs, and misses a function whose name the code puts together from pieces.
 
 ```python
 import os
@@ -213,7 +215,7 @@ want = survey.age[survey.age > 0].mean()
 def agent(request):
     if request.messages[-1].role == "tool":
         return "The mean age is in mean_age."
-    ages = "survey.age[survey.age != -9]" if "-9" in request.system else "survey.age"
+    ages = "survey.age[survey.age != -9]" if "-9 means" in request.system else "survey.age"
     return runs(f"mean_age = float({ages}.mean())")
 
 
@@ -281,7 +283,7 @@ gets one finished run and answers `True`, `False` or a number, more being better
 
 | In the check | What it is |
 |---|---|
-| `run.objects["name"]` | What the run made, by name. NumPy arrays and pandas tables arrive as they were; other objects arrive as their description. |
+| `run.objects["name"]` | What the run made, by name. NumPy arrays and pandas tables arrive as they were (extension types change, see [Limits](#limits)); other objects arrive as their description. |
 | `run.value` | What the agent returned with `peter.ret()` |
 | `run.text` | The answer |
 | `run.files["ages.csv"]` | The text of a file that the run wrote, or its size |
@@ -305,14 +307,16 @@ only when its final run
 - delivered every kind of result that the starting runs did: a value, objects, files or text;
 - took no riskier action than the starting runs, or none above level 2, which is a change inside the
   run's own folder;
-- scored higher than the starting runs did on average, or as high with shorter guidance.
+- scored higher than the best starting run, or, when the check says only `True` or `False`, passed more
+  often than the starting runs did; or did as well with shorter guidance.
 
 Otherwise you get the harness you started from. Either way `.history` has a new entry with every run, its
 score, the coaches' notes, the decision and the reason, so a harness tells how it came to be. The kept
 guidance is printed in full.
 
-Kept means that one run passed your check on this data. It does not show that the harness is better on
-new data: nobody has measured that. Read the guidance before you rely on it or share it. A model wrote it,
+Kept means that one run passed your check on this data. Runs differ by chance, and the best of `k`
+attempts looks better than it is. So it does not show that the harness is better on new data: nobody has
+measured that. Read the guidance before you rely on it or share it. A model wrote it,
 and it can hold facts from your data.
 
 ### Coach the result again
@@ -373,7 +377,8 @@ skills and plugins.
 
 Nobody can approve anything there. A run that needs an approval ends as blocked, so most tasks need
 `mode="auto"` in the harness. A fence also refuses writing outside the run's folder, installing packages
-and starting shells or interpreters.
+and starting shells or interpreters. Of the programs in a shell command, only those that just read or copy may
+name a path outside that folder.
 
 The sessions of the runs and the replies of the coaches are kept in `.pyptr/sessions/`, in the folder that
 `.history[-1]["sessions"]` names. Open `final1.ipynb` there to see what the kept run did.
@@ -460,7 +465,8 @@ wrote it. Loading shows the fixed arguments that load code or loosen checks, suc
   loaded or called: hidden characters, pyptr's own tags and imitated user messages are refused.
 - The agent cannot build, load or coach a harness from its own code unless you approve it.
 - A separate process is not a sandbox. The fence is a policy inside the run, and a run in `auto` mode can
-  still use the network.
+  still use the network. A path that a shell command computes, or that stands inside the program text of
+  `sed`, [is not seen](security.md#not-a-sandbox).
 
 ## Record coaching
 
@@ -476,12 +482,16 @@ transcripts. A call that was stopped is not recorded.
 - How much coaching helps, on which tasks and with which `k`, has not been measured. Compare the harness
   with plain `peter` on data that it was not coached on.
 - A `never` rule about a function reads code, and code can hide a call. Protect files with `write(...)`,
-  which sees the real path.
+  which sees the real path, except where [compiled code or another program](security.md#not-a-sandbox)
+  writes. Make data that must not change read-only in the file system as well.
 - Objects of your own classes reach a run when pickle, or pyptr for things defined in a notebook, can send
   them. An open connection or a lock cannot be sent, and the error names it. This holds for every
   tool, hook, policy and provider that you added, also for one that the task does not use.
-- pandas extension types change on the way back: `Int64` with missing values arrives as floats, categories
-  and time zones as a description.
+- pandas extension types change on the way back: `Int64` with missing values arrives as floats, categories as
+  their plain values, and times with a time zone as their description.
+- A value of more than 100,000 items, where each cell of a text column counts, arrives as its description. When
+  all results of a run together are over about 12 MB, the largest arrive only as `(too large)`. Return a small
+  result to check.
 - The key of the runs' provider is in the environment of each run, because the run needs it. Sub-agents on
   another provider work only with a key that [setup](models.md) stored.
 - The `.id` holds only the name of a function among the fixed arguments: a tool whose body you edit gives

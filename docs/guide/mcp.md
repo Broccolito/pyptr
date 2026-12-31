@@ -178,7 +178,10 @@ print(model.requests[1].messages[-1].text.splitlines()[0])
 
 - Names become Python names: `find-genes` is `find_genes`, and an argument `max-results` is `max_results`. `help(peter.mcp.panel.find_genes)` shows
   the description.
-- A result is the structured value if the server sends one, and otherwise its text. A failure raises `pyptr.McpError`.
+- A result is the structured value if the server sends one, and otherwise its text. Pictures that come with it are in `.images`, and pictures alone
+  are a list. Audio and other binary data comes as bytes in `.files`, and the text names its place, such as
+  `[audio audio/wav: .files[0]]`. The text beside a structured value is then in `.text`. A list or a number that comes with
+  pictures or files is the `"result"` of a dict that has them. A failure raises `pyptr.McpError`.
 - A table, an array, a date or a path as an argument is sent as JSON.
 - What a server says about its tools, and what it returns, is data from outside. Peter is told so, but a model can still be
   misled by it. Connect servers that you would also install software from.
@@ -195,7 +198,11 @@ model sees:
 | `"deferred"` | the name of the server; `peter.search()` finds the tools | servers with very many tools |
 | `"hidden"` | nothing, and nobody can call them | a server or a tool that is not to be used |
 
-In `mcp.json`, `"toolExposure": {"delete-*": "hidden"}` beside the command chooses for single tools. Until a server has been used or listed once, the model
+With `"direct"`, alternatives at the top of a tool's schema (`anyOf`, `oneOf`, `allOf`) are not sent to the model, because providers refuse
+them; the server still checks the arguments.
+
+In `mcp.json`, `"toolExposure": {"delete-*": "hidden"}` beside the command chooses for single tools. A later
+`pyptr.mcp_add()` for the same server keeps it. Until a server has been used or listed once, the model
 sees only its name, so list its tools after you add it.
 
 Servers from the files of other agents can be called, but the model is not told about them until you add them with `pyptr.mcp_add()`.
@@ -216,9 +223,9 @@ deny  mcp(panel.delete*)  [session]
 ask   mcp(panel.submit*)  [session]
 ```
 
-Many servers mark tools as read-only. pyptr believes this only with `"trusted": true` for the server in your own `~/.pyptr/mcp.json`. A trusted read-only tool
-with the exposure `"direct"` then runs in `plan` and `manual` too. Inside Python code these modes still ask or refuse, since they judge
-the code as a whole.
+Many servers mark tools as read-only. pyptr believes this only with `"trusted": true` for the server in your own `~/.pyptr/mcp.json`. Once its
+tools have been listed, a trusted read-only tool runs in `plan` and `manual` too, also in Python code that otherwise only reads. When you are asked
+about another tool, it is shown as dangerous, or as mutating if a trusted server says that it destroys nothing.
 
 [Hooks](extending.md#a-hook) see every call under the name `mcp__panel__find-genes`.
 
@@ -232,15 +239,18 @@ For a remote server, sign in once:
 pyptr.login("mcp:catalog")
 ```
 
-It opens the server's page in your browser, or asks for a key if the server has no such page. The token is kept in
+It opens the server's page in your browser, or asks for a key if the server has no such page. The browser sign-in needs an
+`https` address. For a server on `http` in your own network use `pyptr.login("mcp:catalog", method="key")`; the question says
+that the address is not encrypted. The token is kept in
 `~/.pyptr/auth.json`, readable only by you, or with `scope="keyring"` in the credential store of your system, and is renewed when it expires. `pyptr.logout("mcp:catalog")`
 removes it. Signing in needs a person, so do it before you start a script on a cluster.
 
 A local server usually reads its key from an environment variable. It gets none of your keys unless you name them in the configuration, `env={"NCBI_KEY": "${NCBI_KEY}"}`. Set the variable in the
-shell, or load it from a file with [`pyptr.load_env()`](configuration.md#environment-and-credentials).
+shell, or load it from a file with [`pyptr.load_env()`](configuration.md#environment-and-credentials). A variable that is not set becomes an empty text; if the
+server then stops, does not start or refuses the sign-in (401), the error names the variable.
 `pyptr.login("mcp:entrez", slot="NCBI_KEY")` stores it for you instead.
 
-If a server does not start, the error says why. Once it runs, `pyptr.mcp("catalog")` also shows the end of its log.
+If a server does not start or does not answer in time, the error shows the last it wrote. Once it runs, `pyptr.mcp("catalog")` also shows the end of its log.
 
 ## Serve your session
 
@@ -266,12 +276,13 @@ The agent gets seven tools:
 | `inspect` | lists your objects, describes some by name, or runs code that only reads |
 | `python` | runs code in your Python session and returns its output and figures |
 | `status` | tells the mode, the folder and what is running, with the last error at your prompt |
-| `history` | shows recent turns of Peter or of the agent itself |
+| `history` | shows turns of any session recorded in this project, and searches one of them |
 | `sessions` | lists the Python sessions that are served |
 | `steer` | sends a note to Peter while it works, marked as coming from another agent |
 | `setup_guide` | explains how to connect a model to pyptr, without a key passing through the agent |
 
-`pyptr.serve(tools=["status", "inspect"])` offers only some. What the agent did is recorded like a session of Peter: `pyptr.last()` returns it, and its
+`pyptr.serve(tools=["status", "inspect"])` offers only some. Nothing is printed at your prompt while the agent works. What it
+did is recorded like a session of Peter: `pyptr.last()` returns it, and its
 [notebook](replay.md) holds the code, and `pyptr.export(pyptr.last().notebook, "analysis.py")` writes a script of it.
 
 ### What the agent may do
@@ -286,8 +297,10 @@ The same permission check as for Peter judges each call, in the mode of `pyptr.s
 | `"auto"` | runs, except for [critical actions](configuration.md#modes) such as deleting files outside the project |
 
 Without `mode=` the server uses your configured mode. There is no `"yolo"` here; a configured `yolo` becomes `auto`. Nobody is asked while an agent of another program works, so what would need your approval is refused, and the agent is told to
-ask you. You can run it yourself, or allow it with a rule such as `pyptr.permissions(allow="write(results/**)")`. Calling `serve()` again with another mode
+ask you. You can run it yourself, or allow it with a rule such as `pyptr.permissions(allow="write(results/**)", scope="session")`. Calling `serve()` again with another mode
 restarts the server with that mode; without `mode=` it keeps the one it has.
+
+`steer` reaches Peter only when Peter's mode is not looser than the server's. Otherwise the agent is told to ask you.
 
 The server ends with `pyptr.serve(stop=True)`, or with Python:
 
@@ -329,6 +342,10 @@ codex plugin marketplace add Broccolito/pyptr && codex plugin add pyptr@pyptr
 codex mcp add pyptr -- pyptr mcp
 ```
 
+`codex exec` cannot ask you, so it cancels the tool `python`. For such runs use the second way and add
+`default_tools_approval_mode = "approve"` to `[mcp_servers.pyptr]` in `~/.codex/config.toml`. Codex then never asks about
+these tools; pyptr's own check still judges each call.
+
 **Biorouter**, with the file `pyptr.brxt` from the [release page](https://github.com/Broccolito/pyptr/releases):
 
 ```bash
@@ -360,7 +377,8 @@ by you and disappears with the server. Treat it like a password: whoever can rea
 
 `pyptr mcp` works in the Python session that is served from the same project. If there are several, the agent gets the list and has to ask you which one; labels help. If
 there is none, it says how you can serve one, and works in a Python process of its own until then. It never moves
-to another Python session unasked.
+to another Python session unasked. If the session runs a newer pyptr that this `pyptr mcp` cannot reach, the agent is told
+so: update the plugin.
 
 If the agent is started outside your project, as desktop apps are, set the variable `PYPTR_PROJECT_ROOT` in its configuration to the project folder, or serve only one
 Python session.
@@ -368,13 +386,18 @@ Python session.
 ## Limits
 
 - The permission check is a guard against mistakes and not a sandbox. Everything the agent reads goes to the provider of its model, under the terms
-  of that agent. `inspect` hides an object with a name like `api_key`, but not a key inside a dict.
+  of that agent. The setting `context` does not limit it: `inspect` gives values and first rows, `status` the last error at your prompt, and `history`
+  the turns of every session recorded in the project. `inspect` hides a text under a name like `api_key` when it is asked for by name; code that
+  names it still shows it, and so does a key inside a dict. To offer less, serve with `pyptr.serve(tools=[...])`.
 - `inspect` runs code that the check takes for read-only. It reads the code, and unusual forms can slip through, for example
-  `list(map(xs.append, [1]))`, which changes `xs`. The modes `plan`, `manual` and `edits` rest on it too.
+  `next(it)`, which moves your iterator on, or `df.sort_values("a", **{"inplace": True})`, which sorts your table. The modes `plan`, `manual` and `edits` rest on it too.
 - Code runs for up to 280 seconds, or as long as the agent asks, at most an hour. If you stop the agent, code that it has already sent
   runs on until it ends or you press Ctrl-C in your Python session. While your own code runs, a call waits five seconds and is then refused; it is
   never run later.
 - As a client, pyptr uses the tools of a server. It has no resources, prompts, sampling or questions of the server to you, and does not
   connect to servers that offer only the old HTTP+SSE transport; the list calls them `unsupported (sse)`.
+- A server may end its reply to a call early and expect the client to ask for the rest. pyptr does not do that: the call
+  fails, and the error says that the tool may have run.
+- A key written as an argument of a server's command, as in `--token ...`, is not known to redaction. Put it into `env`.
 - After you change the entry of a server, a key that you stored for it has to be stored again.
 - Signing in is tested against a simulated server. Services differ, so try it before you depend on it.

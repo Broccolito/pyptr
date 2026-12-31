@@ -38,7 +38,7 @@ CODEX = Cli(
     "an API-key login and does not establish subscription billing. Check your CLI account and billing. Codex "
     "adds its own instructions to each turn (about 6-9K input tokens), and the AGENTS.md of your Codex folder.",
 )
-# everything Codex can do by itself
+# what Codex can do by itself and lets us switch off; newer models still call our tools from JavaScript that it runs
 OFF = (
     "shell_tool unified_exec_tty view_image multi_agent apps plugins tool_suggest image_generation memories goals "
     "sleep_tool skill_search browser_use computer_use hooks"
@@ -69,6 +69,8 @@ PROVIDER_KEYS = (
     "stream_max_retries stream_idle_timeout_ms supports_websockets supports_standalone_web_search model_catalog_url "
     "capabilities"
 )
+# asked of every MCP server when the model names none, and pyptr's is the only one; Codex then names itself
+LISTINGS = ("list_mcp_resources", "list_mcp_resource_templates")
 COUNTS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens")
 
 
@@ -184,7 +186,10 @@ class CodexTurn(Turn):
             raise self.foreign(f"ran a command ({str(item.get('command'))[:200]})")
         if kind == "file_change" and done and item.get("status") not in ("failed", "declined"):
             raise self.foreign("changed files")
-        if kind in ("web_search", "collab_tool_call") or (kind == "mcp_tool_call" and item.get("server") != SERVER):
+        looked = item.get("server") == "codex" and item.get("tool") in LISTINGS
+        if kind in ("web_search", "collab_tool_call") or (
+            kind == "mcp_tool_call" and item.get("server") != SERVER and not looked
+        ):
             raise self.foreign(f"used a tool of its own ({kind})")
         if not done:
             return
@@ -230,6 +235,8 @@ class ToolServer:
     def __init__(self, tools: Sequence[ToolSpec], inbox: queue.SimpleQueue[Any]) -> None:
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+        from .._mcp.server import BODY
+
         self.token = token = secrets.token_urlsafe(32)
         self.closed = closed = threading.Event()
 
@@ -247,10 +254,17 @@ class ToolServer:
             disable_nagle_algorithm = True  # else Linux holds the body of an answer back for 40 ms
 
             def do_POST(self) -> None:
-                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                sent = (self.headers.get("Authorization") or "").encode()
-                if self.headers.get("Origin") or not hmac.compare_digest(sent, f"Bearer {token}".encode()):
-                    return self.reply(401)
+                sent = self.headers.get("Authorization", "").encode()
+                length = self.headers.get("Content-Length", "")
+                if (
+                    "Origin" in self.headers
+                    or self.headers.get("Host") != host
+                    or not hmac.compare_digest(sent, f"Bearer {token}".encode())
+                ):
+                    return self.reply(401, unread=True)
+                if not length.isdecimal() or int(length) > BODY:
+                    return self.reply(413, unread=True)
+                body = self.rfile.read(int(length))
                 try:
                     message = json.loads(body)
                     if "id" not in message:
@@ -267,11 +281,13 @@ class ToolServer:
 
             do_DELETE = do_GET
 
-            def reply(self, status: int, body: bytes = b"") -> None:
+            def reply(self, status: int, body: bytes = b"", *, unread: bool = False) -> None:
                 with suppress(OSError):  # Codex may be gone
                     self.send_response(status)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(body)))
+                    if unread:  # what the caller sent
+                        self.send_header("Connection", "close")
                     self.end_headers()
                     self.wfile.write(body)
 
@@ -281,7 +297,8 @@ class ToolServer:
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         # a caller that hangs up; the default prints a traceback
         self._server.handle_error = lambda *args: None  # type: ignore[method-assign]
-        self.url = f"http://127.0.0.1:{self._server.server_address[1]}/mcp"
+        host = f"127.0.0.1:{self._server.server_address[1]}"
+        self.url = f"http://{host}/mcp"
         threading.Thread(target=self._server.serve_forever, args=(0.05,), name="pyptr-codex", daemon=True).start()
 
     def close(self) -> None:

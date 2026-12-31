@@ -38,8 +38,10 @@ def run(ctx: Run, *, code: str, record: bool = True, timeout: float | None = Non
     except KeyboardInterrupt as error:
         interrupt, result = error, getattr(error, "result", None) or EvalResult("interrupt")
     if plan:
-        result.changes = Changes()
-    lost = [] if plan else session.checkpoints.after(ns, spawned=guard.spawned)
+        changed = [name for name in result.changes.modified if ns.get(name) is session.ns.get(name)]
+        result.changes = Changes(modified=changed)
+        guard.notes += [f"{name} was modified without an undo copy (plan mode keeps none)." for name in changed]
+    lost = [] if plan else session.checkpoints.after(ns, changes=result.changes, spawned=guard.spawned)
     stream.close()
     append(ctx, code, result, record=record)
 

@@ -1,11 +1,12 @@
 name: docs
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 concurrency:
-  group: docs-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: docs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}  # a run for main may be deploying
 permissions:
   contents: read
 jobs:
@@ -13,19 +14,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
+          python-version: "3.13"  # else uv may take the free-threaded 3.15, for which not all packages build
           enable-cache: true
       - run: uv sync --locked
       - run: uv run python dev/docs.py check
       - run: uv run python dev/docs.py build
-      - if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-pages-artifact@v4
+      - if: github.ref == 'refs/heads/main'  # never for a pull request: its ref is refs/pull/<n>/merge
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1
         with:
           path: site
   deploy:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -37,4 +39,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1

@@ -12,7 +12,6 @@ import subprocess
 import tempfile
 import threading
 import time
-import warnings
 import weakref
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import suppress
@@ -21,9 +20,9 @@ from pathlib import Path
 from typing import IO, Any, ClassVar
 
 from .. import __version__, _config
-from .._errors import ProviderError, PyptrError, SetupError
+from .._errors import ProviderError, PyptrError, SetupError, warn
 from .._gate import trusted
-from .._redact import child_env, redact
+from .._redact import child_env, known_count, redact
 from .._tools import proc
 from .._types import Delta, Image, Message, ModelInfo, Request, Text, ToolCall, ToolSpec, Usage
 from . import ProviderRecord, _http
@@ -229,17 +228,22 @@ def transcript(messages: Sequence[Message]) -> str:
 
 @dataclass(frozen=True)
 class Kept:
-    """The conversation a CLI holds: its id, the messages it covers and the totals it had reported."""
+    """The conversation a CLI holds: its id, the messages it covers, the totals it had reported, and how many secrets
+    were known before its last turn."""
 
     id: str
     seen: list[int]
     totals: Any
+    known: int
 
     def covers(self, messages: Sequence[Message], provider: str) -> bool:
-        """Whether the messages go on from this conversation. After an undo or a compaction they do not."""
+        """Whether the messages go on from this conversation. After an undo or a compaction they do not, nor when a
+        secret became known since: the CLI may hold it, and only the session's messages lose it."""
         n = len(self.seen)
-        return prints(messages[:n]) == self.seen and any(
-            m.role == "assistant" and m.provider == provider for m in messages[n:]
+        return (
+            self.known == known_count()
+            and prints(messages[:n]) == self.seen
+            and any(m.role == "assistant" and m.provider == provider for m in messages[n:])
         )
 
 
@@ -419,6 +423,9 @@ class Turn:
         messages, name = self.request.messages, self.request.model.provider
         answers = [i for i, m in enumerate(messages) if m.role == "assistant"]
         new = answers[-1] + 1 if answers else 0
+        # After a stop the results are of the past: next to a prompt, the model takes it for more of their text.
+        if messages and messages[-1].role != "tool":
+            new = max((i + 1 for i in range(new, len(messages)) if messages[i].role == "tool"), default=new)
         seen = max(i for i in answers if messages[i].provider == name) + 1 if self.before else 0
         parts: list[str | Image] = []
         if history := transcript(messages[seen:new]):
@@ -442,7 +449,7 @@ class Turn:
         """Tell the person something, once per process."""
         if text not in _told:
             _told.add(text)
-            (self.request.options.get("notice") or warnings.warn)(text)
+            (self.request.options.get("notice") or warn)(text)
 
 
 _told: set[str] = set()
@@ -470,12 +477,13 @@ class Route:
         before = _kept.pop(key, None)  # a turn that breaks off leaves the CLI's memory unlike the session's
         if before and not before.covers(request.messages, self.name):
             before = None
+        known = known_count()
         while True:
             turn = self.turn(self.cli, request, before)
             try:
                 yield from turn.run()
                 if request.session_id and turn.ended and turn.id:
-                    _kept[key] = Kept(turn.id, prints(request.messages), turn.totals)
+                    _kept[key] = Kept(turn.id, prints(request.messages), turn.totals, known)
             except Lost:
                 before = None
                 continue

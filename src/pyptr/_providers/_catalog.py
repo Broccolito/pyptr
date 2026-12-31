@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field, fields, replace
 from datetime import date
@@ -38,6 +39,10 @@ LISTED = {  # provider to its name at models.dev
     "bedrock": "amazon-bedrock",
     **{name: name for name in ("anthropic", "openai", "google", "deepseek", "mistral", "xai", "groq", "cerebras")},
     **{name: name for name in ("openrouter", "azure")},
+}
+UNSERVED = {  # models of models.dev that the wire format of their provider cannot reach
+    "google": re.compile(r"deep-research|-live-"),  # not served by generateContent
+    "bedrock": re.compile(r"google\.gemma-4|xai\.grok-4\.3$"),  # not served by Converse
 }
 FACTS = frozenset(("levels", "effort", "budget", "structured", "owner", "prices"))  # what a person may declare
 _FIELDS = frozenset(f.name for f in fields(ModelInfo))
@@ -111,6 +116,8 @@ def convert(listed: dict[str, Any], families: dict[str, Any], reviewed: dict[str
     released: dict[tuple[str, str], list[tuple[bool, str, int, str]]] = {}
     for provider, name in LISTED.items():
         rows = {id: row for id, m in sorted(listed[name]["models"].items()) if (row := _converted(m))}
+        if unserved := UNSERVED.get(provider):
+            rows = {id: row for id, row in rows.items() if not unserved.search(id)}
         if not rows:
             raise ValueError(provider)
         models[provider] = rows

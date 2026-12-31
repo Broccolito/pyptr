@@ -9,6 +9,7 @@ Needs Chrome or Chromium ($CHROME, else the usual places) and says so when there
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -72,6 +73,11 @@ def fill(html: str, month: str) -> str:
     return html
 
 
+def mark(html: str) -> bytes:
+    """The comment at the end of a PDF that tells which page it was printed from."""
+    return f"% {hashlib.sha256(html.encode()).hexdigest()}\n".encode()
+
+
 def print_pdf(chrome: str, pdf: Path = PDF) -> None:
     """Print the page to a PDF. The one that is there stays when Chrome prints nothing."""
     with tempfile.TemporaryDirectory() as folder:
@@ -79,7 +85,7 @@ def print_pdf(chrome: str, pdf: Path = PDF) -> None:
         run_chrome(chrome, PAGE, "--no-pdf-header-footer", f"--print-to-pdf={printed}")
         if not printed.exists():
             raise SystemExit("Chrome did not print the cheat sheet.")
-        shutil.copyfile(printed, pdf)
+        pdf.write_bytes(printed.read_bytes() + mark(PAGE.read_text(encoding="utf-8")))
 
 
 def pages(pdf: Path) -> int:

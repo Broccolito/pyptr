@@ -59,7 +59,7 @@ def ui(session: Session) -> UI | None:
     from .plain import Inline
     from .render import Renderer
 
-    return Renderer(Inline(), can_ask=person)
+    return Renderer(Inline(), can_ask=person, how="")  # after the call the keys are those of Python
 
 
 def draws() -> bool:

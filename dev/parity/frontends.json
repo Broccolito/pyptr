@@ -328,7 +328,7 @@
    "gptr": "Rterm and Rgui supported with limits",
    "pyptr": "line mode without live input (chat.py, os.name == \"nt\")",
    "status": "partial",
-   "note": "On Windows the chat has no steering or completion, and the ledger says Windows is untested."
+   "note": "On Windows the chat has no steering or completion, and it is an open difference that Windows has not been tested; the package names Linux and macOS."
   },
   {
    "feature": "IDE dialogs, editor buffer edits and viewer",
@@ -418,8 +418,8 @@
    "feature": "List, open, stop and return to a version",
    "gptr": "gptr_artifacts(id, open, stop, version)",
    "pyptr": "pyptr.artifacts(id, open=, stop=, version=)",
-   "status": "same",
-   "note": "All four ran; pyptr's table leaves out disk use, process id and path."
+   "status": "adapted",
+   "note": "A version keeps its app.py or page.html and no snapshot of the objects: reading a Python pickle runs code, and gptr's snapshot in a child R process is the R shape. All four ran; pyptr's table leaves out disk use, process id and path."
   },
   {
    "feature": "Checks, screenshot and access token of an app",

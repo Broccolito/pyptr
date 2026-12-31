@@ -9,7 +9,11 @@ A [`Session`](ask-peter.md#session) can be paused, steered, forked and undone, s
 earlier one can be opened again. [What can be undone](../guide/execution.md#what-can-be-undone) tells the limits of
 `rewind()`.
 
+A session has more names than this page and [Ask Peter](ask-peter.md) list. They are interfaces inside pyptr: do not call
+them; they can change in any release.
+
 - `Session.stream`: Run the next turn and yield its events.
+- `Session.aio`: Run the next turn, for `await`.
 - `Session.step`: Let a session make a number of model requests, then pause.
 - `Session.wait`: Wait until a background session settles.
 - `Session.steer`: Send a message to a running session.
@@ -30,7 +34,8 @@ earlier one can be opened again. [What can be undone](../guide/execution.md#what
 
 ## Run and wait
 
-A session has one of these states. `status` holds it, and `reason` says why it ended so.
+A session has one of these states. `status` holds it, and `reason` says why it ended so. With `done`, `reason` is
+empty or says how a loop ended.
 
 | Status | Meaning |
 |---|---|
@@ -44,8 +49,17 @@ A session has one of these states. `status` holds it, and `reason` says why it e
 | `aborted` | `cancel()` or Ctrl-C stopped it. |
 | `interrupted` | Resumed from a run that never ended, such as after a crash. |
 
+`value` is the object last passed to `peter.ret()`. A call with `returns=` starts with `value` None, so a value you read
+after it is its own.
+
 ::: pyptr._session.Session.stream
     options: { heading: "Session.stream", toc_label: "Session.stream", heading_level: 3 }
+
+::: pyptr._session.Session.aio
+    options: { heading: "Session.aio", toc_label: "Session.aio", heading_level: 3 }
+
+`await session.aio("...")` goes on with a session. `peter.stream()` is for synchronous code: in a web service, call
+it and read it inside one worker thread. The guide has [an example](../guide/teams.md#async-calls).
 
 ::: pyptr._session.Session.step
     options: { heading: "Session.step", toc_label: "Session.step", heading_level: 3 }

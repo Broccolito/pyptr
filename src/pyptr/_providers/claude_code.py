@@ -29,8 +29,14 @@ FLAGS = (
     "-p --input-format stream-json --output-format stream-json --verbose --strict-mcp-config --disable-slash-commands"
 )
 RUN_FLAGS = f"{FLAGS} --include-partial-messages --permission-prompt-tool stdio --permission-mode default"
-# the person's memory and CLAUDE.md files; pyptr reads those of a trusted project itself
-QUIET = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"}
+# No memory and CLAUDE.md files of the person: pyptr reads those of a trusted project itself. No long call in the
+# background: the model would go on without its result.
+QUIET = {
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+}
+_NAMED = ("properties", "$defs", "definitions", "patternProperties")  # their keys are names, not keywords
 COUNTS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 CLAUDE = Cli(
     command="claude",
@@ -44,6 +50,10 @@ CLAUDE = Cli(
         "CLAUDE_CONFIG_DIR",
         "CLAUDE_SECURESTORAGE_CONFIG_DIR",
         "CLAUDE_CODE_GIT_BASH_PATH",
+        "CLAUDE_CODE_CLIENT_CERT",
+        "CLAUDE_CODE_CLIENT_KEY",
+        "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE",
+        "CLAUDE_CODE_CERT_STORE",
     ),
     billing=re.compile(
         r"ANTHROPIC_(API_KEY|AUTH_TOKEN|PROFILE|BASE_URL|FEDERATION_RULE_ID|ORGANIZATION_ID)$|"
@@ -79,7 +89,7 @@ class ClaudeTurn(Turn):
             *("--system-prompt-file", str(system)),
             *(("--model", model) if model else ()),
             *(("--effort", effort) if (effort := self.effort()) else ()),
-            *(("--json-schema", json.dumps(self.request.schema)) if self.request.schema is not None else ()),
+            *(("--json-schema", json.dumps(_bare(self.request.schema))) if self.request.schema is not None else ()),
             *(() if self.request.session_id else ("--no-session-persistence",)),  # one answer: nothing resumes it
             *(("--resume", self.before.id) if self.before else ()),
         ]
@@ -265,9 +275,12 @@ class ClaudeTurn(Turn):
     def _finished(self, line: Line) -> Steps:
         self.ended = True
         self.usage = self._usage(line)
-        text, errors = line.get("result"), line.get("errors")
-        if line.get("is_error") or line.get("subtype") != "success":
-            detail = "; ".join(map(str, errors)) if errors else text or line.get("subtype") or "no reason given"
+        text, errors, kind = line.get("result"), line.get("errors"), line.get("subtype")
+        declined = kind == "success" and line.get("stop_reason") == "refusal"  # the CLI calls this an error too
+        if not declined and (line.get("is_error") or kind != "success"):
+            detail = (
+                "; ".join(map(str, errors)) if errors else text or (kind != "success" and kind) or "no reason given"
+            )
             if self.before and "No conversation found" in detail:
                 raise Lost(detail)
             if str(line.get("terminal_reason")).startswith("aborted"):
@@ -343,6 +356,20 @@ def _block(part: str | Image) -> Line:
     if isinstance(part, str):
         return {"type": "text", "text": part}
     return {"type": "image", "source": {"type": "base64", "media_type": part.media_type, "data": b64(part.data)}}
+
+
+def _bare(schema: Any, names: bool = False) -> Any:
+    """A schema without its descriptions.
+
+    They hold the question and go with the message; other users can read a command line.
+    """
+    if isinstance(schema, dict):
+        return {
+            key: _bare(value, key in _NAMED and not names)
+            for key, value in schema.items()
+            if names or key != "description"
+        }
+    return [_bare(item) for item in schema] if isinstance(schema, list) else schema
 
 
 def _own_model() -> str | None:

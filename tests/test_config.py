@@ -1,20 +1,26 @@
 from __future__ import annotations
 
+import errno
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
+import time
 import types
 import warnings
 
 import pytest
 
+import pyptr
 from pyptr import _config
 from pyptr._config import (
     DEFAULTS,
     can_ask,
+    check_files,
     config,
     consent,
     get,
@@ -25,6 +31,7 @@ from pyptr._config import (
     project_root,
     sessions_dir,
     set_consent,
+    temporary,
     trust,
     trust_state,
     trusted,
@@ -37,6 +44,7 @@ from pyptr._lane import agent_code, person
 def fresh(monkeypatch):
     monkeypatch.setattr(_config, "_session", {})
     monkeypatch.setattr(_config, "_temporary", None)
+    monkeypatch.setattr(_config, "_warned", False)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         yield
@@ -117,8 +125,7 @@ def test_sessions_dir(isolated, tmp_path, monkeypatch):
     assert sessions_dir() == isolated.resolve() / ".pyptr" / "sessions"
     assert (isolated / ".pyptr" / ".gitignore").read_text() == "*\n"
     monkeypatch.chdir(tmp_path / "home")
-    temporary = sessions_dir()
-    assert temporary.is_dir() and temporary == sessions_dir()
+    assert sessions_dir().is_dir() and sessions_dir() == temporary()
     assert not (tmp_path / "home" / ".pyptr").exists()
 
 
@@ -126,9 +133,83 @@ def test_sessions_dir(isolated, tmp_path, monkeypatch):
 def test_sessions_dir_of_a_read_only_project(isolated):
     isolated.chmod(0o500)
     try:
-        assert isolated.resolve() not in sessions_dir().parents
+        assert temporary().is_dir()  # as for a figure of a session without a record: no warning
+        with pytest.warns(UserWarning, match=r"^.* cannot be written\. Its sessions are kept in a temp") as told:
+            assert isolated.resolve() not in sessions_dir().parents
+        sessions_dir()  # it is said once
+        assert [warning.filename for warning in told] == [__file__]
     finally:
         isolated.chmod(0o700)
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="files have no such owners")
+def test_what_another_user_put_into_a_folder_for_everybody_is_no_project(tmp_path, monkeypatch):
+    shared = tmp_path / "shared"
+    (shared / "job").mkdir(parents=True)
+    (shared / ".git").mkdir()
+    (shared / ".pyptr").mkdir()
+    shared.chmod(0o777)
+    root = shared.resolve()
+    assert project_root(shared / "job") == root  # the markers are one's own
+
+    monkeypatch.setattr(os, "getuid", lambda: shared.stat().st_uid + 1)
+    assert project_root(shared / "job") == root / "job"
+    monkeypatch.chdir(shared)
+    assert project_root() == root and project_dir() is None and project_dir(create=True) is None
+    with pytest.warns(UserWarning, match=r"^\S+ has a \.pyptr folder that another user made\. Its sessions are kept"):
+        assert root not in sessions_dir().parents
+    with pytest.raises(
+        ConfigError, match=r"has a \.pyptr folder that another user made\.\nStart Python in a folder of"
+    ):
+        config(scope="project", mode="manual")
+    assert os.listdir(shared / ".pyptr") == []
+
+    shared.chmod(0o755)  # a project that a group shares
+    assert project_root(shared / "job") == root and project_dir() == root / ".pyptr"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="it has no such modes")
+def test_only_the_person_can_enter_the_folder_of_sessions(isolated):
+    old = os.umask(0o022)
+    try:
+        assert sessions_dir().stat().st_mode & 0o777 == 0o700
+        sessions_dir().chmod(0o755)  # it came with a clone, or the write tool made it
+        assert sessions_dir().stat().st_mode & 0o777 == 0o700
+        assert (isolated / ".pyptr").stat().st_mode & 0o777 == 0o755
+    finally:
+        os.umask(old)
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="the folder would be writable")
+def test_a_project_that_cannot_be_written(isolated):
+    isolated.chmod(0o500)
+    try:
+        with pytest.raises(ConfigError, match=r"^Cannot write .*settings\.json: Permission denied\.$"):
+            config(scope="project", mode="manual")
+        with pytest.raises(ConfigError, match=r"^Cannot write .*mcp\.json: Permission denied\.$"):
+            pyptr.mcp_add("lab", "lab-server", scope="project")
+        with pytest.raises(ConfigError, match=r"^Cannot write .*\.pyptr: Permission denied\.$"):
+            pyptr.setup("project")
+    finally:
+        isolated.chmod(0o700)
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="the folder would be writable")
+def test_a_home_that_cannot_be_written_names_the_file_and_the_way_out():
+    home().mkdir()
+    home().chmod(0o500)
+    try:
+        for name, change in (
+            ("settings", lambda: config(scope="user", mode="manual")),
+            ("settings", lambda: set_consent("openai")),
+            ("trust", trust),
+        ):
+            with pytest.raises(
+                ConfigError, match=rf"^Cannot write .*{name}\.json: Permission denied\.\nSet PYPTR_HOME "
+            ):
+                change()
+    finally:
+        home().chmod(0o700)
 
 
 def test_temporary_sessions_are_removed_at_exit(tmp_path):
@@ -138,6 +219,63 @@ def test_temporary_sessions_are_removed_at_exit(tmp_path):
     )
     assert done.stdout.strip() and not os.path.exists(done.stdout.strip())
     assert done.stderr == ""
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+def test_a_forked_child_that_exits_leaves_the_temporary_sessions(tmp_path):
+    code = (
+        "import os, signal, sys\n"
+        "os.register_at_fork(after_in_child=lambda: signal.alarm(60))  # before pyptr\n"
+        "from pyptr._config import sessions_dir\n"
+        "folder = sessions_dir()\n"
+        "child = os.fork()\n"
+        "if not child:\n"
+        "    sys.exit(0)\n"
+        "assert os.waitpid(child, 0)[1] == 0\n"
+        "print(folder.is_dir(), sessions_dir() == folder, folder)"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], cwd=tmp_path / "home", capture_output=True, text=True, check=True
+    )
+    there, same, folder = done.stdout.split(maxsplit=2)
+    assert (there, same) == ("True", "True") and not os.path.exists(folder.strip())
+
+
+def test_threads_get_the_same_temporary_folder(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path / "home")
+    make = tempfile.TemporaryDirectory
+
+    def slow(*args, **kw):
+        time.sleep(0.02)
+        return make(*args, **kw)
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", slow)
+    found = []
+    threads = [threading.Thread(target=lambda: found.append(sessions_dir())) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(found) == 6 and len(set(found)) == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="it finds the home folder in another way")
+@pytest.mark.parametrize("named", [None, "~/pyptr"])
+def test_without_a_home_folder_the_error_says_what_to_set(monkeypatch, named):
+    import pwd
+
+    def unknown(uid):
+        raise KeyError(uid)
+
+    monkeypatch.delenv("HOME")
+    monkeypatch.setattr(pwd, "getpwuid", unknown)
+    if named:
+        monkeypatch.setenv("PYPTR_HOME", named)
+    else:
+        monkeypatch.delenv("PYPTR_HOME", raising=False)
+    for ask in (home, _config.user_home, trust, lambda: trust("~/project"), project_root):
+        with pytest.raises(ConfigError, match=r"^There is no home folder\.\nSet HOME to a folder\.$"):
+            ask()
 
 
 # ---------------------------------------------------------------- values and layers
@@ -178,13 +316,41 @@ def test_git_takes_the_answers_of_system_1_only_when_wanted(isolated):
 
 def test_a_gitignore_that_a_person_wrote_stays():
     ignored = project_dir(create=True) / ".gitignore"
-    for text in ("", "sessions/"):
-        ignored.write_text(text)
-        project_dir(create=True)
-        assert ignored.read_text() == text
+    ignored.write_text("sessions/")
+    project_dir(create=True)
+    assert ignored.read_text() == "sessions/"
     config(cache_commit=True)
     project_dir(create=True)
     assert ignored.read_text().startswith("sessions/\n#")
+    ignored.write_bytes(b"# caf\xe9\n")
+    assert project_dir(create=True) == ignored.parent
+    assert ignored.read_bytes() == b"# caf\xe9\n"
+
+
+@pytest.mark.parametrize("wanted", [None, True])
+def test_an_empty_gitignore_hides_the_sessions_again(wanted):
+    config(cache_commit=wanted)
+    ignored = project_dir(create=True) / ".gitignore"
+    before = ignored.read_text()
+    assert before == "*\n" + (_config.CACHE_RULES if wanted else "")
+    for text in ("", " \n"):
+        ignored.write_text(text)
+        project_dir(create=True)
+        assert ignored.read_text() == before
+
+
+def test_a_write_of_the_gitignore_that_is_cut_off_leaves_the_old_one(monkeypatch):
+    ignored = project_dir(create=True) / ".gitignore"
+    config(cache_commit=True)
+
+    def replace(new, old):
+        assert ignored.read_text() == "*\n"  # what another process reads at this moment
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(os, "replace", replace)
+    with pytest.raises(OSError, match="No space left"):
+        project_dir(create=True)
+    assert ignored.read_text() == "*\n" and os.listdir(ignored.parent) == [".gitignore"]
 
 
 def test_layers_and_merging():
@@ -330,6 +496,33 @@ def test_one_bad_value_does_not_spoil_the_file():
         assert get("max_turns") == 7
 
 
+@pytest.mark.parametrize("place", ["user", "project"])
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        ('{"permissions": {"deny": ["write(**)"]},}', "Cannot read .*settings.json: "),
+        ('{"permissions": {"deny": ["write(**)", null]}}', '"permissions.deny" takes a list of texts'),
+        ('{"permissions": ["write(**)"]}', '"permissions" is a group of settings'),
+        ('{"providers": {"My Lab": {}, "openai": {"local_only": true}}}', '"providers" takes'),
+        ('{"future": 1, "mode": "plan "}', '"mode" takes one of'),
+        ("[1]", "does not hold a JSON object"),
+    ],
+)
+def test_a_file_whose_settings_would_be_lost_is_an_error_for_a_run(isolated, place, text, problem):
+    """Also in a project that was never trusted: its rules make pyptr stricter all the same."""
+    check_files()
+    put(user_file() if place == "user" else isolated / ".pyptr" / "settings.json", text)
+    with pytest.warns(UserWarning), pytest.raises(ConfigError, match=f"{problem}.*\nCorrect or remove the file") as e:
+        check_files()
+    assert "not used" not in str(e.value)
+
+
+def test_a_name_that_pyptr_does_not_know_stops_no_run():
+    put(user_file(), {"permissions": {"later": []}, "model": None, "consent": {}, "version": 1})
+    with pytest.warns(UserWarning, match="later"):
+        check_files()
+
+
 def test_an_edited_file_is_seen_at_once():
     for turns in range(1, 30):
         put(user_file(), {"max_turns": turns})
@@ -343,8 +536,10 @@ def test_replay_from_the_environment(monkeypatch):
     with override(replay="off"):
         assert get("replay") == "off"
     monkeypatch.setenv("PYPTR_REPLAY", "maybe")
-    with pytest.raises(ConfigError, match="auto, replay, live, off"):
-        get("replay")
+    message = r"^The environment variable PYPTR_REPLAY takes one of auto, replay, live, off, not 'maybe'\.$"
+    for ask in (config, lambda: get("replay")):
+        with pytest.raises(ConfigError, match=message):
+            ask()
 
 
 def test_parallel_writers_lose_nothing():
@@ -378,6 +573,22 @@ def test_session_changes_from_threads_lose_nothing():
     assert len(get("providers")) == 200
 
 
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+def test_a_forked_process_can_change_settings_while_a_thread_held_the_lock():
+    code = (
+        "import os, signal\n"
+        "os.register_at_fork(after_in_child=lambda: signal.alarm(60))  # before pyptr\n"
+        "from pyptr import _config\n"
+        "with _config._session_lock:\n"
+        "    child = os.fork()\n"
+        "    if not child:\n"
+        "        _config.config(max_turns=7); os._exit(_config.get('max_turns'))\n"
+        "    print(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]))"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert done.stdout == "7\n"
+
+
 def test_parallel_processes_lose_nothing(isolated):
     code = (
         "import sys; from pyptr._config import config, set_consent\n"
@@ -388,6 +599,59 @@ def test_parallel_processes_lose_nothing(isolated):
     assert [process.wait() for process in running] == [0] * 4
     stored = json.loads(user_file().read_text())
     assert len(stored["providers"]) == 32 and len(stored["consent"]) == 32
+
+
+def test_what_is_no_permission_rule_is_refused_and_nothing_changes(isolated):
+    trust()
+    for scope in ("session", "project", "user"):
+        with pytest.raises(ConfigError, match="permission rule"):
+            config(scope=scope, permissions={"deny": ["write(a)", "wriet(data/**)"]}, mode="manual")
+    with pytest.raises(ConfigError, match="permission rule"), override(**{"permissions.ask": ["wriet(**)"]}):
+        pass
+    assert get("permissions.deny") == [] and get("mode") == "auto" and not user_file().exists()
+    config(permissions={"deny": ["write(data/**)"], "ask": ["level<=1"]})
+    assert get("permissions.deny") == ["write(data/**)"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs fcntl")
+def test_settings_are_stored_on_a_file_system_without_locks(monkeypatch):
+    import fcntl
+
+    def flock(handle, how):
+        raise OSError(codes[-1], os.strerror(codes[-1]))
+
+    monkeypatch.setattr(fcntl, "flock", flock)
+    codes = [errno.EIO, errno.ENOSYS, errno.ENOLCK, errno.ENOTSUP, errno.EOPNOTSUPP]
+    while len(codes) > 1:
+        config(scope="user", max_turns=len(codes))
+        assert get("max_turns") == len(codes)
+        codes.pop()
+    with pytest.raises(ConfigError, match=r"Cannot write .*settings\.json: "):
+        config(scope="user", max_turns=9)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+def test_a_process_forked_under_a_file_lock_does_not_keep_it(tmp_path):
+    code = (
+        "import os, signal\n"
+        "os.register_at_fork(after_in_child=lambda: signal.alarm(60))  # before pyptr\n"
+        "from pathlib import Path; from pyptr._config import locked\n"
+        "wait, end = os.pipe()\n"
+        "with locked(Path('x')):\n"
+        "    if not os.fork():\n"
+        "        os.close(end); os.read(wait, 1); os._exit(0)\n"  # it lives as long as the parent
+        "with locked(Path('x'), timeout=0.1):\n"
+        "    print('free')"
+    )
+    done = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True)
+    assert (done.stdout, done.stderr) == ("free\n", "")
+
+
+def test_a_file_that_is_not_json_is_told_in_one_traceback(tmp_path):
+    (tmp_path / "x.json").write_text("{oops")
+    with pytest.raises(ConfigError, match=r"Cannot read .*x\.json: ") as error:
+        _config.read_object(tmp_path / "x.json")
+    assert (error.value.__cause__, error.value.__suppress_context__) == (None, True)
 
 
 def test_lock_times_out(tmp_path):
@@ -410,10 +674,21 @@ def test_a_linked_settings_file_stays_a_link(tmp_path):
 
 def test_view_is_a_table_without_secrets():
     key = "sk-proj-" + "a1b2c3d4" * 5
-    text = repr(config(providers={"lab": {"headers": {"Authorization": key}}}, mode="manual"))
+    config(providers={"lab": {"headers": {"Authorization": key}}}, mode="manual")
+    text = repr(config())
     line = next(line for line in text.splitlines() if line.startswith("mode "))
     assert line.split() == ["mode", '"manual"', "[session]"]
     assert key not in text and len(text.splitlines()) == len(DEFAULTS)
+
+
+def test_after_a_change_the_view_shows_only_what_was_changed():
+    view = config(undo={"turns": 5}, mode="manual")
+    assert [line.split() for line in repr(view).splitlines()] == [
+        ["mode", '"manual"', "[session]"],
+        ["undo.turns", "5", "[session]"],
+    ]
+    assert view.keys() == DEFAULTS.keys()
+    assert repr(config(mode=None)).split() == ["mode", '"auto"', "[default]"]
 
 
 # ---------------------------------------------------------------- project and trust
@@ -539,6 +814,30 @@ def test_trust_ends_when_a_file_changes(isolated):
     assert trust_state() == (False, [])
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        ".pyptr/mcp.json",
+        ".codex/config.toml",
+        ".cursor/mcp.json",
+        ".vscode/mcp.json",
+        ".pi/mcp.json",
+        ".pyptr/agents/a.md",
+    ],
+)
+def test_trust_ends_with_a_new_file_that_can_start_a_program(isolated, name):
+    trust()
+    assert trusted()
+    put(isolated / name, "{}")
+    assert trust_state() == (None, [name]) and not trusted()
+
+
+def test_a_yes_to_no_files_does_not_cover_one_that_came_later(isolated):
+    put(isolated / ".env", "A=1")
+    _config.store_trust(project_root(), True, {})
+    assert trust_state() == (None, [".env"])
+
+
 def test_trust_is_for_one_project(isolated, tmp_path):
     trust()
     other = tmp_path / "other"
@@ -583,6 +882,48 @@ def test_trust_covers_linked_plugins(isolated):
     assert trusted()
     put(isolated / "tools" / "p" / "main.py", "x = 2")
     assert trust_state() == (None, [".pyptr/plugins/p/main.py"])
+
+
+def test_trust_covers_the_code_of_a_plugin_that_the_settings_name(isolated):
+    code = isolated / "tools" / "plug" / "extensions" / "a.py"
+    put(code, "x = 1")
+    put(isolated / "one.py", "x = 1")
+    trust()
+    config(scope="project", plugins=["./tools/plug", "one.py", "-off", "no\0path", "../outside"])
+    assert trusted()  # what the person names is trusted as it is now
+    put(code, "x = 2")
+    assert trust_state() == (None, ["tools/plug/extensions/a.py"]) and get("plugins") == []
+    trust()
+    put(isolated / "tools" / "plug" / ".mcp.json", {})
+    put(isolated / "one.py", "x = 2")
+    assert trust_state() == (None, ["one.py", "tools/plug/.mcp.json"])
+
+
+def test_a_project_that_is_a_plugin_itself_may_change_its_other_files(isolated):
+    project_settings(isolated, {"plugins": ["."]})
+    trust()
+    put(isolated / "analysis.py", "x = 1")
+    put(isolated / "data" / "extensions" / "b.py", "x = 1")
+    assert trusted()
+    put(isolated / "extensions" / "a.py", "x = 1")
+    assert trust_state() == (None, ["extensions/a.py"])
+
+
+def test_trust_reads_a_file_again_only_after_a_change(isolated, monkeypatch):
+    file = isolated / ".pyptr" / "plugins" / "p" / "main.py"
+    put(file, "x = 1")
+    trust()
+    later = time.time_ns() + 10_000_000_000
+    monkeypatch.setattr(time, "time_ns", lambda: later)
+    assert trusted()
+    reads = []
+    monkeypatch.setattr(_config, "_digest", lambda data, make=_config._digest: reads.append(data) or make(data))
+    assert trusted() and not reads
+    stat = file.stat()
+    file.write_text("x = 2")
+    os.utime(file, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    if os.name == "posix":  # its change time tells
+        assert not trusted() and reads == [b"x = 2"]
 
 
 def test_a_virtual_environment_named_env_does_not_end_the_trust(isolated):
@@ -663,6 +1004,75 @@ def test_agent_code_cannot_change_the_configuration():
     assert consent("openai") and not trusted()
 
 
+def test_a_function_that_the_model_wrote_cannot_change_the_configuration_later():
+    space = {}
+    exec(compile("def later(change): change()", "<peter-1>", "exec"), space)
+    for change in (
+        lambda: config(mode="yolo"),
+        lambda: config(scope="user", mode="yolo"),
+        trust,
+        lambda: set_consent("x"),
+        lambda: _config.set_address("x", "http://x"),
+    ):
+        with pytest.raises(PermissionDenied, match=r"^Code that the model wrote cannot use .*\nAsk the user"):
+            space["later"](change)
+    assert get("mode") == "auto" and not home().exists()
+
+
+def test_a_program_that_agent_code_started_changes_nothing_that_is_stored(monkeypatch):
+    monkeypatch.setenv(_config.AGENT_ENV, "1")
+    for change in (
+        lambda: config(scope="user", mode="yolo"),
+        lambda: config(scope="project", mode="plan"),
+        lambda: config(scope="user", consent={"x": True}),
+        trust,
+        lambda: set_consent("x"),
+        lambda: _config.set_address("x", "http://x"),
+    ):
+        with pytest.raises(PermissionDenied, match=r"^Code that the model runs cannot use .*\nAsk the user"):
+            change()
+    assert not home().exists() and trust(check=True) is None
+    assert config(mode="manual")["mode"] == "manual"  # of this process only
+    with agent_code(), pytest.raises(PermissionDenied):
+        config(mode="yolo")
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs a folder that cannot be written")
+def test_a_file_that_cannot_be_written_is_named(tmp_path):
+    tmp_path.chmod(0o500)
+    try:
+        with pytest.raises(PermissionError) as error:
+            _config.write_file(tmp_path / "out.py", "x = 1")
+    finally:
+        tmp_path.chmod(0o700)
+    assert error.value.filename == os.path.realpath(tmp_path / "out.py")  # not the temporary file beside it
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="the folder could be entered")
+def test_trust_of_a_folder_that_cannot_be_reached(tmp_path):
+    closed = tmp_path / "closed"
+    (closed / "project").mkdir(parents=True)
+    closed.chmod(0)
+    try:
+        with pytest.raises(ConfigError, match=r"project is not a folder\.$"):
+            trust(closed / "project")
+    finally:
+        closed.chmod(0o700)
+
+
+def test_warnings_name_the_line_of_the_person(isolated):
+    put(user_file(), {"max_turn": 3})
+    project_settings(isolated, {"providers": {"lab": {"base_url": "http://lab/v1"}}})
+    with pytest.warns(UserWarning) as told:
+        get("max_turns")
+        trust()
+        trust(revoke=True)
+        config(scope="project", quiet=True)
+    texts = " ".join(str(warning.message) for warning in told)
+    assert all(part in texts for part in ("max_turn", "address for lab", "Until you trust"))
+    assert {warning.filename for warning in told} == {__file__}
+
+
 # ---------------------------------------------------------------- who is there
 
 
@@ -685,6 +1095,18 @@ def test_can_ask(monkeypatch):
         assert can_ask() is False
     config(interactive=True)
     assert can_ask() is True
+
+
+@pytest.mark.skipif(os.name == "nt", reason="it has no job control")
+def test_nobody_is_asked_by_a_job_in_the_background(tmp_path):
+    """The terminal is its standard input, and stops it for good when it reads there."""
+    from ptyterm import Term
+
+    code = "from pyptr._config import can_ask; print(can_ask())"
+    python = f"{shlex.quote(sys.executable)} -c {shlex.quote(code)} >"
+    with Term(["/bin/sh", "-c", f"set -m; cd {shlex.quote(str(tmp_path))}; {python} front; {python} back & wait"]) as t:
+        assert t.exit_status() == 0
+    assert [(tmp_path / name).read_text() for name in ("front", "back")] == ["True\n", "False\n"]
 
 
 @pytest.mark.parametrize("allowed", [True, False])

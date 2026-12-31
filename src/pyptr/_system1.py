@@ -13,7 +13,6 @@ import secrets
 import sys
 import threading
 import time
-import warnings
 import weakref
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, KeysView, Mapping, ValuesView
@@ -32,9 +31,10 @@ from queue import Empty, SimpleQueue
 from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin
 
 from . import _config, _providers
-from ._errors import ConfigError, NoAnswerError, ProviderError, ReplayError, SetupError
+from ._errors import ConfigError, NoAnswerError, ProviderError, ReplayError, SetupError, warn
 from ._providers import _catalog, _http
-from ._redact import redact
+from ._redact import _replace, _scan_environment, redact
+from ._text import json_in
 from ._types import Delta, Image, Message, ModelInfo, Provider, Request, Text, Usage
 from ._usage import Ledger, price
 
@@ -45,7 +45,7 @@ MAX_CHOICES, MAX_LEVELS = 255, 10  # Jev's limits; a model's own `max_options` r
 OLLAMA = "ollama"
 HOPELESS = (401, 402, 404)  # key, credit, model or address: the other inputs would fail the same way
 ABOUT_INPUT = (400, 403, 409, 413, 422)  # the server refused this input: another one may pass
-GIVE_UP = 20  # so many failures in a row that are not about the input end a batch
+GIVE_UP = 20  # so many failures in a row that are not about the input end a batch: the rest is not sent
 PICTURE = re.compile(rb"\x89PNG\r\n\x1a\n|\xff\xd8\xff|RIFF....WEBP", re.S)  # how the images Ollama takes begin
 LOGICAL = ("TRUE", "true", "True", "T", "FALSE", "false", "False", "F")
 
@@ -67,7 +67,8 @@ class Decision:
         probs: The probability of every option, by option. Empty when unknown.
         confidence: From 0 to 1, how far the probabilities are from undecided. Not the chance of being right.
         meta: What is known about the call: `ref`, `model`, `question`, `calibrated` (None: unknown), `date`,
-            `cached`, `errors`, `requests` and `usage`. All answers of one call share it.
+            `cached`, `errors`, `requests` and `usage`. All answers of one call share it. `date` is the day on which
+            the model answered, also for an answer from the cache; "first to last" when the days differ.
 
     Examples:
         >>> answer = peter("Is it about a dog?", text, model="jev")
@@ -83,12 +84,15 @@ class Decision:
 class YesNo(Decision, int):
     """Yes (1) or no (0)."""
 
+    def __str__(self) -> str:
+        return str(bool(self))
+
     def __repr__(self) -> str:
         return f"{bool(self)} (p={_show(self.prob)})"
 
 
 class Choice(Decision, str):
-    """The chosen label. `member` is the Enum member or Literal value it stands for."""
+    """The chosen label. `member` is the Enum member or Literal value it stands for: compare that, not the label."""
 
     member: Any = None
 
@@ -98,6 +102,8 @@ class Choice(Decision, str):
 
 class Score(Decision, float):
     """The expected level: 0 is the first of `levels`, and it is not rounded."""
+
+    __str__ = float.__repr__
 
     def __repr__(self) -> str:
         return f"{float(self):.2f} (confidence {_show(self.confidence)})"
@@ -121,14 +127,14 @@ class NoAnswer(Decision):
 class Decisions(list[Any]):
     """The answers to one question about several inputs, in their order. A slice keeps the probabilities.
 
-    As a filter of a pandas table, give `answers.to_pandas()` or `answers.to_numpy()`: a list of yes and no would be
-    read as column names.
+    As a filter of a pandas or polars table, give `answers.to_pandas()`, `answers.to_polars()` or
+    `answers.to_numpy()`: a list of yes and no would be read as column names.
 
     Attributes:
         meta: What is known about the call, as in `Decision.meta`.
     """
 
-    kind: str = "noul"
+    _kind: str = "noul"
     options: list[str] = []
     meta: Mapping[str, Any] = {}
 
@@ -142,7 +148,7 @@ class Decisions(list[Any]):
         import numpy as np
 
         values = self._values()
-        plain = {"noul": bool, "score": float}.get(self.kind, object)
+        plain = {"noul": bool, "score": float}.get(self._kind, object)
         return np.array(values, dtype=object if None in values and plain is bool else plain)
 
     def to_pandas(self) -> Any:
@@ -151,15 +157,21 @@ class Decisions(list[Any]):
 
         return _series("pandas", self)
 
+    def to_polars(self) -> Any:
+        """The plain values as a polars Series: Boolean, Enum or Float64."""
+        import polars  # noqa: F401
+
+        return _series("polars", self)
+
     def _values(self) -> list[Any]:
-        plain: Any = {"noul": bool, "choice": str, "score": float}[self.kind]
+        plain: Any = {"noul": bool, "choice": str, "score": float}[self._kind]
         return [None if isinstance(answer, NoAnswer) else plain(answer) for answer in self]
 
     def __array__(self, dtype: Any = None, copy: bool | None = None) -> Any:
         import numpy as np
 
         values = self.to_numpy()  # without this NumPy would read yes and no as the positions 1 and 0
-        if self.kind == "noul" and values.dtype == object and (dtype is None or np.dtype(dtype).kind == "b"):
+        if self._kind == "noul" and values.dtype == object and (dtype is None or np.dtype(dtype).kind == "b"):
             pandas = sys.modules.get("pandas")  # both stand-ins refuse to be true or false; None counts as false
             values[[value is None for value in values]] = pandas.NA if pandas else NoAnswer()
         return values if dtype is None else values.astype(dtype)
@@ -241,7 +253,7 @@ def prob(x: Any, what: Literal["prob", "confidence", "probs"] = "prob") -> Any:
 def _series(library: str, answers: Decisions, index: Any = None) -> Any:
     """The answers as a Series of a loaded library, kept for prob()."""
     module: Any = sys.modules[library]
-    values, kind, meta = answers._values(), answers.kind, answers.meta
+    values, kind, meta = answers._values(), answers._kind, answers.meta
     made: Any
     if library == "pandas":
         types = {"noul": "boolean", "score": "float64"}
@@ -307,6 +319,11 @@ def _question(
                 f"A choice cannot be called {', '.join(taken)}: every label counts as true in an if.",
                 hint='Use words such as "yes" and "no", or ask without choices=.',
             )
+        if any(redact(label) != label for label in members):  # the answer names one, so none can be replaced
+            raise ConfigError(
+                "A label in choices= holds a secret, and labels go to the model as they are.",
+                hint="Use other labels, and look up what each stands for.",
+            )
         wire |= {"type": "choice", "criteria": notes}
         return _Question(wire, options=list(members), members=members)
     if levels is not None:
@@ -331,6 +348,8 @@ def _labels(choices: Any) -> tuple[dict[str, Any], dict[str, str | None]]:
     if isinstance(choices, str) or not isinstance(choices, Iterable):
         raise ConfigError(f"choices= is a list of labels, not {choices!r}.")
     given = list(get_args(choices) if get_origin(choices) is Literal else choices)
+    if isinstance(choices, set | frozenset):  # its order changes with the process, and the order is in the cache key
+        given.sort(key=_label)
     members = {_label(x): x for x in given}
     if len(members) < len(given):
         raise ConfigError("choices= holds the same label twice.")
@@ -395,13 +414,13 @@ def _records(table: Any) -> list[dict[str, Any]]:
 
 
 def _plain(x: Any, depth: int = 0) -> Any:
-    """A value as JSON: small plain data as it is, anything else as its description."""
+    """A value as JSON without known secrets: small plain data as it is, anything else as its description."""
     if x is None or isinstance(x, NoAnswer) or type(x).__name__ in ("NAType", "NaTType"):
         return None
     if isinstance(x, Enum):
         return _plain(x.value, depth)
     if isinstance(x, str):
-        return redact(x)
+        return _replace(x)
     if isinstance(x, bool | YesNo):
         return bool(x)
     if isinstance(x, int):
@@ -413,13 +432,13 @@ def _plain(x: Any, depth: int = 0) -> Any:
     if isinstance(x, Image):
         raise ConfigError("An image is an input of its own.", hint="Give it as one, or a list that holds only images.")
     if isinstance(x, Decimal | timedelta | PurePath):
-        return redact(str(x))
+        return _replace(str(x))
     session = sys.modules.get("pyptr._session")
     if session is not None and isinstance(x, session.Session):
         why = f" ({x.reason})" if x.reason else ""
         value = "" if x.value is None else f"\nValue: {type(x.value).__name__}"
-        text = f"Status: {x.status}{why}{value}\nAnswer: {x.text or '(no answer yet)'}"
-        return redact(text if len(text) <= 2000 else text[:1997] + "...")
+        text = _replace(f"Status: {x.status}{why}{value}\nAnswer: {x.text or '(no answer yet)'}")
+        return text if len(text) <= 2000 else text[:1997] + "..."  # after it: half a key is no longer recognized
     axes, found, most = getattr(x, "ndim", None), _library(x), 100 if depth else 1000
     if axes == 0 and hasattr(x, "item"):  # a NumPy scalar, or a tensor of one number
         if getattr(x.dtype, "kind", None) in ("m", "M"):  # item() would give nanoseconds
@@ -435,12 +454,14 @@ def _plain(x: Any, depth: int = 0) -> Any:
     elif hasattr(x, "_asdict"):
         x = x._asdict()
     if isinstance(x, Mapping | list | tuple) and len(x) <= most and depth < 4:
-        if isinstance(x, Mapping):
-            return {str(name): _plain(value, depth + 1) for name, value in x.items()}
-        return [_plain(value, depth + 1) for value in x]
+        if not isinstance(x, Mapping):
+            return [_plain(value, depth + 1) for value in x]
+        names = [_replace(str(name)) for name in x]
+        if len(set(names)) == len(names):  # else a value would be lost; the description shows them all
+            return {name: _plain(value, depth + 1) for name, value in zip(names, x.values(), strict=True)}
     from ._describe import describe
 
-    return redact(describe(x))
+    return _replace(describe(x))
 
 
 def _states(data: tuple[Any, ...], named: Mapping[str, Any]) -> tuple[list[dict[str, Any]], bool, Any, list[str]]:
@@ -449,7 +470,8 @@ def _states(data: tuple[Any, ...], named: Mapping[str, Any]) -> tuple[list[dict[
     Returns:
         One state per answer; whether the answer is a sequence; the table or Series it is aligned to; the labels.
     """
-    inputs = [("input", x) for x in data] + [(re.sub(r"[^A-Za-z0-9_]", "_", name)[:60], x) for name, x in named.items()]
+    inputs = [("input", x) for x in data]
+    inputs += [(re.sub(r"[^A-Za-z0-9_]", "_", redact(name))[:60], x) for name, x in named.items()]
     if not inputs:
         raise ConfigError(
             "A System 1 call needs an input to judge.", hint='Example: peter("Is it about a dog?", text, model="jev")'
@@ -478,13 +500,8 @@ def _states(data: tuple[Any, ...], named: Mapping[str, Any]) -> tuple[list[dict[
     indexes = [x.index for x in tables if hasattr(x, "index")]
     if any(not index.equals(indexes[0]) for index in indexes[1:]):
         raise ConfigError("The inputs have different indexes, so their rows may not belong together. Align them first.")
-    ready = {
-        # texts together, because each call of redact() looks through the environment for new secrets
-        label: redact(column)
-        if all(type(x) is str for x in column)
-        else [x if isinstance(x, Image) else _plain(x) for x in column]
-        for label, column in columns.items()
-    }
+    _scan_environment()  # once for all texts: redact() would search it again for each
+    ready = {label: [x if isinstance(x, Image) else _plain(x) for x in column] for label, column in columns.items()}
     states = [{label: column[i % len(column)] for label, column in ready.items()} for i in range(n)]
     return states, bool(split), tables[0] if tables else None, list(columns)
 
@@ -753,11 +770,8 @@ def _emulate(
             model=model.id,
             status=int(status[1]) if status else None,
         )
-    text = final.text.strip()
-    if fenced := re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.S | re.I):
-        text = fenced[1]
     try:
-        stated = json.loads(text)["answers"]["answer"]
+        stated = json_in(final.text)["answers"]["answer"]
         if isinstance(stated, dict) and list(stated) == ["answer"]:
             stated = stated["answer"]  # small models nest it once more
         if question["type"] == "noul":
@@ -765,8 +779,10 @@ def _emulate(
         else:
             chances = {name: _unit(p) for name, p in stated.items()}
             total = sum(p for p in chances.values() if p is not None)
+            if total < 0.5:  # rescaled, a model that is unsure of everything would look certain
+                raise ValueError
             answer = {"probabilities": {name: p if p is None else p / total for name, p in chances.items()}}
-    except (ValueError, LookupError, TypeError, AttributeError, RecursionError, ZeroDivisionError):
+    except (ValueError, LookupError, TypeError, AttributeError, RecursionError):
         raise ProviderError(f"{model.ref} did not give the probabilities it was asked for.", model=model.id) from None
     return {"model": final.model or model.id, "answers": {"answer": {"type": question["type"], **answer}}}
 
@@ -855,19 +871,23 @@ class Cache:
         return project / "cache" / "s1" if project else None
 
     def _files(self, folder: Path) -> Iterator[tuple[Path, os.stat_result]]:
-        for path in folder.glob("??/*.json"):
-            with suppress(OSError):  # another process may have removed it
-                yield path, path.stat()
+        with suppress(OSError):  # a folder that cannot be read
+            for path in folder.glob("??/*.json"):
+                with suppress(OSError):  # another process may have removed it
+                    yield path, path.stat()
 
     def _salt(self, folder: Path | None) -> str:
         """Random text that goes into every key of a project, so that a key does not give its input away."""
         if folder is None:
             return ""
         path = folder / "salt"
-        with suppress(OSError, ValueError):
+        with suppress(OSError):  # each time: the setting cache_commit may be new
+            _config.project_dir(create=True)
+        with suppress(OSError, ValueError, ConfigError):
             if not path.exists():
-                _config.project_dir(create=True)
-                _config.write_file(path, secrets.token_hex(16))
+                with _config.locked(folder.parent):  # the first salt stays; the lock is where Git takes nothing
+                    if not path.exists():
+                        _config.write_file(path, secrets.token_hex(16))
             return path.read_text("utf-8")
         return secrets.token_hex(16)  # it cannot be kept, and neither can the answers
 
@@ -1024,6 +1044,7 @@ def _answers(
     keys = {text: hashlib.sha256(f"{start}\n{text}".encode("utf-8", "replace")).hexdigest() for text in unique}
     known: dict[str, dict[str, Any] | ProviderError] = {}
     versions: set[str] = set()
+    dates: set[str] = set()
     if record and mode != "live":
         for text, key in keys.items():
             old = cache._get(folder, key)
@@ -1031,15 +1052,22 @@ def _answers(
                 with suppress(ProviderError):
                     known[text] = _parse({"answers": {"answer": old.get("answer")}}, q, ollama=route.ollama)
                     versions.add(str(old.get("model")))
+                    dates.add(str(old.get("date")))
     cached = [text in known for text in texts]
     ledger = Ledger(session.usage if session is not None else None)
     today = date.today().isoformat()
     failures: list[ProviderError] = []  # in a row, whatever the thread
+    given_up: ProviderError | None = None  # the failure after which nothing more is sent
+    unsent: list[str] = []
 
     def one(text: str, cancel: threading.Event) -> dict[str, Any] | ProviderError:
         """Ask about one state, on a worker thread. An error that would repeat for every state is raised."""
+        nonlocal given_up
         if cancel.is_set():
             return ProviderError("The request was cancelled.")
+        if given_up:
+            unsent.append(text)
+            return given_up
         if session is not None:
             session.usage.check(session.settings.get("budget") or _config.get("budget"))
 
@@ -1062,13 +1090,16 @@ def _answers(
                 charge(Usage(provider=route.model.provider, model=name))  # it may be billed: unknown, not 0
             if error.status not in ABOUT_INPUT:
                 failures.append(error)
-            if error.status in HOPELESS or len(failures) >= GIVE_UP:
+            if error.status in HOPELESS:
                 cancel.set()  # before the calling thread wakes up
                 raise
+            if len(failures) >= GIVE_UP:
+                given_up = error
             return error
         failures.clear()
         version = str(reply.get("model") or name)
         versions.add(version)
+        dates.add(today)
         if record:
             kept = {"key": keys[text], "ref": route.ref, "model": version, "digest": digest, "date": today}
             cache._put(folder, keys[text], {**kept, "answer": answer})
@@ -1081,6 +1112,7 @@ def _answers(
                 f"{waiting} of {len(states)} System 1 answers are not in the cache, and replay calls no model.",
                 hint='Ask the model with replay="live".',
             )
+        _config.check_files()
         provider, model, _ = route.ready()
         if silent:
             raise silent
@@ -1101,10 +1133,10 @@ def _answers(
         "model": ", ".join(sorted(versions)) or name,
         "question": q.wire["instructions"],
         "calibrated": False if route.emulated else None,
-        "date": today,
+        "date": " to ".join(sorted({min(dates), max(dates)})) if dates else today,
         "cached": cached,
         "errors": {i: str(known[text]) for i, text in enumerate(texts) if isinstance(known[text], ProviderError)},
-        "requests": len(misses),
+        "requests": len(misses) - len(unsent),
         "usage": ledger.totals(),
     }
     return [known[text] for text in texts], meta
@@ -1177,7 +1209,7 @@ def decide(
     Raises:
         ConfigError: An argument is wrong. Nothing was sent.
         SetupError: The model is not set up, and an answer is not in the cache. Nothing was sent.
-        ProviderError: All requests failed, or many in a row for a reason other than their input.
+        ProviderError: Every input failed, or the key, the credit, the address or the model was refused.
         NoAnswerError: `uncertain="stop"` and an answer is uncertain.
         ReplayError: The setting `replay` is "replay" and an answer is not in the cache.
         BudgetExceeded: The session reached its budget.
@@ -1211,14 +1243,12 @@ def decide(
         raise failed[0]
     if route.emulated and route.ref not in _told:
         _told.add(route.ref)
-        warnings.warn(f"{route.ref[8:]} states its own probabilities; they are not calibrated.", stacklevel=3)
+        warn(f"{route.ref[8:]} states its own probabilities; they are not calibrated.")
     if failed:
         reason, times = Counter(map(str, failed)).most_common(1)[0]
-        warnings.warn(
-            f"{len(failed)} of {len(answers)} System 1 inputs have no answer ({times} with: {reason})", stacklevel=3
-        )
+        warn(f"{len(failed)} of {len(answers)} System 1 inputs have no answer ({times} with: {reason})")
     values = Decisions()
-    values.__dict__.update(kind=q.kind, options=q.options, meta=meta)
+    values.__dict__.update(_kind=q.kind, options=q.options, meta=meta)
     unsure: list[int] = []
     for i, answer in enumerate(answers):
         if isinstance(answer, ProviderError):
@@ -1234,7 +1264,8 @@ def decide(
         plain = [value for value in values._values() if value is not None]
         counts = Counter(str(value).lower() if q.kind == "noul" else value for value in plain)
         said = {"answers": dict(counts)} if q.kind != "score" else {}
-        about = {"question": redact(question), "ref": route.ref, "kind": q.kind, "cached": sum(meta["cached"])}
+        kind = "yes_no" if q.kind == "noul" else q.kind
+        about = {"question": redact(question), "ref": route.ref, "kind": kind, "cached": sum(meta["cached"])}
         session.emit("decision", **about, inputs=len(values), missing=len(values) - len(plain), **said)
     if stop and unsure:
         error = NoAnswerError(

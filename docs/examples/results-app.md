@@ -120,9 +120,9 @@ print(app.version, app.running)
 1 True
 ```
 
-A copy of the objects that the app uses is kept with each version, so `pyptr.artifacts("genes", open=True)`
-brings the app back tomorrow in a new Python process, with the data it had. Stop it when you are done; it
-also ends with the process:
+Each version keeps its file, not the objects. To bring the app back tomorrow in a new Python process, load `genes`
+first, for example by replaying the notebook, then run `pyptr.artifacts("genes", open=True)`. Stop it when you
+are done; it also ends with the process:
 
 ```python
 app.stop()
@@ -158,6 +158,6 @@ Things to try next:
   object changes yours.
 - It is for you and this computer. To give an app to others, deploy the file with Shiny's own tools, and
   have it load the data that it finds in your Python session here.
-- Up to 200 MB of objects are kept with a version.
+- A version keeps the file of the app and not its data: a new Python process needs the objects again.
 
 [Tools and apps](../guide/tools-and-apps.md) has the details of versions and checks.

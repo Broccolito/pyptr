@@ -2,13 +2,18 @@
 
 An id (B1, K2, P3) matches ids named before the first colon of a line; any other word (_gateway, kernel) matches as text there.
 """
+
 import json
 import re
 import sys
 from pathlib import Path
 
 wanted = sys.argv[1:] or ["Integrator"]
-reports = {p.stem.split("-", 1)[1]: p for stage in ("impl", "harden") for p in Path(__file__).parent.glob(f"reports/{stage}-*.json")}
+reports = {
+    p.stem.split("-", 1)[1]: p
+    for stage in ("impl", "harden")
+    for p in Path(__file__).parent.glob(f"reports/{stage}-*.json")
+}
 for source, path in sorted(reports.items()):
     for line in json.loads(path.read_text()).get("needs_from_others") or []:
         head = line.split(":", 1)[0]

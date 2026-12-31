@@ -74,5 +74,14 @@
    "dev/CONTRACT.md"
   ],
   "was": "contract"
+ },
+ {
+  "kind": "new",
+  "id": "FORK-1",
+  "found_by": "the orchestrator",
+  "severity": "should",
+  "title": "The forked child of the fork tests can hang for good",
+  "where": "tests/test_lane.py (forked(), FORK tests)",
+  "how_to_see": "On 29 December two child processes of the fork test had hung for almost six hours after their parent was gone. The timer of faulthandler (pytest-timeout) does not live on in a forked child. The file now arms signal.alarm(20) in the child: see whether that covers every fork in the test files of this lane, also when the child blocks in a lock or resets SIGALRM, and whether the parent reaps or kills its child when the test itself fails or times out. If all of that holds already, report 'already' with what you ran."
  }
 ]

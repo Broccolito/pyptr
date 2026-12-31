@@ -1,5 +1,6 @@
 # What manual and plan mode run without asking, besides expressions, imports and assignments to new names.
 # `len` is a built-in, `.head` a method of any object, `math.*` everything in a module.
+# `pandas:.query`: a method that only reads on objects of that package.
 # Reading a file is checked when it happens: outside the project it asks.
 
 abs all any ascii bin bool bytearray bytes callable chr classmethod complex dict dir divmod enumerate filter float
@@ -12,8 +13,8 @@ RuntimeError TypeError ValueError
 collections.* copy.copy copy.deepcopy dataclasses.* datetime.* decimal.* enum.* fnmatch.* fractions.* functools.*
 glob.* inspect.getdoc inspect.getsource inspect.signature itertools.* json.dumps json.load json.loads math.* operator.attrgetter
 operator.itemgetter
-os.getcwd os.getenv os.listdir os.path.* os.stat os.walk pathlib.Path pathlib.PurePath platform.* pprint.pprint re.*
-statistics.* string.* sys.getsizeof textwrap.* time.perf_counter time.sleep time.time typing.*
+os.environ.get os.getcwd os.getenv os.listdir os.path.* os.stat os.walk pathlib.Path pathlib.PurePath platform.* pprint.pprint
+re.* statistics.* string.* sys.getsizeof textwrap.* time.perf_counter time.sleep time.time typing.*
 
 numpy.abs numpy.allclose numpy.arange numpy.argmax numpy.argmin numpy.argsort numpy.array numpy.asarray
 numpy.array_equal numpy.concatenate numpy.corrcoef numpy.cumsum numpy.diff numpy.dot numpy.empty numpy.exp numpy.eye
@@ -31,13 +32,15 @@ peter.compact peter.describe peter.find peter.grep peter.help peter.jobs peter.l
 peter.ret peter.search peter.sql
 
 .read .readline .readlines .agg .aggregate .alias .all .any .argmax .argmin .astype .between .capitalize .cast .collect .columns .copy .corr
-.count .cov .cumsum .date .decode .describe .diff .drop .drop_duplicates .drop_nulls .dropna .duplicated .encode
+.count .cov .cumsum .date .decode .describe .diff .drop_duplicates .drop_nulls .dropna .duplicated .encode
 .endswith .exists .explode .fillna .filter .find .findall .finditer .first .flatten .format .from_dict .fullmatch .get
 .get_group .glob .group .group_by .groupby .groups .head .idxmax .idxmin .index .info .is_dir .is_file .isdigit .isin
 .isna .isnull .items .iterdir .iterrows .itertuples .join .keys .last .len .lower .lstrip .match .max .mean .median
 .melt .memory_usage .merge .min .mode .n_unique .nlargest .notna .notnull .nsmallest .null_count .nunique
-.pct_change .pivot .pivot_table .quantile .query .rank .read_bytes .read_text .relative_to .rename .replace .reset_index
+.pct_change .pivot .pivot_table .quantile .rank .read_bytes .read_text .relative_to .rename .replace .reset_index
 .reshape .resolve .rglob .rolling .round .rsplit .rstrip .sample .search .select .select_dtypes .sem .set_index .shift .size
 .skew .sort_index .sort_values .split .splitlines .stack .startswith .stat .std .strftime .strip .sum .tail .title
 .to_dict .to_frame .to_list .to_numpy .to_pandas .to_series .to_string .tolist .total_seconds .transpose .unique
 .unstack .upper .value_counts .values .var .where .with_columns .with_name .with_suffix .zfill
+
+pandas:.drop pandas:.query polars:.drop

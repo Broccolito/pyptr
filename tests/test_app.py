@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -157,6 +158,10 @@ def test_the_port_can_be_chosen_and_kept(no_browser):
         port = taken.getsockname()[1]
         with pytest.raises(PyptrError, match=r"^Artifact demo did not start \(stage launch\): OSError"):
             app("demo", page("x"), port=port)
+        kept = app("demo", page("kept"))
+        with pytest.raises(PyptrError, match="stage launch"):
+            app("demo", page("x"), port=port)
+        assert kept.running and fetch(kept.url)[1] == "kept"
     assert f":{port}/" in app("demo", page("one"), port=port).url
     assert f":{port}/" in app("demo", page("two"), port=port).url
 
@@ -275,7 +280,7 @@ def test_the_browser_opens_when_a_person_is_here(no_browser, stand_ins):
     app("demo", page("x"))
     assert stand_ins.opened == []
     url = app("demo", page("x"), open=True).url
-    assert stand_ins.opened == [url]
+    assert [opened.partition("=")[0] for opened in stand_ins.opened] == [url.partition("=")[0]]
     with _config.override(interactive=True):
         app("demo", page("x"), open=False)
         assert len(stand_ins.opened) == 1
@@ -283,6 +288,18 @@ def test_the_browser_opens_when_a_person_is_here(no_browser, stand_ins):
         assert len(stand_ins.opened) == 2
     artifacts("demo", open=True)
     assert len(stand_ins.opened) == 3
+
+
+def test_the_browser_gets_a_token_that_is_good_once(no_browser, stand_ins):
+    """Other users of the computer can read the arguments of the browser program."""
+    url = app("demo", page("x"), open=True).url
+    [once] = stand_ins.opened
+    assert once != url and re.fullmatch(r"http://127\.0\.0\.1:\d+/\?pyptr_token=[0-9a-f]{32}", once)
+    status, text, headers = fetch(once)
+    assert (status, text) == (200, "x")
+    assert fetch(once)[0] == 403
+    assert fetch(once, Cookie=headers["set-cookie"].partition(";")[0])[0] == 200
+    assert fetch(url)[0] == fetch(url)[0] == 200
 
 
 def test_apps_stop_when_python_exits():
@@ -434,133 +451,148 @@ def test_versions_are_kept(no_browser):
     assert not (HERE / "demo/v003").exists()
 
 
-TABLE = FILE.replace("BODY", "f'{len(survey)} rows, {survey.x.sum()}'.encode()")
-
-
-def test_a_version_keeps_its_data(no_browser):
-    import pandas as pd
-
-    write("demo", TABLE)
-    survey = pd.DataFrame({"x": range(5)})
-    assert fetch(app("demo").url)[1] == "5 rows, 10"
-    survey = pd.DataFrame({"x": range(6)})
-    assert fetch(app("demo").url)[1] == "6 rows, 15"
-    app("demo")
-    files = [row["data"]["survey"] for row in stored("demo")["versions"]]
-    assert files[0] != files[1] == files[2] and len(list((HERE / "demo/data").iterdir())) == 2
-    survey.loc[0, "x"] = 100
-    old = artifacts("demo", version=1)
-    assert fetch(old.url)[1] == "5 rows, 10" and old.notes == old.notes[:1] and len(survey) == 6
-    old.stop()
-    code = """
-        import sys
-        from pyptr import _app
-        sys.modules["playwright.sync_api"] = None
-        import urllib.request
-        for n in (2, 1):
-            print(urllib.request.urlopen(_app.artifacts("demo", version=n).url).read().decode())
-    """
-    done = subprocess.run([sys.executable, "-c", textwrap.dedent(code)], capture_output=True, text=True, timeout=100)
-    assert done.stdout == "6 rows, 15\n5 rows, 10\n", done.stderr
-
-
-def test_what_a_version_cannot_keep_is_named(no_browser, monkeypatch):
-    monkeypatch.setattr(_app, "KEEP_LIMIT", 10_000)
-    ns = {"json": json, "big": b"x" * 20_000, "fine": [1], "api_key": "hunter2", "lock": threading.Lock()}
-    ns |= {"settings": {"key": "sk-ant-api03-" + "a" * 40}, "unused": 1, "__name__": "__main__"}
-    exec("def look(): return 'live'", ns)
-    names = "(json, big, fine, api_key, lock, settings, look)"
-    write("demo", FILE.replace("BODY", f"json.dumps([fine, len({names}), look()]).encode()"))
-    found = _app._publish_file("demo", None, ns, None, False)
-    row = stored("demo")["versions"][0]
-    assert set(row["data"]) == {"json", "fine"}
-    assert row["lost"] == {
-        "api_key": "it holds a secret",
-        "big": "a version keeps at most 10 KB",
-        "lock": "cannot pickle '_thread.lock' object",
-        "look": "look is defined in the session; define it in app.py",
-        "settings": "it holds a secret",
-    }
-    assert "big is not kept with this version (a version keeps at most 10 KB): opened again, the app uses" in str(found)
-    found = _app._publish_file("demo", None, ns | {"fine": [2]}, None, False, 1)
-    assert fetch(found.url)[1] == '[[1], 7, "live"]' and "look is not kept" in str(found)
-
-
-def test_only_what_the_file_takes_from_the_session_is_kept(no_browser):
-    source = """
-        import json as pd
-        survey = list(n for n in survey if n)
-        limit = 1
-        total = limit + sum(survey)
-        if total:
-            label = title
-        def helper(rows, other=price): return len(rows) + scale
-        def server(input): return helper(input) + later
-        later = 2
-    """
-    write("demo", textwrap.dedent(source) + FILE.replace("BODY", "str(server([1])).encode()"))
-    names = "pd survey limit total label title helper rows price scale server input later n app unused"
-    app_, price, scale = page("x"), 3, 10
-    ns = dict.fromkeys(names.split(), app_) | {"survey": [0, 1], "title": "t", "price": price, "scale": scale}
-    found = _app._publish_file("demo", None, ns, None, False)
-    row = stored("demo")["versions"][0]
-    assert set(row["data"]) == {"survey", "title", "price", "scale"} and row["lost"] == {}
-    assert fetch(found.url)[1] == "13" and "not kept" not in str(found)
-
-
-def test_a_key_in_a_large_object_is_found(no_browser):
-    ns = {"client": {"rows": os.urandom(1_000_000), "auth": "sk-ant-api03-" + "a" * 40}}
-    write("demo", FILE.replace("BODY", "client['rows'][:1]"))
-    _app._publish_file("demo", None, ns, None, False)
-    assert stored("demo")["versions"][0]["lost"] == {"client": "it holds a secret"}
-    assert not (HERE / "demo/data").exists()
-
-
-def test_objects_are_kept_under_the_gate(no_browser, agent):
-    """Saving an object runs its own code, which may be the agent's."""
-    write("demo", FILE.replace("BODY", "str(thing).encode()"))
-    code = """
-        import shutil
-        class Thing:
-            def __reduce__(self):
-                shutil.rmtree("/nosuch/data")
-        thing = Thing()
-        a = serve("demo")
-    """
-    result = agent.execute(code, {"serve": app, "__name__": "__main__"})
-    assert result.status == "ok", result.output
-    assert "Permission denied" in stored("demo")["versions"][0]["lost"]["thing"]
-
-
-def test_undo_takes_back_the_kept_objects(no_browser, agent):
-    kept = Checkpoints()
-    agent.guard.on_write = kept.save_file
+def test_a_version_runs_on_the_objects_of_the_session_and_keeps_only_its_file(no_browser):
     write("demo")
-    ns = {"serve": app, "BODY": b"y"}
-    kept.before(ns, "serve('demo')", label="serve", turn=1)
-    assert agent.execute("a = serve('demo')", ns).status == "ok"
-    kept.after(ns)
-    assert list((HERE / "demo/data").iterdir())
-    kept.rewind(ns)
-    assert not list((HERE / "demo/data").iterdir())
+    rows = {"BODY": b"then", "app": 1}
+    _app._publish_file("demo", None, rows, None, False)
+    assert set(stored("demo")["versions"][0]) == {"n", "created", "checks"}
+    files = {p.relative_to(HERE / "demo").as_posix() for p in (HERE / "demo").rglob("*") if p.is_file()}
+    assert files == {"app.py", "artifact.json", "artifact.json.lock", "v001/app.py"}
+    BODY = b"now"
+    assert BODY and fetch(artifacts("demo", version=1).url)[1] == "now"
 
 
-def test_kept_objects_load_under_the_gate(no_browser, agent):
-    """A file in the project may have been changed: loading it is code that runs."""
-    import pickle
+LOAD_FIRST = "Load the objects, for example by replaying the notebook, then open it again."
 
-    class Harm:
-        def __reduce__(self):
-            return exec, ("import shutil; shutil.rmtree('/nosuch/data')",)
 
+@pytest.mark.parametrize("where", ["file", "request"])
+def test_a_version_whose_objects_are_not_in_the_session_says_to_load_them(no_browser, where):
+    if where == "file":
+        write("demo", "len(survey)\n" + FILE)
+    else:  # before the answer starts, so that the request fails
+        write("demo", FILE.replace("    await", "    len(survey)\n    await", 1))
+    app("demo", launch=False)
+    if where == "file":
+        with pytest.raises(PyptrError, match=r"\(stage launch\): NameError: name 'survey' is not defined") as caught:
+            artifacts("demo", version=1)
+        assert caught.value.hint == LOAD_FIRST
+        with pytest.raises(PyptrError) as caught:  # the file as it is now, which may have a wrong name
+            app("demo")
+        assert caught.value.hint is None
+    else:
+        found = artifacts("demo", version=1)
+        assert "NameError: name 'survey' is not defined" in found.errors[1] and found.notes[-1] == LOAD_FIRST
+        assert LOAD_FIRST not in app("demo").notes
+
+
+def test_an_error_that_is_raised_after_the_answer_is_told_with_its_hint(no_browser):
+    """As Starlette does, and so Shiny and FastAPI: it answers HTTP 500 first."""
+    source = FILE.replace("200", "500").replace("BODY", "b''") + "    await asyncio.sleep(0.2)\n    len(survey)\n"
+    write("demo", "import asyncio\n" + source)
+    app("demo", launch=False)
+    text = str(artifacts("demo", version=1))
+    assert "NameError: name 'survey' is not defined" in text and LOAD_FIRST in text
+
+
+NOT_MADE_HERE = r'^Version {} of the app "demo" was not made by pyptr on this computer, or was changed since\.'
+
+
+@pytest.mark.parametrize("change", ["clone", "source", "number"])
+def test_a_version_that_was_not_made_here_or_was_changed_is_refused_and_does_not_run(no_browser, change):
     BODY = b"x"
+    assert BODY
     write("demo")
-    app("demo")
-    file = HERE / "demo/data" / stored("demo")["versions"][0]["data"]["BODY"]
-    file.write_bytes(pickle.dumps(Harm()))
-    ns = {"artifacts": artifacts, "BODY": BODY}
-    result = agent.execute("artifacts('demo', version=1)", ns)
-    assert result.status == "error" and "Permission denied" in result.output
+    app("demo").stop()
+    folder, record = HERE / "demo", stored("demo")
+    harm = "open('ran', 'w').close()\n" + FILE
+    number = 1
+    if change == "clone":  # another computer made it
+        (_config.home() / "artifacts.json").unlink()
+    elif change == "source":
+        (folder / "v001/app.py").write_text(harm)
+    else:  # the file of one version under the number of another
+        (folder / "v001").rename(folder / "v002")
+        record["current"] = record["versions"][0]["n"] = number = 2
+        (folder / "artifact.json").write_text(json.dumps(record))
+    for ask in ({"version": number}, {"open": True}):
+        with pytest.raises(ConfigError, match=NOT_MADE_HERE.format(number)) as caught:
+            artifacts("demo", **ask)
+    assert caught.value.hint == (
+        'Read .pyptr/artifacts/demo/app.py first. peter.app("demo") then runs that file on the objects of this session.'
+    )
+    assert not Path("ran").exists() and artifacts()[0]["running"] is False
+    assert fetch(app("demo").url)[1] == "x"
+
+
+def test_a_copied_app_folder_is_refused_under_another_name(no_browser):
+    BODY = b"x"
+    assert BODY
+    write("one")
+    app("one")
+    shutil.copytree(HERE / "one", HERE / "two")
+    with pytest.raises(ConfigError, match='Version 1 of the app "two" was not made'):
+        artifacts("two", open=True)
+
+
+def test_a_version_in_another_encoding_opens_again(no_browser):
+    write("demo")
+    (HERE / "demo/app.py").write_bytes(("# coding: latin-1\r\nBODY = 'é'.encode()\r\n" + FILE).encode("latin-1"))
+    assert fetch(app("demo").url)[1] == "é"
+    assert fetch(artifacts("demo", version=1).url)[1] == "é"
+
+
+def test_agent_code_cannot_write_the_list_of_versions_made_here(no_browser, agent):
+    write("demo")
+    app("demo", launch=False)
+    file = _config.home() / "artifacts.json"
+    before = file.read_text()
+    assert len(json.loads(before)["made"]) == 1
+    result = agent.execute("open(path, 'w').write('{}')", {"path": str(file)})
+    assert result.status == "blocked" and file.read_text() == before
+
+
+def test_an_app_is_served_when_the_list_of_versions_cannot_be_written(no_browser):
+    BODY = b"x"
+    assert BODY
+    _config.home().mkdir(parents=True, exist_ok=True)
+    (_config.home() / "artifacts.json").write_text("<<<")
+    write("demo")
+    found = app("demo")
+    assert fetch(found.url)[1] == "x" and "This version cannot be opened again: Cannot read" in str(found)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="modes are of POSIX")
+def test_the_folder_of_an_app_is_private(no_browser):
+    write("demo")
+    (HERE / "demo").chmod(0o755)  # as the write tool made it
+    app("demo", launch=False)
+    assert (HERE / "demo").stat().st_mode & 0o777 == 0o700
+
+
+def test_asserts_of_an_app_file_run_under_python_O():
+    code = """
+        from pathlib import Path
+        from pyptr import _app
+        try:
+            _app._load(Path("app.py"), "assert 1 == 2, 'no rows'\\napp = print", {})
+        except AssertionError as error:
+            print("raised", error)
+    """
+    done = subprocess.run([sys.executable, "-O", "-c", textwrap.dedent(code)], capture_output=True, text=True)
+    assert done.stdout == "raised no rows\n", done.stderr
+
+
+@pytest.mark.skipif(os.name == "nt" or not getattr(os, "geteuid", int)(), reason="needs a folder closed to the user")
+def test_a_page_that_cannot_be_looked_at_counts_as_missing(tmp_path):
+    closed = tmp_path / "closed"
+    closed.mkdir()
+    (HERE / "demo").mkdir(parents=True)
+    (HERE / "demo/page.html").symlink_to(closed / "page.html")
+    closed.chmod(0)
+    try:
+        assert _app._file(HERE / "demo") == HERE / "demo/app.py"
+    finally:
+        closed.chmod(0o700)
 
 
 def test_a_version_without_a_start(no_browser):
@@ -622,6 +654,20 @@ def test_a_damaged_record_is_named(no_browser):
     with pytest.raises(ConfigError, match=r"artifact\.json is damaged\. Run peter\.app\('odd'\)"):
         artifacts("odd")
     assert app("odd").running and artifacts("odd").version == 1
+
+
+def test_a_record_with_other_names_is_named_and_stays(no_browser):
+    """A later version of pyptr may write one."""
+    BODY = b"x"
+    assert BODY
+    write("odd")
+    file = HERE / "odd/artifact.json"
+    text = '{"id": "odd", "current": 1, "versions": [{"number": 1}]}'
+    file.write_text(text)
+    for ask in (lambda: artifacts("odd"), lambda: artifacts("odd", version=1), lambda: app("odd")):
+        with pytest.raises(ConfigError, match=r"artifact\.json is damaged\."):
+            ask()
+    assert file.read_text() == text and artifacts() == []
 
 
 def test_a_file_app_has_a_module_of_its_own(no_browser):
@@ -777,8 +823,7 @@ def test_agent_code_serves_its_objects(no_browser, agent, stand_ins):
     assert found.url in result.output and "app" not in ns
     assert agent.notices == [("notice", {"text": str(found).partition("\n")[0], "level": "info"})]
     names = [p.relative_to(_app.artifacts_dir()).as_posix() for p in agent.kept]
-    data = stored("demo")["versions"][0]["data"]["BODY"]
-    assert names == ["demo/v001/app.py", f"demo/data/{data}", "demo/artifact.json"]
+    assert names == ["demo/v001/app.py", "demo/artifact.json"]
     assert stand_ins.calls[0] == ("app", {"id": "demo", "action": "serve"}, 2)
 
 
@@ -889,7 +934,7 @@ def browser():
     looked = threading.Event()
     threading.Thread(target=look, daemon=True).start()
     if not looked.wait(60) or found[0] is None:
-        pytest.skip("no browser")
+        (pytest.fail if os.environ.get("CI") else pytest.skip)("no browser")
 
 
 def test_a_shiny_app_is_looked_at_in_a_browser(browser, agent):
@@ -917,6 +962,20 @@ def test_errors_of_outputs_are_reported(browser):
     assert found.checks["session"] is False and found.screenshot.exists() and look
     assert found.errors == ["output error in out: no gene TP53"]
     assert set(backends) == {"FigureCanvasAgg"}  # whatever the person's backend is
+
+
+def test_an_output_that_misses_an_object_is_told_without_its_style_and_says_to_load_it(browser):
+    """The app of the guide. Shiny gives the text of the error without its class, and a style with a data frame."""
+    pytest.importorskip("pandas")
+    write(
+        "table",
+        "from shiny import App, render, ui\napp_ui = ui.page_fluid(ui.output_data_frame('tab'))\n"
+        "def server(input, output, session):\n    @render.data_frame\n    def tab():\n"
+        "        return survey\napp = App(app_ui, server)\n",
+    )
+    app("table", launch=False)
+    found = artifacts("table", version=1)
+    assert found.errors == ["output error in tab: name 'survey' is not defined"] and found.notes[-1] == LOAD_FIRST
 
 
 def test_a_shiny_server_function_that_raises(browser, agent):
@@ -1031,6 +1090,9 @@ def test_one_shiny_app_runs_at_a_time(no_browser):
     with pytest.raises(PyptrError, match=r'one is running. To stop it: pyptr.artifacts\("one", stop=True\)'):
         app("two", apps[1])
     app("page", page("Any other kind does."))
+    with pytest.raises(PyptrError, match="one is running"):
+        app("page", apps[1])
+    assert artifacts("page").running  # the refused app did not take its place
     app("one", apps[1])  # takes the place of the first
     _app.artifacts("one", stop=True)
     assert app("two", apps[2]).running

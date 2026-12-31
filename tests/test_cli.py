@@ -12,7 +12,7 @@ import pytest
 
 from pyptr import _config, cli
 
-LONG = 120  # seconds: only a command that hangs gets there
+LONG = 110  # seconds: only a command that hangs gets there
 
 
 def run(*words, stdin="", first=""):
@@ -53,6 +53,23 @@ def test_a_prompt_from_a_pipe(isolated):
     done = run(stdin="Go", first=with_model(write, "The answer."))
     assert (done.returncode, done.stdout, done.stderr) == (0, "The answer.\n", "")
     assert (isolated / "a.txt").exists() and list(isolated.glob(".pyptr/sessions/*.jsonl"))
+
+
+def test_messages_name_the_command_of_the_shell(monkeypatch, capsys):
+    from pyptr import _errors, _setup
+
+    def refuse(*args, **options):
+        raise _errors.SetupError("No model is set up. Run pyptr.setup().", hint='Or pyptr.setup("groq", ack=True).')
+
+    monkeypatch.setattr(_setup, "setup", refuse)
+    assert cli.main(["setup"]) == 1
+    assert capsys.readouterr().err == "No model is set up. Run pyptr setup.\nOr pyptr setup groq --ack.\n"
+    monkeypatch.setattr(_setup, "setup", lambda *args, **options: 'To change it: pyptr.setup("groq/m")')
+    assert cli.main(["setup", "groq"]) == 0
+    assert capsys.readouterr().out == "To change it: pyptr setup groq/m\n"
+    assert cli.main(["providers"]) == 0
+    listed = capsys.readouterr().out
+    assert "pyptr setup groq" in listed and "pyptr.setup(" not in listed
 
 
 def test_events_as_json():
@@ -116,6 +133,12 @@ def test_models_and_providers():
     assert any(row.startswith("anthropic ") for row in rows) and all(len(row.split()) >= 2 for row in rows)
 
 
+def test_no_model_is_said(capsys):
+    assert cli.main(["models", "nosuch"]) == 1
+    said = capsys.readouterr()
+    assert not said.out and said.err == "No model found for nosuch. The providers: pyptr providers\n"
+
+
 def test_a_reader_that_ends_early():
     command = f"{sys.executable} -m pyptr models | head -1"
     done = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=LONG, env=os.environ)
@@ -149,6 +172,27 @@ def test_events_do_not_hold_the_objects():
     ]
     assert done.returncode == 0 and len(results) == 1 and "value" not in results[0]
     assert "array([0, 1, 2])" in results[0]["content"][0]["text"]
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="the folder would be writable")
+def test_settings_that_cannot_be_written(isolated, capsys):
+    home = _config.home()
+    home.mkdir()
+    home.chmod(0o500)
+    try:
+        assert cli.main(["setup", "claude-code", "--ack"]) == 1
+    finally:
+        home.chmod(0o700)
+    assert capsys.readouterr().err == (
+        f"Cannot write {home / 'settings.json'}: Permission denied.\nSet PYPTR_HOME to a folder you can write.\n"
+    )
+
+
+def test_the_command_that_agent_code_starts_cannot_give_consent(monkeypatch):
+    monkeypatch.setenv(_config.AGENT_ENV, "1")
+    done = run("setup", "claude-code", "--ack")
+    assert done.returncode == 1 and "Code that the model runs cannot use" in done.stderr
+    assert not _config.consent("claude-code")
 
 
 def test_a_key_file_that_is_not_there():

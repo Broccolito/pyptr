@@ -16,10 +16,10 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from . import _config, _registry, _text
 from ._errors import ConfigError
 from ._gate import secret_file
-from ._lane import in_agent
+from ._lane import in_agent, person
+from ._text import Listing
 
 if TYPE_CHECKING:
-    from ._mcp.namespace import Listing
     from ._session import Session
 
 FILE_BYTES = 1_000_000  # of a Markdown file; a larger one is no skill
@@ -162,7 +162,7 @@ def places(kind: str) -> Iterator[Place]:
         if not path.is_absolute() and root is not None:
             yield Place(root / path, source, trusted)
     yield Place(_config.home() / kind, "user")
-    yield from (Place(Path.home() / name / kind, "user") for name in homes)
+    yield from (Place(_config.user_home() / name / kind, "user") for name in homes)
     yield from (Place(path, "user") for path in paths if path.is_absolute())
     yield from _plugins.folders(kind)
     if kind != "prompts":  # data/prompts holds pyptr's own texts
@@ -172,9 +172,9 @@ def places(kind: str) -> Iterator[Place]:
 def markdown(place: Place, *, deep: bool) -> list[Path]:
     """The Markdown files of a place by name, with those in subfolders when `deep`."""
     try:
-        if place.path.is_file():
+        if os.path.isfile(place.path):
             return [place.path]
-        return sorted(path for path in place.path.glob("**/*.md" if deep else "*.md") if path.is_file())
+        return sorted(path for path in place.path.glob("**/*.md" if deep else "*.md") if os.path.isfile(path))
     except OSError:
         return []
 
@@ -205,7 +205,7 @@ def _walk(top: Path) -> Iterator[tuple[Path, str]]:
                 yield Path(folder), real
             elif depth < 4:
                 with os.scandir(folder) as entries:
-                    below = sorted((x for x in entries if x.is_dir()), key=operator.attrgetter("name"))
+                    below = sorted((x for x in entries if os.path.isdir(x.path)), key=operator.attrgetter("name"))
                 for x in below:
                     if not x.name.startswith(".") and x.name not in _SKIPPED:
                         linked = x.is_symlink() or x.is_junction()
@@ -232,12 +232,12 @@ def _skill(folder: Path, place: Place) -> Skill | str:
 def _found() -> tuple[list[Skill], list[str]]:
     """The skills by name, and what is wrong with other SKILL.md files. One of an untrusted project hides none."""
     skills: dict[tuple[str, bool], Skill] = {}
-    problems, seen = [], set()
+    problems, seen = [], set[tuple[str, bool]]()
     for place in places("skills"):
         for folder, real in _walk(place.path):
-            if real in seen:
+            if (real, place.usable) in seen:
                 continue
-            seen.add(real)
+            seen.add((real, place.usable))
             skill = _skill(folder, place)
             if isinstance(skill, str):
                 problems.append(f"Not used: {folder / 'SKILL.md'}: {skill}")
@@ -264,8 +264,6 @@ def skills() -> Listing:
     Examples:
         >>> pyptr.skills()
     """
-    from ._mcp.namespace import Listing
-
     found, problems = _found()
     if in_agent():  # the model gets only what it may use
         found = [skill for skill in found if skill.usable and skill.visible]
@@ -321,7 +319,7 @@ def resolve(ref: str) -> Path | None:
     try:
         folder = os.path.realpath(skill.folder)
         file = Path(os.path.realpath(os.path.join(folder, path or "SKILL.md")))
-        if not file.is_relative_to(folder) or not file.is_file() or secret_file(os.path.relpath(file, folder)):
+        if not file.is_relative_to(folder) or not os.path.isfile(file) or secret_file(os.path.relpath(file, folder)):
             return None
     except (OSError, ValueError):
         return None
@@ -351,8 +349,23 @@ def pin(session: Session) -> None:
     for name in wanted:
         if name not in usable:
             known = any(skill.name == name for skill in found)
-            raise ConfigError(f'There is no skill "{name}".', hint=UNTRUSTED_TEXT if known else near(name, usable))
-    _registry.prompt_block("skill_content", _pinned, when="turn")
+            hint = UNTRUSTED_TEXT if known else _in_failed(name) or near(name, usable)
+            raise ConfigError(f'There is no skill "{name}".', hint=hint)
+    with person():  # code of the model adds nothing, but may load a skill for its sub-agent
+        _registry.prompt_block("skill_content", _pinned, when="turn")
+
+
+def _in_failed(name: str) -> str | None:
+    """A hint that names the plugin which has the skill and did not load."""
+    from . import _plugins
+
+    for plugin in _plugins.known():
+        if plugin.error and not plugin.blocked and plugin.path:
+            # one whose manifest cannot be used has no list of folders
+            tops = [path for kind, path, _ in plugin.folders if kind == "skills"] or [plugin.path / "skills"]
+            if any(folder.name == name for top in tops for folder, _ in _walk(top)):
+                return f"The plugin {plugin.name} has it but did not load: {plugin.error}"
+    return None
 
 
 def near(name: str, options: Iterable[str]) -> str:

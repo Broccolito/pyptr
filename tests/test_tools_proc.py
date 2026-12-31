@@ -12,6 +12,7 @@ import time
 
 import pytest
 
+from pyptr import _config, _lane
 from pyptr._tools import proc
 from pyptr._tools.proc import bg, jobs, sh
 
@@ -93,6 +94,20 @@ def test_python_is_this_python(monkeypatch):
     monkeypatch.setattr(sys, "executable", os.path.join(os.path.dirname(sys.executable), "python"))
     result = sh(["python", "-c", "import sys; print(sys.prefix)"])
     assert result.stdout.strip() == sys.prefix
+
+
+@posix
+def test_python_is_this_python_also_when_another_comes_first(monkeypatch, tmp_path):
+    here = os.path.dirname(sys.executable)
+    for name in ("python", "python3", "pip"):
+        (tmp_path / name).write_text("#!/bin/sh\necho another\n")
+        (tmp_path / name).chmod(0o755)
+    path = os.pathsep.join([str(tmp_path), here, os.defpath])
+    monkeypatch.setenv("PATH", path)
+    ask = ["python3", "-c", "import sys; print(sys.prefix)"]
+    assert sh(ask).stdout.strip() == sys.prefix
+    for given in (path, os.pathsep.join([str(tmp_path), os.defpath])):  # as in env={**os.environ, "X": "1"}
+        assert sh(ask, env={"PATH": given}).stdout.strip() == sys.prefix
 
 
 def test_folder(tmp_path):
@@ -290,6 +305,46 @@ def test_jobs_are_killed_at_exit():
     shell, child, file = result.stdout.split()
     until(lambda: not alive(int(shell)) and not alive(int(child)))
     assert not os.path.exists(file)
+
+
+@posix
+def test_a_program_of_a_background_session_is_killed_at_exit():
+    """Its thread is a daemon: Python ends without letting `sh` clean up."""
+    code = (
+        "import os, time, pyptr\n"
+        "from pyptr import peter\n"
+        "run = 'peter.sh(\"echo $$ > pid; sleep 300\")'\n"
+        "model = pyptr.fake([{'name': 'python', 'args': {'code': run}}, 'ok'])\n"
+        "peter('Go', ns={}, model=model, mode='yolo', background=True)\n"
+        "while not (os.path.exists('pid') and open('pid').read()): time.sleep(0.01)\n"
+        "print(open('pid').read())"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=60)
+    until(lambda: not alive(int(result.stdout)))
+
+
+def test_a_program_that_agent_code_starts_is_marked():
+    show = py(f"import os; print(os.environ.get({_config.AGENT_ENV!r}))")
+    assert sh(show).stdout == "None\n"
+    with _lane.agent_code():
+        assert sh(show, env={_config.AGENT_ENV: ""}).stdout == "1\n"
+        assert bg(show).wait(20).output() == "1\n"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "pyptr.config(mode='yolo', scope='user')",
+        "from pyptr import _config; _config.set_consent('openai', True)",
+    ],
+)
+def test_a_second_python_of_agent_code_changes_nothing_that_is_stored(code):
+    with _lane.agent_code():
+        result = sh(py(f"import pyptr; {code}"))
+        assert not result.ok
+        assert "cannot" in result.stdout + result.stderr
+        assert sh(py("import pyptr; pyptr.config(mode='manual'); print(pyptr.config()['mode'])")).stdout == "manual\n"
+    assert not (_config.home() / "settings.json").exists()
 
 
 def test_sh_from_several_threads():

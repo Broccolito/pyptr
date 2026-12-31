@@ -7,6 +7,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -242,7 +243,6 @@ def test_responses_body(server, make):
         "store": False,
         "stream": True,
         "prompt_cache_key": "s1",
-        "prompt_cache_options": {"mode": "implicit"},
         "reasoning": {"effort": "high", "summary": "auto"},
         "include": ["reasoning.encrypted_content"],
         "max_output_tokens": 16,
@@ -265,6 +265,34 @@ def test_responses_body(server, make):
             {"role": "user", "content": [{"type": "input_text", "text": "Hi"}]},
         ],
     }
+
+
+@pytest.mark.parametrize(("model", "marked"), [("gpt-5.2", False), ("gpt-5.5", False), ("gpt-5.6", True)])
+def test_responses_mark_the_cache_only_from_gpt_5_6_on(make, model, marked):
+    found = next(m for m in _catalog.listing("openai") if m.id.startswith(model))
+    body = make("openai").body(Request(found, "Be brief.", [user("Hi")]))
+    assert "prompt_cache_options" not in body
+    assert ("prompt_cache_breakpoint" in body["input"][0]["content"][0]) is marked
+
+
+UNVERIFIED = {
+    "message": "Your organization must be verified to generate reasoning summaries. Please go to the settings.",
+    "type": "invalid_request_error",
+    "param": "reasoning.summary",
+    "code": "unsupported_value",
+}
+
+
+def test_responses_go_on_without_summaries_that_the_organization_may_not_have(server, make):
+    server.replies = [(400, {"error": UNVERIFIED}, {}), sse(done(said("ok")))]
+    adapter = make("openai")
+    for level in ("high", None):
+        assert ask(adapter, "gpt-6.2-sol", thinking=level)[1].text == "ok"
+    first, second, third = (body for _, _, body in server.seen)  # it is asked for once in a process
+    assert first["reasoning"] == {"effort": "high", "summary": "auto"}
+    assert second["reasoning"] == {"effort": "high"}
+    assert "reasoning" not in third
+    assert second["include"] == third["include"] == ["reasoning.encrypted_content"]
 
 
 def test_responses_explicit_cache_mode_off(server, make):
@@ -418,14 +446,17 @@ def test_responses_structured_output(server, make):
         ({"incomplete_details": {"reason": "content_filter"}}, "refusal", "content_filter"),
         ({"incomplete_details": None}, "error", "no reason given"),
         ({"incomplete_details": {"reason": ["odd"]}}, "error", "odd"),
+        ({"incomplete_details": {"reason": "max_tool_calls"}}, "length", None),
     ],
 )
 def test_responses_incomplete(server, make, event, stop, error):
     server.replies = [sse({"type": "response.incomplete", "response": {"output": [said("Long")], **event}})]
-    _, message = ask(make("openai"), "gpt-6-luna")
+    told = []
+    _, message = ask(make("openai"), "gpt-6-luna", options={"notice": told.append})
     assert message.stop_reason == stop
     assert message.content == [Text("Long")]
     assert message.error is None if error is None else error in message.error
+    assert told == (["The provider ended the reply with: max_tool_calls."] if "max_tool" in str(event) else [])
 
 
 def test_responses_refusal(server, make):
@@ -500,6 +531,19 @@ def test_responses_cut_short(server, make):
     _, message = ask(make("openai"), "gpt-6-luna")
     assert (message.stop_reason, message.text) == ("error", "Checking é ")
     assert "ended before" in message.error
+
+
+def test_responses_an_item_without_a_type_does_not_end_the_reply(server, make):
+    untyped = {"id": "odd"}
+    server.replies = [
+        sse(
+            {"type": "response.output_item.added", "output_index": 7, "item": untyped},
+            {"type": "response.output_item.done", "output_index": 7, "item": untyped},
+            done(said("ok")),
+        )
+    ]
+    _, message = ask(make("openai"), "gpt-6-luna")
+    assert (message.stop_reason, message.text) == ("stop", "ok")
 
 
 # ---------------------------------------------------------------- chat: the stream
@@ -665,15 +709,113 @@ def test_chat_reasoning_details_go_back(server, make):
         ("length", "length", None),
         ("tool_calls", "stop", None),  # it named a call and sent none
         ("content_filter", "refusal", "content_filter"),
-        ("odd", "error", "odd"),
-        (["stop"], "error", "unexpected form"),
+        ("eos", "stop", None),  # Together
+        ("error", "error", "stopped the reply: error"),
+        ("timeout", "stop", None),
+        (["stop"], "error", "['stop']"),
+        (17, "error", "17"),
     ],
 )
 def test_chat_finish(server, make, finish, stop, error):
-    server.replies = [sse(chunk(content="Hi"), chunk(finish), "[DONE]")]
-    _, message = ask(make("groq"), "x")
+    server.replies = [sse(chunk(content="Hi"), chunk(finish), chunk(finish, {"prompt_tokens": 9}), "[DONE]")]
+    told = []
+    _, message = ask(make("groq"), "x", options={"notice": told.append})
     assert (message.stop_reason, message.text) == (stop, "Hi")
     assert message.error is None if error is None else error in message.error
+    assert message.usage.input == 9  # it is paid, however it ended
+    assert told == (["The provider ended the reply with: timeout."] if finish == "timeout" else [])
+
+
+def staying(events, release):
+    """Sends `events`, then nothing until `release` is set."""
+
+    def send(handler):
+        handler.send_response(200)
+        handler.end_headers()
+        handler.wfile.write(sse(*events)[1])
+        handler.wfile.flush()
+        release.wait(30)
+
+    return send
+
+
+def breaking(events):
+    """Sends `events` and breaks the connection where more was announced."""
+    status, data, _ = sse(*events)
+    return status, data, {"content-length": str(len(data) + 1)}
+
+
+def test_chat_ends_with_the_token_counts(server, make):
+    release = threading.Event()
+    server.replies = [staying(CHAT_STREAM[:-1], release)]
+    began = time.monotonic()
+    message = ask(make("groq"), "x")[1]
+    release.set()
+    assert (message.stop_reason, message.text, message.usage.output) == ("tool_use", "Checking both.", 96)
+    assert time.monotonic() - began < 5
+
+
+def test_chat_a_whole_reply_outlives_a_broken_or_silent_connection(server, make):
+    detail = {"type": "reasoning.encrypted", "data": "x"}
+    whole = chunk(content="Hi", reasoning_details=[detail]), chunk("stop")
+    release = threading.Event()
+    server.replies = [breaking(whole), staying(whole, release), breaking(whole[:1])]
+    for _ in range(2):
+        with _config.override(idle_timeout=0.2, first_byte_timeout=2):
+            message = ask(make("openrouter"), "x")[1]
+        assert (message.stop_reason, message.text) == ("stop", "Hi")
+        assert json.loads(message.content[-1].data) == [detail]
+    release.set()
+    message = ask(make("openrouter"), "x")[1]
+    assert (message.stop_reason, message.text) == ("error", "Hi")
+
+
+def test_chat_a_refusal_goes_on_after_token_counts(server, make):
+    usage = {"prompt_tokens": 9, "completion_tokens": 1}
+    server.replies = [sse(chunk(refusal="I "), chunk(refusal="cannot", usage=usage), chunk(refusal="."), chunk("stop"))]
+    message = ask(make("groq"), "x")[1]
+    assert (message.stop_reason, message.text) == ("refusal", "I cannot.")
+
+
+# ---------------------------------------------------------------- what every adapter does with a call and an error
+
+
+@pytest.mark.parametrize(
+    ("made_up", "kept"),
+    [
+        ("functions.python", "functions_python"),
+        ("multi tool", "multi_tool"),
+        ("x" * 70, "x" * 64),
+        ("", "unknown_tool"),
+    ],
+)
+def test_a_made_up_tool_name_can_go_back(server, make, made_up, kept):
+    server.replies = [sse(chunk(tool_calls=[fragment("{}", index=0, id="c", name=made_up)]), chunk("tool_calls"))]
+    assert [call.name for call in ask(make("groq"), "x")[1].tool_calls] == [kept]
+
+
+def test_a_call_id_of_an_earlier_reply_is_replaced(server, make):
+    server.replies = [sse(chunk(tool_calls=[fragment("{}", index=0, id="0", name="f")]), chunk("tool_calls"))]
+    adapter = make("groq")
+    first = ask(adapter, "x")[1]
+    second = ask(adapter, "x", user("Hi"), first, result("0", "1"))[1]
+    assert first.tool_calls[0].id == "0"
+    assert second.tool_calls[0].id.startswith("call_")
+
+
+def test_a_failure_says_whether_another_request_may_help(server, make):
+    down = 503, {"error": {"message": "overloaded"}}, {"retry-after-ms": "1"}
+    adapter = make("groq")
+    server.replies = [down]
+    with _config.override(max_attempts=2):
+        message = ask(adapter, "x")[1]
+    assert (len(server.seen), message.meta["retryable"]) == (2, False)  # the attempts are used up
+    server.replies = [sse(chunk(content="Half"))]
+    assert ask(adapter, "x")[1].meta["retryable"] is True
+    server.replies = [sse(chunk(content="Half"), {"error": {"code": "insufficient_quota", "message": "No."}})]
+    assert ask(adapter, "x")[1].meta["retryable"] is False
+    server.replies = [OK]
+    assert "retryable" not in ask(adapter, "x")[1].meta
 
 
 def test_chat_stream_without_a_finish(server, make):
@@ -698,6 +840,29 @@ def test_chat_events_that_cannot_be_read(server, make):
         server.replies = [sse(chunk(content="a"), event, chunk("stop"))]
         _, message = ask(make("groq"), "x")
         assert (message.stop_reason, message.text) == ("error", "a")
+
+
+def test_chat_an_odd_side_field_does_not_end_the_reply(server, make):
+    detail = {"type": "reasoning.encrypted", "data": "x"}
+    odd = (
+        {"reasoning_details": ["x", detail]},
+        {"reasoning_details": detail},  # one object, not in a list
+        {"reasoning_details": "x"},
+        {"content": [{"type": "thinking"}, {"type": "thinking", "thinking": ["x"]}]},
+    )
+    server.replies = [sse(chunk(**delta), chunk(content="Hi"), chunk("stop")) for delta in odd]
+    messages = [ask(make("openrouter"), "x")[1] for _ in odd]
+    assert [(m.stop_reason, m.text) for m in messages] == [("stop", "Hi")] * len(odd)
+    assert [json.loads(m.content[-1].data) for m in messages[:2]] == [[detail]] * 2
+
+
+@pytest.mark.parametrize(("name", "extra"), [("groq", {}), ("openai", {}), ("groq", {"type": "error"})])
+def test_an_error_event_without_a_wrapper_is_told(server, make, name, extra):
+    event = json.dumps({"message": "boom", **extra})
+    server.replies = [(200, f"event: error\ndata: {event}\n\n".encode(), {})]
+    _, message = ask(make(name), "x")
+    assert (message.stop_reason, message.error) == ("error", "boom")
+    assert len(server.seen) == 1
 
 
 def test_chat_waits_and_retries_after_429(server, make):
@@ -826,7 +991,7 @@ def test_odd_replies_never_raise_and_can_be_sent_on(make, monkeypatch, name):
                 place = place[key]
             place[last] = ODD[i % len(ODD)]
             monkeypatch.setattr(openai, "stream_sse", lambda *a, sent=events, **k: (("", json.dumps(e)) for e in sent))
-            _, message = ask(adapter, model)
+            _, message = ask(adapter, model, options={"notice": str})
             stops.add(message.stop_reason)
             assert (message.error is None) == (message.stop_reason in ("stop", "tool_use", "length"))
             message = message_from_json(json.loads(json.dumps(to_json(message))))
@@ -999,7 +1164,7 @@ def test_switches_every_row_sets(server, make, name):
     assert body["messages"][0]["role"] == ("developer" if row.get("supports_developer_role", True) else "system")
     assert body[row.get("max_tokens_field", "max_completion_tokens")] == 9
     assert ("x-session-id" in headers) == (row.get("session_affinity") == "openrouter")
-    assert "tool_choice" not in body  # supports_tool_choice
+    assert "tool_choice" not in body
     for header, value in row.get("headers", {}).items():
         assert headers[header.lower()] == value
     carried = {"api-key": KEY} if row.get("auth_header") == "api-key" else {"authorization": f"Bearer {KEY}"}
@@ -1060,15 +1225,17 @@ def test_chat_thinking_forms_for_settings(make, form, on, off):
 
 @pytest.mark.filterwarnings("ignore::UserWarning")
 def test_local_thinking(make):
-    adapter = make("ollama")
-    for thinks, level, sent in (
-        (True, "max", "high"),
-        (True, "off", "none"),
-        (False, "high", None),
-        (True, None, None),
-    ):
-        model = ModelInfo("ollama", "x", thinking=thinks, local=True)
-        assert adapter.body(Request(model, "", [], thinking=level)).get("reasoning_effort") == sent
+    def sent(name, level, thinks=True):
+        model = ModelInfo(name, "x", thinking=thinks, local=True)
+        return make(name).body(Request(model, "", [], thinking=level)).get("reasoning_effort")
+
+    assert [sent("ollama", level) for level in ("off", None)] == ["none", None]
+    assert sent("ollama", "high", thinks=False) is None
+    asked = ("minimal", "high", "xhigh", "max")  # each server gets the strongest name that it takes
+    assert [sent("ollama", level) for level in asked] == ["low", "high", "max", "max"]
+    assert [sent("vllm", level) for level in asked] == list(asked)
+    for name in ("lmstudio", "llamacpp"):
+        assert [sent(name, level) for level in asked] == ["low", "high", "high", "high"]
 
 
 def test_the_person_is_told_when_a_thinking_level_is_not_sent(make):
@@ -1152,14 +1319,21 @@ def test_settings_headers_do_not_replace_the_key(server, make):
     assert headers["x-team"] == "lab"
 
 
-def test_azure_deployments(server, make, monkeypatch):
+@pytest.mark.parametrize(
+    ("settings", "path"), [({}, "/v1/responses"), ({"api": "openai-chat"}, "/v1/chat/completions")]
+)
+def test_azure_deployments(server, make, monkeypatch, settings, path):
     monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://demo.openai.azure.com")
     monkeypatch.setenv("AZURE_OPENAI_DEPLOYMENT_NAME_MAP", "gpt-5.2=lab-gpt, other = x")
-    _, headers, body = sent_by(server, make, "azure", "gpt-5.2")
-    assert body["model"] == "lab-gpt"
+    server.replies = [OK if settings else sse(done(said("ok")))]
+    with _config.override(providers={"azure": settings}):
+        adapter = make("azure")
+    for model in ("gpt-5.2", "gpt-5.4"):
+        assert ask(adapter, model)[1].text == "ok"
+    (at, headers, one), (_, _, two) = server.seen
+    assert (at, one["model"], two["model"]) == (path, "lab-gpt", "gpt-5.4")
     assert headers["api-key"] == KEY
     assert "authorization" not in headers
-    assert sent_by(server, make, "azure", "gpt-5.4")[2]["model"] == "gpt-5.4"
 
 
 def test_chat_images(make):
@@ -1363,3 +1537,13 @@ def test_import_is_light():
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert done.stdout.strip() == "[]"
+
+
+def test_warnings_name_the_line_that_called(server, make):
+    grok = _catalog.find("xai", "grok-4.20-0309-reasoning")
+    with pytest.warns(UserWarning, match="is not sent") as caught:
+        make("xai").body(Request(grok, "", [], thinking="high"))
+    server.replies = [sse(chunk(content="Hi"), chunk("odd"))]
+    with pytest.warns(UserWarning, match="ended the reply with: odd") as more:
+        ask(make("groq"), "x")
+    assert {w.filename for w in [*caught, *more]} == {__file__}

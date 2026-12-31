@@ -12,14 +12,28 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from types import SimpleNamespace
 
 import pytest
 
-from pyptr import _config, _gateway, _jupyter
+from pyptr import _config, _gateway, _jupyter, _store
 from pyptr._errors import BudgetExceeded, Cancelled, ConfigError
 from pyptr._gateway import peter
-from pyptr._jupyter import BLOCKS, NotebookUI, Stopped, _here, _magic, _questions, _quoted, chat, shown, ui
+from pyptr._jupyter import (
+    BLOCKS,
+    ConsoleUI,
+    NotebookUI,
+    Stopped,
+    _here,
+    _magic,
+    _questions,
+    _quoted,
+    chat,
+    go_on_with,
+    shown,
+    ui,
+)
 from pyptr._providers.fake import fake
 from pyptr._team import parallel
 from pyptr._types import Approval, EvalResult, Event, Image, Message, Question, Text, Thinking, ToolResult
@@ -82,7 +96,7 @@ def reply(value, to=None):
 
 class Notebook:
     def __init__(self):
-        self.pub, self.stdin, self.cell_id, self.n = Pub(), True, "a1", 1
+        self.pub, self.stdin, self.cell_id, self.n, self.client = Pub(), True, "a1", 1, ""
         self.answers = []
         self.wire = Wire(self.answer)
         self.shell = SimpleNamespace(
@@ -95,7 +109,7 @@ class Notebook:
     @property
     def parent(self):
         return {
-            "header": {"msg_id": f"cell-{self.n}", "msg_type": "execute_request"},
+            "header": {"msg_id": f"cell-{self.n}{self.client}", "msg_type": "execute_request"},
             "content": {"allow_stdin": self.stdin},
             "metadata": {"cellId": self.cell_id},
         }
@@ -117,10 +131,12 @@ class Notebook:
 def notebook(monkeypatch):
     note = Notebook()
     # Not through IPython: the evaluator would need a complete shell.
-    monkeypatch.setattr(_jupyter, "_shell", lambda: note.shell)
+    monkeypatch.setattr(_jupyter, "_workspace", SimpleNamespace(shell=lambda: note.shell))
     monkeypatch.setattr(_jupyter, "_current", None)
+    monkeypatch.setattr(_jupyter, "_before", None)
     monkeypatch.setattr(_jupyter, "_owned", "")
     monkeypatch.setattr(_jupyter, "_displays", {})
+    monkeypatch.setattr(_jupyter, "_tail", None)
     note.pub.where.set("here")
     monkeypatch.setitem(_config.DEFAULTS, "record", False)
     before = signal.getsignal(signal.SIGINT)
@@ -163,6 +179,10 @@ def test_only_in_a_cell_of_a_kernel(monkeypatch):
     monkeypatch.setitem(sys.modules, "IPython", SimpleNamespace(get_ipython=lambda: note.shell))
     assert _here()[0] is note.shell
     assert isinstance(ui(session), NotebookUI)
+    note.client = "_123_7"  # the end of an id of jupyter_client
+    assert isinstance(ui(session), ConsoleUI)
+    note.stdin = False  # nbclient, which makes a notebook
+    assert not isinstance(ui(session), ConsoleUI)
     note.shell.kernel.get_parent = dict  # between two cells
     assert ui(session) is None
     note.shell.kernel.get_parent = lambda: {"header": {"msg_type": "comm_msg"}, "content": {}}
@@ -192,7 +212,7 @@ def test_text_and_calls_alternate(notebook):
     first, fold, last = notebook.pub.shown
     assert (first, last) == ("I look at the *data*.", "Three rows.")
     assert fold == (
-        "<details><summary>python · df.head() · 1.9s</summary>\n\n```python\ndf.head()\ndf.shape\n```\n\n---\n\n"
+        "<details><summary>python · df.head() · 1.9 s</summary>\n\n```python\ndf.head()\ndf.shape\n```\n\n---\n\n"
         "```\n(3, 2)\n```\n\n</details>"
     )
     ids = [id for id, *_ in notebook.pub.messages]
@@ -212,6 +232,22 @@ def test_updates_are_throttled_and_plain_text_comes_last(notebook, monkeypatch):
     assert [update for _, update, *_ in messages] == [False] + [True] * (len(messages) - 1)
     assert [list(data) for _, _, data, _ in messages[:-1]] == [["text/markdown"]] * (len(messages) - 1)
     assert messages[-1][2] == {"text/markdown": "word " * 200, "text/plain": "word " * 200}
+
+
+def test_plain_text_has_no_html(notebook):
+    front = notebook.ui()
+    text(front, "Is a < b, for $5?")
+    start(front, "f(a, '<b>')")
+    call = notebook.pub.messages[-1][2]
+    assert call["text/plain"] == "python · f(a, '<b>') · running\n\nf(a, '<b>')"
+    notebook.answers = ["y"]
+    front.approve(Approval("python", "f", detail="f(a, '<b>')", reason="it changes a"))
+    asked = next(data for _, _, data, _ in notebook.pub.messages if "waiting" in data["text/markdown"])
+    assert "f(a, '<b>')" in asked["text/plain"] and "It needs your approval: it changes a." in asked["text/plain"]
+    end(front, "3")
+    front.emit(Event("notice", data={"text": "a < b", "level": "info"}))
+    plain = [data["text/plain"] for data in notebook.pub.outputs.values()]
+    assert plain[0] == "Is a < b, for $5?" and plain[1].endswith(" s\n\nf(a, '<b>')\n\n3") and plain[2] == "a < b"
 
 
 def test_blank_text_makes_no_block(notebook):
@@ -234,10 +270,10 @@ def test_titles_and_states(notebook):
     failed, refused, read = notebook.pub.shown
     title = failed.partition("</summary>")[0]
     assert title.startswith("<details><summary>python · x = &#x27;&lt;b&gt;&#x27; + y") and title.endswith(
-        "… · failed · 0.0s"
+        "… · failed · 0.0 s"
     )
     assert "<summary>python · rm() · refused</summary>" in refused
-    assert "<summary>read · a/b.py · 1.9s</summary>" in read and '```\n{\n  "path": "a/b.py"\n}\n```' in read
+    assert "<summary>read · a/b.py · 1.9 s</summary>" in read and '```\n{\n  "path": "a/b.py"\n}\n```' in read
 
 
 def test_a_fence_is_longer_than_what_it_holds(notebook):
@@ -270,7 +306,7 @@ def test_calls_of_agent_code_stay_inside_its_fold(notebook):
     start(front, "inner", id="c1/1", name="sh")
     end(front, id="c1/1")
     end(front)
-    assert len(notebook.pub.shown) == 1 and "x = 1 · 1.9s" in notebook.pub.shown[0]
+    assert len(notebook.pub.shown) == 1 and "x = 1 · 1.9 s" in notebook.pub.shown[0]
 
 
 def test_figures_are_shown_once_and_rich_html_never(notebook):
@@ -333,8 +369,19 @@ def test_a_shared_display_does_not_grow_without_end(notebook):
     for i in range(BLOCKS + 200):
         start(front, "x" * 3000, id=f"c{i}")
         end(front, id=f"c{i}")
-    assert len(notebook.pub.outputs) > BLOCKS
+    text(front, "The answer.")
+    front.emit(Event("run_end", data={"status": "done"}))
+    assert BLOCKS < len(notebook.pub.outputs) <= _jupyter.LAST and "The answer." in notebook.pub.shown[-1]
     assert max(len(shown) for shown in notebook.pub.shown) < _jupyter.SHARED + 4000
+
+
+def test_an_answered_box_is_an_output_too(notebook):
+    """JupyterLab hides what follows 50 outputs, and a hidden question cannot be answered."""
+    notebook.answers = ["y"] * 60
+    front = notebook.ui()
+    for i in range(60):
+        front.approve(Approval("python", f"changes x{i}", "manual mode asks", f"x{i} = 1"))
+    assert len(notebook.pub.outputs) < 25 and "x59 = 1" in notebook.pub.shown[-1]
 
 
 def test_nothing_of_others_is_live_in_any_block(notebook):
@@ -383,11 +430,32 @@ def test_dollars_are_no_formula(notebook):
     assert "$" not in _quoted("$a < $b", "", True)
 
 
+@pytest.mark.parametrize(
+    ("said", "stays"),
+    [
+        ("$5 and $6", "D5 and D6"),
+        (r"\$5 and \$6", "D5 and D6"),
+        ("$5-$6", "D5-D6"),
+        ("Set $HOME, then $PATH.", "Set DHOME, then DPATH."),
+        ("Set $HOME, not `$PATH`, for $5", "Set DHOME, not `$PATH`, for D5"),
+        ("It is $x_1$, for $5.", "It is $x_1$, for D5."),
+        ("$$a = 5$$ and `$5 $6`", "$$a = 5$$ and `$5 $6`"),
+        ("```sh\necho $A $B\n```\n$1, $2", "```sh\necho $A $B\n```\nD1, D2"),
+        ("[a](http://b/?$top=1) for $5", "[a](http://b/?$top=1) for D5"),
+    ],
+)
+def test_prices_are_no_formula(notebook, said, stays):
+    text(notebook.ui(), said)
+    assert notebook.pub.shown == [stays.replace("D", "<span>&#36;</span>")]
+
+
 def test_many_runs_in_one_cell_share_the_displays(notebook):
     model = fake(lambda request: "Text.")
     for _ in range(BLOCKS):
         peter("Go", model=model, ns={})
-    assert len(notebook.pub.outputs) == BLOCKS + BLOCKS // 2  # 20 runs with two each, and 20 with one
+    assert len(notebook.pub.outputs) == _jupyter.LAST  # JupyterLab shows 50
+    last = notebook.pub.shown[-1]
+    assert last.count("done · ") == last.count("Text.") > 10 and last.endswith("</small></div>")
     notebook.n, before = 2, len(notebook.pub.outputs)
     peter("Go", model=model, ns={})
     assert len(notebook.pub.outputs) == before + 2
@@ -465,6 +533,27 @@ def test_an_approval_inside_other_code_shows_both(notebook):
     assert notebook.wire.asked[1] == "Please answer y, a, p or n: "
 
 
+def test_an_approval_says_once_and_in_full_what_it_is_about(notebook):
+    notebook.answers = ["what", "y"]
+    front = notebook.ui()
+    summary = "deletes data/raw/measurements_2024.csv, writes data/clean/measurements_2024.csv"
+    front.approve(Approval("python", summary, detail="clean()", reason="it deletes a file"))
+    asked = [data for _, _, data, _ in notebook.pub.messages if "waiting" in data["text/markdown"]]
+    assert len(asked) == 2
+    for data in asked:
+        assert f"<summary>python · {summary} · waiting for you</summary>" in data["text/markdown"]
+        assert data["text/markdown"].count(summary) == data["text/plain"].count(summary) == 1
+
+
+def test_an_approval_of_an_empty_file_is_one_fold(notebook):
+    notebook.answers = ["y"]
+    front = notebook.ui()
+    start(front, "a.csv", name="write")
+    front.approve(Approval("write", "write data/a.csv", "manual mode asks before this"))
+    asked = next(data["text/markdown"] for _, _, data, _ in notebook.pub.messages if "waiting" in str(data))
+    assert asked.count("<details") == asked.count("write data/a.csv") == 1
+
+
 def test_a_question_without_a_call_stays(notebook):
     """`session.wait()` asks what a background session wants to know."""
     notebook.answers = ["n", "2"]
@@ -474,6 +563,19 @@ def test_a_question_without_a_call_stays(notebook):
     approval, question = notebook.pub.shown
     assert "delete a.csv · refused" in approval
     assert question == "<div>Which &lt;b&gt;one&lt;/b&gt;?<br>1  left<br>2  right</div>"
+    assert notebook.pub.messages[-2][2]["text/markdown"] == question  # while it waited
+
+
+def test_a_call_that_asks_has_the_question_as_its_title(notebook):
+    ask = {
+        "name": "ask",
+        "args": {"questions": [{"question": "Which one?", "options": ["a", "b"]}, {"question": "Why?"}]},
+    }
+    drawn = []
+    notebook.answers = [lambda request: drawn.append(notebook.pub.shown[-1]) or [reply("1")], "So."]
+    run_of(notebook, [ask, "Done."])
+    assert "<summary>ask · Which one? · waiting for you</summary>" in drawn[0]
+    assert "<summary>ask · Which one? · 0." in notebook.pub.shown[0]
 
 
 def test_a_question_with_blank_lines_is_no_markdown(notebook):
@@ -634,7 +736,9 @@ def test_stop_ends_the_run(notebook, answer):
         run_of(notebook, [CODE, "never"])
     session = _jupyter._current
     assert session.status == "aborted" and session.ns["seen"] == []
-    assert "· stopped · " in notebook.pub.shown[0] and notebook.pub.shown[-1].startswith("<div><small>aborted")
+    assert "· stopped · " in notebook.pub.shown[0] and notebook.pub.shown[-1].startswith(
+        "<div><small>stopped · pyptr.last() has the"
+    )
 
 
 def test_stop_while_the_model_answers(notebook):
@@ -682,7 +786,7 @@ def test_a_stopped_question_in_a_cell_of_the_magic_is_removed(notebook, monkeypa
         with pytest.raises(Stopped):
             run_of(notebook, ["Text.", CODE][::-1])
         assert ("box" in notebook.pub.outputs) is not bool(owned)
-        assert notebook.pub.shown[-1].startswith("<div><small>aborted")
+        assert notebook.pub.shown[-1].startswith("<div><small>stopped · pyptr.last() has the")
 
 
 def test_a_stop_keeps_what_the_cell_showed_before(notebook, monkeypatch):
@@ -693,6 +797,82 @@ def test_a_stop_keeps_what_the_cell_showed_before(notebook, monkeypatch):
     with pytest.raises(Stopped):
         run_of(notebook, [CODE, "never"])
     assert notebook.pub.shown[0] == "The first answer." and len(notebook.pub.shown) == 4
+
+
+# ---------------------------------------------------------------- two consoles
+
+
+@pytest.fixture(params=["positron", "jupyter console"])
+def console(notebook, monkeypatch, request):
+    """Positron's kernel says `console`. The ids of the requests tell the other one. No request names a cell."""
+    notebook.cell_id = None
+    if request.param == "positron":
+        notebook.shell.session_mode = "console"
+    else:
+        notebook.client = "_123_7"
+    monkeypatch.setenv("COLUMNS", "77")
+    return notebook
+
+
+def is_positron(console):
+    return not console.client
+
+
+def test_the_console_shows_rows_and_no_display(console, capsys):
+    session = run_of(console, [code("n = 2\nprint('one\\n' * 20)"), "It is **two**."])
+    out = capsys.readouterr().out
+    assert "python" in out and "It is " in out and "done · fake/scripted · 2 requests" in out
+    assert "more lines)" in out and "ctrl-o" not in out
+    assert ("\x1b[J" in out) is is_positron(console)  # nothing is drawn over in the other one
+    assert not console.pub.messages and shown(session)
+
+
+def test_a_figure_stands_alone_in_the_console(console, capsys):
+    """For the Plots pane. The row that is drawn over is gone before it: nothing after it can reach that row."""
+    front = ui(SimpleNamespace(state={}, turns=1, model="fake/scripted", _run=None))
+    start(front, "plot()")
+    published = []
+    console.pub.publish = lambda data, **_: published.append((data, capsys.readouterr().out))
+    end(front, images=[Image(PNG)])
+    [(data, before)] = published
+    assert list(data) == ["image/png"] and "plot()" in before
+    assert before.endswith("\r\x1b[J" if is_positron(console) else "\n")
+
+
+def test_a_question_in_the_console_shows_what_it_is_about(console, capsys):
+    console.answers = ["n use log10"]
+    session = run_of(console, [code("xs.append(1)"), "I did not."], mode="manual", ns={"xs": []})
+    assert session.ns["xs"] == [] and "use log10" in session.messages[2].text
+    out = capsys.readouterr().out
+    assert console.wire.asked == ["  \u203a "] and out.index("append") < out.index("Allow python?")
+
+
+def test_the_stop_button_in_the_console(console, capsys):
+    """Positron takes the button away after one press, so a run that goes on could not be stopped."""
+    console.answers = ["use the median"]
+    if is_positron(console):
+        with pytest.raises(Stopped):
+            run_of(console, [CODE, "never"])
+        assert console.wire.asked == [] and "stopped · pyptr.last() has the session" in capsys.readouterr().out
+    else:
+        session = run_of(console, [CODE, "Finished."])
+        assert session.status == "done" and "steer> use the median" in capsys.readouterr().out
+
+
+def test_a_long_chat_in_the_console(console, capsys):
+    questions = [f"Question {n}" for n in range(45)]
+    console.answers = [*questions, ""]
+    session = peter("x", model=fake(lambda request: "The answer."), run=False, ns={})
+    session._queue.clear()
+    assert chat(session) is session and session.turns == 45 and not console.pub.messages
+    out = capsys.readouterr().out
+    assert out.count("The answer.\n") == 45 and "Question" not in out  # the console shows what was typed
+
+
+def test_a_team_in_the_console(console, capsys):
+    parallel({name: peter("Go", model=fake(f"Said by {name}."), run=False, ns={}) for name in "ab"})
+    out = capsys.readouterr().out
+    assert "Said by a." in out and "Said by b." in out and not console.pub.messages
 
 
 # ---------------------------------------------------------------- runs
@@ -709,6 +889,51 @@ def test_a_run_from_start_to_end(notebook):
     assert shown(session)
     notebook.n = 2
     assert not shown(session)
+
+
+def test_a_replayed_cell_shows_what_the_first_run_showed(notebook, monkeypatch):
+    from dataclasses import replace
+
+    from pyptr import _evaluate
+    from pyptr._notebook import record
+
+    evaluate = _evaluate.evaluate
+    drawn = [Image(PNG, "image/png")]
+    monkeypatch.setattr(_evaluate, "evaluate", lambda *args, **kw: replace(evaluate(*args, **kw), images=drawn))
+    monkeypatch.setitem(_config.DEFAULTS, "record", True)
+
+    def cell(model):
+        record("kept.ipynb")
+        notebook.pub.outputs.clear()
+        session = peter("Go", model=model, ns={})("More")
+        assert shown(session)
+        return [list(data) for data in notebook.pub.outputs.values()], notebook.pub.shown
+
+    try:
+        kinds, live = cell(fake([code("n = 2\nn"), "It is 2.", code("m = 3\nm"), "It is 3."]))
+        notebook.n = 2
+        again, played = cell(fake("never"))
+    finally:
+        record(False)
+    assert again == kinds and "image/png" in again[1]
+    assert "<summary>python · n = 2 · 0." in played[0] and "```\n2\n" in played[0]
+    assert "done, replayed from a recording · fake" in played[3] and "replayed" not in str(live)
+
+
+def test_a_question_after_a_replay_is_not_called_replayed(notebook, monkeypatch):
+    from pyptr._notebook import record
+
+    monkeypatch.setitem(_config.DEFAULTS, "record", True)
+    try:
+        record("kept.ipynb")
+        peter("Go", model=fake("One."), ns={})
+        record("kept.ipynb")
+        session = peter("Go", model=(model := fake("Two.")), ns={})
+        assert "done, replayed" in notebook.pub.shown[-1]
+        session("Now ask", model=model)
+    finally:
+        record(False)
+    assert session.text == "Two." and "done · fake" in notebook.pub.shown[-1]
 
 
 def test_reasoning_is_a_fold_for_those_who_want_it(notebook, monkeypatch):
@@ -787,9 +1012,48 @@ def test_the_chat(notebook):
     session = peter("x", model=fake(["1", "2"]), run=False, ns={})
     session._queue.clear()
     assert chat(session) is session
-    assert session.turns == 2 and session.text == "2" and notebook.wire.asked == ["you> "] * 3
+    assert (
+        session.turns == 2
+        and session.text == "2"
+        and notebook.wire.asked == ["(empty or /exit ends) you> ", "you> ", "you> "]
+    )
     notebook.stdin = False
     assert chat(session.fork(0)) is None
+
+
+@pytest.mark.parametrize("word", ["/exit", "/quit", "/q"])
+def test_the_words_that_leave_the_console_end_the_chat(notebook, word):
+    notebook.answers = ["One", word]
+    session = peter("x", model=fake("1"), run=False, ns={})
+    session._queue.clear()
+    assert chat(session) is session and session.turns == 1
+
+
+def test_a_long_chat_stays_in_sight(notebook):
+    model = fake(lambda request: f"Answer {sum(m.role == 'user' for m in request.messages)}.")
+    notebook.answers = [f"Question {n}" for n in range(1, 61)] + [""]
+    session = peter("x", model=model, run=False, ns={})
+    session._queue.clear()
+    assert chat(session) is session and session.turns == 60
+    last = notebook.pub.shown[-1]
+    assert len(notebook.pub.outputs) + 15 < 50  # 15 questions that the box left before the last display
+    assert last.index("Question 59") < last.index("Answer 59.") < last.index("Question 60") < last.index("Answer 60.")
+
+
+@pytest.mark.parametrize("where", ["vscode", "positron"])
+def test_the_chat_keeps_the_question_where_the_box_does_not(notebook, where):
+    if where == "vscode":
+        notebook.cell_id = "vscode-notebook-cell:/a.ipynb#x"
+    else:
+        notebook.shell.session_mode, notebook.cell_id = "notebook", None
+    key = "sk-ant-api03-" + "aB3dE5gH7j" * 4
+    notebook.answers = [f"Is a < {key}?", ""]
+    session = peter("x", model=fake(["Yes."]), run=False, ns={})
+    session._queue.clear()
+    chat(session)
+    assert notebook.pub.shown[0] == "<div><small>you&gt; Is a &lt; [secret:anthropic-key]?</small></div>"
+    assert "Yes." in notebook.pub.shown
+    assert key not in str(notebook.pub.messages)
 
 
 def test_an_error_does_not_end_the_chat(notebook, monkeypatch):
@@ -814,6 +1078,46 @@ def test_magics_go_on_with_the_session_of_the_notebook(notebook):
     other = peter("Something else", model=notebook.shell.user_ns["m"], ns={})
     assert _magic("Go on") is other
     assert _magic("session=None, model=m", "Start again") is not other
+
+
+def test_the_magic_in_a_terminal_goes_on_with_the_last_session(notebook, monkeypatch):
+    notebook.shell.kernel = None
+    monkeypatch.setattr(_store, "_last", None)
+    back = peter("x", model=fake(["Back."]), run=False, ns={}, quiet=True)
+    back._queue.clear()
+    go_on_with(back)  # it was resumed in a new process
+    assert _magic("One") is back
+    session = peter("One", model=fake(["1", "2", "3"]), quiet=True)
+    assert _magic("Two") is session and session.turns == 2
+    other = peter("Other", model=fake(["1", "2", "3"]), quiet=True)
+    assert _store.resume(session.id) is session
+    assert _magic("Three") is session and session.turns == 3 and other.turns == 1
+    _store.resume(session.id)
+    other("More")  # it ran before the resume and again after it
+    assert _magic("Go on") is other and other.turns == 3
+
+
+def test_magics_go_on_with_a_session_that_was_brought_back(notebook):
+    notebook.shell.user_ns["m"] = model = fake(["1", "Other.", "2", "3"])
+    first = peter("One", model=model, ns={})
+    other = peter("Other", model=model, ns={})
+    go_on_with(first)
+    assert _magic("Go on") is first and first.text == "2"
+    # what the agent's code brings back is not what the person goes on with
+    peter("Look", model=fake([code("go_on_with(other)"), "Seen."]), ns={"go_on_with": go_on_with, "other": other})
+    assert _jupyter._current is not other
+
+
+def test_a_mistyped_option_of_the_magic_is_told(notebook):
+    with pytest.raises(TypeError, match="Did you mean 'max_turns'"):
+        _magic("max_turn=5", "Go")
+
+
+@pytest.mark.parametrize("line", ["mode=", "Why is it so?"])
+def test_options_of_the_magic_that_are_no_python_are_told(notebook, line):
+    with pytest.raises(ConfigError, match='%%peter mode="plan", max_turns=5') as caught:
+        _magic(line, "Go")
+    assert caught.value.__suppress_context__
 
 
 def test_a_team_starts_anew_in_a_notebook_with_a_session(notebook, monkeypatch):
@@ -890,9 +1194,14 @@ def test_a_question_mark_does_not_ask_ipython_for_help():
         "'peter', 'is it?'",
         "'peter', 'go on'",
     ]
+    for name in ("s = ", "s[0] = ", "    a.b="):
+        found = transform.transform_cell(f"if x:\n{name}%peter a = b?" if name[0] == " " else f"{name}%peter a = b?")
+        assert f"{name}get_ipython().run_line_magic('peter', 'a = b?')" in found
     assert magics("%peter?") == magics("?%peter") == ["'pinfo', '%peter'"]
     assert magics("%%peter\n%peter why?") == ["'peter', '', '%peter why?\\n'"]
     assert transform.transform_cell("\n") == "\n" and _questions([]) == []
+    note = 's = """\n%peter why?\n"""\n'
+    assert transform.transform_cell(note) == note  # the text of a person stays as it is
 
 
 # ---------------------------------------------------------------- a real kernel
@@ -904,15 +1213,20 @@ class Kernel:
     def __init__(self):
         from jupyter_client.manager import start_new_kernel
 
-        self.manager, self.client = start_new_kernel(startup_timeout=300)
+        self.manager, self.client = start_new_kernel(startup_timeout=110)
 
-    def run(self, code, *answers, stdin=True, press_at=None, error=None):
+    def run(self, code, *answers, stdin=True, press_at=None, error=None, browser=True):
         """The outputs of a cell and the questions; it has to end well, or with the named error.
 
-        The stop button is pressed when the file `press_at` appears, and where an answer is KeyboardInterrupt.
+        The request looks like one of JupyterLab, or else of `jupyter console`. The stop button is
+        pressed when the file `press_at` appears, and where an answer is KeyboardInterrupt.
         """
         answers, asked = list(answers), []
-        request = self.client.execute(code, allow_stdin=stdin)
+        message = self.client.session.msg("execute_request", {"code": code, "silent": False, "allow_stdin": stdin})
+        if browser:
+            message["msg_id"] = message["header"]["msg_id"] = str(uuid.uuid4())
+        self.client.shell_channel.send(message)
+        request = message["header"]["msg_id"]
         outputs, places, end = [], {}, time.monotonic() + 300
         while time.monotonic() < end:
             if self.client.stdin_channel.msg_ready():
@@ -986,6 +1300,20 @@ m = fake([
         assert "done · fake/scripted · 3 requests" in status
         assert all("text/plain" in data for data in outputs)
 
+        # the same in `jupyter console`, which shows no update of a display
+        kernel.run(script)
+        outputs, asked = kernel.run("s = peter('What is {x}?', model=m)\ns", "y", browser=False)
+        assert len(asked) == 1 and {output.get("name") for output in outputs} == {"stdout"}
+        text = re.sub(r"\x1b\[[\d;]*m", "", "".join(output["text"] for output in outputs))
+        assert text.index("open(name)") < text.index("Allow python?") < text.index("It is 22, {x}.")
+        assert "done · fake/scripted · 3 requests" in text
+        assert kernel.run("s", browser=False)[0][0]["text/plain"] == "It is **22**, {x}."
+
+        # an error is told without the insides of pyptr
+        outputs, _ = kernel.run("x = 1\npeter('Go', model='nobody/none')", error="SetupError")
+        trace = re.sub(r"\x1b\[[\d;]*m", "", "\n".join(outputs[0]["traceback"]))
+        assert "line 2" in trace and "peter(" in trace and "_gateway.py" not in trace
+
         # nobody to ask, and the session in the cell that streamed it and in another one
         outputs, asked = kernel.run("s = peter('Look', model=fake([look, 'Not done.']))\ns", stdin=False)
         assert not asked
@@ -997,8 +1325,9 @@ m = fake([
         assert "Not done." in str(outputs) and kernel.run("s.turns")[0][0]["data"]["text/plain"] == "2"
 
         outputs, asked = kernel.run("m = fake(['Hello.'])\npeter(model=m)", "Hi", "")
-        assert asked == ["you> ", "you> "] and "Hello." in str(outputs) and "peter>" not in str(outputs)
-        assert kernel.run("%peter", "")[1] == ["you> "]
+        first = "(empty or /exit ends) you> "
+        assert asked == [first, "you> "] and "Hello." in str(outputs) and "peter>" not in str(outputs)
+        assert kernel.run("%peter", "")[1] == [first]
 
         # the stop button: a steer, then an end that the cells below notice
         kernel.run(
@@ -1019,7 +1348,7 @@ m = fake([
             cell = "peter('Go', model=fake([slow, 'never']))\n1"
             outputs, asked = kernel.run(cell, *answers, stdin=stdin, press_at=isolated / "busy", error="Stopped")
             assert outputs[-1]["traceback"] == ["stopped"]
-            assert len(asked) == len(answers) and "aborted" in str(outputs)
+            assert len(asked) == len(answers) and "pyptr.last() has the session" in str(outputs)
         kernel.run("left", error="NameError")
 
         # a team: a display for each member, and one press ends them all

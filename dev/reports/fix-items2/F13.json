@@ -95,5 +95,23 @@
   "check": "True as a description: `early` is off by default. But both orders are tested. test_tool_calls_run_on_the_calling_thread runs with early False and True, test_a_call_that_ran_before_the_turn_broke_off_is_told uses early, and the interrupted call has its own test in the loop tests. Rate-limit lines have tests of their own. I made early the default: 67 of 68 tests of test_claude_code.py pass and test_a_kernel_that_stops_at_a_message_stops_its_calls fails, because its count of calls depends on the late order. So no hidden defect of the source came out.",
   "better_fix": "Make early the default with step.get('early', True), give that one test \"early\": False or a new expected count, and keep the parametrized test for both orders. Do not add rate-limit and whole assistant lines to every run: the tests that need them send them already.",
   "was": "test"
+ },
+ {
+  "kind": "late",
+  "id": "PAGES-1",
+  "severity": "should",
+  "title": "The documentation site is hosted from now on, and follows main",
+  "where": ".github/workflows/docs.yml",
+  "evidence": "The maintainer decided on 30 December 2026 that the site is hosted now, on GitHub Pages of this repository (source: GitHub Actions, switched on that day, https://broccolito.github.io/pyptr/). docs.yml deploys only when it is started by hand, so the site would fall behind main.",
+  "fix": "Deploy on every push to main as well as by hand.",
+  "verdict": "confirmed",
+  "check": "Read docs.yml.",
+  "better_fix": "",
+  "was": "",
+  "ruling_files": [
+   ".github/workflows/docs.yml"
+  ],
+  "ruling": "In docs.yml the upload step and the deploy job run when github.ref is refs/heads/main and the event is push or workflow_dispatch; never for a pull request. Pages permissions stay on the deploy job alone. A running deploy is not cancelled in the middle. Keep the pinned actions of PKG-6. Where a test reads the workflow files, it also holds this condition.",
+  "ruling_why": "The maintainer asked for the site to be online now and for the remote to be kept in step."
  }
 ]

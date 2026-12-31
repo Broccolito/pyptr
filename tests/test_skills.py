@@ -9,19 +9,10 @@ import time
 
 import pytest
 
-from pyptr import _config, _lane, _plugins, _registry, _skills, _team, _text
+from pyptr import _config, _lane, _skills, _team, _text
 from pyptr._errors import ConfigError
 from pyptr._gateway import peter
 from pyptr._providers.fake import fake
-
-
-@pytest.fixture(autouse=True)
-def clean(monkeypatch):
-    """No plugins or uses of another test."""
-    for name in ("_known", "_told", "chosen", "_news"):
-        monkeypatch.setattr(_plugins, name, type(getattr(_plugins, name))())
-    monkeypatch.setattr(_skills, "_used", {})
-    monkeypatch.setattr(_registry, "tables", dict(_registry.tables))
 
 
 def write(path, text):
@@ -33,6 +24,10 @@ def write(path, text):
 def skill(folder, name, description="Does things", body="Do it.", **more):
     extra = "".join(f"{key.replace('_', '-')}: {value}\n" for key, value in more.items())
     return write(folder / name / "SKILL.md", f"---\nname: {name}\ndescription: {description}\n{extra}---\n{body}\n")
+
+
+def code(text):
+    return {"name": "python", "args": {"code": text}}
 
 
 def own(rows):
@@ -138,6 +133,14 @@ def test_an_untrusted_project_hides_nothing(isolated):
     assert "Bad" in _skills.catalog(None) and "- mine: Of the project" in _skills.catalog(None)
 
 
+def test_a_link_in_an_untrusted_project_takes_no_skill_away(isolated):
+    mine = skill(isolated.parent / "home/.pyptr/skills", "mine").parent
+    (isolated / ".pyptr/skills").mkdir(parents=True)
+    (isolated / ".pyptr/skills/mine").symlink_to(mine)
+    assert _skills.resolve("mine") == mine.resolve() / "SKILL.md"
+    assert ("mine", "user", True) in [(row["name"], row["source"], row["visible"]) for row in _skills.skills()]
+
+
 def test_folders_of_the_settings(isolated, tmp_path):
     skill(tmp_path / "shared", "far")
     skill(isolated / "lab", "near")
@@ -200,6 +203,22 @@ def test_folders_that_cannot_be_read(isolated):
     finally:
         top.chmod(0o700)
     assert own(_skills.skills()) == ["mine"]
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs file modes")
+def test_a_link_into_a_closed_folder_hides_nothing(isolated, tmp_path):
+    top, closed = isolated.parent / "home/.pyptr", tmp_path / "closed"
+    skill(top / "skills", "good")
+    write(top / "agents/good.md", "---\nname: good\ndescription: Good\n---\nDo it.")
+    skill(closed, "far")
+    write(closed / "far.md", "text")
+    (top / "skills/far").symlink_to(closed / "far")
+    (top / "agents/far.md").symlink_to(closed / "far.md")
+    closed.chmod(0)
+    try:
+        assert "good" in own(_skills.skills()) and "good" in own(_team.agents())
+    finally:
+        closed.chmod(0o700)
 
 
 def test_many_threads_read_at_once(isolated):
@@ -287,6 +306,18 @@ def test_a_call_loads_skills(isolated):
     assert "First rule." not in model.requests[1].messages[-1].text  # the model has it
     s("More", skills="two")
     assert "Second rule." in model.requests[2].messages[-1].text
+
+
+def test_code_of_the_model_loads_a_skill_for_its_sub_agent(isolated):
+    skill(isolated.parent / "home/.pyptr/skills", "units", body="Use SI units.")
+    below = "peter('Go', skills='units')"
+    model = fake(lambda r: "ok" if r.messages[-1].role == "tool" or "SI" in str(r.messages) else code(below))
+    assert peter("Start", ns={}, model=model).status == "done"
+    assert ["SI units" in str(request.messages) for request in model.requests] == [False, True, False]
+    later = {"peter": peter, "model": model}  # a function that the agent wrote and the person calls
+    exec(compile("def again(): peter('Go', ns={}, skills='units', model=model)", "<peter-1>", "exec"), later)
+    later["again"]()
+    assert "SI units" in str(model.requests[-1].messages)
 
 
 def test_a_skill_that_is_not_there(isolated):

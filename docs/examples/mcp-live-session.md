@@ -134,8 +134,8 @@ shutil.rmtree('/usr/local/lab-archive')
 `mode=` decides for all calls; without it your configured mode applies, and a configured `yolo` becomes `auto`. A
 second `pyptr.serve(mode="plan")` starts the server again in that mode.
 
-With `plan` the other agent only looks. With `manual` it can also keep new names, but not change your objects or
-files. With `auto` it runs everything except [critical actions](../guide/configuration.md#modes).
+With `plan` the other agent can run only what is on the read-only list. With `manual` it can also keep new names,
+but not change your objects or files. With `auto` it runs everything except [critical actions](../guide/configuration.md#modes).
 [What the agent may do](../guide/mcp.md#what-the-agent-may-do) has all the modes, and the rule that allows one thing
 more.
 

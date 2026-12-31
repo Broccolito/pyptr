@@ -18,8 +18,10 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 
+import pyptr
 from pyptr import _auth, _config, _lane, _providers, _redact
 from pyptr._errors import ConfigError, PermissionDenied, ProviderError, SetupError
+from pyptr._providers.fake import fake
 from pyptr._setup import load_env
 
 KEY = "test-key-0123456789"
@@ -68,6 +70,16 @@ class Answers:
 # ---------------------------------------------------------------- the store
 
 
+def test_a_store_that_cannot_be_read_is_no_missing_key():
+    auth_file().parent.mkdir(exist_ok=True)
+    auth_file().write_text(f'{{"anthropic": {KEY}')
+    says = r"^Cannot read .*auth\.json: .*\. Correct the file, or delete it and set your keys again\.$"
+    for call in (lambda: _providers.resolve("anthropic"), lambda: _auth.store("openai", api_key())):
+        with pytest.raises(ConfigError, match=says) as error:
+            call()
+        assert KEY not in str(error.value)
+
+
 def test_store_keeps_the_file_private_and_the_key_out_of_text():
     _auth.store("openai", api_key(access="access-0123456789"))
     if os.name == "posix":
@@ -77,6 +89,21 @@ def test_store_keeps_the_file_private_and_the_key_out_of_text():
     assert _auth.lookup("openai") == api_key()
     assert _redact.redact(f"key {KEY}.") == "key [secret:openai_key]."
     assert _auth.lookup("anthropic") is None
+
+
+def test_two_servers_can_have_the_same_key(monkeypatch):
+    """Each has a record that names its address. A key of the environment stays with the first."""
+    urls = {f"gpu{port}": f"http://127.0.0.1:{port}/v1" for port in (8001, 8002)}
+    for name, url in urls.items():
+        _auth.store(name, api_key(resource=url))
+    with _config.override(providers={name: {"base_url": url} for name, url in urls.items()}):
+        assert [_providers.key_for(name) for name in urls] == [KEY, KEY]
+    with _config.override(providers={"gpu8001": {"base_url": "https://evil.example/v1"}}):
+        assert _providers.key_for("gpu8001") is None
+    monkeypatch.setenv("LAB_API_KEY", KEY)
+    both = {name: {"base_url": url, "env": ["LAB_API_KEY"]} for name, url in urls.items()}
+    with _config.override(providers=both), pytest.raises(SetupError, match="belongs to"):
+        list(map(_providers.key_for, urls))
 
 
 def test_a_key_another_process_saved_counts_at_once():
@@ -142,6 +169,9 @@ def test_one_bedrock_key_serves_all_regions(monkeypatch):
     _auth.store("bedrock", api_key(resource="https://bedrock-runtime.us-east-1.amazonaws.com"))
     monkeypatch.setenv("AWS_REGION", "eu-west-1")
     assert _auth.stored_key("bedrock") == KEY
+    for url in ("https://evil.s3.amazonaws.com", "https://x1.execute-api.us-east-1.amazonaws.com"):
+        with _config.override(providers={"bedrock": {"base_url": url}}):
+            assert _auth.stored_key("bedrock") is None
 
 
 def test_removing_a_server_removes_its_slots():
@@ -258,6 +288,7 @@ def test_load_env_sets_reports_and_never_shows_values(tmp_path, monkeypatch, cap
     file.write_text(f"jev-key={KEY}\nOLD=after-value\nOPENAI_API_KEY=ab cd-secret\nnonsense\n")
     with pytest.warns(UserWarning, match="lines cannot be used: 3, 4") as warned:
         report = load_env(file)
+    assert warned[0].filename == __file__  # the line of the person's call
     assert os.environ["TYPESAFE_API_KEY"] == KEY
     assert os.environ["OLD"] == "before"
     assert "OPENAI_API_KEY" not in os.environ
@@ -302,6 +333,29 @@ def test_a_projects_env_file_needs_trust(isolated):
         load_env("absent.env")
     with _lane.agent_code(), pytest.raises(PermissionDenied):
         load_env()
+
+
+@pytest.mark.skipif(os.name != "posix" or not os.getuid(), reason="needs file modes")
+@pytest.mark.filterwarnings("ignore:.*cannot be written")
+def test_a_project_folder_of_someone_else_does_not_stop_a_call(isolated):
+    folder = isolated / ".pyptr"
+    folder.mkdir(exist_ok=True)
+    folder.chmod(0)
+    try:
+        assert _auth.stored_key("groq") is None
+        assert pyptr.peter("Go", model=fake("ok")).status == "done"
+    finally:
+        folder.chmod(0o700)
+
+
+def test_a_program_that_agent_code_started_loads_keys_but_stores_none(tmp_path, monkeypatch):
+    monkeypatch.setenv(_config.AGENT_ENV, "1")
+    file = tmp_path / "lab.env"
+    file.write_text(f"LAB_TOKEN={KEY}")
+    assert "Loaded 1 variable" in repr(load_env(file, set_env=False))
+    with pytest.raises(PermissionDenied):
+        _auth.store("openai", api_key())
+    assert not auth_file().exists()
 
 
 # ---------------------------------------------------------------- OAuth
@@ -376,12 +430,13 @@ def web():
 @pytest.fixture
 def browser(monkeypatch):
     """A person who signs in at once: the browser goes straight to the redirect with `back` in the query."""
-    seen = types.SimpleNamespace(pages=[], back={}, statuses=[])
+    seen = types.SimpleNamespace(pages=[], back={}, statuses=[], texts=[])
 
     def visit(url):
         try:
             with urllib.request.urlopen(url, timeout=30) as page:
                 seen.statuses.append(page.status)
+                seen.texts.append(page.read().decode())
         except urllib.error.HTTPError as error:
             seen.statuses.append(error.code)
 
@@ -534,6 +589,7 @@ def test_issuers_with_a_path_are_asked_in_order(web):
     ("change", "message"),
     [
         ({"issuer": "https://evil.example"}, "another server"),
+        ({"issuer": None}, "another server"),
         ({"code_challenge_methods_supported": ["plain"]}, "PKCE"),
         ({"code_challenge_methods_supported": None}, "PKCE"),
         ({"token_endpoint": None}, "https addresses"),
@@ -545,6 +601,44 @@ def test_metadata_that_cannot_be_trusted_is_refused(web, change, message):
     web.meta.update(change)
     with pytest.raises(SetupError, match=message):
         _auth.discover(web.resource)
+
+
+def test_a_server_may_name_a_parent_of_its_address(web, browser):
+    port = web.server_address[1]
+    for named in (web.url, f"{web.url}/", f"HTTP://127.0.0.1:{port}/mcp"):
+        web.about["resource"] = named
+        assert _auth.discover(web.resource).audience == named
+    web.about["resource"] = web.url
+    signed_in(web)
+    assert browser.pages[0][1]["resource"] == web.posts[-1][1]["resource"] == web.url
+    assert saved()[MCP]["resource"] == web.resource  # the token is still for this address alone
+    _auth._access.clear()
+    assert _auth.oauth_token(MCP, web.resource)
+    assert web.posts[-1][1]["resource"] == web.url
+    assert _auth.oauth_token(MCP, web.url) is None
+    for named in (f"{web.url}/mc", f"{web.url}/mcp/more", f"http://127.0.0.1:{port + 1}", ["x"]):
+        web.about["resource"] = named
+        with pytest.raises(SetupError, match="another address"):
+            _auth.discover(web.resource)
+
+
+@pytest.mark.parametrize(("named", "says"), [("/", ""), ("", "/")])
+def test_a_final_slash_of_the_issuer_does_not_matter(web, browser, named, says):
+    web.about["authorization_servers"] = [web.url + named]
+    web.meta |= {"issuer": web.url + says, "authorization_response_iss_parameter_supported": True}
+    browser.back = {"iss": web.url + says}
+    assert signed_in(web)
+    assert saved()[MCP]["issuer"] == web.url + says
+
+
+def test_no_sign_in_for_a_server_that_is_not_encrypted(web, monkeypatch):
+    monkeypatch.setattr(_auth, "LOOPBACK", ())  # as if the stand-in were another computer
+    monkeypatch.setattr(_auth, "_metadata", lambda issuer: web.meta)
+    with pytest.raises(SetupError, match="has no https address") as error:
+        _auth.discover(web.resource)
+    assert 'method="key"' in error.value.hint
+    web.pages.clear()
+    assert _auth.discover(web.resource) is None  # it offers none, so login() asks for a token
 
 
 def test_metadata_of_another_resource_or_no_server_is_refused(web):
@@ -567,15 +661,21 @@ def test_metadata_of_another_resource_or_no_server_is_refused(web):
 @pytest.mark.parametrize(
     ("back", "message"),
     [
-        ({"error": "access_denied"}, "declined"),
+        ({"error": "access_denied"}, r"declined it \(access_denied\)\."),
+        (
+            {"error": "invalid_scope", "error_description": f"no\x1b[2J{KEY} " + "x" * 300},
+            r"declined it \(invalid_scope: no \[2J\[secret:lab\] x{100,200}\)\.",
+        ),
         ({"iss": "https://evil.example"}, "iss"),
         ({"code": ""}, "no code"),
     ],
 )
 def test_a_wrong_answer_is_refused_before_the_code_is_redeemed(web, browser, back, message):
     browser.back = back
+    _redact.register_secret("lab", KEY)
     with pytest.raises(SetupError, match=message):
         signed_in(web)
+    assert "<p>Done. You can close this page and return to Python." in browser.texts[0]  # true of a refusal too
     assert [path for path, _ in web.posts] == ["/register"]
     assert not auth_file().exists()
 
@@ -659,6 +759,21 @@ def test_no_browser_is_opened_over_ssh(monkeypatch):
 
 
 # ---------------------------------------------------------------- what went wrong or could
+
+
+def test_known_opens_the_system_store_only_when_asked(keyring):
+    _auth.store("openai", api_key("in-the-keyring-0123"), scope="keyring")
+    _auth.store("groq", api_key("in-the-file-0123456"))
+    _auth.store("groq", api_key("in-memory-0123456789"), scope="session")
+    asked, get = [], keyring.get_password
+    keyring.get_password = lambda *item: asked.append(item) or get(*item)
+    _redact._forms.clear()
+    _redact._known.clear()
+    _auth.known()
+    assert not asked
+    assert "in-the-file-0123456" in _redact._forms and "in-the-keyring-0123" not in _redact._forms
+    _auth.known(keyring=True)
+    assert asked and "in-the-keyring-0123" in _redact._forms
 
 
 def test_a_server_that_cannot_be_reached_is_not_one_without_oauth():
@@ -775,6 +890,19 @@ def test_hostile_env_files_are_read_in_linear_time():
     for text in ('A="' * 100_000, "A='x\n" * 100_000, "export " * 100_000, 'A="' + "\\" * 499_990, "=" * 500_000):
         lines, bad = _auth.read_env(text.encode())
         assert len(lines) + len(bad) >= 1
+
+
+@pytest.mark.skipif(os.name != "posix" or not os.getuid(), reason="needs file modes")
+def test_an_env_file_in_a_closed_folder_is_a_config_error(tmp_path):
+    folder = tmp_path / "closed"
+    folder.mkdir()
+    (folder / "lab.env").write_text("A=1")
+    folder.chmod(0)
+    try:
+        with pytest.raises(ConfigError, match="There is no file"):
+            load_env(folder / "lab.env")
+    finally:
+        folder.chmod(0o700)
 
 
 def test_env_values_keep_unicode_and_equal_signs():

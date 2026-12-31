@@ -3,19 +3,30 @@
 from __future__ import annotations
 
 import collections
+import gc
+import inspect
+import io
+import json
 import linecache
 import os
+import random
 import re
+import signal
+import socket
+import subprocess
 import sys
+import tracemalloc
 import types
+import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
 
 import pyptr._config as config
+from pyptr import _gate, _workspace
 from pyptr import _undo as U
-from pyptr._gate import Guard, Rules, armed, check_code, trusted
+from pyptr._gate import Guard, Rules, armed, check_code
 from pyptr._undo import CONFLICT_TEXT, Checkpoints, preimage
 
 np = pytest.importorskip("numpy")
@@ -37,6 +48,15 @@ def setting(name, value):
     config.config(scope="session", **{name: value})
 
 
+TOLD = f"{CONFLICT_TEXT}; {U.FORCE_TEXT}"  # of a preview
+KEPT = f"{CONFLICT_TEXT}; redo() and then {U.FORCE_TEXT}"
+
+
+def unseen():
+    """What compiled code or another program does: the hook sees nothing."""
+    return _gate._active.use(None)
+
+
 count = iter(range(10**6))
 
 
@@ -55,12 +75,15 @@ class Calls:
         name = f"<peter-{next(count)}>"
         linecache.cache[name] = (len(code), None, code.splitlines(True), name)
         id = self.undo.before(self.ns, code, label=code.splitlines()[0][:30], turn=self.turn)
+        then = _workspace.snapshot(self.ns)
         try:
             with armed(g):
                 exec(compile(code, name, "exec"), self.ns)
         except Exception as error:
             assert fails and isinstance(error, fails), repr(error)
-        self.notes = self.undo.after(self.ns, spawned=g.spawned)
+        changes = _workspace.diff(then, _workspace.snapshot(self.ns))
+        _workspace.add_assigned(changes, then, _gate.parse(code).body)
+        self.notes = self.undo.after(self.ns, changes=changes, spawned=g.spawned)
         return id
 
     def rewind(self, to=None, **how):
@@ -91,6 +114,19 @@ class Slotted:
         self.x = x
 
 
+class Private:
+    __slots__ = ("__x",)
+
+    def __init__(self):
+        self.__x = 1
+
+    def set(self):
+        self.__x = 2
+
+    def __repr__(self):
+        return f"Private {self.__x}"
+
+
 class Model:
     def __init__(self):
         self.coef = np.zeros(2)
@@ -98,6 +134,22 @@ class Model:
     def fit(self, v):
         self.coef += v
         self.done = True
+
+
+class Tagged(list):
+    def __init__(self, items):
+        super().__init__(items)
+        self.tags = [1]
+
+
+class Plain(list):
+    pass
+
+
+class Open(dict):
+    def __init__(self, **items):
+        super().__init__(**items)
+        self.__dict__ = self
 
 
 def frame():
@@ -120,6 +172,7 @@ CASES = {
     "dataclass": (lambda: Point(1, [1]), "x.x = 5; x.tags.append(2); x.new = 1"),
     "frozen": (lambda: Frozen([1]), "x.x.append(2)"),
     "slots": (lambda: Slotted(1), "x.x = 2"),
+    "private slot": (Private, "x.set()"),
     "object": (Model, "x.fit(np.ones(2))"),
     "np set": (lambda: np.arange(6.0), "x[2] = 9"),
     "np iadd": (lambda: np.arange(6.0), "x += 1"),
@@ -129,6 +182,17 @@ CASES = {
     "np out": (lambda: np.arange(3.0), "np.exp(x, out=x)"),
     "np shuffle": (lambda: np.arange(60), "np.random.default_rng(0).shuffle(x)"),
     "np object": (lambda: np.array([1, "a"], dtype=object), "x[0] = 2"),
+    "np object nested": (lambda: np.array([[1], {"a": 1}], dtype=object), "x[0].append(2); x[1]['b'] = 2"),
+    "np mask": (lambda: np.ma.masked_greater(np.arange(5.0), 3), "x[0] = np.ma.masked"),
+    "np mask and value": (lambda: np.ma.masked_greater(np.arange(5.0), 3), "x[0] = np.ma.masked; x[4] = 9"),
+    "in a simple namespace": (lambda: types.SimpleNamespace(a=[1]), "x.a.append(2)"),
+    "np first mask": (lambda: np.ma.array(np.arange(5.0)), "x[0] = np.ma.masked"),
+    "dict as attributes": (lambda: Open(a=[1]), "x.a.append(2); x.b = 1"),
+    "list subclass": (lambda: Tagged([1]), "x.tags.append(2); x.more = 1"),
+    "list subclass first field": (lambda: Plain([1]), "x.more = 1"),
+    "pd field": (frame, "x.more = 1"),
+    "pd series name": (lambda: pd.Series([1], name="a"), "x.name = 'b'"),
+    "pd cell": (lambda: pd.DataFrame({"a": [[1], [2]], "b": 1}), "x.loc[0, 'a'].append(5)"),
     "np sort": (lambda: np.array([3, 1.0]), "x.sort()"),
     "np scalar": (lambda: np.array(5.0), "x[...] = 1"),
     "np struct": (lambda: np.zeros(2, dtype=[("a", int)]), "x['a'] = 1"),
@@ -166,11 +230,13 @@ def content(x):
     if isinstance(x, np.random.Generator):
         return repr(x.bit_generator.state)
     if isinstance(x, pd.DataFrame | pd.Series):
-        return x.to_csv(), str(x.dtypes), repr(x.index), repr(x.attrs), x.index.name
+        return x.to_csv(), str(x.dtypes), repr(x.index), repr(x.attrs), x.index.name, getattr(x, "more", None)
     if isinstance(x, pl.DataFrame | pl.Series):
         return repr(x)
     if isinstance(x, np.ndarray):
-        return x.tolist(), x.dtype, x.shape
+        return [content(v) for v in x.tolist()] if x.dtype == object else x.tolist(), x.dtype, x.shape
+    if isinstance(x, Tagged | Plain):
+        return list(x), content(vars(x))
     if isinstance(x, dict):
         return type(x), [(k, content(v)) for k, v in x.items()]
     if isinstance(x, list | tuple | collections.deque):
@@ -225,6 +291,35 @@ def test_reading_is_not_a_change(make):
     calls = Calls(x=make(), mystery=lambda x: None)
     calls("mystery(x)")
     assert calls.undo.list() == [] and str(calls.rewind()) == "Nothing to undo."
+
+
+def test_many_objects_in_cells_do_not_keep_a_frame_from_undo():
+    setting("undo.capture_max", 1_000_000)
+    x = pd.DataFrame({"a": [[i] for i in range(1000)], "n": 0})
+    calls = Calls(x=x)
+    calls("x.loc[0, 'n'] = 5")
+    assert not calls.notes
+    assert "the objects in its cells: " in calls.rewind().not_restored["object x"] and x["n"].sum() == 0
+
+
+def test_what_may_have_changed_unseen_is_named():
+    db, rows = memoryview(b"ab"), iter([1, 2])
+    calls = Calls(db=db, rows=rows, n=0)
+    calls("n = 1")
+    calls("db.release()")
+    calls("rows.__next__()")
+    text = "it may have changed; {}: its content cannot be copied"
+    calls("n = 2")
+    assert calls.rewind().restored == {"object n": "restored"}  # the calls before it are not undone
+    calls("rows.__setstate__(2)")
+    for preview in (True, False):
+        report = calls.undo.rewind(calls.ns, preview=preview)
+        assert report.not_restored == {
+            "object db": text.format("memoryview"),
+            "object rows": text.format("list_iterator"),
+        }
+        assert report.restored.keys() == {"object n"}
+    assert str(calls.rewind()) == "Nothing to undo."
 
 
 def test_names_are_restored_and_new_ones_removed():
@@ -305,6 +400,16 @@ def test_large_arrays_are_copied_only_for_code_that_may_write():
         assert len([image for image in undo._open.images if image.x is a]) == copied, code
 
 
+def test_a_question_holds_the_copy_of_one_object_at_a_time():
+    ns = {name: np.zeros(10**6) for name in "abc"}
+    reading = U.read_code("a[0] = 1; b[0] = 1; c[0] = 1", Guard("manual", None, Rules(), None), ns)
+    tracemalloc.start()
+    assert U.uncovered(reading) == {}
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 10_000_000
+
+
 def test_a_large_frame_is_copied_only_within_the_budget():
     setting("undo.capture_max", 1_000_000)
     df = pd.DataFrame({"a": np.zeros(500_000)})
@@ -322,9 +427,152 @@ def test_what_changed_since_is_kept():
     calls.ns["a"][1] = 7
     calls.ns["n"] = "mine"
     report = calls.rewind()
-    assert report.not_restored == dict.fromkeys(["object rows", "object a", "object n"], CONFLICT_TEXT)
+    assert report.not_restored == dict.fromkeys(["object rows", "object a", "object n"], KEPT)
     assert report.restored == {"object m": "removed (created by the call)"}
     assert calls.ns["rows"] == [1, 2, "mine"] and calls.ns["n"] == "mine"
+
+
+def test_what_the_person_changed_in_a_new_object_is_kept():
+    calls = Calls(df=pd.DataFrame({"a": [1.0, None]}), pd=pd)
+    calls("df = df.dropna(); rows = [1]; settings = {'k': 1}; other = [1]")
+    calls.ns["df"]["note"] = "mine"
+    calls.ns["rows"].append("mine")
+    calls.ns["settings"]["k"] = 2
+    for how, text in (({"preview": True}, TOLD), ({}, KEPT)):
+        report = calls.rewind(**how)
+        kept = dict.fromkeys(["object df", "object rows", "object settings"], text)
+        assert report.not_restored == kept and list(report.restored) == ["object other"]
+    assert list(calls.ns["df"]) == ["a", "note"] and calls.ns["rows"] == [1, "mine"]
+    calls.redo()
+    assert not calls.rewind(force=True).not_restored and "rows" not in calls.ns and list(calls.ns["df"]) == ["a"]
+    calls.ns["df"]["late"] = 1
+    assert calls.redo().not_restored == {"object df": CONFLICT_TEXT}
+
+
+def test_a_new_object_that_a_later_call_changed_is_no_conflict():
+    calls = Calls(pd=pd)
+    first = calls("rows = [1]; df = pd.DataFrame({'a': [1, 2]}); import types")
+    calls("rows.append(2); df['b'] = 1; df.columns = ['c', 'd']")
+    calls("df.index.name = 'i'")
+    for how in ({"preview": True}, {}):
+        assert not calls.rewind(first, **how).not_restored
+    assert not calls.ns.keys() & {"rows", "df"}
+    assert not calls.redo().not_restored and calls.ns["rows"] == [1, 2] and list(calls.ns["df"]) == ["c", "d"]
+
+
+def test_a_change_that_undo_did_not_foresee_is_named():
+    calls = Calls(xs=[1], ys=[1])
+    calls("globals()['xs'].append(2)")
+    assert calls.notes == [f"note: xs was modified without an undo copy ({U.UNSEEN_TEXT})."]
+    assert calls.rewind(preview=True).not_restored.keys() == calls.rewind().not_restored.keys() == {"object xs"}
+    calls("globals()['xs'].append(3); ys.append(2)")
+    assert "object xs" in calls.rewind(preview=True).not_restored
+    report = calls.rewind()
+    assert report.not_restored == {"object xs": U.UNSEEN_TEXT} and report.restored == {"object ys": "restored"}
+
+
+def test_a_new_name_goes_also_when_its_object_changed_in_the_call_that_made_it():
+    calls = Calls(xs=[1])
+    calls("ys = xs; ys.append(2); xs.append(3)")
+    assert calls.rewind().restored.keys() == {"object xs", "object ys"} and calls.ns["xs"] == [1]
+    assert "ys" not in calls.ns
+
+
+def test_objects_that_share_their_content_are_compared_before_one_is_put_back():
+    a = np.arange(4)
+    calls = Calls(a=a, v=a[:2])
+    calls("w = a[1:]; v[0] = 8; a[1] = 9")
+    assert calls.rewind().restored.keys() == {"object a", "object v", "object w"}
+    assert "w" not in calls.ns and a.tolist() == [0, 1, 2, 3]
+    assert not calls.redo().not_restored and calls.ns["w"].tolist() == [9, 2, 3] and a.tolist() == [8, 9, 2, 3]
+    a[1] = 7  # the person's own
+    assert not calls.rewind().restored and a.tolist() == [8, 7, 2, 3]
+
+
+def test_a_name_that_is_assigned_the_same_object_did_not_change():
+    calls = Calls(n=1, i=2, rows=[1])
+    calls("n = 1\nfor i in range(3): pass")
+    calls("rows = 1 / 0", fails=ZeroDivisionError)
+    assert calls.notes == [] and str(calls.rewind()) == "Nothing to undo."
+
+
+def test_an_attribute_that_a_person_added_to_a_list_stays():
+    x = Plain([1])
+    calls = Calls(x=x)
+    calls("x.append(2)")
+    x.note = "mine"
+    assert str(calls.rewind()) == "object x: restored" and x == [1] and x.note == "mine"
+
+
+def test_what_a_person_added_to_a_frame_stays():
+    df = frame()
+    df.note = "mine"
+    calls = Calls(df=df)
+    calls("df['c'] = 1")
+    calls.rewind()
+    assert list(df) == ["a", "b"] and df.note == "mine"
+
+
+def test_other_names_of_a_restored_object_are_not_called_lost():
+    xs, a = [1], np.arange(4)
+    calls = Calls(xs=xs, alias=xs, a=a, v=a[:2])
+    calls("xs.append(2); v[0] = 9; xs[0] = xs[0]; alias[0] = alias[0]")
+    assert calls.notes == [] and calls.undo.list()[0]["lost"] == []
+    assert not calls.rewind().not_restored and a[0] == 0 and xs == [1]
+    calls("xs[0] = xs[0]; alias[0] = alias[0]")
+    assert str(calls.rewind()) == "Nothing to undo."
+
+
+def test_an_array_that_the_call_made_larger_gets_its_shape_back():
+    calls = Calls(a=np.arange(4))
+    calls("a.resize(6, refcheck=False); a[:] = 9")
+    assert not calls.rewind().not_restored and calls.ns["a"].tolist() == [0, 1, 2, 3]
+
+
+def test_the_inside_of_pyptr_is_not_copied(box):
+    from pyptr._gateway import peter
+    from pyptr._providers.fake import fake
+
+    big = np.zeros(5)
+    child = peter("a", ns={"big": big}, model=fake(["one", "two"]))
+    calls = Calls(child=child)
+    calls("child('again')")
+    assert not calls.undo._done or calls.undo._done[-1].images == []
+    calls("n = 1; child('again')")
+    messages = list(child.messages)
+    report = calls.rewind()
+    assert "its own rewind()" in report.not_restored["object child"] and child.messages == messages
+
+
+def test_settings_of_the_process_are_named_and_the_folder_is_put_back(box, monkeypatch):
+    monkeypatch.setenv("ZZ", "0")
+    (box / "sub").mkdir()
+    calls = Calls(os=os)
+    try:
+        calls("os.environ['ZZ'] = '1'; os.chdir('sub')")
+        lost = {"environment variables ZZ": "undo does not cover it"}
+        for how in ({"preview": True}, {}):
+            report = calls.rewind(**how)
+            assert report.not_restored == lost and list(report.restored) == ["working directory"]
+        assert Path.cwd() == box
+        assert not calls.redo().not_restored and Path.cwd() == box / "sub"
+        os.chdir(box / "..")
+        assert calls.rewind().not_restored["working directory"] == KEPT and Path.cwd() == box.parent
+    finally:
+        os.chdir(box)
+
+
+def test_undo_leaves_the_folder_that_the_person_works_in(box):
+    calls = Calls(os=os)
+    calls("os.makedirs('new/sub'); open('new/sub/f', 'w').close()")
+    os.chdir("new/sub")
+    try:
+        for how in ({"preview": True}, {}):
+            report = calls.rewind(**how)
+            assert list(report.not_restored.values()) == [U.INSIDE_TEXT] * 2
+        assert not Path("f").exists() and Path.cwd() == box / "new/sub"
+    finally:
+        os.chdir(box)
 
 
 def test_rewind_to_a_checkpoint_and_redo():
@@ -378,6 +626,10 @@ def test_objects_of_the_person_are_not_kept_alive_by_a_new_name():
     del calls.ns["m"]
     gc.collect()
     assert gone() is None
+
+
+def test_preimage_takes_its_object_by_position():
+    assert str(inspect.signature(preimage)).startswith("(obj: 'Any', /)")
 
 
 def test_preimage_by_type_and_by_name():
@@ -443,7 +695,7 @@ def tree_of(root):
         "import shutil; shutil.move('a.txt','d/a.txt'); shutil.copytree('d','d2')",
         "import pathlib; p=pathlib.Path('a.txt'); p.write_text('x'); p.unlink(); p.write_text('y')",
         "import zipfile; z=zipfile.ZipFile('a.zip','w'); z.write('a.txt'); z.close(); zipfile.ZipFile('a.zip').extractall('d')",
-        "import subprocess; subprocess.run(['sed','-i.bak','s/old/new/','a.txt'])",
+        "import subprocess; subprocess.run('sed -i.bak s/old/new/ a.txt; rm a.txt.bak', shell=True)",
         "import subprocess; subprocess.run('cp b.txt a.txt; mv b.txt c.txt', shell=True)",
         "import os; os.system('echo hi > a.txt; echo x > new.txt')",
         "import sqlite3; c=sqlite3.connect('n.sqlite'); c.execute('create table t(a)'); c.close()",
@@ -486,7 +738,7 @@ def test_later_edits_are_left_alone_and_named(box):
     calls("open('a.txt','w').write('agent'); open('b.txt','w').write('agent')")
     (box / "a.txt").write_text("the user's own edit")
     report = calls.rewind()
-    assert report.not_restored == {"file a.txt": CONFLICT_TEXT}
+    assert report.not_restored == {"file a.txt": KEPT}
     assert report.restored == {"file b.txt": "removed (created by the call)"}
     assert (box / "a.txt").read_text() == "the user's own edit" and not (box / "b.txt").exists()
 
@@ -543,10 +795,33 @@ def test_kept_files_go_with_their_checkpoint(box):
         calls("x = 1\ndel x\ny = object()")
     assert not [p for p in folder.rglob("*") if p.is_file()]
     del calls
-    import gc
-
     gc.collect()
     assert not folder.exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+@pytest.mark.filterwarnings("ignore:.*fork:DeprecationWarning")
+def test_a_forked_child_that_ends_leaves_the_kept_files(box):
+    (box / "a.txt").write_text("old")
+    calls = Calls()
+    calls("open('a.txt', 'w').write('new')")
+    gc.collect()  # now only `calls` holds the session
+    if not (child := os.fork()):
+        try:
+            calls.undo = None  # it is freed, as at the end of the process
+        finally:
+            os._exit(0)
+    assert os.waitpid(child, 0)[1] == 0
+    assert not calls.rewind().not_restored and (box / "a.txt").read_text() == "old"
+
+
+def test_a_deleted_file_that_has_a_second_name_keeps_its_old_content(box):
+    (box / "a.txt").write_text("old")
+    os.link(box / "a.txt", box / "b.txt")
+    calls = Calls()
+    calls("import os; os.remove('a.txt'); open('b.txt', 'w').write('new')")
+    calls.rewind()
+    assert (box / "a.txt").read_text() == (box / "b.txt").read_text() == "old"
 
 
 def test_a_session_freed_while_agent_code_runs_removes_its_files(box):
@@ -569,7 +844,7 @@ class Writer:
     """Writes as compiled code does: without an audit event."""
 
     def _write(self, path):
-        with trusted():
+        with unseen():
             Path(path).write_text("new")
 
     to_parquet = write_csv = _write
@@ -624,16 +899,32 @@ def test_copies_of_named_files_are_limited(box, monkeypatch):
     assert report.restored["file a.bin"] == "restored" and list(report.not_restored) == ["file b.bin"]
 
 
-def test_an_unnamed_change_is_reported_and_a_new_file_removed(box):
+def test_what_no_word_names_is_reported_and_stays(box):
     (box / "x.h5").write_text("old")
     calls = Calls(df=Writer(), name=lambda n: chr(120 + n) + chr(46) + chr(104) + "5")
     calls("df.to_parquet(name(0)); df.to_parquet(name(1))")
     assert calls.notes == [
-        "note: x.h5 was changed without an undo copy (it was changed by a command or compiled code)."
+        "note: x.h5 was changed without an undo copy (it was changed by a command or compiled code).",
+        f"note: y.h5 was created without an undo copy ({U.APPEARED_TEXT}).",
     ]
     report = calls.rewind()
-    assert report.restored == {"file y.h5": "removed (created by the call)"} and not (box / "y.h5").exists()
-    assert list(report.not_restored) == ["file x.h5"] and (box / "x.h5").read_text() == "new"
+    assert not report.restored and report.not_restored.keys() == {"file x.h5", "file y.h5"}
+    assert (box / "x.h5").read_text() == (box / "y.h5").read_text() == "new"
+
+
+@posix
+def test_undo_removes_of_a_command_only_the_new_files_that_it_names(box):
+    calls = Calls(sys=sys)
+    script = "from pathlib import Path; Path('notes.md').write_text('mine')"  # stands for another program
+    (box.parent / "other.py").write_text(script)
+    calls("""import subprocess
+subprocess.run([sys.executable, '../other.py'])
+subprocess.run("mkdir out; echo 1 > out/a.csv; echo 2 > b.csv; echo 'c.csv'", shell=True)""")
+    assert {"b.csv", "out", "notes.md"} <= {*calls.undo.list()[0]["files"]}
+    report = calls.rewind()
+    assert report.not_restored == {"file notes.md": U.APPEARED_TEXT}
+    assert (box / "notes.md").read_text() == "mine"
+    assert not (box / "out").exists() and not (box / "b.csv").exists() and "c.csv" not in str(report)
 
 
 @posix
@@ -652,9 +943,21 @@ def test_undo_never_removes_what_a_partial_list_missed(box, monkeypatch):
     assert {k: v for k, v in tree_of(box).items() if k[0] == last} == {k: v for k, v in before.items() if k[0] == last}
 
 
+@posix
+def test_a_new_file_that_a_partial_list_sees_is_named(box, monkeypatch):
+    monkeypatch.setattr(U, "SCAN_MAX", 10)
+    (box / "many").mkdir()  # listed after the files beside it
+    for i in range(12):
+        (box / "many" / f"f{i}").touch()
+    calls = Calls(sys=sys)
+    (box.parent / "other.py").write_text("open('new.md', 'w').close()")
+    calls("import subprocess; subprocess.run([sys.executable, '../other.py'])")
+    assert calls.notes == [f"note: new.md was created without an undo copy ({U.APPEARED_TEXT})."]
+
+
 def test_undo_never_removes_a_file_somebody_else_made(box):
     def user_saves():
-        with trusted():
+        with unseen():
             Path("notes.txt").write_text("mine")
 
     calls = Calls(user_saves=user_saves)
@@ -773,6 +1076,282 @@ def test_one_object_that_cannot_be_put_back_does_not_stop_the_rest():
     assert calls.ns["rows"] == [1] and "read-only" in report.not_restored["object a"]
 
 
+def test_what_a_c_class_with_attributes_holds_is_named():
+    a, b = socket.socketpair()
+    dice = random.Random(1)
+    calls = Calls(a=a, dice=dice)
+    calls("a.close(); dice.note = 1; dice.random()")
+    b.close()
+    report = calls.rewind()  # a class of C code can look like one made by a `class` statement
+    assert report.not_restored.keys() == {"object a", "object dice"} and not report.restored
+
+
+def picture(figure):
+    data = io.BytesIO()
+    figure.savefig(data, format="rgba", dpi=30)
+    return data.getvalue()
+
+
+def line_plot():
+    figure = pytest.importorskip("matplotlib.figure").Figure()
+    axes = figure.subplots()
+    axes.plot([1, 2, 3])
+    axes.scatter([0, 1], [1, 2])
+    return figure
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "axes.plot([9, 1, 1]); axes.set_xlabel('X')",
+        "axes.grid(True); axes.tick_params(labelsize=20)",
+        "axes.lines[0].set_ydata([5, 5, 9]); axes.legend(['new'])",
+        "axes.scatter([1, 5], [3, 9], c=[1, 2]); figure.savefig(io.BytesIO(), dpi=50)",
+        "axes.clear()",
+        "axes.collections[0].set_color('red')",
+    ],
+)
+@pytest.mark.parametrize("shown", [False, True])
+def test_a_figure_drawn_after_the_call_is_restored(code, shown, capsys):
+    before = picture(line_plot())
+    figure = line_plot()
+    calls = Calls(figure=figure, axes=figure.axes[0], io=io)
+    if shown:
+        picture(figure)
+    calls(code)
+    after = picture(figure)
+    assert after != before
+    for force in (False, True):
+        report = calls.rewind(force=force)
+        assert set(report.restored.values()) == {"restored"} and not report.not_restored
+        assert picture(figure) == before
+        assert not calls.redo().not_restored and picture(figure) == after
+    calls.rewind()
+    del report
+    gc.collect()
+    assert capsys.readouterr().err == ""  # no callback of a transform that is gone fails
+
+
+def image_plot(figure):
+    figure.subplots().imshow([[1, 2], [3, 4]])
+
+
+def shared_plots(figure):
+    left, right = figure.subplots(1, 2, sharey=True)
+    left.plot([1, 2, 3])
+    right.plot([5, 9])
+
+
+def contour_plot(figure):
+    figure.colorbar(figure.subplots().contourf([[1, 2], [3, 4]]))
+
+
+@pytest.mark.parametrize("plot", [image_plot, shared_plots, contour_plot])
+@pytest.mark.parametrize("code", ["axes.twinx().plot([9, 1])", "figure.delaxes(axes)", "figure.clear()"])
+def test_which_plots_share_an_axis_is_restored(plot, code):
+    kind = pytest.importorskip("matplotlib.figure").Figure
+    plot(figure := kind())
+    plot(other := kind())
+    calls = Calls(figure=figure, axes=figure.axes[0])
+    calls(code)
+    assert not calls.rewind().not_restored and picture(figure) == picture(other)
+
+
+def projected_plot(projection):
+    figure = pytest.importorskip("matplotlib.figure").Figure()
+    if projection == "polar":
+        figure.add_subplot(projection="polar").plot([1, 2], [3, 4])
+        return figure
+    axes = figure.add_subplot(projection="3d")
+    axes.plot([1, 2], [3, 4], [5, 6])
+    axes.scatter([1, 2, 1], [3, 4, 4], [5, 6, 5], c=[1, 2, 3])
+    axes.bar3d([1], [3], [5], 0.2, 0.2, 0.2)
+    return figure
+
+
+@pytest.mark.parametrize(
+    ("projection", "code"),
+    [
+        ("3d", "axes.set_title('Z'); axes.set_xlabel('u'); axes.set_ylabel('a long label')"),
+        ("3d", "axes.view_init(80, 10); axes.lines[0].set_color('red')"),
+        ("3d", "axes.collections[0].set_alpha(0.2); axes.collections[1].set_facecolor('red')"),
+        ("3d", "axes.tick_params(labelsize=20)"),
+        ("polar", "axes.set_xlim(0, 2)"),
+        ("polar", "axes.grid(False)"),
+        ("polar", "axes.clear()"),
+        ("polar", "axes.set_facecolor('yellow'); axes.spines['polar'].set_visible(False)"),
+        ("polar", "axes.set_xticks([1, 2], ['a', 'b'])"),
+        ("3d", "axes.set_xticks([1, 2])"),
+    ],
+)
+@pytest.mark.parametrize("shown", [False, True])
+def test_a_plot_with_a_projection_drawn_after_the_call_is_restored(projection, code, shown):
+    before = picture(projected_plot(projection))
+    figure = projected_plot(projection)
+    calls = Calls(figure=figure, axes=figure.axes[0])
+    if shown:
+        picture(figure)
+    calls(code)
+    after = picture(figure)
+    assert after != before
+    assert not calls.rewind().not_restored and picture(figure) == before
+    assert not calls.redo().not_restored and picture(figure) == after
+
+
+def test_what_a_person_changed_in_a_3d_plot_since_is_kept():
+    figure = projected_plot("3d")
+    axes = figure.axes[0]
+    calls = Calls(axes=axes)
+    calls("axes.set_xlabel('u'); axes.lines[0].set_color('red'); axes.collections[1].set_alpha(0.5)")
+    axes.xaxis.label.set_rotation(45)  # drawing turns only a long label
+    axes.lines[0].set_marker("o")
+    axes.collections[1].set_facecolor("green")
+    picture(figure)
+    assert calls.rewind().not_restored == {"object axes": f"only in part: {KEPT}"}
+    assert (axes.get_xlabel(), axes.xaxis.label.get_rotation(), axes.lines[0].get_marker()) == ("u", 45, "o")
+    assert axes.collections[1].get_alpha() == 0.5
+
+
+def test_a_figure_that_the_call_made_goes_also_when_it_was_drawn():
+    calls = Calls(Figure=pytest.importorskip("matplotlib.figure").Figure)
+    calls("figure = Figure(); axes = figure.subplots(); line = axes.plot([1, 2])[0]; title = axes.set_title('t')")
+    picture(calls.ns["figure"])
+    assert not calls.rewind().not_restored and not calls.ns.keys() & {"figure", "axes", "line", "title"}
+
+
+def test_an_axis_of_dates_is_restored():
+    def plot():
+        figure = pytest.importorskip("matplotlib.figure").Figure()
+        figure.subplots().plot(pd.date_range("2020-01-01", periods=3).to_pydatetime(), [1, 2, 3])
+        return figure
+
+    figure = plot()
+    calls = Calls(figure=figure)
+    calls("figure.axes[0].set_xticks([0, 1], ['p', 'q'])")
+    picture(figure)
+    assert not calls.rewind().not_restored and picture(figure) == picture(plot())
+
+
+def test_what_a_person_changed_in_a_figure_since_is_kept():
+    figure = line_plot()
+    axes = figure.axes[0]
+    calls = Calls(axes=axes)
+    calls("axes.set_title('new'); axes.set_ylim(0, 50)")
+    axes.set_xlabel("mine")  # another part than those of the call
+    picture(figure)
+    assert not calls.rewind(preview=True).not_restored
+    axes.set_title("mine")
+    axes.set_ylim(0, 7)
+    picture(figure)
+    assert calls.rewind().not_restored == {"object axes": f"only in part: {KEPT}"}
+    assert (axes.get_title(), axes.get_xlabel(), axes.get_ylim()) == ("mine", "mine", (0, 7))
+    calls("axes.grid(True)")
+    axes.xaxis.majorTicks[0].label1.set_rotation(45)
+    assert calls.rewind().not_restored and axes.xaxis.majorTicks[0].label1.get_rotation() == 45
+    calls("axes.lines[0].set_color('red')")
+    axes.lines[0].set_ydata([9, 9, 9])
+    assert calls.rewind().not_restored == {"object axes": f"only in part: {KEPT}"}
+
+
+def test_a_title_that_a_person_moved_since_is_kept():
+    figure = line_plot()
+    calls = Calls(axes=(axes := figure.axes[0]))
+    calls("axes.set_title('new')")
+    picture(figure)
+    axes.title.set_x(0.2)
+    picture(figure)
+    assert calls.rewind().not_restored == {"object axes": f"only in part: {KEPT}"}
+    assert axes.title.get_position()[0] == 0.2
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "axes.xaxis.majorTicks[0].label1.set_color('red')",
+        "axes.get_yticklabels()[0].set_color('red')",
+        "axes.lines[0].set_ydata([3e7, 4e7, 9e7])",
+        "axes.clear()",
+    ],
+)
+@pytest.mark.parametrize(("big", "scale"), [(1, "linear"), (1e7, "linear"), (1e7, "log")])
+def test_ticks_and_offsets_that_drawing_makes_after_the_call_are_no_change(code, big, scale):
+    def plot():
+        figure = pytest.importorskip("matplotlib.figure").Figure()
+        axes = figure.subplots()
+        axes.plot([big, 2 * big, 3 * big])
+        axes.set_yscale(scale)
+        axes.minorticks_on()
+        return figure
+
+    figure = plot()
+    calls = Calls(axes=figure.axes[0])
+    calls(code)
+    after = picture(figure)
+    assert not calls.rewind().not_restored and picture(figure) == picture(plot())
+    assert not calls.redo().not_restored and picture(figure) == after
+
+
+def test_a_line_follows_the_scale_that_a_redo_brings_back():
+    figure = line_plot()
+    figure.axes[0].set_yscale("log")
+    before = picture(figure)
+    calls = Calls(axes=figure.axes[0])
+    calls("axes.set_yscale('linear')")
+    after = picture(figure)
+    assert not calls.rewind().not_restored and picture(figure) == before
+    assert not calls.redo().not_restored and picture(figure) == after
+
+
+def test_an_object_that_is_restored_except_for_a_part_is_named_so():
+    calls = Calls(x=Point(1, [ValueError("a")]))
+    calls("x.x = 2")
+    assert calls.rewind().not_restored["object x"].startswith("only in part: it may have changed; ValueError: ")
+    assert calls.ns["x"].x == 1
+
+
+def test_a_tensor_with_its_gradient():
+    torch = pytest.importorskip("torch")
+    x = torch.ones(3, requires_grad=True)
+    calls = Calls(x=x)
+    calls("x.sum().backward()")
+    calls("x.sum().backward()")  # adds to the gradient in place
+    calls("x.requires_grad_(False); x[0] = 5")
+    assert calls.rewind().restored == {"object x": "restored"} and x.requires_grad and x.tolist() == [1, 1, 1]
+    assert calls.rewind().restored and x.grad.tolist() == [1, 1, 1]
+    assert calls.rewind().restored and x.grad is None
+    assert calls.redo().restored and x.grad.tolist() == [1, 1, 1]
+    y = torch.ones(3)
+    calls = Calls(y=y, x=torch.ones(3, requires_grad=True))
+    calls("y.mul_(x)")
+    assert y.requires_grad and calls.rewind().restored and not y.requires_grad
+
+
+@pytest.mark.parametrize("view", [lambda x: x.conj(), lambda x: x[:1].conj().imag, lambda x: x[:1].real])
+def test_a_view_of_a_complex_tensor(view):
+    torch = pytest.importorskip("torch")
+    x = view(torch.ones(3, dtype=torch.complex64))
+    before = x.tolist()
+    calls = Calls(x=x)
+    calls("x.add_(1)")
+    assert calls.rewind().restored == {"object x": "restored"} and x.tolist() == before
+
+
+def test_a_tensor_that_was_resized():
+    torch = pytest.importorskip("torch")
+    x = torch.ones(3)
+    calls = Calls(x=x)
+    calls("x.resize_(5); x.fill_(9)")
+    assert calls.rewind().restored == {"object x": "restored"} and x.tolist() == [1, 1, 1]
+    assert calls.redo().restored and x.tolist() == [9] * 5
+
+
+def test_a_sparse_tensor_is_named():
+    torch = pytest.importorskip("torch")
+    calls = Calls(x=torch.eye(2).to_sparse())
+    calls("x.mul_(3)")
+    assert calls.rewind().not_restored == {"object x": "it may have changed; Tensor: a sparse tensor is not copied"}
+
+
 def test_an_object_with_compiled_content_is_named():
     class Text(collections.abc.Iterator):
         def __next__(self):
@@ -787,7 +1366,7 @@ def test_none_of_the_person_is_kept_when_the_new_object_is_gone():
     calls = Calls(Model=Model)
     calls("m = Model()")
     calls.ns["m"] = None
-    assert calls.rewind().not_restored == {"object m": CONFLICT_TEXT} and calls.ns["m"] is None
+    assert calls.rewind().not_restored == {"object m": KEPT} and calls.ns["m"] is None
 
 
 @posix
@@ -831,6 +1410,12 @@ def test_a_file_is_changed_also_when_its_copy_cannot_be_stored(box, monkeypatch)
 # ---- how a rewind goes
 
 
+def test_a_report_shows_itself_as_its_text():
+    calls = Calls()
+    calls("n = 1")
+    assert repr(calls.rewind()) == "object n: removed (created by the call)"
+
+
 def test_force_puts_back_what_changed_since(box):
     (box / "a.txt").write_text("old")
     calls = Calls(x=1, y=[1])
@@ -857,7 +1442,7 @@ def test_a_preview_tells_what_a_rewind_does(box):
     told = calls.rewind(first, preview=True)
     assert calls.ns == ns and calls.ns["y"] == [1, 2, 3] and (box / "a.txt").read_text() == "newer"
     did = calls.rewind(first)
-    assert told.not_restored == did.not_restored == {"object w": CONFLICT_TEXT}
+    assert told.not_restored == {"object w": TOLD} and did.not_restored == {"object w": KEPT}
     assert told.checkpoints == did.checkpoints and told.restored.keys() == did.restored.keys()
     assert told.restored["object z"] == "would be removed" and told.restored["file a.txt"] == "would be restored"
     assert calls.ns["y"] == [1] and (box / "a.txt").read_text() == "old" and not (box / "b.txt").exists()
@@ -913,8 +1498,6 @@ calls.undo.position = 7
 calls("import os; os.rename('d', 'e')")
 calls("y = 1")
 """
-    import subprocess
-
     (box / "a.txt").write_text("old")
     (box / "d").mkdir()
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=box)
@@ -945,6 +1528,20 @@ def test_files_of_an_earlier_process_outside_the_project_need_a_yes(box, tmp_pat
         assert outside.read_text() == text
 
 
+def test_the_notes_of_a_later_version_with_more_in_a_row_are_read(box, tmp_path):
+    (box / "a.txt").write_text("old")
+    keep = tmp_path / "undo" / "s1"
+    first = Calls(keep)
+    first("open('a.txt', 'w').write('new')")
+    note = keep / "1" / "undo.json"
+    row = json.loads(note.read_text())
+    row["files"] = [[*file, "more"] for file in row["files"]]
+    note.write_text(json.dumps(row))
+    later = Calls(keep)
+    assert [call["files"] for call in later.undo.list()] == [["a.txt"]]
+    assert not later.rewind().not_restored and (box / "a.txt").read_text() == "old"
+
+
 def test_what_a_kept_folder_holds_is_limited(box, tmp_path):
     keep = tmp_path / "undo" / "s1"
     (box / "small.txt").write_text("old")
@@ -957,12 +1554,103 @@ def test_what_a_kept_folder_holds_is_limited(box, tmp_path):
     calls("import os; os.remove('small.txt'); os.remove('large.bin')")
     assert not old.exists(), "nobody used it for long"
     del calls
-    import gc
-
     gc.collect()
     report = Calls(keep).rewind()
     assert (box / "small.txt").read_text() == "old" and not (box / "large.bin").exists()
     assert "undo.capture_max" in report.not_restored["file large.bin"]
+
+
+def test_what_a_killed_process_changed_is_known_later(box, tmp_path):
+    keep = tmp_path / "undo" / "s1"
+
+    def die():
+        raise KeyboardInterrupt  # so that the call has no end
+
+    for name in "abc":
+        (box / f"{name}.csv").write_text("old")
+    calls = Calls(keep, die=die)
+    calls.undo.position = 4
+    with pytest.raises(KeyboardInterrupt):
+        calls("""import os
+os.remove('b.csv'); open('c.csv', 'r+').close()
+with open('a.csv', 'w') as file: file.write('half')
+die()""")
+    for how, text in (({}, "half"), ({"force": True}, "old")):
+        later = Calls(keep)
+        (row,) = later.undo.list()
+        assert row["files"] == ["b.csv", "a.csv"] and later.undo.places == {1: 4}
+        report = later.rewind(**how)
+        assert (box / "a.csv").read_text() == text and (box / "b.csv").read_text() == "old"
+        assert report.not_restored == ({} if how else {"file a.csv": KEPT})
+        later.redo()
+    later.rewind(force=True)
+    assert Calls(keep).undo.list() == []
+    assert not list(keep.rglob("*.jsonl"))
+
+
+def test_a_file_that_a_killed_process_renamed_is_moved_back(box, tmp_path):
+    keep = tmp_path / "undo/s1"
+    (box / "a").write_text("mine")
+    calls = Calls(keep)
+    calls.undo.before(calls.ns, "", label="", turn=1)
+    calls.undo.save_file(box / "a", to=box / "b")
+    os.rename("a", "b")  # and nothing comes after it
+    later = Calls(keep)
+    assert later.rewind().not_restored == {"file b": KEPT}
+    later.redo()
+    assert not later.rewind(force=True).not_restored
+    assert (box / "a").read_text() == "mine" and not (box / "b").exists()
+
+
+def test_the_list_of_a_running_call_goes_when_it_ends(box, tmp_path):
+    calls = Calls(tmp_path / "undo/s1")
+    calls("open('a', 'w').close()")
+    calls("open('b', 'w').close(); import os; os.remove('b'); x = 1")
+    calls("open('b', 'w').close(); os.remove('b')")
+    assert not list(tmp_path.rglob("*.jsonl")) and len(list(tmp_path.rglob("undo.json"))) == 1
+
+
+@posix
+def test_restored_files_have_the_owner_they_had(box, monkeypatch):
+    for name in ("a", "b", "d/c"):
+        (box / name).parent.mkdir(exist_ok=True)
+        (box / name).write_text("old")
+    os.symlink("a", box / "l")
+    calls, given = Calls(), []
+    calls("import os; open('a', 'w').write('new'); [os.remove(p) for p in ('b', 'd/c', 'l')]; os.rmdir('d')")
+    mine = os.lstat(box).st_uid
+    monkeypatch.setattr(os, "chown", lambda path, *owner, **how: given.append((Path(path).name[:1], owner[0])))
+    assert not calls.rewind().not_restored
+    assert sorted(given) == [(name, mine) for name in "abcdl"]
+
+
+@posix
+@pytest.mark.skipif(os.name != "nt" and os.geteuid() == 0, reason="root may read everywhere")
+def test_a_folder_that_cannot_be_read_is_no_obstacle(box, tmp_path):
+    (tmp_path / "undo/s1").mkdir(parents=True)
+    for closed in ("undo/s1", "undo"):
+        (tmp_path / closed).chmod(0)
+        try:
+            assert Calls(tmp_path / "undo/s1").undo.list() == []
+        finally:
+            (tmp_path / closed).chmod(0o700)
+
+
+def test_an_undo_history_that_nobody_holds_is_freed_at_once(box):
+    import gc
+
+    ns, undo = {"d": [1]}, Checkpoints()
+    gc.disable()
+    try:
+        undo.before(ns, "d.append(1)", label="", turn=1)
+        undo.save_file(box / "f")
+        ns["d"].append(1)
+        undo.after(ns)
+        gone = weakref.ref(undo)
+        del undo
+        assert gone() is None
+    finally:
+        gc.enable()
 
 
 def test_a_damaged_folder_is_no_obstacle(box, tmp_path):
@@ -970,6 +1658,7 @@ def test_a_damaged_folder_is_no_obstacle(box, tmp_path):
     for id, text in enumerate(("", "[]", '{"turn": 1}', '{"files": [[1]], "objects": [], "place": 0}'), start=1):
         (keep / str(id)).mkdir(parents=True)
         (keep / str(id) / "undo.json").write_text(text)
+    (keep / "4" / "undo.json").rename(keep / "4" / "undo.jsonl")
     calls = Calls(keep)
     assert calls.undo.list() == [] and calls("x = 1") == 5
 
@@ -1007,7 +1696,7 @@ def test_a_rewind_that_left_something_can_be_forced_after_a_redo(box):
     for _ in range(2):
         left = calls.rewind().not_restored
         assert left.keys() == {"object d", "object n", "file f", "file secret.env"}
-        assert list(left.values()).count(CONFLICT_TEXT) == 3
+        assert list(left.values()).count(KEPT) == 3
         calls.redo()
     assert not calls.rewind(force=True).not_restored.keys() - {"file secret.env"}
     assert calls.ns["d"] == {"a": 1} and calls.ns["n"] == 1 and (box / "f").read_text() == "0"
@@ -1029,7 +1718,7 @@ def test_a_preview_tells_what_a_rewind_of_several_calls_does(box):
         assert len(calls.undo.list()) == 3 and calls.ns["x"] == 2 and (box / "f").read_text() == "2"
         assert "unless it was changed between" in told.restored["object d"]
         done = calls.rewind(first)
-        assert told.restored.keys() == done.restored.keys() and told.not_restored == done.not_restored
+        assert told.restored.keys() == done.restored.keys() and told.not_restored.keys() == done.not_restored.keys()
         assert done.not_restored.keys() == ({"object x", "file f", "file g"} if mine else set())
 
 
@@ -1054,6 +1743,48 @@ def test_an_interrupted_question_leaves_the_call_and_the_redo(box, tmp_path):
         calls.redo(confirm=leave)
     assert not calls.redo(confirm=lambda path: True).not_restored
     assert calls.ns["d"] == [1, 2] and calls.ns["y"] == 1 and outside.read_text() == "new"
+
+
+def test_a_ctrl_c_while_things_move_waits_for_the_end_of_the_call(box):
+    (box / "f").write_text("old")
+    calls = Calls(d=[1], e=[1], n=1)
+    pressing = True
+
+    class Pressed(list):
+        def clear(self):
+            if pressing:
+                signal.raise_signal(signal.SIGINT)
+            super().clear()
+
+    calls.ns["d"] = Pressed([1])
+    first = calls("d.append(2); e.append(2); n = 2; open('f', 'w').write('new')")
+    calls("y = 1")
+    with pytest.raises(KeyboardInterrupt):
+        calls.rewind(first)
+    assert calls.ns["d"] == calls.ns["e"] == [1] and calls.ns["n"] == 1 and (box / "f").read_text() == "old"
+    assert calls.undo.list() == [] and "y" not in calls.ns
+    with pytest.raises(KeyboardInterrupt):
+        calls.redo()
+    pressing = False
+    calls.redo()
+    assert calls.ns["d"] == calls.ns["e"] == [1, 2] and calls.ns["y"] == 1 and (box / "f").read_text() == "new"
+    assert not calls.rewind(first).not_restored
+
+
+def test_a_ctrl_c_leaves_the_caller_the_report_of_what_moved():
+    class Pressed(list):
+        def clear(self):
+            signal.raise_signal(signal.SIGINT)
+            super().clear()
+
+    calls = Calls(d=Pressed([1]), e=[1])
+    first, second = calls("e.append(2)"), calls("d.append(2)")
+    for change in (lambda **how: calls.rewind(first, **how), calls.redo) * 2:
+        report = U.RewindReport()
+        with pytest.raises(KeyboardInterrupt):
+            change(report=report)
+        assert report.checkpoints == [second] and report.restored == {"object d": "restored"}
+    assert calls.ns["d"] == calls.ns["e"] == [1, 2] and [c["id"] for c in calls.undo.list()] == [first, second]
 
 
 @posix
@@ -1082,15 +1813,13 @@ def test_kept_files_are_never_links(box, tmp_path):
 
 
 def test_forged_notes_stop_nothing(box, tmp_path):
-    import json
-
     path = str(box / "q")
     for n, entry in enumerate([
-        [path, "weird", "", [33188, 1, 1], None],
-        [path, "symlink", "\0", [41453, 1, 1], None],
-        [path, "moved", "\0", None, None],
-        ["a\0b", "absent", "", None, None],
-        [str(box / ".pyptr/settings.json"), "symlink", "x", [41453, 1, 1], None],
+        [path, "weird", "", [33188, 1, 1], None, [0, 0]],
+        [path, "symlink", "\0", [41453, 1, 1], None, None],
+        [path, "moved", "\0", None, None, None],
+        ["a\0b", "absent", "", None, None, None],
+        [str(box / ".pyptr/settings.json"), "symlink", "x", [41453, 1, 1], None, None],
     ]):  # fmt: skip
         folder = tmp_path / f"undo/s{n}"
         (folder / "1").mkdir(parents=True)
@@ -1100,6 +1829,22 @@ def test_forged_notes_stop_nothing(box, tmp_path):
         calls.rewind(preview=True)
         calls.rewind()
         assert os.listdir(box) == [".git"] or not os.path.lexists(box / ".pyptr/settings.json"), entry
+
+
+@posix
+@pytest.mark.skipif(os.name != "nt" and os.geteuid() == 0, reason="root may write everywhere")
+@posix
+def test_a_file_in_a_protected_folder_is_restored_in_place(box):
+    (box / "d").mkdir()
+    (box / "d/f").write_text("old text")
+    (box / "d").chmod(0o500)
+    try:
+        calls = Calls()
+        calls("open('d/f', 'w').write('new')")
+        assert calls.rewind().restored == {"file d/f": "restored"} and (box / "d/f").read_text() == "old text"
+        assert calls.redo().restored == {"file d/f": "restored"} and (box / "d/f").read_text() == "new"
+    finally:
+        (box / "d").chmod(0o700)
 
 
 @posix

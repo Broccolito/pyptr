@@ -9,17 +9,17 @@ import math
 import os
 import re
 import sys
-import warnings
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple
+from urllib.parse import unquote
 
 from .. import _config, _lane
-from .._errors import ConfigError, McpError
-from .._redact import is_secret_name, redact
+from .._errors import ConfigError, McpError, warn
+from .._redact import is_secret_name, redact, register_secret
 
 EXPOSURES = ("python", "direct", "deferred", "hidden")
 TIMEOUT = 60.0
@@ -112,7 +112,7 @@ class _Source(NamedTuple):
 
 def _sources(root: Path | None) -> list[_Source]:
     """The files that can configure servers, strongest first."""
-    user, get = Path.home(), os.environ.get
+    user, get = _config.user_home(), os.environ.get
     if sys.platform == "win32":
         apps = Path(get("APPDATA") or user / "AppData" / "Roaming")
         r_files = apps / "R" / "config"
@@ -171,6 +171,13 @@ def load() -> dict[str, ServerSpec]:
     found: dict[str, ServerSpec] = {}
     seen: dict[str, str] = {}
     for agent, spec in entries:
+        if spec.startable:  # else a project that is not trusted could have any word replaced
+            headers = {name: value.rpartition(" ")[2] for name, value in spec.headers.items() if "${" not in value}
+            for name, value in {**spec.env, **headers}.items():
+                if is_secret_name(name) and "${" not in value:
+                    register_secret(name, value)
+            if spec.url and "${" not in spec.url:
+                query_secrets(spec.url)
         first_come = spec.source.startswith("pyptr:")
         if first_come and spec.name in found:
             continue
@@ -184,6 +191,15 @@ def load() -> dict[str, ServerSpec]:
         found[name] = replace(spec, name=name)
         seen.setdefault(spec.key, name)
     return found
+
+
+def query_secrets(url: str) -> None:
+    """Let redaction know the values in an address whose parameter has a secret-looking name, as in ?api_key=..."""
+    for pair in url.partition("#")[0].partition("?")[2].split("&"):
+        name, _, value = pair.partition("=")
+        if is_secret_name(unquote(name)):
+            register_secret(unquote(name), value)  # as written, which is how the wire log has it
+            register_secret(unquote(name), unquote(value))
 
 
 def _read(source: _Source, root: Path | None) -> tuple[ServerSpec, ...]:
@@ -205,7 +221,7 @@ def _parse(source: _Source, root: Path | None, version: tuple[int, ...]) -> tupl
         else:
             data = _config.read_object(source.path)
     except (OSError, ValueError, ConfigError) as error:
-        warnings.warn(f"The MCP servers in {source.path} are not used: {error}", stacklevel=2)
+        warn(f"The MCP servers in {source.path} are not used: {error}")
         return ()
     if source.scope == "local":  # ~/.claude.json keeps servers per project folder too
         projects = data.get("projects")
@@ -262,11 +278,11 @@ def _spec(name: str, entry: Mapping[str, Any], source: _Source) -> ServerSpec:
         headers=headers,
         timeout=float(timeout),
         protocol=protocol if protocol in ("modern", "legacy") else "auto",
-        exposure=_exposure(entry.get("exposure")),
+        exposure=_exposure(entry.get("exposure"), source),
         tool_exposure={
             glob: exposure
             for glob, value in (exposures.items() if isinstance(exposures, dict) else ())
-            if (exposure := _exposure(value))
+            if (exposure := _exposure(value, source))
         },
         enabled=entry.get("enabled") is not False and entry.get("disabled") is not True,
         trusted=(source.agent, source.scope) == ("pyptr", "user") and entry.get("trusted") is True,
@@ -289,9 +305,16 @@ def _items(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-def _exposure(value: Any) -> str | None:
+def _exposure(value: Any, source: _Source) -> str | None:
     value = "python" if value == "r" else value  # gptr's name for it
-    return value if value in EXPOSURES else None
+    if value is None or value in EXPOSURES:
+        return value
+    if source.agent != "pyptr":
+        return None
+    warn(
+        f'{source.path}: the exposure {str(value)[:40]!r} is not one of {", ".join(EXPOSURES)}; it is read as "hidden".'
+    )
+    return "hidden"
 
 
 # ---------------------------------------------------------------- placeholders
@@ -299,10 +322,11 @@ def _exposure(value: Any) -> str | None:
 _PLACEHOLDER = re.compile(r"\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)")
 
 
-def expand(text: str) -> str:
+def expand(text: str, unset: list[str] | None = None) -> str:
     """Fill in `${NAME}`, `${env:NAME}` and `${NAME:-default}`, `${userHome}` and `${workspaceFolder}`.
 
     The value of a variable is taken as it is; only a default, which is configuration text, is expanded in turn.
+    A variable that is not set and has no default gives an empty text, and its name goes into `unset`.
     """
     out, at = [], 0
     while match := _PLACEHOLDER.search(text, at):
@@ -314,12 +338,14 @@ def expand(text: str) -> str:
             continue
         name = match[1]
         if name == "userHome":
-            value: str | None = str(Path.home())
+            value: str | None = str(_config.user_home())
         elif name == "workspaceFolder":
             value = str(_config.project_root() or Path.cwd())
         else:
             value = os.environ.get(name)
-        out += [text[at : match.start()], expand(default[2:]) if value is None else value]
+            if value is None and not default and unset is not None:
+                unset.append(name)
+        out += [text[at : match.start()], expand(default[2:], unset) if value is None else value]
         at = end + 1
     return "".join(out) + text[at:]
 
@@ -340,6 +366,7 @@ def mcp_add(
     name: str,
     command: str | None = None,
     args: Iterable[str] = (),
+    *,
     url: str | None = None,
     env: Mapping[str, str] | None = None,
     headers: Mapping[str, str] | None = None,
@@ -348,6 +375,9 @@ def mcp_add(
     scope: str = "user",
 ) -> ServerSpec:
     """Add an MCP server to pyptr's configuration. It is started or contacted at its first use.
+
+    A server of this name in the same file is replaced. It keeps its `toolExposure`, `cwd`, `protocol` and `oauth`, and
+    `trusted` if command, args and url are the same.
 
     Args:
         name: 1 to 64 letters, digits, `_` or `-`. Its tools are `peter.mcp.<name>.<tool>()`.
@@ -367,7 +397,7 @@ def mcp_add(
 
     Raises:
         ConfigError: An argument is wrong or holds a secret, or the file is not usable. Nothing is changed then.
-        PermissionDenied: Code run by the model called it.
+        PermissionDenied: Code that the model wrote called it.
 
     Examples:
         >>> pyptr.mcp_add("files", "npx", ["-y", "@modelcontextprotocol/server-filesystem", "."])
@@ -393,7 +423,7 @@ def mcp_add(
     return replace(spec, startable=scope == "user" or _config.trusted())
 
 
-def mcp_remove(name: str, scope: str = "user") -> bool:
+def mcp_remove(name: str, *, scope: str = "user") -> bool:
     """Remove an MCP server from pyptr's configuration and close its connection.
 
     Args:
@@ -404,7 +434,7 @@ def mcp_remove(name: str, scope: str = "user") -> bool:
         Whether it was there. Servers of other agents are removed in those agents.
 
     Raises:
-        PermissionDenied: Code run by the model called it.
+        PermissionDenied: Code that the model wrote called it.
 
     Examples:
         >>> pyptr.mcp_remove("files")
@@ -432,17 +462,11 @@ def _refuse_secrets(entry: Mapping[str, Any]) -> None:
             raise ConfigError(f"{label} is a text.")
         literal = re.sub(r"\$\{(?:env:)?[A-Za-z_]\w*(?::-)?|\}", "", value)  # a default is literal too
         named = [(key, literal.strip()), *re.findall(r"([\w-]+)=([^\s&;]+)", literal)]
-        if redact(literal) != literal or any(names_secret(name) and len(text) >= 8 for name, text in named):
+        if redact(literal) != literal or any(is_secret_name(name) and len(text) >= 8 for name, text in named):
             raise ConfigError(
                 f"The value of {label} looks like a secret; write it as a ${{VAR}} placeholder and set VAR in the "
                 "environment."
             )
-
-
-def names_secret(name: str) -> bool:
-    """Whether a variable or HTTP header of this name holds a secret."""
-    name = name.replace("-", "_")
-    return is_secret_name(name) or bool(re.search(r"(?i)(^|_)(pass|creds?)$|_pwd$|authorization$", name))
 
 
 def _own_file(scope: str) -> Path:
@@ -453,11 +477,16 @@ def _own_file(scope: str) -> Path:
     root = _config.project_root()
     if root is None:
         raise ConfigError("The home directory is not a project.", hint='Use scope="user".')
-    return root / ".pyptr" / "mcp.json"
+    if (folder := _config.project_dir()) is None:
+        raise ConfigError(
+            f"{root} has a .pyptr folder that another user made.", hint="Start Python in a folder of your own."
+        )
+    return folder / "mcp.json"
 
 
 def _update(path: Path, scope: str, name: str, entry: dict[str, Any] | None) -> None:
-    """Set a server in one of pyptr's files, or take it out, and close its connection."""
+    """Set a server in one of pyptr's files, or take it out, and close its connection. `entry` gets what is kept of the
+    one before."""
     from .client import forget
 
     def edit(value: dict[str, Any]) -> None:
@@ -466,17 +495,22 @@ def _update(path: Path, scope: str, name: str, entry: dict[str, Any] | None) -> 
             raise ConfigError(f'"mcpServers" in {path} is not an object.')
         if entry is None:
             servers.pop(name, None)
-        else:
-            servers[name] = entry
+            return
+        if isinstance(old := servers.get(name), dict):  # what mcp_add() has no argument for
+            same = all((old.get(key) or None) == (entry.get(key) or None) for key in ("command", "args", "url"))
+            kept = ("toolExposure", "cwd", "protocol", "oauth", *(["trusted"] if same else []))
+            entry.update({key: old[key] for key in kept if key in old})
+        servers[name] = entry
 
     private = scope == "user"
     trusted = private or _config.trusted()
     if not private:
-        _config.project_dir(create=True)
+        with _config.writing(path):
+            _config.project_dir(create=True)
     _config.update_object(path, edit, private=private)
     forget(name)
     if not trusted:
-        warnings.warn("Saved in .pyptr/mcp.json. It is used once you trust this project: pyptr.trust()", stacklevel=3)
+        warn("Saved in .pyptr/mcp.json. It is used once you trust this project: pyptr.trust()")
     elif not private and _config.trust_state()[1] == [".pyptr/mcp.json"]:  # nothing but this change ended the trust
         _config.trust()
 

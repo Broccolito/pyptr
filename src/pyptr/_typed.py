@@ -5,10 +5,22 @@ from __future__ import annotations
 import functools
 import weakref
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol
 
 
-def typed(default: Callable[..., Any]) -> Any:
+class Typed[**P, R](Protocol):
+    """What `typed` makes."""
+
+    __wrapped__: Callable[P, R]
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R: ...
+
+    def register[F: Callable[..., Any]](self, *classes: type | str) -> Callable[[F], F]: ...
+
+    def find(self, cls: type) -> Callable[..., R]: ...
+
+
+def typed[**P, R](default: Callable[P, R]) -> Typed[P, R]:
     """Make `default` a function that dispatches on the class of its first argument.
 
     Like `functools.singledispatch`, but `register` also takes names, so a method for a pandas or
@@ -49,8 +61,9 @@ def typed(default: Callable[..., Any]) -> Any:
         return add
 
     @functools.wraps(default)
-    def call(x: Any, *args: Any, **kwargs: Any) -> Any:
+    def call(x: Any, /, *args: Any, **kwargs: Any) -> Any:
         return find(type(x))(x, *args, **kwargs)
 
-    call.register, call.find = register, find  # type: ignore[attr-defined]
-    return call
+    made: Any = call
+    made.register, made.find = register, find
+    return made

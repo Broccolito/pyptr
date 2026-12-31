@@ -7,23 +7,24 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import itertools
 import json
 import os
 import re
 import secrets
-import signal
-import sys
 import textwrap
 import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager, suppress
+from contextlib import AbstractContextManager, nullcontext, suppress
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from . import _config, _lane, _text
+from . import _config, _lane, _text, _workspace
 from ._errors import ConfigError, PermissionDenied
 from ._redact import redact
-from ._types import Message, Text, Usage, message_from_json
+from ._types import Message, Text, message_from_json
+from ._undo import whole
 
 if TYPE_CHECKING:
     from ._replaying import Recording
@@ -46,6 +47,19 @@ _WHY = {
 UNDONE, REPLACED = "Undone", "Replaced by a later run"
 _OFF = {UNDONE: {"undone": True}, REPLACED: {"undone": True, "replaced": True}}  # as the metadata says it
 _CHANGED = {True: "The code above changed", False: "A file tool changed"}
+
+# HTML that a front end can neither run nor fetch from: tables and marked text. The whole text has to match.
+_TAGS = (
+    "table|thead|tbody|tfoot|tr|th|td|caption|colgroup|col|div|span|p|br|hr|b|i|em|strong|small|code|pre|sub|sup"
+    "|h[1-6]|ul|ol|li"
+)
+_CSS = r"(?:(?!@import)[^<\"\\&(])*+"  # no bracket: no url(), image-set() or expression(). No &: no hidden bracket
+_ATTRIBUTE = rf'\s+(?:(?:class|border|colspan|rowspan|scope|align|valign|halign)="[^"<>]*+"|style="{_CSS}"|scoped)'
+_PLAIN_HTML = re.compile(
+    rf"(?:[^<>]++|<style(?:\s+scoped)?>{_CSS}</style>|</?(?:{_TAGS})(?:{_ATTRIBUTE})*+\s*/?>)*+", re.IGNORECASE
+)
+_MOST_HTML = 200_000  # characters
+_ACTIVE = ("application/javascript", "application/x-javascript", "text/javascript", "image/svg+xml")
 
 
 # ---------------------------------------------------------------- text
@@ -108,16 +122,31 @@ def _short(text: str, lines: int) -> str:
     return _text.middle(text, lines * _LINE_TOKENS)[0]
 
 
+def _harmless(mime: str, x: Any) -> Any:
+    """A part of a rich output as it is recorded: None when a front end could run it, or fetch something for it."""
+    if mime == "text/html":
+        return x if isinstance(x, str) and len(x) <= _MOST_HTML and _PLAIN_HTML.fullmatch(x) else None
+    if mime == "text/markdown":
+        return defang(x) if isinstance(x, str) else None
+    return None if mime in _ACTIVE else x
+
+
 def _outputs(outputs: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The outputs of a call as they are recorded: long texts are cut."""
+    """The outputs of a call as they are recorded: long texts are cut, and nothing in them can run or fetch."""
     lines = _config.get("record_outputs")
     kept: list[dict[str, Any]] = []
     for output in outputs if lines else ():
         output = dict(output)
         if "text" in output:  # a secret may have been printed in pieces
             output["text"] = _short(redact(output["text"]), lines)
-        elif plain := output.get("data", {}).get("text/plain"):
-            output["data"] = output["data"] | {"text/plain": _short(plain, lines)}
+        elif "data" in output:
+            safe = ((mime, _harmless(mime, x)) for mime, x in output["data"].items())
+            data = {mime: x for mime, x in safe if x is not None}
+            if plain := data.get("text/plain"):
+                data["text/plain"] = _short(plain, lines)
+            if not data:
+                continue
+            output["data"] = data
         kept.append(output)
     return kept
 
@@ -215,17 +244,23 @@ def _load(path: Path) -> dict[str, Any]:
     """The JSON of a notebook.
 
     Raises:
-        ConfigError: It is not a notebook of format 4.
+        ConfigError: It is not a notebook of format 4, or a recording in a format of a later pyptr.
     """
+    book: Any = None
     try:
         book = json.loads(path.read_text(encoding="utf-8-sig"))
         cells = book["cells"]
         whole = isinstance(cells, list) and all(isinstance(x["metadata"], dict) and x["cell_type"] for x in cells)
-        if book["nbformat"] == 4 and whole:
-            return book
+        fits = book["nbformat"] == 4 and whole
     except (ValueError, LookupError, TypeError, RecursionError):
-        pass
-    raise ConfigError(f"{path} is not a Jupyter notebook of format 4.")
+        fits = False
+    if not fits:
+        raise ConfigError(f"{path} is not a Jupyter notebook of format 4.")
+    n = about(book).get("format") if isinstance(book.get("metadata"), dict) else None
+    if isinstance(n, int) and n > 1:
+        hint = "Update pyptr to read it or to add to it."
+        raise ConfigError(f"{path} was recorded by a newer pyptr (format {n}).", hint=hint)
+    return book
 
 
 class _Book:
@@ -234,18 +269,25 @@ class _Book:
     def __init__(self, path: Path, info: Mapping[str, Any]) -> None:
         self.path, self.info = path, info
         self.gone: dict[str, Any] = {}  # cells that `undo()` changed, as they were
-        code = [cell["source"] for cell in read(path) if cell["cell_type"] == "code"] if path.exists() else []
-        self.imported = any(_IMPORT in source for source in code)
+        cells = read(path) if path.exists() else []
+        self.ids = {cell["id"] for cell in cells}
+        code = [cell for cell in cells if cell["cell_type"] == "code"]
+        # a recorded call may be taken back or replaced, and its import with it
+        self.imported = any(_IMPORT in cell["source"] for cell in code if about(cell).get("kind") != "code")
 
     def add(self, cells: Iterable[Cell], before: str | None = None) -> None:
-        """Append cells, or put them before the cell with an id; and before the first that uses `peter` its import."""
+        """Append cells, or put them before the cell with an id; and before the first that uses `peter` its import.
+
+        Cells that are put before others get their own: the import that is there may come after them.
+        """
         new: list[Cell] = []
         for cell in cells:
-            if not self.imported and cell["cell_type"] == "code" and _uses_peter(cell["source"]):
+            if (before or not self.imported) and cell["cell_type"] == "code" and _uses_peter(cell["source"]):
                 new.append(_code("import", _IMPORT))
                 self.imported = True
             new.append(cell)
         if new:
+            self.ids.update(cell["id"] for cell in new)
             self.append(new, before)
 
     def append(self, cells: list[Cell], before: str | None) -> None:
@@ -273,18 +315,30 @@ class _Notebook(_Book):
         if self.tail and not before:
             self._number(cells)
             new = "".join(f",\n  {_json(_wire(cell), 2)}" for cell in cells).encode()
+            end = None
             with suppress(OSError), open(self.path, "r+b") as file:
-                file.seek(-len(self.tail), os.SEEK_END)
-                if file.read() == self.tail:
-                    file.seek(-len(self.tail), os.SEEK_END)
-                    file.write(new + self.tail)
-                    return
+                start = file.seek(-len(self.tail), os.SEEK_END)
+                end = start if file.read() == self.tail else None
+            if end is not None:
+                try:
+                    self._put(end, new + self.tail)
+                except OSError:  # the disk is full: what was there before stays whole
+                    self._put(end, self.tail)
+                    raise
+                return
         book = self._book()  # it is new, or an editor saved it meanwhile: take what is there
         self._number(cells)
         old = book["cells"]
         at = next((n for n, cell in enumerate(old) if before and cell.get("id") == before), len(old))
         old[at:at] = map(_wire, cells)
         self._save(book)
+
+    def _put(self, at: int, data: bytes) -> None:
+        """Let the file go on with this from a place, and end there."""
+        with open(self.path, "r+b") as file:
+            file.seek(at)
+            file.write(data)
+            file.truncate()
 
     def undo(self, ids: set[str], why: str) -> None:
         self._change(ids, lambda cell: _wire(_undone(_joined(cell), why)))
@@ -341,8 +395,13 @@ class _Script(_Book):
             return
         old = self.path.read_text(encoding="utf-8")[-1:] if self.path.exists() else None
         head = "" if old == "\n" else "\n" if old else _HEADS[kind]
-        with open(self.path, "a", encoding="utf-8", newline="") as file:
-            file.write(_encodable(head + text))
+        end = self.path.stat().st_size if old is not None else 0
+        try:
+            with open(self.path, "a", encoding="utf-8", newline="") as file:
+                file.write(_encodable(head + text))
+        except OSError:  # the disk is full: half a cell would break the script
+            os.truncate(self.path, end)
+            raise
 
     def undo(self, ids: set[str], why: str) -> None:
         kind = self.path.suffix
@@ -388,7 +447,7 @@ def _mark(cell: Cell, kind: str) -> str:
 
 def _noted(mark: str) -> dict[str, Any]:
     with suppress(ValueError):
-        found = json.loads(mark[mark.index("{") : mark.rindex("}") + 1])
+        found = _text.json_in(mark)
         if "pyptr" in mark.partition("{")[0]:
             return found
     return {}
@@ -452,16 +511,31 @@ def plain(code: str, fails: bool = False) -> str | None:
     return code
 
 
+def _chunk(text: str) -> Cell:
+    """The cell of a chunk of a Quarto document, with the options at its start that say how it runs."""
+    lines = itertools.takewhile(lambda line: line.startswith("#|"), text.split("\n"))
+    options = {key.strip(): x.strip().lower() for key, _, x in (line[2:].partition(":") for line in lines)}
+    if options.get("eval") == "false":
+        return _markdown("", fence(text, "python"))
+    code = text.removeprefix("#| error: true\n").rstrip("\n")
+    return _code("", code, failed=options.get("error") == "true")
+
+
+def _ink(text: str) -> int:
+    """The characters of a text without its white space, which a formatter of the script may change."""
+    return len("".join(text.split()))
+
+
 def _script_cells(text: str, kind: str) -> list[Cell]:
     first, *rest = _MARKS[kind].split(text)
-    cells = [_code("", chunk[2]) for chunk in _CHUNK.finditer(first)] if kind == ".qmd" else []
+    cells = [_chunk(chunk[2]) for chunk in _CHUNK.finditer(first)] if kind == ".qmd" else []
     if kind == ".py" and any(line.strip() and line[0] != "#" for line in first.split("\n")):
         cells.append(_code("", first.strip("\n")))
     for mark, body in zip(rest[::2], rest[1::2], strict=True):
         noted, body = _noted(mark), body.strip("\n")
         if kind == ".qmd":
             body = re.sub(r"^<!-- (?= +pyptr )", "<!--", body, flags=re.MULTILINE)
-            chunks = [chunk[2].removeprefix("#| error: true\n").rstrip("\n") for chunk in _CHUNK.finditer(body)]
+            chunks = [_chunk(chunk[2]) for chunk in _CHUNK.finditer(body)]
             if noted.get("kind") not in ("code", "import") or noted.get("undone"):
                 cells.append(_markdown("", _CHUNK.sub("", body).strip("\n")))
                 cells[-1]["metadata"]["pyptr"] = noted
@@ -476,10 +550,13 @@ def _script_cells(text: str, kind: str) -> list[Cell]:
                 cells[-1]["metadata"]["pyptr"] = noted
                 continue
             inert = all(row.startswith("#~") for row in rows)
-            chunks = [re.sub("^#~ ?", "", body, flags=re.MULTILINE) if inert else body]
-        for source in chunks:
-            cells.append(_code("", source, failed=kind == ".qmd" and bool(noted.get("failed"))))
-            cells[-1]["metadata"]["pyptr"], noted = noted, {}
+            chunks = [_code("", re.sub("^#~ ?", "", body, flags=re.MULTILINE) if inert else body)]
+        for cell in chunks:
+            cell["metadata"]["pyptr"], noted = noted, {}
+            cells.append(cell)
+    last = about(cells[-1]) if cells else {}
+    if last.get("kind") == "answer" and _ink(cells[-1]["source"]) < last.get("chars", 0):
+        last["kind"] = "text"  # it was cut off while it was written: a call is asked again
     return [cell | {"id": about(cell).get("id", cell["id"])} for cell in cells]
 
 
@@ -491,7 +568,7 @@ def read(path: Path) -> list[Cell]:
     """
     if path.suffix not in (".ipynb", *_MARKS):
         raise ConfigError(f"{path} is not a .ipynb, .py or .qmd file.")
-    if not path.is_file():
+    if not os.path.isfile(path):  # in a closed folder pathlib raises
         raise ConfigError(f"There is no file {path}.")
     if path.suffix == ".ipynb":
         return [_joined(cell) for cell in _load(path)["cells"]]
@@ -505,29 +582,18 @@ def is_recording(cells: Iterable[Cell]) -> bool:
 # ---------------------------------------------------------------- the recorder
 
 _bound: _Book | None = None  # the file of `record()`
-_lock = threading.Lock()  # for `_bound`, which all sessions write
-
-
-@contextmanager
-def _whole() -> Iterator[None]:
-    """A Ctrl-C waits until the block has ended."""
-    before = signal.getsignal(signal.SIGINT)
-    if threading.current_thread() is not threading.main_thread() or not callable(before):
-        yield
-        return
-    pressed: list[Any] = []
-    signal.signal(signal.SIGINT, lambda *args: pressed.append(args))
-    try:
-        yield
-    finally:
-        signal.signal(signal.SIGINT, before)
-        if pressed:
-            before(*pressed[0])
+_lock = _lane.fork_safe(threading.Lock())  # for `_bound`, which all sessions write
 
 
 def _alone(path: Path) -> AbstractContextManager[None]:
-    """No other process writes this file of `record()` meanwhile: two scripts can record in one."""
-    return _config.locked(_config.home() / "cache/recording" / prompt_hash(str(path.resolve())))
+    """No other process writes this recording meanwhile: two scripts can record in one.
+
+    Without a home folder that can be written there is no lock, and the recording goes on.
+    """
+    lock = _config.home() / "cache/recording" / prompt_hash(str(path.resolve()))
+    with suppress(OSError):
+        lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return _config.locked(lock) if os.access(lock.parent, os.W_OK) else nullcontext()
 
 
 def recorder(session: Session) -> Callable[[dict[str, Any]], None] | None:
@@ -551,8 +617,11 @@ class _Recorder:
         self.gone: list[list[tuple[int, str]]] = []  # the places that each undo since the last prompt took, for a redo
         self.old: list[Recording] = []  # turns in the file of `record()` that this one is to replace
         self.above: str | None = None  # the session this one was forked from, until that is noted
+        self.recorded: dict[str, dict[str, list[Cell]]] = {}  # by file: the turns that replayed ones are copied from
+        self.again: dict[str, str] = {}  # a turn that was replayed once more: its first cell, and the recorded one
         self.cost: float | None = 0.0  # of the turn
         self.agents: dict[str, dict[str, Any]] = {}  # sub-agents at work
+        self.ran: set[tuple[str, str]] = set()  # their calls that a replay does again: the session and the call
         self.value: dict[str, Any] | None = None  # what the code that runs gave to `peter.ret()`
         self.done = ""  # the last entry that was taken: after a Ctrl-C it may come again
         self.lost = ""  # why the file of `record()` is no longer written, until that is told
@@ -560,15 +629,15 @@ class _Recorder:
     def __call__(self, entry: dict[str, Any]) -> None:
         if entry["id"] == self.done:
             return
-        with _whole():
+        with whole():
             self._take(entry)
             self.done = entry["id"]
         if self.lost:
             from ._store import live
 
-            text, self.lost = redact(self.lost), ""
+            text, self.lost = self.lost, ""
             if (session := live.get(self.id)) is not None:
-                session.emit("notice", text=text, level="warn")
+                session._notice(text)
 
     def _take(self, entry: dict[str, Any]) -> None:
         kind = entry["type"]
@@ -596,6 +665,49 @@ class _Recorder:
                 self._each(lambda book: None if book is self.book else book.undo(ids, REPLACED))
             self.old = [] if kind == "settle" else self.old
 
+    @cached_property
+    def _theirs(self) -> set[str]:
+        """The cells in the notebooks of what this session was forked from: a replay of this one runs those first."""
+        ids, above = set[str](), [self.above]
+        while above:
+            for path in self.book.path.parent.glob(f"*_{above.pop()}.ipynb"):
+                for cell in read(path):
+                    ids.add(cell["id"])
+                    above += [about(cell)["parent"]] if "parent" in about(cell) else []
+        return ids
+
+    def _copy(self, path: str, id: str, turn: int) -> None:
+        """Take over the cells of a replayed turn: the notebook of a session makes its objects again by itself."""
+        from . import _replaying
+
+        if self._theirs:
+            self._write(self._origin())
+        self.gone, self.above, self.turn = [], None, turn
+        if id not in self.recorded.get(path, {}):
+            self.recorded[path] = _replaying.cells_of(Path(path))
+        gone = self._cell(
+            "note", defang(f"This turn was replayed from {_near(path)}, which does not have it any more.")
+        )
+        where = {"session": self.id, "turn": turn}
+        cells = [
+            cell | {"metadata": cell["metadata"] | {"pyptr": about(cell) | where}}
+            for cell in self.recorded[path].get(id, [gone])
+        ]
+        if id in self.book.ids:  # its cell ran again: a rewind is to take back only one of the two
+            cells = [cell | {"id": _id()} for cell in cells]
+            self.again[cells[0]["id"]] = id
+        self.places += [(self.count, cell["id"]) for cell in cells]
+        with _alone(self.book.path):
+            self.book.add(cells)
+
+    def _origin(self) -> list[Cell]:
+        """The note, once, that a fork goes on from another session."""
+        if not self.above:
+            return []
+        text = f"This session goes on from session {self.above}, which has its own file."
+        note, self.above = self._cell("note", text, parent=self.above), None
+        return [note]
+
     def _cell(self, kind: str, source: str, **more: Any) -> Cell:
         return _markdown(kind, source, session=self.id, turn=self.turn, **more)
 
@@ -603,15 +715,17 @@ class _Recorder:
         match entry["type"]:
             case "message":
                 self.count += 1
-                if entry.get("copied"):  # by a fork, or by a redo
-                    self.turn = entry["turn"]
-                    self._redo([place for gone in self.gone for place in gone if place[0] == self.count])
+                if entry.get("copied"):  # by a fork or a redo, or a turn that was replayed
+                    undone = [place for gone in self.gone for place in gone if place[0] == self.count]
+                    path, id = entry["message"].get("meta", {}).get("recorded", ("", ""))
+                    if id and id not in self._theirs and id not in {self.again.get(cell, cell) for _, cell in undone}:
+                        self._copy(path, id, entry["turn"])
+                    else:
+                        self.turn = entry["turn"]
+                        self._redo(undone)
                     return []
-                self.gone = []
-                note = []
-                if self.above:
-                    text = f"This session goes on from session {self.above}, which has its own file."
-                    note, self.above = [self._cell("note", text, parent=self.above)], None
+                self.gone, self.recorded = [], {}
+                note = self._origin()
                 self.turn = entry["turn"]
                 return [*note, *self._message(entry)]
             case "compact":
@@ -631,14 +745,16 @@ class _Recorder:
         from ._session import is_answer
 
         message = message_from_json(entry["message"])
-        self._spent(message.usage)
+        self._spent(message, self.id)
         if message.role == "assistant":
             text, model = message.text, f"{message.provider}/{message.model}"
             if not is_answer(message):
                 return [self._cell("text", defang(text))] if text.strip() else []
             safe = defang(text) if text.strip() else "*No text.*"
-            quarto = _bound is not None and _bound.path.suffix == ".qmd"  # which changes more of it
-            as_written = {} if safe == text == text.strip() and "\r" not in text and not quarto else {"text": text}
+            suffix = _bound.path.suffix if _bound else ""
+            as_written: dict[str, Any] = {"chars": _ink(text)} if suffix == ".py" else {}  # which shows a cut
+            if safe != text or text != text.strip() or re.search("[\r\0]", text) or suffix == ".qmd":  # it changes more
+                as_written = {"text": text}
             return [self._cell("answer", safe, model=model, cost=self.cost, **as_written)]
         kind = message.meta.get("kind")
         if message.role != "user" or kind in ("operator", "context", "summary"):
@@ -666,8 +782,13 @@ class _Recorder:
         team = kind == "agent_report" and session is not None and session.kind == "team"
         return [self._cell("team" if team else "note", defang(text), **({"cost": self.cost} if team else {}))]
 
-    def _spent(self, usage: Usage | None) -> None:
-        if usage:
+    def _spent(self, message: Message, id: str) -> None:
+        """Add the cost of a message to the turn. A route that runs the tools itself may tell it only with the answer."""
+        from ._store import live
+
+        usage, run = message.usage, getattr(live.get(id), "_run", None)
+        later = message.stop_reason == "tool_use" and getattr(run and run.provider, "runs_tools", False)
+        if usage and not (usage.cost is None and later):
             self.cost = None if self.cost is None or usage.cost is None else self.cost + usage.cost
 
     def _ran(self, entry: dict[str, Any]) -> list[Cell]:
@@ -689,14 +810,17 @@ class _Recorder:
 
     def _changed(self, entry: dict[str, Any], by_code: bool) -> Cell:
         """A note about a file. Code that changed it does so again in a replay; a file tool does not."""
-        path = " ".join(entry["path"].split())  # a line of its own could start a block, and end it in the diff
+        by_code &= "session" not in entry or (entry["session"], entry["call"]) in self.ran
+        near = _near(entry["path"])
+        path = " ".join(near.split())  # a line of its own could start a block, and end it in the diff
         head = defang(f"{_CHANGED[by_code]} `{path}`{'.' if by_code else ', which a replay does not do.'}")
         diff = entry.get("diff", "")
         fold = f"\n\n<details><summary>Diff</summary>\n\n{fence(diff, 'diff')}\n\n</details>" if diff.strip() else ""
-        return self._cell("file", head + fold, path=entry["path"])
+        return self._cell("file", head + fold, path=near)
 
     def _agent(self, entry: dict[str, Any]) -> None:
         """An entry of a sub-agent. Its code is kept in the metadata of one cell: as a cell it would run twice."""
+        from . import _replaying
         from ._session import is_answer
         from ._store import live
 
@@ -704,7 +828,7 @@ class _Recorder:
         work = self.agents.setdefault(id, {"prompt": "", "text": None, "code": []})
         if kind == "message":
             message = message_from_json(entry["message"])
-            self._spent(message.usage)
+            self._spent(message, id)
             if message.role == "user" and message.meta.get("kind") == "prompt":
                 work["prompt"] = _said(message)
             elif message.role == "assistant" and is_answer(message):
@@ -717,6 +841,7 @@ class _Recorder:
             value = {"value": work.pop("value")} if "value" in work else {}
             more = {"failed": entry["status"] == "error", "output": _short(entry["output"], 40)}
             work["code"].append({"source": entry["code"], **more, **value})
+            self.ran.add((id, entry["call"]))
         elif kind == "file":
             self.after.append((entry, None))
         elif kind == "settle" and work["prompt"]:
@@ -725,6 +850,8 @@ class _Recorder:
             roles = getattr(getattr(agent, "parent", None), "members", {})  # in a team it goes by its role
             name = next((role for role, x in roles.items() if x is agent), None) or getattr(agent, "name", None) or id
             work |= {"name": name, "status": entry["status"]}
+            if agent is not None:
+                work |= {"mode": agent.mode, **_replaying.told(agent.settings)}
             quoted = "\n".join(f"> {line}".rstrip() for line in work["prompt"].split("\n"))
             source = defang(f"**Sub-agent {name}** ({entry['status']})\n\n{quoted}\n\n{work['text'] or ''}".rstrip())
             cell = self._cell("agent", source, hash=prompt_hash(work["prompt"]), agent=id, **work)
@@ -761,12 +888,23 @@ class _Recorder:
                         change(bound)
                 except (OSError, ConfigError, ValueError) as error:
                     _bound, self.lost = None, f"{bound.path} is no longer written: {error}"
-        change(self.book)
+        with _alone(self.book.path):
+            change(self.book)
 
 
 def _said(message: Message) -> str:
     """What the person wrote: the last text, after the blocks of context."""
     return next((block.text for block in reversed(message.content) if isinstance(block, Text)), "")
+
+
+def _near(path: str) -> str:
+    """A path as a recording names it: from the project folder, else from ~. The full path would name the account."""
+    given = Path(path)
+    for folder, lead in ((_config.project_root(), ""), (_config.user_home().resolve(), "~/")):
+        for file in (given, given.resolve()):  # both folders are without links
+            if folder and file.is_relative_to(folder):
+                return lead + file.relative_to(folder).as_posix()
+    return path
 
 
 def _attached(message: Message) -> list[str]:
@@ -799,8 +937,7 @@ def _split(code: str, done: int) -> tuple[str, str]:
 
 def open_notebook() -> Path | None:
     """The notebook that this kernel runs, when the front end says so."""
-    shell = getattr(sys.modules.get("IPython"), "get_ipython", lambda: None)()
-    name = os.environ.get("JPY_SESSION_NAME") or getattr(shell, "user_ns", {}).get("__vsc_ipynb_file__")
+    name = os.environ.get("JPY_SESSION_NAME") or getattr(_workspace.shell(), "user_ns", {}).get("__vsc_ipynb_file__")
     return Path(name) if name else None
 
 
@@ -846,8 +983,8 @@ def record(path: str | os.PathLike[str] | Literal[False] | None = None) -> Path 
     before = bound()
     if path is None:
         return before
-    if _lane.in_agent():
-        raise PermissionDenied("Code that the model runs cannot choose where sessions are recorded.")
+    if _lane.by_agent():
+        raise PermissionDenied("Code that the model wrote cannot choose where sessions are recorded.")
     from . import _replaying
 
     new: _Book | None = None
@@ -855,13 +992,19 @@ def record(path: str | os.PathLike[str] | Literal[False] | None = None) -> Path 
         file = Path(path).expanduser().absolute()
         if file.suffix not in (".ipynb", *_MARKS):
             raise ConfigError(f"Cannot record in {file.name}.", hint="Use a file that ends in .ipynb, .py or .qmd.")
-        if not file.parent.is_dir():
+        if not os.path.isdir(file.parent):
             raise ConfigError(f"There is no folder {file.parent}.")
+        needed = [file] if os.path.exists(file) else []
+        if not needed or file.suffix == ".ipynb":  # a notebook is also replaced as a whole
+            needed.append(file.resolve().parent)
+        writes = _config.get("replay") != "replay"  # which only reads: the file may be somebody else's
+        if writes and not all(os.access(path, os.W_OK) for path in needed):
+            raise ConfigError(f"{file} cannot be written.", hint="Choose a file in a folder that you can write in.")
         if is_open(file):
             raise ConfigError(f"{file.name} is the notebook you have open.", hint="Record in another file.")
         if not _config.get("record"):
             raise ConfigError("Recording is off.", hint="Turn it on: pyptr.config(record=True).")
-        if file.exists() and not is_recording(read(file)):
+        if os.path.exists(file) and not is_recording(read(file)):
             raise ConfigError(f"{file.name} exists and is not a pyptr recording.", hint="Choose a new file.")
         import pyptr
 
@@ -883,7 +1026,7 @@ def recordings() -> list[Path]:
 
 
 def export(
-    src: str | os.PathLike[str] | Session, dst: str | os.PathLike[str] | None = None, format: str = "python"
+    src: str | os.PathLike[str] | Session, dst: str | os.PathLike[str] | None = None, *, format: str = "python"
 ) -> Path:
     """Write a recording as a Python script: what ran and was not undone, in order.
 
@@ -899,7 +1042,8 @@ def export(
         The new file.
 
     Raises:
-        ConfigError: `src` is not a recording, `dst` exists, or code in it is not plain Python.
+        ConfigError: `src` is not a recording, `dst` exists or is named as a notebook, or code in it is not plain
+            Python.
 
     Examples:
         >>> pyptr.export("analysis.ipynb", "analysis.py")
@@ -914,6 +1058,8 @@ def export(
         src = src.notebook
     source = Path(src).expanduser()
     target = Path(f"{source.stem}.py") if dst is None else Path(dst).expanduser()
+    if target.suffix.lower() in (".ipynb", ".qmd"):
+        raise ConfigError("export() writes a Python script.", hint="Use a name that ends in .py.")
     cells = read(source)
     if not is_recording(cells):
         raise ConfigError(f"{source.name} is not a pyptr recording.")

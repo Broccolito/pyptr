@@ -1,8 +1,10 @@
 """Descriptions of objects, and their sizes."""
 
 import collections
+import dataclasses
 import datetime
 import enum
+import inspect
 import math
 import os
 import re
@@ -14,8 +16,9 @@ import types
 
 import pytest
 
-from pyptr import _describe
-from pyptr._describe import describe, nbytes, shape_of, size_text
+from pyptr import _describe, _redact, _workspace, peter
+from pyptr import fake as provider
+from pyptr._describe import describe, named, nbytes, shape_of, size_text
 from pyptr._text import tokens
 
 os.environ["MPLCONFIGDIR"] = os.path.join(tempfile.gettempdir(), "pyptr-tests-matplotlib")  # its font cache is slow
@@ -82,6 +85,32 @@ def test_own_objects_and_code():
     assert describe(math).startswith("module math") and "names: " in describe(math)
     exec("def f(a, b=1): pass", ns := {"__name__": "made"})  # its source is not known
     assert describe(ns["f"]) == "function made.f(a, b=1)"
+    assert "\n  1 line:\n" in describe(lambda x: x) and "\n  3 lines:\n" in describe(Model.__init__)
+
+
+def test_the_signature_says_that_the_object_goes_by_position():
+    assert str(inspect.signature(describe, eval_str=True)) == "(obj: Any, /, *, budget: int = 150) -> str"
+
+
+def test_empty_private_fields_leave_room_for_the_others():
+    module = Model()
+    module.__dict__ = {f"_hooks_{i}": {} for i in range(40)} | {"_layers": {"conv1": 1}, "size": None}
+    shown = describe(module)
+    assert "_hooks" not in shown and "\n  _layers: dict of 1: 'conv1'\n  size: None" in shown
+
+
+def test_a_lazy_proxy_is_not_asked_for_its_class():
+    asked = []
+
+    class Proxy:
+        @property
+        def __class__(self):
+            asked.append(1)
+            return Model
+
+    for x in (Proxy(), [Proxy()], {"a": Proxy()}):
+        nbytes(x), shape_of(x)
+    assert not asked
 
 
 def test_large_values_cost_little():
@@ -164,6 +193,12 @@ def test_register(monkeypatch):
     assert describe(Mine()).startswith("test_describe.")
 
 
+def test_the_lines_left_out_are_counted():
+    lines = ["a b c d"] * 3
+    assert _describe._fit([*lines, "x " * 50], 20).endswith("\n... 1 more line")
+    assert _describe._fit([*lines, *["x " * 50] * 2], 20).endswith("\n... 2 more lines")
+
+
 def test_the_budget_holds():
     np, pd = pytest.importorskip("numpy"), pytest.importorskip("pandas")
     objects = [
@@ -193,7 +228,10 @@ def test_numpy():
     assert describe(np.float64(1.5)).startswith("float64: ") and "1.5" in describe(np.float64(1.5))
     days = np.array(["2024-01-01", "NaT", "2024-03-01"], dtype="datetime64[ns]")
     assert "2024-01-01 to 2024-03-01, 33% missing" in describe(days)
-    assert describe(np.array(5)).startswith("ndarray scalar, 8 B")
+    assert describe(np.array(5)) == "ndarray scalar, 8 B, int64\n  5"
+    row = np.zeros(1, dtype=[("a", int)])[0]
+    assert "(0,)" in describe([row])  # its values are in memory
+    assert describe([row.dtype]).endswith("[dtype([('a', '<i8')])]")  # though it has a length
     words = np.array(["word" * 100 + str(i) for i in range(1000)], dtype=object)
     assert nbytes(words) > 400_000
 
@@ -228,6 +266,171 @@ def test_polars_and_arrow():
     assert "ChunkedArray 3" in describe(table["a"]) and nbytes(table) == table.nbytes
 
 
+def test_the_index_of_a_series_is_shown():
+    pd = pytest.importorskip("pandas")
+    assert "\n  index: 'p', 'q'\n" in describe(pd.Series([1, 2], index=["p", "q"]))
+    assert "index" not in describe(pd.Series([1, 2]))
+    levels = pd.MultiIndex.from_product([["a", "b"], [1, 2]], names=["gene", "dose"])
+    assert "\n  index: levels gene, dose\n" in describe(pd.Series(range(4), index=levels))
+    assert "\nindex: levels gene, dose\n" in describe(pd.DataFrame({"v": range(4)}, index=levels))
+
+
+def test_a_share_is_0_or_100_percent_only_when_it_is_exact():
+    assert describe([True] * 999 + [False]).startswith("list of 1,000: 99% True")
+    assert describe([True] + [False] * 999).startswith("list of 1,000: 1% True")
+    assert describe([True] * 9).startswith("list of 9: 100% True")
+    assert describe([False] * 9).startswith("list of 9: 0% True")
+    assert describe([1.0] + [None] * 999).startswith("list of 1,000: 1 to 1, median 1, 99% missing")
+    assert describe([None] * 5000 + [1]).startswith("list of 5,001: about 100% missing")
+
+
+def test_a_lazy_collection_inside_a_container_is_not_asked_for_its_text():
+    asked = []
+
+    class Query:
+        def __repr__(self):
+            asked.append("repr")
+            return "rows"
+
+        def __iter__(self):
+            asked.append("iter")
+            return iter(())
+
+        def __len__(self):
+            asked.append("len")
+            return 0
+
+    q = Query()
+    assert describe([q, q]) == "list of 2: Query\n[<Query>, <Query>]"
+    assert "  'a': [<Query>]" in describe({"a": [q]})
+    assert describe({q: 1}).endswith("<Query>: 1") and describe(q) and not asked
+    peter("go", [q], q, ns={}, model=provider(["Done."]), quiet=True)
+    assert not asked
+
+    @dataclasses.dataclass
+    class Row:
+        n: int
+
+    assert "Row(n=1)" in describe([Row(1)])
+
+    class Mode(enum.Flag):
+        READ = 1
+
+    rows = type("Rows", (list,), {})([q] * 1000)
+    assert describe(rows).endswith("[<Query>, <Query>, <Query>, <Query>, <Query>, <Query>, ...]") and describe([rows])
+    assert describe([type("Bag", (dict,), {})(a=q)]) and not asked
+
+    names = type("Names", (collections.UserList,), {})(["a"])  # these get their __iter__ from the standard library
+    assert "<Mode.READ: 1>" in describe([Mode.READ]) and "['a']" in describe([names])
+
+
+def test_records_and_models_inside_a_list_show_their_fields_though_they_can_be_iterated():
+    pydantic = pytest.importorskip("pydantic")
+    user = pydantic.create_model("User", id=(int, ...), name=(str, ...))(id=1, name="Ann")
+    assert describe([user]) == "list of 1: User\n[User(id=1, name='Ann')]"
+    assert nbytes(user)
+    before = _workspace._signature(user)
+    user.name = "Bea"
+    assert _workspace._signature(user) != before  # a change in place is still seen
+    methods = {"__iter__": lambda self: pytest.fail("it was read"), "__len__": lambda self: pytest.fail("it was read")}
+    # sqlalchemy: the base of Row, and of the RowMapping that `mappings()` gives
+    bases = "sklearn.base.BaseEstimator", "sqlalchemy.engine._py_row.BaseRow"
+    for name in (*bases, "cupy._core.core.ndarray", "jaxlib._jax.ArrayImpl"):
+        base = type(fake(name, **methods))
+        x = type("Mine", (base,), {"__repr__": lambda self: "its text"})()
+        assert describe([x]).endswith("[its text]")
+    plate = type("Plate", (), {**methods, "__repr__": lambda self: "its text"})
+    assert describe([plate()]).endswith("[<Plate>]")
+    describe.register(plate)(lambda x: "a plate")
+    assert describe([plate()]).endswith("[its text]")
+
+
+def test_of_a_large_subclass_of_a_container_only_what_is_shown_gives_its_text():
+    asked = []
+
+    class Item:
+        def __repr__(self):
+            asked.append(1)
+            return "item"
+
+    for base in (list, tuple, collections.deque):
+        many = type("Many", (base,), {})([Item()] * 1000)
+        assert "item, item, item, item, item, item, ..." in describe(many) and describe([many])
+    assert len(asked) < 50
+
+
+def test_the_tags_of_a_web_page_show_their_text():
+    soup = pytest.importorskip("bs4").BeautifulSoup("<p>one</p><p>two</p>", "html.parser")
+    assert describe(soup.find_all("p")) == "ResultSet of 2: Tag\n[<p>one</p>, <p>two</p>]"
+    assert describe([soup.p]) == "list of 1: Tag\n[<p>one</p>]"  # a tag says that it has any attribute
+
+
+def test_a_response_inside_a_list_shows_its_status():
+    answer = pytest.importorskip("requests").Response()
+    answer.status_code = 404
+    assert describe([answer]) == "list of 1: Response\n[<Response [404]>]"  # though its body can be iterated
+
+
+def test_a_relation_inside_a_list_runs_no_query():
+    duckdb = pytest.importorskip("duckdb")
+    read = []
+
+    def seen(x: int) -> int:
+        read.append(x)
+        return x
+
+    con = duckdb.connect()
+    con.create_function("seen", seen, side_effects=True)
+    relation = con.sql("select seen(range::int) as n from range(3)")
+    read.clear()
+    assert "<DuckDBPyRelation>" in describe([relation, relation]) and not read
+
+
+def test_nested_dicts_keep_their_order_and_a_large_set_is_not_sorted():
+    assert describe([[{"b": 1, "a": 2}]]).endswith("[0]: [{'b': 1, 'a': 2}]")
+    compared = []
+
+    class Item(int):
+        def __lt__(self, other):
+            compared.append(1)
+            return int(self) < int(other)
+
+    for kind in (set, frozenset):
+        assert describe([1, kind(map(Item, range(20_000)))]).endswith("...})]" if kind is frozenset else "...}]")
+    assert len(compared) < 40_000
+
+
+def test_the_views_of_a_large_dict_are_not_scanned():
+    asked = []
+
+    class Item:
+        def __repr__(self):
+            asked.append(1)
+            return "item"
+
+    given = dict.fromkeys(range(20_000), Item())
+    for view, some in ((given.keys(), "0, 1"), (given.values(), "item, item"), (given.items(), "(0, item), (1, item)")):
+        assert describe(view).startswith(f"{type(view).__name__}([{some}, ") and describe([view]).endswith(", ...])]")
+    assert len(asked) < 100
+
+
+def test_a_text_under_a_secret_name_is_not_described():
+    for name in ("api_key", "db_password", "token"):
+        for value in ("dilution", b"dilution"):
+            assert named(name, value, budget=150) == f"{name}: [a secret]"
+    assert named("tokens", [1, 2], budget=150) == f"tokens: {describe([1, 2])}"
+    assert named("api_key", 5, budget=150) == "api_key: int: 5" and named("city", "Bern", budget=150).endswith("'Bern'")
+
+
+@pytest.mark.parametrize("size", range(56, 64))
+def test_a_secret_about_as_long_as_the_cut_is_not_shown(size):
+    _redact.register_secret("LAB", value := ("i0VpEBOWfbZAVaBSo63bbH6xnAbnBEoonCrb" * 2)[:size])
+    for text in (value, f"\\\\\n{value}", f"{value}\\\n"):
+        for x in ([text], {"conf": text}, {text: 1}):
+            shown = describe(x)
+            assert value[:12] not in shown and value[-12:] not in shown, shown
+
+
 def test_figures():
     plt = pytest.importorskip("matplotlib.figure")
     figure = plt.Figure()
@@ -235,6 +438,12 @@ def test_figures():
     ax.plot([1, 2])
     ax.set_title("Growth")
     assert describe(figure) == "Figure 6.4 x 4.8 inches, 1 axes\n  axes 0, title 'Growth', draws Line2D"
+
+
+def test_an_image_shows_its_size_and_mode():
+    image = pytest.importorskip("PIL.Image").new("RGB", (640, 480))
+    assert shape_of(image) == "640 x 480 RGB"
+    assert "'photo': Image 640 x 480 RGB" in describe({"photo": image})
 
 
 def fake(name, **fields):
@@ -266,7 +475,7 @@ def test_packages_that_are_not_installed():
         X=np.zeros((2, 3)),
         obs=pd.DataFrame({"cell": ["a", "b"]}),
         var=pd.DataFrame(index=[1, 2, 3]),
-        layers={"raw": 1},
+        layers={None: 1, "raw": 1},  # anndata 0.14 lists X here
         obsm={},
         varm={},
         obsp={},
@@ -277,7 +486,7 @@ def test_packages_that_are_not_installed():
         shown.startswith("AnnData 2 x 3, ")
         and "2 observations, 3 variables\n  X: ndarray float64\n  obs: cell " in shown
     )
-    assert "\n  layers: raw\n  uns: note" in shown
+    assert "\n  layers: raw\n  uns: note" in shown and "layers None" not in _describe.parts_of(data)
     var = types.SimpleNamespace(dims=("t",), dtype="int64")
     ds = fake(
         "xarray.core.dataset.Dataset", sizes={"t": 4}, coords={"t": var}, data_vars={"v": var}, attrs={}, nbytes=64
@@ -337,10 +546,60 @@ def test_tables_on_disk_show_their_columns(tmp_path):
     assert con.fetchall() == [(5,)]  # the person's query is still there
 
 
+def test_a_lazy_frame_whose_server_does_not_answer(monkeypatch):
+    never = threading.Event()
+    monkeypatch.setattr(_describe, "_within", lambda seconds, read, within=_describe._within: within(0.05, read))
+    lazy = fake("polars.LazyFrame", collect_schema=lambda self: never.wait(20))
+    assert describe(lazy) == "LazyFrame: its columns cannot be read now, rows not counted"
+    never.set()
+
+
+def test_the_schema_of_a_lazy_frame_is_read_as_agent_code():
+    from pyptr import _lane
+
+    lazy = fake("polars.LazyFrame", collect_schema=lambda self: {"agent": _lane.in_agent()})
+    with _lane.agent_code():
+        assert "agent True" in describe(lazy)
+
+
+def hdf5(cls, items=None, name="/", **fields):
+    """An object like one of h5py, whose class is a subclass of Group or Dataset, or is one. Reading a value fails."""
+
+    def get(self, key):
+        return items[key] if items is not None else pytest.fail("a value was read")
+
+    methods = {"__getitem__": get, "__iter__": lambda self: iter(items), "__len__": lambda self: len(items)}
+    made = fake(cls, __bool__=lambda self: not fields.get("closed"), **methods)
+    type(made).name = name
+    for field, value in fields.items():
+        setattr(type(made), field, value)
+    return made
+
+
+def test_hdf5_shows_names_shapes_and_types_and_reads_no_value():
+    table = hdf5("h5py._hl.dataset.Dataset", shape=(1000, 20), dtype="float32", chunks=(100, 20))
+    assert shape_of(table) == "1,000 x 20"
+    assert describe(table) == "Dataset 1,000 x 20, float32, chunks 100 x 20, in a file: its values are not read"
+    one = hdf5("h5py._hl.dataset.Dataset", shape=(), dtype="int64", chunks=None)
+    assert describe(one) == "Dataset scalar, int64, in a file: its values are not read"
+    group = hdf5("h5py._hl.group.Group", {"x": table, "sub": hdf5("h5py._hl.group.Group", {}, name="/sub")}, name="/")
+    assert describe(group) == "Group /: 2 entries\n  x: Dataset 1,000 x 20 float32\n  sub: Group"
+    many = hdf5("h5py._hl.group.Group", {f"d{i}": one for i in range(100)}, name="/many")
+    assert len(describe(many, budget=1000).split("\n")) == 32
+
+
+def test_hdf5_of_a_closed_file_is_said_to_be_closed():
+    never = property(lambda self: pytest.fail("a closed object raises"))
+    table = hdf5("h5py.Dataset", closed=True, shape=never, dtype=never, chunks=never)
+    assert describe(table) == "Dataset closed" and describe(hdf5("h5py.Group", closed=True)) == "Group closed"
+
+
 def test_connections_say_how_to_list_the_tables():
     import sqlite3
 
-    shown = describe(sqlite3.connect(":memory:"))
+    con = sqlite3.connect(":memory:")
+    shown = describe(con)
+    con.close()
     assert shown.startswith("sqlite3.Connection: a database.") and shown.endswith("FROM sqlite_master")
 
 
@@ -371,9 +630,6 @@ def test_fitted_models_name_each_coefficient():
 
 
 def test_a_session_is_described_by_what_it_did():
-    from pyptr import fake as provider
-    from pyptr import peter
-
     session = peter("Say hello", ns={}, model=provider(["Hello there."]), quiet=True)
     lines = describe(session).split("\n")
     assert lines[0] == repr(session) and lines[1] == "  answer: 'Hello there.'"
@@ -416,6 +672,27 @@ def test_sizes_of_uneven_containers():
     handle = Model()
     handle.pointer = threading.Lock()
     assert nbytes(handle) is None  # what is behind it is not known
+
+
+def test_sizes_of_what_is_behind_a_class_of_a_package():
+    np = pytest.importorskip("numpy")
+    forest = Model()
+    forest.trees = [[np.random.RandomState(0)]]
+    assert nbytes(forest) is None  # compiled content in a list is as unknown as in an attribute
+    assert nbytes([forest, Model()])
+    forest.trees = [np.int64(1), np.float32(2)]
+    assert nbytes(forest)  # the size of a number is known
+    masked = np.ma.masked_greater(np.arange(1000.0), 5)
+    assert nbytes(masked) == 9000
+    texts = np.array(["x" * 1000, "y" * 1000], dtype=object)
+    assert nbytes(np.ma.masked_array(texts, mask=[True, False])) == nbytes(texts) + 2
+
+    class Matrix(dict):
+        pass
+
+    matrix = Matrix()
+    matrix.items_of_it = {i: float(i) for i in range(1000)}
+    assert nbytes(matrix) > 50_000
 
 
 def test_an_object_that_holds_itself():

@@ -17,6 +17,7 @@ import re
 import shlex
 import site
 import sys
+import sysconfig
 import tempfile
 import threading
 import time
@@ -25,19 +26,20 @@ import warnings
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field, replace
-from functools import cached_property, lru_cache
-from itertools import islice, pairwise, takewhile
+from functools import cached_property, lru_cache, wraps
+from itertools import dropwhile, islice, pairwise, takewhile
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, cast
 from urllib.parse import unquote, urlsplit
 
 from . import _config, _lane, _redact, _registry
 from ._errors import ConfigError, Denied, PermissionDenied, PyptrError
+from ._lane import CODE_PREFIX
 from ._types import Answer, Approval
 
 MODES = ("plan", "manual", "edits", "auto", "yolo")
 LABELS = ("read-only", "local", "mutating", "dangerous", "critical")
-CODE_PREFIX = "<peter-"  # the file name of agent code
+_PYPTR = os.path.dirname(__file__) + os.sep
 
 # ---------------------------------------------------------------- texts
 
@@ -47,7 +49,7 @@ POLICY_TEXT = (
     "Your own policies and rules come next: deny wins, then ask, then allow.",
     "Every mode asks before deleting the project, the home folder, a top-level or temporary folder, a protected file "
     "or a file outside the project that this run did not make, or a path that the shell computes; before leaving the "
-    "project folder; before clearing the namespace; before disk and power commands; before a tool marked critical; and "
+    "project folder; before clearing the namespace; before disk and power commands; and "
     "before connecting after using a secret.",
     "Every mode but yolo asks before changing a disk, a file that configures Python, git, the shell or ssh, or a "
     "plugin, agent, skill or prompt of the project; before changing HOME or a variable from which pyptr takes the key, "
@@ -104,11 +106,15 @@ STOP_TEXT = "Permission denied: approval is needed and no one can answer in this
 BEFORE_TEXT = " Nothing in this call ran."
 DURING_TEXT = " The lines before it have run."
 PLAN_TEXT = "plan mode is read-only: describe this change in your plan instead of performing it"
-RULE_TEXT = "Invalid permission rule: expected a rule such as write(results/**), python(fn:os.remove) or level<=1."
+RULE_TEXT = "Invalid permission rule {!r}: expected a rule such as write(results/**), python(fn:os.remove) or level<=1."
+PATH_RULE_TEXT = (
+    "Invalid permission rule {!r}: a path knows *, ** and ?, not {{a,b}} or [ab]. Write one rule for each alternative; "
+    "? stands for one such character."
+)
 
 # ---------------------------------------------------------------- records
 
-Kind = Literal["read", "write", "delete", "spawn", "net", "chdir", "env", "stdin", "exit", "import", "sql", "tool"]
+Kind = Literal["read", "write", "delete", "spawn", "net", "chdir", "env", "stdin", "exit", "sql", "tool"]
 
 
 @dataclass
@@ -146,7 +152,7 @@ class Risk:
     @property
     def reasons(self) -> list[str]:
         """The parts as text, each once."""
-        return list(dict.fromkeys(map(str, self.rows)))
+        return list(dict.fromkeys(f"[{row.level} {row.kind}] {row}" for row in self.rows))
 
     def __str__(self) -> str:
         return "\n  ".join([f"risk {self.level} ({self.label})", *self.reasons])
@@ -165,7 +171,7 @@ class Row:
     why: str = ""  # why it needs a person
 
     def __str__(self) -> str:
-        return f"[{self.level} {self.kind}] {self.text or self.target}"
+        return self.text or self.target
 
 
 @lru_cache(maxsize=1)
@@ -185,7 +191,7 @@ def table() -> dict[str, Any]:
 _RULE = re.compile(r"(?:level\s*<=\s*([0-4])|(python|sh|sql|read|write|net|mcp)\((.+)\))", re.DOTALL)
 _CATEGORIES = "read|write|delete|spawn|net|chdir|env|stdin|exit|sql|tool|call|object|dynamic|secret|clear"
 _WORDS = {"fn": r"[\w.*]+", "category": f"({_CATEGORIES})", "secret": r"\w+"}
-_FOLD = re.IGNORECASE if sys.platform in ("darwin", "win32") else 0  # file names there ignore case
+_WINDOWS = sys.platform == "win32"
 
 
 def _glob(text: str) -> str:
@@ -202,17 +208,20 @@ class Rule:
 
     def __post_init__(self) -> None:
         if not (match := _RULE.fullmatch(self.text.strip())):
-            raise ConfigError(RULE_TEXT)
+            raise ConfigError(RULE_TEXT.format(_redact.redact(self.text)))
         level, tool, spec = match.groups()
         lists = (rf"{key}: *{word}( *, *{word})* *" for key, word in _WORDS.items())
         valid = {"python": "|".join(lists), "mcp": r"\*|.+\..+"}
         if tool in valid and not re.fullmatch(valid[tool], spec):  # a rule that never matches protects nothing
-            raise ConfigError(RULE_TEXT)
+            raise ConfigError(RULE_TEXT.format(_redact.redact(self.text)))
+        if tool in ("read", "write") and re.search(r"[{[]", spec):
+            raise ConfigError(PATH_RULE_TEXT.format(_redact.redact(self.text)))
         object.__setattr__(self, "_parts", (level, tool, spec))
 
     def matches(self, row: Row, root: Path | None) -> bool:
         """Whether the rule speaks about this part of a call."""
         level, tool, spec = self._parts  # type: ignore[attr-defined]
+        fold = 0 if self.action == "allow" else re.IGNORECASE  # another spelling is never allowed and always caught
         if level is not None:
             return row.level <= int(level)
         kinds = {row.kind, "read"} if row.kind == "secret" and os.path.isabs(row.target) else {row.kind}
@@ -229,7 +238,7 @@ class Rule:
             return any(re.fullmatch(_glob(word), name) for word in words for name in (*row.names, *ends))
         if tool == "sh":
             glob = _glob(spec[:-2]) + "( .*)?" if spec.endswith(" *") else _glob(spec)
-            return any(re.fullmatch(glob, text, re.DOTALL | _FOLD) for text in row.commands)
+            return any(re.fullmatch(glob, text, re.DOTALL | fold) for text in row.commands)
         if tool == "sql":
             return row.kind == "sql" and row.target.upper() in [word.strip().upper() for word in spec.split(",")]
         if tool == "net":
@@ -239,11 +248,12 @@ class Rule:
             return row.target.startswith("mcp__") and bool(re.fullmatch(_glob(spec), f"{server}.{name}"))
         if kinds.isdisjoint(("read",) if tool == "read" else ("write", "delete")):
             return False
-        path, (names, rest) = row.target.replace(os.sep, "/"), _path_glob(spec, root)
-        below = re.escape(path.rstrip("/") + "/")  # to delete or move a folder takes what is in it
-        takes = self.action != "allow" and row.kind == "delete" and bool(path)
+        path, (names, rest) = row.target.replace(os.sep, "/"), _path_glob(spec, str(root or os.getcwd()))
+        below = re.escape(path.removesuffix("/_").rstrip("/") + "/")  # `/_`: something in it, which `find` finds
+        # to delete or move a folder takes what is in it
+        takes = self.action != "allow" and bool(path) and (row.kind == "delete" or path.endswith("/_"))
         return any(
-            re.fullmatch(re.escape(name) + rest, path, _FOLD) or (takes and re.match(below, f"{name}/", _FOLD))
+            re.fullmatch(re.escape(name) + rest, path, fold) or (takes and re.match(below, f"{name}/", fold))
             for name in names
         )
 
@@ -256,12 +266,12 @@ class Rule:
 
 
 @lru_cache(maxsize=256)
-def _path_glob(glob: str, root: Path | None) -> tuple[set[str], str]:
+def _path_glob(glob: str, folder: str) -> tuple[set[str], str]:
     """The names of the folder or file that a glob begins with, and a regular expression for the rest of real paths.
 
-    A glob without a slash is a file name anywhere in the project.
+    A glob without a slash is a file name anywhere in `folder`, the project.
     """
-    base = os.path.realpath(root or os.getcwd()).replace(os.sep, "/").rstrip("/") + "/"
+    base = os.path.realpath(folder).replace(os.sep, "/").rstrip("/") + "/"
     glob = os.path.expanduser(glob)
     if not os.path.isabs(glob):
         glob = base + ("" if "/" in glob else "**/") + glob.removeprefix("./")
@@ -290,7 +300,13 @@ class Rules(list[Rule]):
 
 
 def rules(*, scope: str | None = None) -> Rules:
-    """The permission rules in force, or those of one settings layer."""
+    """The permission rules in force, or those of one settings layer.
+
+    Raises:
+        ConfigError: A settings file cannot be read or holds a value that is not valid, such as a text that is no rule.
+    """
+    if scope is None:
+        _config.check_files()
     out = Rules()
     for action in ("deny", "ask", "allow"):
         for layer, texts in _config.layers(f"permissions.{action}"):
@@ -298,9 +314,11 @@ def rules(*, scope: str | None = None) -> Rules:
                 try:
                     out.append(Rule(text, action, layer))
                 except ConfigError:
-                    warnings.warn(
-                        f"A {action} rule in the {layer} settings is not valid and is not used.", stacklevel=2
-                    )
+                    raise ConfigError(
+                        f"The {action} rule {text!r} in the {layer} settings is not a rule.",
+                        hint="Correct or remove the file. pyptr starts no run with settings it cannot read, because a "
+                        "rule in them would be lost.",
+                    ) from None
     return out
 
 
@@ -314,6 +332,9 @@ def permissions(
 ) -> Rules:
     """Show or change the permission rules.
 
+    Without scope=, a rule is saved in the project's settings (.pyptr/settings.json) and stays for later sessions;
+    scope="session" keeps it for this process only.
+
     A rule is `write(results/**)`, `read(~/data/**)`, `sh(git push*)`, `python(fn:os.remove)`,
     `python(category:net)`, `python(secret:LAB_API_KEY)`, `sql(select)`, `net(*.example.org)`,
     `mcp(github.search_issues)` or `level<=1`.
@@ -326,14 +347,15 @@ def permissions(
         ask: Rules for what a person is asked about.
         deny: Rules for what is refused.
         remove: Rules to take out of the scope.
-        scope: "project" (used once the project is trusted), "user" or "session" (this process).
+        scope: Where a change is kept: "project" (used once the project is trusted), "user" or "session" (this
+            process).
 
     Returns:
         The rules in force.
 
     Raises:
         ConfigError: A rule or the scope is not valid. Nothing is changed then.
-        PermissionDenied: Code run by the model tried to change a rule.
+        PermissionDenied: Code that the model wrote tried to change a rule.
 
     Examples:
         >>> pyptr.permissions(allow="write(results/**)", scope="session")
@@ -372,33 +394,38 @@ def _stored(scope: str, action: str) -> list[str]:
 
 _CONTROL = re.compile(  # files that configure pyptr, git, Python, the shell or ssh
     r"(^|/)(\.pyptr|\.pyptr/(mcp\.json|\.env|SYSTEM\.md|(plugins|agents|skills|prompts)(/.*)?)"
-    r"|\.git/(config|hooks(/.*)?)|\.ssh(/.*)?|(site|user)customize\.py|site-packages/[^/]+\.pth|\.(bashrc|bash_profile|profile|zshrc|zshenv|zprofile)"
+    r"|\.git/(modules/.+/)?(config(\.worktree)?|hooks(/.*)?)|\.gitconfig|\.config/git/.*|\.ssh(/.*)?"
+    r"|(site|user)customize\.py|(site|dist)-packages/[^/]+\.pth"
+    r"|\.(bashrc|bash_profile|bash_login|bash_logout|profile|zshrc|zshenv|zprofile|zlogin|zlogout)|\.config/fish/.*"
     r"|\.ipython/profile_[^/]+/startup/.*)$",
-    _FOLD,
+    re.IGNORECASE,
 )
-_EXTRAS = re.compile(r"(^|/)\.pyptr/(plugins|agents|skills|prompts)(/|$)", _FOLD)  # free to read and to run
+_EXTRAS = re.compile(r"(^|/)\.pyptr/(plugins|agents|skills|prompts)(/|$)", re.IGNORECASE)  # free to read and to run
 _PROTECTED = re.compile(
     r"(^|/)(\.git|\.secrets|\.ssh|\.codex|\.claude|\.aws|\.gnupg)(/|$)"
     r"|(^|/)([^/]*\.env|\.env\.[^/]*|\.netrc|uv\.lock|poetry\.lock)$",
-    _FOLD,
+    re.IGNORECASE,
 )
 _INSTRUCTIONS = re.compile(r"(^|/)((AGENTS|CLAUDE)(\.\w+)?|\.pyptr/[^/]+)\.md$", re.IGNORECASE)  # of later sessions
 _SECRET_FILE = re.compile(
     r"(^|/)([^/]*\.env(\.[\w-]+)?|\.Renviron|\.netrc|_netrc|\.pgpass|\.pypirc|auth\.json|\.?credentials(\.json)?"
+    r"|\.git-credentials|\.npmrc|\.envrc|\.my\.cnf|\.databrickscfg|\.boto|\.s3cfg|kaggle\.json|rclone\.conf"
+    r"|secrets\.toml|kubeconfig|\.config/gh/hosts\.yml|\.?huggingface/token"
     r"|id_(rsa|dsa|ecdsa|ed25519)|[^/]+\.(pem|key|p12|pfx))$"
-    r"|(^|/)(\.ssh|\.aws|\.gnupg|\.kube|\.docker|\.config/gcloud|\.secrets)(/|$)",
-    _FOLD,
+    r"|(^|/)(\.ssh|\.aws|\.gnupg|\.kube|\.docker|\.config/gcloud|\.secrets)(/|$)"
+    r"|^(/var)?/run/secrets(/|$)|^/etc/g?shadow-?$",
+    re.IGNORECASE,
 )
 _PUBLIC = re.compile(  # the name says that it is the public half of a key, or a template without values
     r"\.pub$|(^|[/._-])pub(lic)?[._-]?(key)?\.(pem|key)$|(example|sample|template)\.env$|\.env\.(example|sample|template)$",
-    _FOLD,
+    re.IGNORECASE,
 )
-_SPECIAL = re.compile(_SECRET_FILE.pattern + r"|environ$|^tty$", _FOLD)  # the names the hook looks at closely
-_TRUST_STORE = re.compile(r"/certs/[^/]+\.pem$|(cert|bundle)\.pem$", _FOLD)  # public, in a folder of the system
-_CREDENTIALS = re.compile(r"/(auth\.json|serve/[^/]*)$", _FOLD)
-_DEVICE = re.compile(
-    r"(/dev/(null|zero|full|u?random|std\w+|fd/.*|pt.*|tty.+|shm(/.*)?)|nul|\\\\\.\\nul)$", re.IGNORECASE
-)
+# the names the hook looks at closely
+_SPECIAL = re.compile(_SECRET_FILE.pattern + r"|environ$|^(tty|token|hosts\.yml|g?shadow-?)$", re.IGNORECASE)
+_TRUST_STORE = re.compile(r"/certs/[^/]+\.pem$|(cert|bundle)\.pem$", re.IGNORECASE)  # public, in a folder of the system
+_CREDENTIALS = re.compile(r"/(auth\.json|serve/[^/]*)$", re.IGNORECASE)
+_DEVICE = re.compile(r"(/dev/(null|zero|full|u?random|std\w+|fd/.*|pt.*|tty.+)|nul|\\\\\.\\nul)$", re.IGNORECASE)
+_SHARED = "/dev/shm"  # of Linux: the memory that processes share, as a folder like any other
 _SYSTEM = ("/System", "/Library", "/usr", "/etc", "/opt", "/var/db", "/sys", "/proc", "/bin", "/lib", "/nix")
 _DATA_VOLUME = "/System/Volumes/Data"  # of macOS: every file of a user has a second path below it
 _CACHES = ("~/.cache", "~/Library/Caches", "~/.matplotlib", "~/.config/matplotlib")
@@ -422,7 +449,9 @@ def real_path(path: str, *, link: bool = False) -> str:
             path = os.path.join(os.path.realpath(folder), name)
         else:
             path = os.path.realpath(path)
-        return path.removeprefix(_DATA_VOLUME) if path.startswith(f"{_DATA_VOLUME}/") else path
+        size = len(_DATA_VOLUME)
+        second = sys.platform == "darwin" and path[: size + 1].casefold() == f"{_DATA_VOLUME}/".casefold()
+        return path[size:] if second else path
     except ValueError:
         return path
 
@@ -451,10 +480,14 @@ class Folders:
         self.pyptr = os.path.realpath(_config.home())
         self.settings = os.path.realpath(os.path.join(self.root or self.home, ".pyptr", "settings.json"))
         self.startup = real(env("PYTHONSTARTUP"))
-        self.temps = real(tempfile.gettempdir(), env("XDG_CACHE_HOME"), env("MPLCONFIGDIR"), *_CACHES)
+        temporary = None
+        with suppress(FileNotFoundError):  # a read-only file system may have none
+            temporary = tempfile.gettempdir()
+        self.temps = real(temporary, _SHARED, env("XDG_CACHE_HOME"), env("MPLCONFIGDIR"), *_CACHES)
         packages = site.getsitepackages() if hasattr(site, "getsitepackages") else []
-        self.libraries = (*real(sys.prefix, sys.base_prefix, *packages), sys.prefix, sys.base_prefix)
-        self.readable = (*self.libraries, *real(*_SYSTEM))
+        packages += [sysconfig.get_path(name) for name in ("stdlib", "platstdlib", "purelib", "platlib")]
+        self.libraries = (*real(*packages), *packages)
+        self.readable = (*self.libraries, *real(sys.prefix, sys.base_prefix, *_SYSTEM))
 
     def _below(self, path: str) -> tuple[bool, str]:
         """Whether the path is in the project, and the part that decides: there only what is below its folder."""
@@ -464,11 +497,11 @@ class Folders:
     def of(self, path: str) -> str:
         """pyptr, control, critical, protected, project, temp, library or outside. The first that fits counts."""
         ours, below = self._below(path)
-        fold = str.lower if _FOLD else str
+        fold = str.casefold
         settings = fold(path) == fold(self.settings) or fold(below).endswith("/.pyptr/settings.json")
         if settings or is_inside(fold(path), [fold(self.pyptr)]):
             return "pyptr"
-        disk = path.startswith("/dev/") and not _DEVICE.match(path)
+        disk = path.startswith("/dev/") and not _DEVICE.match(path) and not is_inside(path, [_SHARED])
         if disk or _CONTROL.search(below) or path in self.startup:
             return "control"
         if (
@@ -511,9 +544,11 @@ class Folders:
 # ---------------------------------------------------------------- commands
 
 _SHELL_VARIABLE = re.compile(r"\$\{?(\w+)")
+_VARIABLE = re.compile(r"\$(\w+)|\$\{(\w+)[^}]*\}")
 _STREAM = re.compile(  # the 2 of 2>, and comments
     r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<![^\s;&|(])(?<!\\\s)(?:\d+(?=[<>])|\#[^\n]*)""", re.DOTALL
 )
+_QUOTED_SIGNS = re.compile(r"""^(?:\\|(['"]))([();<>|&`]+)(?(1)\1)$""")
 _SUBSTITUTED = re.compile(r"(?<!\\)\$\((?!\()((?:[^()]|\([^()]*\))*)(?:\)|$)|(?<!\\)`([^`]*)`")  # $(command)
 _INTERPRETER = re.compile(r"python[\d.]*|uvx?|rscript|julia|node|ruby|(ba|z)?sh")
 _HERE_TEXT = re.compile(
@@ -531,7 +566,7 @@ class _Simple(NamedTuple):
 
 def _without_text(here: re.Match[str]) -> str:
     """A command without the text that follows it, unless a shell reads that. The commands inside the text stay."""
-    if _program_in(here[1], table()["shells"]):
+    if _program_in(f"{here[1]} {here[4].partition('|')[2]}", table()["shells"]):  # sh <<E, or cat <<E | sh
         return here[0]
     return " ; ".join([here[1] + here[4], *([] if here[2] else _substituted(here[5]))])
 
@@ -547,9 +582,12 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Iterator[_Simple]
         return
     command = re.sub(r"(?<=\s)\\\n", " ", command)  # one line, written on two
     command = _HERE_TEXT.sub(_without_text, command)
-    command = _STREAM.sub(lambda m: m[1] or "", command).replace("\n", " ; ")
+    # a quoted operator such as the `\(` of `find` is a word: the mark keeps it from the operators below
+    command = _STREAM.sub(lambda m: _QUOTED_SIGNS.sub("'\0\\2'", m[1] or ""), command).replace("\n", " ; ")
     lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&`")
     lexer.whitespace_split, lexer.commenters = True, ""
+    if _WINDOWS:
+        lexer.escape = ""  # a backslash is a part of a path there
     try:
         tokens = list(lexer)
     except ValueError:  # an open quote: read it roughly
@@ -557,18 +595,25 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Iterator[_Simple]
     words: list[str] = []
     writes: list[str] = []
     ahead, before, outer, said = "", cwd, [], ""
+    assigned: set[str] = set()  # the shell gives these variables another value than this process has
     for token in [*tokens, ";"]:
         if token and not set(token) - set("();<>|&`"):
-            ahead = token if set(token) & set("<>") else ""
-            if not ahead and words:
+            ahead = token if set(token) & set("<>") and "(" not in token else ""  # <(command) is no redirect
+            if not ahead and (words or writes):
+                words = _bare(words)
                 opened = list(_opened(words, cwd, writes))
                 yield from opened
-                if said and program_of(opened[0].words) in table()["shells"]:  # echo 'rm x' | sh
+                if said and opened and program_of(opened[0].words) in table()["shells"]:  # echo 'rm x' | sh
                     yield from simple_commands(said, cwd)
-                said = " ".join(words[1:]) if token[0] == "|" and program_of(words) in ("echo", "printf") else ""
-                if words[0] in ("cd", "pushd", "popd"):
+                if token[0] == "|" and program_of(words) in ("echo", "printf"):
+                    said = " ".join(dropwhile(lambda word: word.startswith("-"), words[1:]))
+                    said = said.replace("\\n", "\n").replace("\\t", "\t")
+                elif token[0] != "|" or program_of(words) not in ("cat", "tee"):  # those pass it on
+                    said = ""
+                if program_of(words) in ("cd", "pushd", "popd"):
                     to = words[-1] if len(words) > 1 else "~" if words[0] == "cd" else "-"
                     cwd, before = before if to == "-" else real_path(_joined(cwd, to)), cwd
+                    assigned |= {"PWD", "OLDPWD"}
                 words, writes = [], []
             for sign in token:  # what a subshell does to the folder ends with it
                 if sign == "(":
@@ -576,6 +621,10 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Iterator[_Simple]
                 elif sign == ")" and outer:
                     cwd = outer.pop()
             continue
+        token = token.replace("\0", "")
+        token = _VARIABLE.sub(lambda m: "$" if (m[1] or m[2]) in assigned else m[0], token)  # noqa: B023
+        if found := re.match(r"(\w+)=", token):
+            assigned.add(found[1])
         for inner in _substituted(token):
             yield from simple_commands(inner, cwd)
         if ahead == "<<<" and program_of(words) in table()["shells"]:
@@ -590,13 +639,20 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Iterator[_Simple]
             words.append(token)
 
 
+def _bare(words: list[str]) -> list[str]:
+    """The words from the program on."""
+    while words and (words[0] in (*table()["shell_words"], "function") or re.match(r"\w+=", words[0])):  # X=1 make
+        words = words[2 if words[0] == "function" else 1 :]
+    return words
+
+
 def _opened(words: list[str], cwd: str, writes: list[str]) -> Iterator[_Simple]:
     known = table()
-    while words and re.fullmatch(r"\w+=.*", words[0], re.DOTALL):  # X=1 make
-        words = words[1:]
     name = program_of(words)
     if name == "eval":
         yield from simple_commands(" ".join(words[1:]), cwd)
+    if name == "trap":
+        yield from simple_commands(next((word for word in words[1:] if not word.startswith("-")), ""), cwd)
     if name in known["wrappers"]:
         rest = [
             i
@@ -613,7 +669,7 @@ def _opened(words: list[str], cwd: str, writes: list[str]) -> Iterator[_Simple]:
                 yield _Simple(words[:1], cwd, [])
             return
     if name in known["shells"]:
-        flag = next((i for i, word in enumerate(words) if re.fullmatch(r"-\w*c|/[cC]|-[cC]ommand", word)), None)
+        flag = next((i for i, word in enumerate(words) if re.fullmatch(r"-\w*c|-c\w*|/[cC]|-[cC]ommand", word)), None)
         if flag is not None and len(words) > flag + 1:
             text = " ".join(words[flag + 1 :]) if words[flag].startswith("/") else words[flag + 1]
             yield from simple_commands(text, cwd)
@@ -623,8 +679,9 @@ def _opened(words: list[str], cwd: str, writes: list[str]) -> Iterator[_Simple]:
     if name == "find":
         for i, word in enumerate(words):
             if word in ("-exec", "-execdir", "-ok", "-okdir"):
-                inside = [os.path.join(top, "_") for top in _find_tops(words)]
+                inside = _found(words)
                 if program_of(words[i + 1 :]) not in known["delete"]:  # `$`: somewhere
+                    inside = [os.path.join(top, "_") for top in _find_tops(words)]
                     looked = [
                         re.sub(r"^\*", "_", word).rstrip("*")
                         for option, word in pairwise(words)
@@ -647,7 +704,17 @@ def _program_in(text: str, programs: Iterable[str]) -> bool:
 
 
 def _find_tops(words: list[str]) -> list[str]:
-    return list(takewhile(lambda word: not word.startswith(("-", "(", "!")), words[1:])) or ["."]
+    after = dropwhile(lambda word: re.fullmatch("-[HLPEXdsx]+", word), words[1:])
+    return list(takewhile(lambda word: not word.startswith(("-", "(", "!")), after)) or ["."]
+
+
+_CHOOSING = ("-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-newer", "-mtime", "-mmin", "-size", "-empty")
+
+
+def _found(words: list[str]) -> list[str]:
+    """What a `find` that deletes takes: something in its folders, or without a test that chooses, the folders."""
+    tops = _find_tops(words)
+    return tops if set(words).isdisjoint(_CHOOSING) else [os.path.join(top, "_") for top in tops]
 
 
 def program_of(words: Sequence[str]) -> str:
@@ -657,7 +724,7 @@ def program_of(words: Sequence[str]) -> str:
 def _joined(cwd: str, word: str) -> str:
     """The path a word of a command names. A final `*` stands for the folder's content, so for the folder."""
     path = os.path.expandvars(os.path.expanduser(word.removeprefix("file://")))
-    whole = path == "*" or path.endswith(("/*", "/**"))
+    whole = path.rpartition("/")[2] in ("*", "**")
     return os.path.join(cwd, path.rstrip("*") if whole else path)
 
 
@@ -672,15 +739,21 @@ def _command_rows(command: str | Sequence[str], cwd: str, guard: Guard, *, holds
     secrets = [name for name in _SHELL_VARIABLE.findall(text) if name in os.environ]
     programs = list(simple_commands(command, cwd))
     online = any(program_of(words) in known["network"] for words, _, _ in programs)
-    for words, folder, writes in programs:
-        name, rest, line = program_of(words), words[1:], shlex.join(words)
+    heard = bool(guard.rules or _registry.policies())  # only they speak about files that are read, and about hosts
+    for words, cwd, writes in programs:
+        name, rest, line, folder, configured = program_of(words), words[1:], shlex.join(words), cwd, False
         if name == "git":  # git -C folder push
             while rest and rest[0].startswith("-"):
-                rest = rest[2 if rest[0] in ("-C", "-c") else 1 :]
+                option = rest[0].partition("=")[0]
+                configured |= option in ("-c", "--config-env", "--exec-path")  # it may start any program
+                if option == "-C" and len(rest) > 1:
+                    folder = real_path(_joined(folder, rest[1]))
+                rest = rest[2 if rest[0] in ("-C", "-c", "--config-env") else 1 :]
         commands = tuple(dict.fromkeys((shlex.join([name, *rest]), line)))
         plain = [word for word in rest if not word.startswith("-")]
-        level = _program_level(name, rest, plain)
+        level = max(_program_level(name, rest, plain), 2 * configured)
         ops: list[Op] = []
+        named: list[Row] = []
         if name in known["dumps"] and (
             rest in ([], ["-p"], ["-0"]) or (name == "env" and not {"-i", "--help", "--version"} & set(rest))
         ):
@@ -688,21 +761,48 @@ def _command_rows(command: str | Sequence[str], cwd: str, guard: Guard, *, holds
         if name == "printenv":
             secrets += plain
         if name == "find" and "-delete" in words:
-            ops += _deletes(folder, [os.path.join(top, "_") for top in _find_tops(words)])
+            ops += _deletes(folder, _found(words))
         if name in known["delete"]:
             ops += _deletes(folder, plain)
         elif name in known["move"] and len(plain) > 1:
             ops += _deletes(folder, plain[:-1]) + _writes(folder, plain[-1:], guard)
         elif name in known["copy"] and plain:
-            ops += _writes(folder, plain if name in ("tee", "touch") else plain[-1:], guard)
+            ops += _writes(folder, plain[-1:], guard)
+            if name == "rsync" and any(re.match("--del(ete|$)", word) for word in rest) and not _is_dry(rest):
+                ops += _deletes(folder, plain[-1:])
+        elif name in known["change"]:
+            ops += _writes(folder, dict.fromkeys(x for word in plain for x in (word, word.rpartition("=")[2])), guard)
+        elif name == "git" and plain[:1] == ["clean"] and not _is_dry(rest):
+            kept = [word for option, word in pairwise(rest) if _is_option(option, "-e") or option == "--exclude"]
+            ops += _deletes(folder, [word for word in plain[1:] if word not in kept] or ["."])
+        elif name == "git" and plain[:1] == ["config"] and _sets_config(rest, plain):
+            file = {"--global": "~/.gitconfig", "--system": "/etc/gitconfig"}
+            ops += _writes(folder, [next((file[word] for word in rest if word in file), ".git/config")], guard)
+        changes = name != "find" and _has_writing_option(name, rest, plain)  # what `find` starts has rows of its own
+        script = _script(name, rest, plain)
         for option, word in zip(["", *rest], rest, strict=False):  # any word may name a file that configures something
-            key = option == "-i" and name in known["network"]  # ssh reads it for itself
-            if ("/" in word or "." in word) and not key:
-                for op in _writes(folder, [word.rpartition("=")[2]], guard):
+            if option == "-i" and name in known["network"]:  # ssh reads the key for itself
+                continue
+            urls = re.findall(r"\w+://[^\s'\"<>()]+", word)
+            is_host = name in known["network"] and word in plain and (name != "rsync" or ":" in word)
+            for host in (urls or [word] * is_host) if heard else ():
+                with suppress(ValueError):  # it is no host
+                    named.append(Row(0, "net", _host(host), commands=commands, text=line))
+            for path in _targets(folder, [word.rpartition("=")[2]]):
+                real = real_path(path)
+                if heard and os.path.lexists(path):
+                    target = guard.places.judged(path, real, read=True)
+                    named.append(Row(0, "read", target, commands=commands, text=line))
+                if "/" in word or "." in word:
+                    op = Op("write", guard.places.judged(path, real))
                     runs = _INTERPRETER.fullmatch(name) and _EXTRAS.search(op.target.replace(os.sep, "/"))
                     op.kind = "write" if level and not runs else "read"  # `python .pyptr/skills/x/run.py`
-                    named = op.kind == "read" and guard.places.secret(op.target)  # that is judged below
-                    if _refusal(op, guard.places) or (guard.places.of(op.target) == "control" and not named):
+                    secret = op.kind == "read" and guard.places.secret(op.target)  # that is judged below
+                    if (
+                        (changes and not urls and word != script and not re.fullmatch(r"-\w*e", option))
+                        or _refusal(op, guard.places)
+                        or (guard.places.of(op.target) == "control" and not secret)
+                    ):
                         ops.append(op)
         if words:
             rows.append(Row(level, "spawn", line, commands=commands, text=line, why=_ASKED_TEXT["spawn"]))
@@ -710,6 +810,7 @@ def _command_rows(command: str | Sequence[str], cwd: str, guard: Guard, *, holds
             for kind in ("secret", "net") if online else ("secret",):
                 rows.append(Row(4, kind, path, (), commands, text[:80], _ASKED_TEXT[kind].format(path)))
         rows += [_row(op, guard, commands=commands, text=line) for op in ops]
+        rows += named
         shell = _writes(folder, writes, guard)  # these need a rule of their own
         rows += [_row(op, guard, text=f"{line} > {op.target}") for op in shell if not _DEVICE.match(op.target)]
     if holds and online:
@@ -721,20 +822,25 @@ def _command_rows(command: str | Sequence[str], cwd: str, guard: Guard, *, holds
     return rows
 
 
+def _sets_config(rest: list[str], plain: list[str]) -> bool:
+    """Whether `git config` changes a value, and does not only show some."""
+    if plain[1:2] in (["get"], ["list"]) or any(word in ("-l", "--list") or word.startswith("--get") for word in rest):
+        return False
+    alone = ("edit", "-e", "--edit", "--unset", "--unset-all", "--remove-section")  # with one name, or none
+    return len(plain) > 2 or not set(rest).isdisjoint(alone)
+
+
 def _secrets_read(name: str, rest: list[str], folder: str, guard: Guard) -> Iterator[str]:
     """The secret files that the words of a command hand to its program, unless that looks only at their names."""
     known, plain = table(), [word for word in rest if not word.startswith("-")]
-    if name in known["shell_words"]:
-        yield from _secrets_read(program_of(rest), rest[1:], folder, guard)
-        return
     if name in known["delete"] or not {name, f"{name} {plain[0] if plain else ''}"}.isdisjoint(known["names_only"]):
         return
     given = list(rest)
     has = lambda option: any(re.match(option, word) for word in rest)  # noqa: E731
     if name in (*known["copy"], *known["move"]) and len(plain) > 1 and not has("-t|--t"):
         given.remove(plain[-1])  # the copy
-    if name in known["pattern_first"] and plain and not has("-[a-zA-Z]*[ef]|--(regexp|file|expr)"):
-        given.remove(plain[0])
+    if script := _script(name, rest, plain):
+        given.remove(script)
     for option, word in zip(["", *given], given, strict=False):
         if (option == "-i" and name in known["network"]) or option == "--exclude" or word.startswith("--exclude"):
             continue  # ssh reads it for itself, and the others pass over it
@@ -752,6 +858,15 @@ def _secrets_read(name: str, rest: list[str], folder: str, guard: Guard) -> Iter
                         yield real
 
 
+def _script(name: str, rest: list[str], plain: list[str]) -> str:
+    """The word that is the pattern or script of a program such as `grep` or `sed`, and no file."""
+    if name not in table()["pattern_first"] or any(
+        re.match("-[a-zA-Z]*[ef]|--(regexp|file|expr)", word) for word in rest
+    ):
+        return ""
+    return next(filter(None, plain), "")  # `sed -i '' s/a/b/ file`
+
+
 def _braces(word: str) -> Iterator[str]:
     """`id_{rsa,dsa}` as the shell reads it."""
     if not (found := re.search(r"\{([^{}]*,[^{}]*)\}", word)):
@@ -763,7 +878,7 @@ def _braces(word: str) -> Iterator[str]:
 
 def _targets(folder: str, words: Iterable[str]) -> Iterator[str]:
     """The paths that words name, with what a pattern finds now."""
-    for word in words:
+    for word in (form for whole in words for form in islice(_braces(whole), 100)):
         yield (path := _joined(folder, word))
         if re.search(r"[*?[]", path):
             yield from islice(glob.iglob(path), 1000)
@@ -790,8 +905,14 @@ def _program_level(name: str, rest: list[str], plain: list[str]) -> int:
     if rest in (["--version"], ["--help"], ["-V"], ["-h"]):
         return 0
     lists = key not in known["only_lists"] or len(plain) <= key.count(" ")
-    writes = any(_is_option(word, option) for option in known["writing_options"].get(name, ()) for word in rest)
-    return level if lists and not writes else max(level, 2)
+    return level if lists and not _has_writing_option(name, rest, plain) else max(level, 2)
+
+
+def _has_writing_option(name: str, rest: list[str], plain: list[str]) -> bool:
+    """Whether the program has an option with which it writes a file or starts another program."""
+    options = table()["writing_options"]
+    given = (*options.get(name, ()), *(options.get(f"{name} {plain[0]}", ()) if plain else ()))
+    return any(_is_option(word, option) for option in given for word in rest)
 
 
 def _is_option(word: str, option: str) -> bool:
@@ -799,6 +920,11 @@ def _is_option(word: str, option: str) -> bool:
     if option.startswith("--"):
         return word.partition("=")[0] == option
     return word == option or (len(option) == 2 and bool(re.match(rf"-\w*{option[1]}", word)))
+
+
+def _is_dry(words: list[str]) -> bool:
+    """Whether `rsync` or `git clean` only says what it would do."""
+    return any(_is_option(word, option) for word in words for option in ("-n", "--dry-run"))
 
 
 # ---------------------------------------------------------------- one run
@@ -865,7 +991,7 @@ def _refusal(op: Op | Row, places: Folders) -> str:
         key = op.kind
     elif op.kind == "env":
         key = "env" if op.target == "environment" else "pyptr" if op.target.startswith("PYPTR_") else ""
-    elif op.kind in ("read", "secret") and re.fullmatch(r"/proc/[^/]+/environ", op.target):
+    elif op.kind in ("read", "secret") and re.fullmatch(r"/proc/[^/]+/(task/[^/]+/)?environ", op.target):
         key = "env"
     elif op.kind in ("read", "secret", "write", "delete") and op.target and places.of(op.target) == "pyptr":
         stored = _CREDENTIALS.search(op.target.replace(os.sep, "/"))
@@ -1000,9 +1126,12 @@ def _suggest(rows: Sequence[Row], guard: Guard) -> str | None:
     row = rows[0]
     if len(rows) == 1 and row.target and (secret or row.kind in ("read", "write")):
         root, kind = guard.places.root, "read" if secret else row.kind
-        if not root or not is_inside(row.target, [root]):
-            return f"{kind}({row.target})"
-        path = os.path.relpath(row.target, root).replace(os.sep, "/")
+        ours = root and is_inside(row.target, [root])
+        path = os.path.relpath(row.target, root).replace(os.sep, "/") if ours else row.target
+        if re.search(r"[{[]", path):  # no rule can name it
+            return None
+        if not ours:
+            return f"{kind}({path})"
         return f"{kind}(./{path})" if secret or "/" not in path else f"{kind}({os.path.dirname(path)}/**)"
     if len(rows) == 1 and row.kind == "net" and row.target:
         return f"net({_host(row.target)})"
@@ -1021,9 +1150,11 @@ def _host(target: str) -> str:
 
 _REFUSED_NAMES = {
     **dict.fromkeys(("sys.exit", "os._exit", "os.abort", "signal.raise_signal", "exit", "quit"), "exit"),
+    "signal.pidfd_send_signal": "exit",  # nothing reports it
     **dict.fromkeys(("input", "breakpoint", "sys.stdin", "sys.__stdin__", "sys.breakpointhook"), "stdin"),
     **dict.fromkeys(("getpass.getpass", "code.interact", "IPython.embed"), "stdin"),
 }
+_PUBLIC_MODULES = {"posix": "os", "nt": "os", "_signal": "signal"}  # `os.remove` says that it is of `posix`
 _INTERNALS = ("pyptr._auth", "pyptr._redact", "pyptr._gate", "pyptr._config", "pyptr._lane")
 # the hook sees most others
 _READERS = re.compile(r"open|(read|scan)_\w+|load\w*|copy\w*|dotenv_values|sql|query|execute")
@@ -1032,11 +1163,21 @@ _NEW = (ast.List, ast.Dict, ast.Set, ast.ListComp, ast.DictComp, ast.SetComp, as
 _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
 
 
+_filters = _lane.fork_safe(threading.Lock())
+
+
+@contextmanager
+def without_warnings() -> Iterator[None]:
+    """Parsing says nothing here. Python's filters are one list for all threads, so one at a time changes them."""
+    with _filters, warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        yield
+
+
 @lru_cache(maxsize=4)
 def parse(code: str) -> ast.Module | None:
     """The syntax tree, which nobody may change. None when the code cannot run."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+    with without_warnings():
         try:
             return ast.parse(code)
         except (SyntaxError, ValueError, RecursionError, MemoryError):
@@ -1055,6 +1196,18 @@ def _attribute(x: Any, name: str) -> Any:
         return getattr(x, name, MISSING)
     except Exception:
         return MISSING
+
+
+def _resolved(x: Any) -> Any:
+    """What a `lazy import` of Python 3.15 stands for. A module that is not loaded stays as it is: loading runs its
+    code, which nothing watches before the call begins."""
+    if type(x) is getattr(types, "LazyImportType", None):
+        full = repr(x)[len("<lazy_import '") : -len("'>")]
+        module, _, name = full.rpartition(".")
+        if full in sys.modules or name in vars(sys.modules.get(module, object)):
+            with trusted(), suppress(Exception):
+                return x.resolve()
+    return x
 
 
 class Reading(ast.NodeVisitor):
@@ -1132,7 +1285,7 @@ class Reading(ast.NodeVisitor):
     def find(self, name: str) -> Any:
         """The object behind a name, or behind `module.name`, or MISSING."""
         first, *rest = name.split(".")
-        x = self.ns[first] if first in self.ns else sys.modules.get(self._aliases.get(first, ""), MISSING)
+        x = _resolved(self.ns[first]) if first in self.ns else sys.modules.get(self._aliases.get(first, ""), MISSING)
         for part in rest:
             x = _attribute(x, part)
         return x
@@ -1191,12 +1344,15 @@ class Reading(ast.NodeVisitor):
             return f"<here>.{name}", False
         if name not in self.ns:
             return name, not hasattr(builtins, name)
-        x = self.ns[name]
+        x = _resolved(self.ns[name])
+        if x is os.environ:  # after `from os import environ` in an earlier call
+            return "os.environ", False
         if isinstance(x, types.ModuleType):
             return x.__name__, False
         kind = x if isinstance(_attribute(x, "__qualname__"), str) else type(x)
         module, full = _attribute(kind, "__module__"), kind.__qualname__
         module = module if isinstance(module, str) else ""
+        module = _PUBLIC_MODULES.get(module, module)
         top = module.partition(".")[0]
         if top != module and _attribute(sys.modules.get(top), full) is kind:  # pandas.DataFrame, wherever it is made
             module = top
@@ -1261,10 +1417,19 @@ class Reading(ast.NodeVisitor):
             return self.guard.mode == "edits"  # the tool itself is checked when it runs
         if name.startswith("peter.") and (tool := _registry.tools().get(last)) and tool.readonly:
             return True
-        if is_object:
-            return isinstance(node.func, ast.Attribute) and f".{last}" in self.known["readonly"]
         listed = self.known["readonly"]
+        if is_object:
+            return isinstance(node.func, ast.Attribute) and (
+                f".{last}" in listed or self._reads_there(node.func.value, last)
+            )
         return name in listed or any(f"{name[: i + 1]}*" in listed for i, c in enumerate(name) if c in "._")
+
+    def _reads_there(self, node: ast.expr, method: str) -> bool:
+        """Whether a method only reads in some package, and nothing says that this object is of another one."""
+        packages = [word.partition(":")[0] for word in self.known["readonly"] if word.endswith(f":.{method}")]
+        x = self.ns.get(node.id, MISSING) if isinstance(node, ast.Name) else MISSING
+        kinds = () if x is MISSING else (x if isinstance(x, type) else type(x)).__mro__
+        return bool(packages) and (not kinds or any(str(k.__module__).partition(".")[0] in packages for k in kinds))
 
     def _weigh(self, node: ast.Call, name: str, last: str, is_object: bool, changes: bool) -> list[Row]:
         kinds = self.known["kinds"]
@@ -1286,6 +1451,8 @@ class Reading(ast.NodeVisitor):
             op = Op(cast(Kind, kind), real_path(first, link=kind == "delete"))
             return [_row(op, self.guard, names=names, text=_shown(node))]
         level = {"delete": 3, "spawn": 3, "dynamic": 3, None: 2 if changes else 1}.get(kind, 2)
+        if name.startswith("peter.mcp") and name.count(".") < 4:  # not a method of what the tool returns
+            level = _mcp_level(name)
         return [Row(level, kind or ("object" if changes else "call"), names=names, text=_shown(node))]
 
     def _reference(self, node: ast.expr) -> None:
@@ -1324,6 +1491,9 @@ class Reading(ast.NodeVisitor):
                 self.tainted.setdefault(name, secret)
             if name not in self._values:
                 self._reference(node)
+            method = getattr(self._parents.get(node), "attr", "read")
+            if method.startswith("read") and hasattr(type(self.ns.get(name)), "__next__"):
+                self._change(name)  # `list(x)`, `for y in x` and `x.read()` use up an iterator
         else:
             self._bind(name, "del" if isinstance(node.ctx, ast.Del) else "assigns")
 
@@ -1332,7 +1502,7 @@ class Reading(ast.NodeVisitor):
         if self._depth and name not in self._globals:
             return
         if name in self._globals or (name in self.ns and name not in self.guard._names):
-            if self.ns.get(name) is not new:
+            if _resolved(self.ns.get(name)) is not new:
                 self.rows.append(Row(2, "object", text=f"{what} {name}"))
         else:
             self.new.add(name)
@@ -1402,20 +1572,20 @@ class Reading(ast.NodeVisitor):
 
     def _environ(self, node: ast.expr, parent: ast.AST | None) -> None:
         """The whole environment is used. Reading one variable, a test with `in` and `env=` of a process are fine."""
-        if isinstance(parent, ast.Subscript | ast.Compare):
+        if isinstance(parent, ast.Subscript):
             return
-        if isinstance(parent, ast.Attribute) and parent.attr not in ("copy", "items", "values"):
+        if isinstance(parent, ast.Attribute) and parent.attr not in ("copy", "items", "keys", "values"):
             return
         top: ast.AST = node
         while (parent := self._parents.get(top)) and (
             isinstance(parent, ast.Dict | ast.BinOp | ast.Attribute)
-            or (isinstance(parent, ast.Call) and self._name(parent.func)[0].endswith(("dict", "copy")))
+            or (isinstance(parent, ast.Call) and self._name(parent.func)[0].endswith(("dict", "copy", "keys")))
         ):
             top = parent
         if isinstance(parent, ast.Assign | ast.AnnAssign | ast.NamedExpr):
             targets = parent.targets if isinstance(parent, ast.Assign) else [parent.target]
             self._environs.update(target.id for target in targets if isinstance(target, ast.Name))
-        elif not (isinstance(parent, ast.keyword) and parent.arg == "env"):
+        elif not (isinstance(parent, ast.Compare) or (isinstance(parent, ast.keyword) and parent.arg == "env")):
             self._refuse(_REFUSED_TEXT["env"])
 
     def _secret(self, node: ast.expr, name: Any) -> None:
@@ -1443,6 +1613,8 @@ class Reading(ast.NodeVisitor):
             row = _row(op, self.guard, names=(name,), text=f"{_shown(node)} (line {node.lineno})")
             if row.kind == "secret":
                 self._add_secret(row, node)
+            else:  # only rules speak about it: a compiled reader reports nothing
+                self.rows.append(replace(row, level=0))
 
     def _add_secret(self, row: Row, node: ast.expr) -> None:
         """A secret that is read. The names it is assigned to hold it, also when a rule allows the reading."""
@@ -1485,7 +1657,8 @@ class Reading(ast.NodeVisitor):
 
     def _follow_names(self) -> None:
         """What is done to `y` after `y = x[1:]` is done to `x`; a function may change what it names."""
-        functions = {name for name, x in self.ns.items() if isinstance(x, types.FunctionType)}
+        # `type`, since isinstance() asks an object for its `__class__`, which loads a lazy one
+        functions = {name for name, x in self.ns.items() if type(x) is types.FunctionType}
         todo = [*self.changed, *(n.id for n in self._parents if isinstance(n, ast.Name) and n.id in functions)]
         seen = set()
         while todo:
@@ -1498,9 +1671,39 @@ class Reading(ast.NodeVisitor):
             if name in functions and self.ns[name].__globals__ is self.ns:
                 used = {n: self.ns[n] for n in self.ns[name].__code__.co_names if n in self.ns}
                 others += [n for n, x in used.items() if not isinstance(x, types.ModuleType | type)]
+            if held := _held_by(self.ns.get(name)):
+                others += [n for n, x in self.ns.items() if any(x is y for y in held)]
             for other in others:
                 self._change(other, sure=sure)
             todo += others
+
+
+def _mcp_level(name: str) -> int:
+    """The level of `peter.mcp.<server>.<tool>`, as the call itself will have it. No server is asked for its tools."""
+    from ._mcp.namespace import _level, known_tools, load, python_name
+
+    server, _, tool = name.removeprefix("peter.mcp.").partition(".")
+    levels: list[int] = []
+    with suppress(PyptrError):
+        levels = [
+            _level(spec, each)
+            for real, spec in load().items()
+            if server in (real, python_name(real))
+            for each in known_tools(spec) or ()
+            if tool in (each["name"], python_name(each["name"]))
+        ]
+    return max(levels, default=3)
+
+
+def _held_by(x: Any) -> list[Any]:
+    """The objects that a method or a function changes without naming them: its own, and those of its closure."""
+    if isinstance(x, types.MethodType | types.BuiltinMethodType):
+        return [x.__self__]
+    held = []
+    for cell in (x.__closure__ or ()) if isinstance(x, types.FunctionType) else ():
+        with suppress(ValueError):  # it is empty
+            held.append(cell.cell_contents)
+    return held
 
 
 def _literal(node: ast.AST) -> Any:
@@ -1568,7 +1771,9 @@ def check_code(code: str, guard: Guard, ns: Mapping[str, Any]) -> Verdict:
         whole.reason = f"{PLAN_TEXT}. Not known to be read-only: {summary}"
     else:
         whole.reason = f"{guard.mode} mode asks before code that is not known to be read-only"
-        if guard.ask:
+        if not guard.ask:  # the model reads it, and sees no summary
+            whole.reason += f": {summary}"
+        else:
             from ._undo import uncovered
 
             whole.reason += "".join(f"; {name} cannot be undone ({why})" for name, why in uncovered(reading).items())
@@ -1637,7 +1842,7 @@ def check_command(cmd: str | Sequence[str], guard: Guard, *, cwd: str | os.PathL
 
 def _running(guard: Guard) -> _Call | None:
     """The python call of this guard that is running here."""
-    call = _active.get() or (guard._call if _lane.in_agent() else None)
+    call = _own(_active.get()) or (guard._call if _lane.in_agent() else None)
     return call if call and call.guard is guard and not call.over else None
 
 
@@ -1714,13 +1919,18 @@ def _ask(verdict: Verdict, guard: Guard, tool: str, detail: str) -> tuple[str, b
 # ---------------------------------------------------------------- while code runs
 
 _CHANGES = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
-_active: _lane.Mark[_Call | None] = _lane.Mark("pyptr_gate", None)
+_active: _lane.Mark[_Call | _Trusted | None] = _lane.Mark("pyptr_gate", None)
+
+_READ_ONLY = re.compile(r"file:.*[?&](mode=ro|immutable=1)\b")  # a database
 
 # Audit events about files: (kind, path, folder descriptor), or None for nothing to check.
 _FILES: dict[str, Callable[..., tuple[Kind, Any, Any] | None]] = {
     "open": lambda path, mode, flags: ("write" if flags & _CHANGES else "read", path, None),
     "os.truncate": lambda path, *_: ("write", path, None),
     "os.chmod": lambda path, mode, fd=None, *_: ("write", path, fd),
+    "os.chown": lambda path, user, group, fd=None, *_: ("write", path, fd),
+    "os.setxattr": lambda path, *_: ("write", path, None),
+    "os.removexattr": lambda path, *_: ("write", path, None),
     "os.link": lambda src, dst, src_fd, dst_fd, *_: ("write", dst, dst_fd),
     "os.symlink": lambda src, dst, fd=None, *_: ("write", dst, fd),
     "os.mkdir": lambda path, mode, fd=None, *_: ("write", path, fd),
@@ -1728,7 +1938,9 @@ _FILES: dict[str, Callable[..., tuple[Kind, Any, Any] | None]] = {
     "os.rmdir": lambda path, fd=None, *_: ("delete", path, fd),
     "shutil.rmtree": lambda path, fd=None, *_: ("delete", path, fd),
     "os.chdir": lambda path, *_: ("chdir", path, None),
-    "sqlite3.connect": lambda path, *_: ("write", path, None) if (path := _database(path)) else None,
+    "sqlite3.connect": lambda given, *_: (
+        ("read" if _READ_ONLY.match(_decoded(given)) else "write", path, None) if (path := _database(given)) else None
+    ),
 }
 # The others: an Op, or None.
 _OTHERS: dict[str, Callable[..., Op | None]] = {
@@ -1739,8 +1951,8 @@ _OTHERS: dict[str, Callable[..., Op | None]] = {
     "_posixsubprocess.fork_exec": lambda exes, argv, *_: (
         None if next(_frames()).f_globals.get("__name__") == "subprocess" else _process(argv or exes[:1])
     ),
-    "os.posix_spawn": lambda path, argv, *_: _process(argv),
-    "os.spawn": lambda mode, path, argv, *_: _process(argv),
+    "os.posix_spawn": lambda path, argv, *_: _process([path, *argv[1:]]),
+    "os.spawn": lambda mode, path, argv, *_: _process([path, *argv[1:]]),
     "os.exec": lambda path, argv, *_: Op("exit", "os.exec"),
     "os.system": lambda command, *_: _process(_decoded(command)),
     "os.startfile": lambda path, *_: _process([_decoded(path)]),
@@ -1755,6 +1967,7 @@ _OTHERS: dict[str, Callable[..., Op | None]] = {
     "os.unsetenv": lambda key, *_: Op("env", _decoded(key)),
     "os.kill": lambda pid, sig, *_: Op("exit", "os.kill") if sig and pid in (0, -1, os.getpid()) else None,
     "os.killpg": lambda group, sig, *_: Op("exit", "os.killpg") if sig and group in (0, os.getpgrp()) else None,
+    "signal.pthread_kill": lambda thread, sig: Op("exit", "signal.pthread_kill") if sig else None,
     "builtins.input": lambda *_: Op("stdin", "input()"),
 }
 _THREADS = ("_thread.start_new_thread", "_thread.start_joinable_thread")
@@ -1794,7 +2007,7 @@ def _hook(event: str, args: tuple[Any, ...], watched: frozenset[str] = _WATCHED,
 
 
 _hook.__cantrace__ = True  # type: ignore[attr-defined]  # so that coverage and debuggers see it
-_installing = threading.Lock()
+_installing = _lane.fork_safe(threading.Lock())
 _installed = False
 
 
@@ -1818,7 +2031,7 @@ class _Call:
         self.secret = ""  # the code uses this secret
         self.names: set[str] = set()  # what the code assigns
         # not when a file is opened: finding the folders opens some
-        self._ours = guard.places.pyptr.replace(os.sep, "/").lower() + "/"
+        self._ours = guard.places.pyptr.replace(os.sep, "/").casefold() + "/"
         self._folders: dict[str, tuple[str, bool]] = {}  # where a folder leads, and whether that needs a closer look
         self.looked_up = False  # a host name passed, so its address does
         self.answers: list[tuple[str, str, bool]] = []  # (kind, target, yes)
@@ -1844,7 +2057,7 @@ class _Call:
         """The code reads the secrets of these rows, and the names it assigns may hold them."""
         for row in rows:
             if row.kind == "secret":
-                self.secret = row.target
+                self.secret, self.looked_up = row.target, False
                 self.guard._tainted |= dict.fromkeys(self.names, row.target)
 
     def _folder(self, path: str) -> tuple[str, bool]:
@@ -1855,7 +2068,7 @@ class _Call:
                 real = f"{self._folder(above)[0].rstrip('/')}/{name}"
             else:
                 real = os.path.realpath(path or ".").replace(os.sep, "/")
-            ours = f"{real.removeprefix(_DATA_VOLUME).lower()}/".startswith(self._ours)
+            ours = f"{real.casefold().removeprefix(_DATA_VOLUME.casefold())}/".startswith(self._ours)
             found = self._folders[path] = (real, ours or secret_file(real + "/"))
         return found
 
@@ -1906,7 +2119,8 @@ class _Call:
         row = _row(op, guard)
         if op.kind == "net":
             host = _host(op.target)
-            if self.looked_up and re.fullmatch(r"[\d.]+|.*:.*", host):
+            ruled = any(guard.rules.hit(action, [row], guard.root) for action in ("deny", "ask"))
+            if self.looked_up and not ruled and re.fullmatch(r"[\d.]+|.*:.*", host):
                 return
             if self.untold and host not in guard._hosts:
                 row = Row(4, "net", op.target, why=_ASKED_TEXT["net"].format(self.secret))
@@ -1931,13 +2145,16 @@ class _Call:
             return None
         if kind in ("write", "delete") and self._is_scratch(real):
             return None
-        there = event == "sqlite3.connect" and os.path.exists(real)  # opened, and nothing written yet
+        there = kind == "write" and event == "sqlite3.connect" and os.path.exists(real)
         does: Kind = "read" if there else kind
         op = Op(does, self.guard.places.judged(written, real, read=does == "read") if follow else real)
         rows = [_row(op, self.guard, names=(event,))]
         if not there or rows[0].kind == "secret":
             self._check(op, rows)
             self.uses(rows)
+        if there:  # nothing is written yet, and nothing will say so later: only rules and policies speak
+            hint = " To only read it: sqlite3.connect('file:PATH?mode=ro', uri=True)."
+            self._check(Op("write", op.target), [Row(0, "write", op.target, names=(event,))], hint)
         if kind in ("write", "delete") and event != "shutil.rmtree":  # rmtree goes on to announce every file
             self._keep(real, going=kind == "delete")
         return None
@@ -1984,7 +2201,7 @@ class _Call:
                 return True
         return False
 
-    def _check(self, op: Op, rows: list[Row]) -> None:
+    def _check(self, op: Op, rows: list[Row], hint: str = "") -> None:
         verdict, by_mode = _judge(op, self.news(rows), self.guard)
         if verdict.action == "allow" or (by_mode and self.approved and verdict.action == "ask"):
             return
@@ -1996,10 +2213,15 @@ class _Call:
         why = self._answer(op, verdict, by_mode, source) if asks else DENIED_TEXT.format(verdict.reason)
         if not why:
             return
-        if os.getpid() != self.guard._pid:  # an exception would make the child go on as a second copy of the program
+        if os.getpid() != self.guard._pid:
+            workers = sys.modules.get("multiprocessing.process")
+            parent = workers and workers.parent_process()
+            if parent and parent.pid == os.getppid():  # a worker hands an Exception to its pool, and no `Denied`
+                raise PermissionDenied(f"{verdict.summary}: {why}")
+            # an exception would make another child go on as a second copy of the program
             os.write(2, f"{verdict.summary}: {why}\n".encode(errors="replace"))
             os._exit(126)
-        text = f"{verdict.summary}: {why}" + DURING_TEXT * bool(line)
+        text = f"{verdict.summary}: {why}" + DURING_TEXT * bool(line) + hint
         if text not in self.guard.notes:
             self.guard.notes.append(text)
         raise Denied(text)
@@ -2010,7 +2232,8 @@ class _Call:
             if by_mode and self.approved:  # said to another thread
                 return ""
             for kind, target, yes in self.answers:
-                if kind == op.kind and is_inside(op.target, [target]):
+                below = kind in ("read", "write", "delete", "chdir") and is_inside(op.target, [target])
+                if kind == op.kind and (op.target == target or below):
                     return "" if yes else DENIED_TEXT.format("the user said no")
             if self.over:
                 return DENIED_TEXT.format(f"{verdict.reason}, and the call that started this thread is over")
@@ -2091,27 +2314,102 @@ def _importing(libraries: tuple[str, ...]) -> bool:
     return False
 
 
+_LOOKUPS = ("os", "collections.abc", "posixpath", "ntpath", "pyptr._evaluate")  # between a reader and `os.environ`
+
+
+def read_variable(name: str) -> None:
+    """Agent code read an environment variable: judge a secret name like a secret file that is read."""
+    call = _own(_active.get())
+    if call is None or not _redact.is_secret_name(name):
+        return
+    frame: types.FrameType | None = sys._getframe(1)
+    while frame and frame.f_globals.get("__name__") in _LOOKUPS:
+        if frame.f_code.co_name == "__contains__":
+            return
+        frame = frame.f_back
+    file = frame.f_code.co_filename if frame else ""
+    installed = is_inside(file, call.guard.places.libraries) or re.search(r"[/\\](site|dist)-packages[/\\]", file)
+    if not file or installed or file.startswith((_PYPTR, "<frozen ")):
+        return
+    with _active.use(None):
+        rows = [Row(4, "secret", name, why=_ASKED_TEXT["secret"].format(name))]
+        call._check(Op("read", name), rows)
+        call.uses(rows)
+
+
 def _gate_thread(call: _Call, function: Any) -> None:
     """A thread that gated code starts is gated too: its `run` sets the gate in the thread's own context."""
     thread = getattr(function, "__self__", None)
     if isinstance(thread, threading.Thread):
-        run = thread.run
+        run = _inside(call, thread.run)
 
         def gated() -> None:
             vars(thread).pop("run", None)
-            with _active.use(call), _lane.marked(True):  # so that it cannot change the settings either
+            try:
                 run()
+            except Denied as error:  # it names the line, and the frames are those of this module
+                error.__traceback__ = None
+                thread._invoke_excepthook(thread)  # type: ignore[attr-defined]
 
         thread.run = gated  # type: ignore[method-assign]
+
+
+def _inside[T](call: _Call, fn: Callable[..., T]) -> Callable[..., T]:
+    @wraps(fn)
+    def of_agent(*args: Any, **kwargs: Any) -> T:
+        with _active.use(call), _lane.marked(True):  # so that it cannot change the settings either
+            return fn(*args, **kwargs)
+
+    return of_agent
+
+
+def in_call[T](fn: Callable[..., T]) -> Callable[..., T]:
+    """A function that agent code hands to pyptr for later, such as a listener: it stays gated by that call.
+
+    Outside agent code the function itself.
+    """
+    call = _own(_active.get())
+    return _inside(call, fn) if call else fn
+
+
+def _own(active: _Call | _Trusted | None) -> _Call | None:
+    return active.call if isinstance(active, _Trusted) else active
+
+
+_REDIRECTS = ("call", "_start", "_popen", "_system", "_shell_system")  # of `_evaluate`: what agent code starts
+
+
+class _Trusted:
+    """pyptr's own work on a call. Agent code that it calls, such as a tool or a `__str__`, stays gated."""
+
+    def __init__(self, call: _Call | None, guard: Guard | None) -> None:
+        self.call, self.guard = call, guard
+
+    def on(self, event: str, args: tuple[Any, ...]) -> None:
+        frame: types.FrameType | None = sys._getframe(2)  # what does it, past the hook
+        while frame:
+            file, name = frame.f_code.co_filename, frame.f_code.co_name
+            if file.startswith(CODE_PREFIX) or name == "of_agent":
+                call = self.call or _current(cast(Guard, self.guard))
+                with _active.use(call):
+                    return call.on(event, args)
+            if file.startswith(_PYPTR) and (name not in _REDIRECTS or not file.endswith("_evaluate.py")):
+                return None
+            frame = frame.f_back
+        return None
+
+
+def _current(guard: Guard) -> _Call:
+    if guard._call is None or guard._call.over:
+        guard._call = _Call(guard)
+    return guard._call
 
 
 @contextmanager
 def armed(guard: Guard) -> Iterator[None]:
     """Watch what this thread, and the threads it starts, do inside the block, and ask or refuse at that moment."""
     _install()
-    call = guard._call
-    if call is None or call.over:
-        call = guard._call = _Call(guard)
+    call = _current(guard)
     guard.notes.clear()
     guard.spawned = False
     try:
@@ -2122,9 +2420,15 @@ def armed(guard: Guard) -> Iterator[None]:
 
 
 @contextmanager
-def trusted() -> Iterator[None]:
-    """pyptr's own file, process and network work inside agent code, and the threads it starts, are not gated."""
-    with _active.use(None):
+def trusted(guard: Guard | None = None) -> Iterator[None]:
+    """pyptr's own file, process and network work, and the threads it starts, are not gated.
+
+    Code of the agent that it calls back is, by the running call or else by a call of `guard`.
+    """
+    active = _active.get()
+    if not isinstance(active, _Trusted):
+        active = _Trusted(active, guard) if active or guard else None
+    with _active.use(active):
         yield
 
 
@@ -2147,7 +2451,7 @@ def risk(code: str, *, kind: str = "python", ns: Mapping[str, Any] | None = None
         ConfigError: The kind is not known, or the Python code is not valid.
 
     Examples:
-        >>> print(risk("shutil.rmtree('build')"))
+        >>> print(pyptr.risk("shutil.rmtree('build')"))
         risk 3 (dangerous)
           [3 delete] shutil.rmtree('build')
     """

@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-import ast
 import contextlib
 import importlib
 import os
 import pkgutil
 import re
-import socket
+import signal
 import sys
+import tempfile
 import threading
 import time
+import urllib.request
 from collections import deque
 from collections.abc import Iterable, MutableMapping
 from contextvars import ContextVar
@@ -21,11 +22,31 @@ from typing import Any
 
 import pytest
 
+if hasattr(os, "register_at_fork"):  # a forked child that waits forever ends; before pyptr, whose own hook may wait
+    os.register_at_fork(after_in_child=lambda: signal.alarm(60))
+
 import pyptr
+from pyptr._providers.fake import Fake
 
 SECRET_MARKS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
-LOOPBACK = ("127.0.0.1", "::1", "localhost")
-OPTIONS = {"agents": "agent", "parallel": "parallel", "skills": "skills", "plugins": "plugins"}  # options of peter()
+LOOPBACK = (None, "", "127.0.0.1", "::1", "localhost", b"127.0.0.1", b"::1", b"localhost")
+signal.signal(signal.SIGINT, signal.default_int_handler)  # a shell starts a run in the background without it
+os.environ["MPLCONFIGDIR"] = os.path.join(tempfile.gettempdir(), "pyptr-tests-matplotlib")  # its font cache is slow
+
+
+def offline(event: str, args: tuple[Any, ...]) -> None:
+    """Refuse every address but loopback, in this process: the programs that a test starts are not covered."""
+    if event in ("socket.connect", "socket.sendto"):
+        host = args[1][0] if isinstance(args[1], tuple) else None  # else the path of a Unix socket
+    elif event == "socket.getaddrinfo":
+        host = args[0]
+    else:
+        return
+    if host not in LOOPBACK:
+        raise OSError(f"tests are offline: connection to {host} refused")
+
+
+sys.addaudithook(offline)
 
 
 def contract_names() -> set[str]:
@@ -33,36 +54,6 @@ def contract_names() -> set[str]:
     text = (Path(__file__).parents[1] / "dev/CONTRACT.md").read_text("utf-8")
     table = text.split("\n## 4. Public API\n")[1].split("\n## 5.")[0]
     return set(re.findall(r"`(\w+)`", table)) - {"pyptr"}
-
-
-def unbuilt(code: str) -> set[str]:
-    """The public names that an example needs and that pyptr does not export yet. An example that has any is skipped."""
-    used = set(re.findall(r"\bpyptr\.([A-Za-z]\w*)", code))
-    used |= {name for option, name in OPTIONS.items() if re.search(rf"\b{option} ?= ?", code)}
-    return used & contract_names() - set(pyptr.__all__)
-
-
-class Skipped:
-    """The examples of a page that are left out: those that need an unbuilt name, or what another one left out made."""
-
-    def __init__(self) -> None:
-        self.names: set[str] = set()  # not made, or not built
-        self.examples: list[str] = []
-
-    def __call__(self, code: str) -> bool:
-        names = [node for node in ast.walk(ast.parse(code)) if isinstance(node, ast.Name)]
-        used = {node.id for node in names if isinstance(node.ctx, ast.Load)}
-        if not (missing := unbuilt(code) | used & self.names):
-            return False
-        self.names |= missing | {node.id for node in names if isinstance(node.ctx, ast.Store)}
-        self.examples.append(code)
-        return True
-
-    def report(self, of: int) -> None:
-        """Print how many there were."""
-        if self.examples:
-            left = "\n".join(self.examples)
-            print(f"{len(self.examples)} of {of} examples skipped: not built yet ({sorted(self.names)}):\n{left}")
 
 
 KEPT = {  # what Python holds on to as well, or what a thread that outlives a test still counts down
@@ -154,11 +145,18 @@ def pristine():
     return State([pyptr, *map(importlib.import_module, found)])
 
 
+def process_hooks() -> list[Any]:
+    """What pyptr changes of Python itself while it works, and has to put back."""
+    return [*map(signal.getsignal, (signal.SIGINT, signal.SIGURG, signal.SIGALRM)), sys.displayhook, sys.excepthook]
+
+
 @pytest.fixture(autouse=True)
 def restored(pristine):
     """After each test pyptr is as in a new process. This goes around `isolated`, so patches are off by then."""
+    before = process_hooks()
     yield
     pristine.restore()
+    assert process_hooks() == before, "the test left a signal handler or a hook of Python changed"
 
 
 def close_all() -> None:
@@ -173,7 +171,8 @@ def close_all() -> None:
     _app._stop_all()
     if server._handle:
         server._handle.stop()
-    end, left = time.monotonic() + 30, [t for t in threading.enumerate() if t.name.startswith("pyptr-")]
+    end, left = time.monotonic() + 90, [t for t in threading.enumerate() if t.name.startswith("pyptr-")]
+    # Closing a browser can take over half a minute; the limit of a whole test is 120 s, and it ends the run.
     for thread in left:  # before the client is closed: one that still reads from it would never wake
         thread.join(max(0, end - time.monotonic()))
     assert not [thread for thread in left if thread.is_alive()], "the test left a thread that does not end"
@@ -184,7 +183,7 @@ def close_all() -> None:
 
 @pytest.fixture(autouse=True)
 def isolated(restored, tmp_path, monkeypatch):
-    """A temporary PYPTR_HOME and working directory, no keys, no network."""
+    """A temporary PYPTR_HOME and working directory, no keys, no keyring, no proxy. The network is off: see `offline`."""
     home = tmp_path / "home"
     project = tmp_path / "project"
     home.mkdir()
@@ -192,22 +191,35 @@ def isolated(restored, tmp_path, monkeypatch):
     (project / "pyproject.toml").write_text('[project]\nname = "demo"\n')
     monkeypatch.setenv("PYPTR_HOME", str(home / ".pyptr"))
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setitem(sys.modules, "keyring.backend", None)  # the system's store of the person does not follow HOME
     monkeypatch.chdir(project)
     for name in list(os.environ):
-        if (name.startswith("PYPTR_") and name != "PYPTR_HOME") or any(mark in name.upper() for mark in SECRET_MARKS):
+        ours = name.startswith("PYPTR_") and name != "PYPTR_HOME"
+        if ours or name.upper().endswith("_PROXY") or any(mark in name.upper() for mark in SECRET_MARKS):
             monkeypatch.delenv(name, raising=False)
-
-    real_connect = socket.socket.connect
-
-    def connect(self, address):
-        host = address[0] if isinstance(address, tuple) else address
-        if isinstance(host, str) and host not in LOOPBACK and not host.startswith("/"):
-            raise OSError(f"tests are offline: connection to {host} refused")
-        return real_connect(self, address)
-
-    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(urllib.request, "getproxies_macosx_sysconf", dict, raising=False)  # the proxies of macOS
     yield project
     close_all()
+
+
+@pytest.fixture(autouse=True)
+def paired(monkeypatch):
+    """The fake refuses, as real providers do, a history in which a call has no result or a result has no call."""
+    stream = Fake.stream
+
+    def checked(self, request):
+        waiting = []
+        for message in request.messages:
+            if message.role == "tool":
+                assert message.tool_call_id in waiting, f"a result without its call: {message.tool_call_id}"
+                waiting.remove(message.tool_call_id)
+            else:
+                assert not waiting, f"calls without a result: {waiting}"
+                waiting = [call.id for call in message.tool_calls]
+        assert not waiting, f"calls without a result: {waiting}"
+        return stream(self, request)
+
+    monkeypatch.setattr(Fake, "stream", checked)
 
 
 class Person:

@@ -1487,5 +1487,24 @@
    "dev/CONTRACT.md"
   ],
   "was": "privacy"
+ },
+ {
+  "kind": "late",
+  "id": "PAGES-1",
+  "severity": "should",
+  "title": "The documentation site is online",
+  "where": "README.md, docs/",
+  "evidence": "The site is hosted at https://broccolito.github.io/pyptr/ since 30 December 2026 and follows main.",
+  "fix": "No page says that the site is not online yet or must be built to be read.",
+  "verdict": "confirmed",
+  "check": "grep the pages for such a sentence.",
+  "better_fix": "",
+  "was": "",
+  "ruling_files": [
+   "README.md",
+   "docs/"
+  ],
+  "ruling": "Search README.md and docs/ for a sentence that says or implies that the site is not online; correct it. The README names the site's address once, near the top, where the reader looks for the documentation. No other change.",
+  "ruling_why": "The maintainer asked for the site to be online now."
  }
 ]

@@ -91,6 +91,8 @@ What you pass decides how many answers you get.
 | a pandas or polars Series | one per element, as a Series |
 | a pandas or polars DataFrame | one per row, as a Series |
 
+`answers.to_pandas()` and `answers.to_polars()` make a Series of the answers of a list.
+
 A pandas result has the index of its input, so it filters the table it came from and joins it as a column. Inside
 `assign()`, a whole classification is one line of a method chain:
 
@@ -281,6 +283,30 @@ s2   0.88  0.04   0.03   0.05
 s3   0.05  0.05   0.80   0.10
 ```
 
+With an `Enum` or a `Literal` the answer is still the label, a `str`, and it is not equal to the member of a plain
+`Enum`. `answer.member` is the member or the `Literal` value: write `if answer.member is Tissue.LUNG`. A Series holds
+labels.
+
+```python
+from enum import Enum
+
+
+class Tissue(Enum):
+    LIVER = "liver"
+    LUNG = "lung"
+    BRAIN = "brain"
+    OTHER = "other"
+
+
+answer = peter("Which tissue is this?", samples["s1"], model=reader, choices=Tissue)
+if answer.member is Tissue.LUNG:
+    print(answer, answer == Tissue.LUNG)
+```
+
+```text
+lung False
+```
+
 `levels=` asks for a place on an ordered scale. The answer is a `float`, the expected level counted from 0: with three
 levels, 1.88 is close to the last one. It is not rounded, so it can rank inputs that would share a level.
 
@@ -307,7 +333,8 @@ print(scores[1].probs)
 ```
 
 `returns=` is another way to state the kind of answer, by a type: `bool`, an `Enum` or a `Literal`. `threshold=` is
-for yes or no questions; choices and scores have `min_confidence=`.
+for yes or no questions; choices and scores have `min_confidence=`. With an `Enum` or a `Literal`,
+[`answer.member`](#choices-and-scores) is the member or the value, and the answer itself is the label.
 
 ## Three uses in research
 
@@ -481,7 +508,9 @@ errors: {}
 
 `meta["model"]` is the version that answered, such as `jev-1.14.0` when you asked for `jev`. `calibrated` is `None`,
 unknown, for a decision model, and `False` for [emulation](#choose-a-decision-model). `meta["usage"]` has the tokens
-and the cost. On a pandas result, `answers.attrs["pyptr"]` holds the model, question, date and errors.
+and the cost. On a pandas result, `answers.attrs["pyptr"]` holds the model, question, date and errors. The date is
+the day on which the model answered, also for an answer from the cache; when the answers are of different days it is the
+first and the last, as in `2026-03-01 to 2026-12-29`.
 
 Answers are cached by input, because the same question about the same record should not be paid for twice, or answered
 differently in a rerun. Adding rows asks only about the new ones, and equal inputs in one call are asked once:
@@ -502,9 +531,10 @@ part of the key. `threshold`, `min_confidence` and `uncertain` are not: change t
 scripted model is not cached.
 
 - `replay="live"` asks again; `"off"` does not. `replay="replay"` never asks: an answer that is not in the cache raises `ReplayError`.
-- Cached answers need no key, no consent and no network. With `pyptr.config(cache_commit=True, scope="user")`, set
-  before the first question, Git takes the answers with the project, and a colleague who clones it runs the same
-  script to the same labels without a model.
+- Cached answers need no key, no consent and no network. With `pyptr.config(cache_commit=True, scope="user")` Git
+  takes the answers with the project, and a colleague who clones it runs the same script to the same labels without a
+  model. Stored answers of a cloned project are used as they are, like the outputs of
+  a notebook. Use `replay="live"` to ask again when you do not know who made them.
 - `jev` names the latest version, so old answers stay valid when a new version appears. Name a version, such as
   `typesafe/jev-1.14.0`, when all the answers must come from one.
 - `pyptr.cache.info()` shows the size, `pyptr.cache.prune(days=90)` removes what was not used for that long, and
@@ -634,8 +664,8 @@ peter("Does this slide show necrosis?", slides, model="ollama/clef-flash")
 
 ## Limits
 
-- The inputs are sent, not described. Everything in a row or a text goes to the provider, apart from keys and other
-  secrets that pyptr recognizes, which are replaced. Labels and column names are sent as they are. Remove what
+- The inputs are sent, not described. Everything in a row or a text goes to the provider, with its labels, column names
+  and dict keys. API keys and other secrets that pyptr recognizes are replaced, in names as in values. Remove what
   identifies a person, or use Clef.
 - A probability is not a measured accuracy. pyptr reports what the model states and never says it is calibrated.
 - Confidence for choices and scores follows the formula of each engine. The probabilities 0.90, 0.05 and 0.05 are 0.85
@@ -647,9 +677,10 @@ peter("Does this slide show necrosis?", slides, model="ollama/clef-flash")
 - An emulated answer can change from one run to the next. In a test, a text that told the model how to answer got 0.90
   in one run and 0.05 in another.
 - Each input is judged alone. The model cannot compare rows, rank them against each other or use the previous answer.
-- A batch ends early when the key is refused, or after 20 failures in a row that are not about an input. The answers
-  so far stay in the cache, so the same call goes on from there.
-- After Ctrl-C the requests in flight have an unknown cost, and the total of the session shows as unknown.
+- A batch ends early when the key is refused, which raises the error, or after 20 failures in a row that are not about
+  an input, which leaves the rest without an answer. The same call then asks only for the inputs that have none.
+- After Ctrl-C the requests in flight have an unknown cost: the total of the session is `None`, and the closing row shows
+  the known part as `at least`.
 
 [Results and inspection](../reference/results.md) lists every attribute of an answer. The other pages build on these
 values: [Teams and background work](teams.md), [Token efficiency](tokens.md) and [Models](models.md).

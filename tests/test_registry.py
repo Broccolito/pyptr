@@ -164,6 +164,19 @@ def test_enum_members_and_wrong_values_pass_through():
     )
 
 
+@pytest.mark.skipif(sys.version_info < (3, 14), reason="annotations are evaluated with the def")
+def test_annotations_that_have_no_value():
+    names = {}
+    exec(
+        compile("def clean(df: Frame, limit: int = 3) -> Frame:\n    'Clean.'", "lab", "exec", dont_inherit=True), names
+    )
+    tool(names["clean"], schema={"type": "object"})
+    assert tools()["clean"].description == "Clean."
+    assert list(_registry.signature(names["clean"]).parameters) == ["df", "limit"]
+    with pytest.raises(ConfigError, match="type hints"):
+        tool(names["clean"])
+
+
 def test_objects_only_for_python_members():
     def rows(df: Frame, n: int = 5):
         """Count."""
@@ -343,6 +356,22 @@ def test_running_a_cell_twice_replaces_the_hook():
     assert emit(Event("turn_end")) == [{"v": 1}, {"v": 2}]
 
 
+def test_one_function_can_guard_with_two_matchers():
+    code = """
+@hook('tool_start', matcher='write')
+@hook('tool_start', matcher='edit')
+def guard(event):
+    return {'v': V}
+"""
+    for value in (1, 2):  # the cell is run again
+        exec(code, {"hook": hook, "V": value, "__name__": "__main__"})
+    for name, answers in (("write", [{"v": 2}]), ("edit", [{"v": 2}]), ("read", [])):
+        assert emit(Event("tool_start", data={"name": name})) == answers
+    assert len(listing()) == 2
+    exec("@hook('tool_start')\ndef guard(event):\n    return {'v': 3}", {"hook": hook, "__name__": "__main__"})
+    assert emit(Event("tool_start", data={"name": "read"})) == [{"v": 3}] and len(listing()) == 1
+
+
 def test_methods_of_two_objects_are_two_hooks():
     class Log:
         def __init__(self, name):
@@ -500,28 +529,88 @@ def test_a_plugin_that_fails_leaves_nothing():
     assert listing()[-1]["source"] != "plugin:bad"
 
 
+def test_what_others_add_while_a_plugin_fails_stays(monkeypatch):
+    monkeypatch.setattr(_providers, "registered", dict(_providers.registered))
+    add_tool(Tool("search", "Built in.", {}, print, source="builtin"))
+
+    def person():
+        command("mine", print)
+        provider("lab", print)
+
+    with pytest.raises(RuntimeError), loading("plugin:bad"):
+        tool(top_level, name="search", description="Of the plugin.")
+        provider("bad", print)
+        thread = threading.Thread(target=person)  # it is not the plugin that adds these
+        thread.start()
+        thread.join()
+        raise RuntimeError
+    assert [row["name"] for row in listing()] == ["search", "mine", "lab"]
+    assert tools()["search"].description == "Built in."
+    assert "lab" in _providers.registered and "bad" not in _providers.registered
+
+
+def test_async_functions_are_refused():
+    async def slow(event):
+        """Do."""
+
+    async def many(event):
+        yield 1
+
+    for add in (tool, policy, lambda fn: hook("tool_end", fn), lambda fn: command("x", fn)):
+        with pytest.raises(ConfigError, match="async function"):
+            add(slow)
+    with pytest.raises(ConfigError, match="async function"):
+        prompt_block("x", many)
+    assert listing() == []
+
+
+def test_names_that_pyptr_answers_to_itself():
+    for add in (
+        lambda: tool(top_level, name="sh", model_facing=False),
+        lambda: tool(top_level, name="mcp", model_facing=False),
+        lambda: tool(top_level, name="stream", model_facing=False),
+        lambda: command("undo", print),
+        lambda: command("exit", print),
+    ):
+        with pytest.raises(ConfigError, match="pyptr has its own"):
+            add()
+    assert listing() == []
+    with loading("plugin:lab") as taken:  # the rest of a plugin stays useful
+        command("undo", print)
+        command("weigh", print)
+    assert taken == ["command undo"] and list(commands()) == ["weigh"]
+
+
 def test_model_code_cannot_add_things():
     def built_in(event):
         """Do."""
 
     built_in.__module__ = "pyptr._jupyter"
+    ways = (
+        lambda: policy(top_level),
+        lambda: hook("tool_start", top_level),
+        lambda: tool(top_level, description="x"),
+        lambda: command("x", top_level),
+        lambda: provider("x", top_level),
+        lambda: prompt_block("x", top_level),
+        lambda: hook("tool_start", built_in),  # whatever module it says it is from
+    )
+    later: dict[str, Any] = {}  # a function that the agent wrote, and that the person or pyptr calls after its call
+    exec(compile("def call(add): add()", "<peter-1>", "exec"), later)
+    for add in ways:
+        with pytest.raises(PermissionDenied, match="that the model wrote cannot add a "):
+            later["call"](add)
+        with agent_code(), pytest.raises(PermissionDenied, match="that the model wrote cannot add a "):
+            add()
     with agent_code():
-        for add in (
-            lambda: policy(top_level),
-            lambda: hook("tool_start", top_level),
-            lambda: tool(top_level, description="x"),
-            lambda: command("x", top_level),
-            lambda: provider("x", top_level),
-            lambda: prompt_block("x", top_level),
-        ):
-            with pytest.raises(PermissionDenied, match="cannot add"):
-                add()
-        assert listing() == []
-        hook("tool_start", built_in)
-        add_tool(Tool("search", "", {}, print, source="mcp:lab"))
-        with loading("plugin:lab"):
+        with loading("plugin:lab"), pytest.raises(PermissionDenied, match="cannot add"):
             command("x", top_level)
-    assert len(listing()) == 3
+        assert listing() == []
+        add_tool(Tool("search", "", {}, print, source="mcp:lab"))
+    assert len(listing()) == 1
+    with pytest.raises(PermissionDenied, match="that the model wrote cannot remove anything"):
+        later["call"](lambda: listing(remove="search"))
+    assert len(listing()) == 1
 
 
 # ---------------------------------------------------------------- taking away, helpers, routers
@@ -541,8 +630,14 @@ def test_what_was_added_can_be_removed():
     assert len(listing(remove=note)) == before - 1
     with pytest.raises(ConfigError, match="Nothing was added"):
         listing(remove=note)
-    with agent_code(), pytest.raises(PermissionDenied, match="cannot remove"):
+    with agent_code(), pytest.raises(PermissionDenied, match="that the model wrote cannot remove anything"):
         listing(remove="rows")
+
+
+def test_what_was_added_prints_as_a_table():
+    command("rows", print)
+    head, *rows = repr(listing()).splitlines()
+    assert head.split() == ["kind", "name", "source"] and any(row.split()[:2] == ["command", "rows"] for row in rows)
 
 
 def test_a_removed_provider_is_gone(monkeypatch):

@@ -6,6 +6,7 @@ import atexit
 import contextlib
 import contextvars
 import copy
+import errno
 import hashlib
 import json
 import math
@@ -17,7 +18,6 @@ import sys
 import tempfile
 import threading
 import time
-import warnings
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import date
@@ -25,8 +25,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from ._errors import ConfigError, PermissionDenied
-from ._lane import in_agent
+from ._errors import ConfigError, PermissionDenied, warn
+from ._lane import by_agent, fork_safe
 from ._text import closest
 
 DEFAULTS: dict[str, Any] = {
@@ -213,6 +213,11 @@ def _changed(current: Mapping[str, Any], changes: Mapping[str, Any]) -> dict[str
             raise _unknown(key)
         if value is not None:
             value = _checked(key, _merged(current.get(key), value) if isinstance(DEFAULTS[key], dict) else value)
+            if key.startswith("permissions."):
+                from ._gate import Rule
+
+                for text in value:
+                    Rule(text, key.removeprefix("permissions."))  # ConfigError when it is no rule
         out[key] = value
     return out
 
@@ -234,8 +239,10 @@ def write_file(path: Path, text: str, *, private: bool = False) -> None:
         if not private and path.exists():
             shutil.copymode(path, new)
         os.replace(new, path)
-    except BaseException:
+    except BaseException as error:
         new.unlink(missing_ok=True)
+        if isinstance(error, OSError) and error.filename == str(new):
+            error.filename = str(path)  # the one that the person knows
         raise
 
 
@@ -250,7 +257,14 @@ def locked(path: Path, *, timeout: float = 10) -> Iterator[None]:
             if time.monotonic() > until:
                 raise ConfigError(f"{path} is in use by another process.", hint="Try again.")
             time.sleep(0.02)
-        yield  # closing the file frees the lock
+        try:
+            yield
+        finally:  # closing the file does not free it while a process forked meanwhile has the file open too
+            if sys.platform != "win32":
+                import fcntl
+
+                with contextlib.suppress(OSError):  # a file system without locks
+                    fcntl.flock(file, fcntl.LOCK_UN)
 
 
 def _try_lock(handle: int) -> bool:
@@ -266,6 +280,9 @@ def _try_lock(handle: int) -> bool:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except (BlockingIOError, PermissionError):
         return False
+    except OSError as error:  # a file system without locks, as some clusters have; files are still replaced in one step
+        if error.errno not in (errno.ENOSYS, errno.ENOLCK, errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise
     return True
 
 
@@ -277,7 +294,7 @@ def read_object(path: Path) -> dict[str, Any]:
     except FileNotFoundError:
         return {}
     except (OSError, ValueError, RecursionError) as exc:
-        raise ConfigError(f"Cannot read {path}: {exc}.") from exc
+        raise ConfigError(f"Cannot read {path}: {exc}.") from None
     if not isinstance(value, dict):
         raise ConfigError(f"{path} does not hold a JSON object.")
     return value
@@ -289,9 +306,23 @@ def object_in(raw: Mapping[str, Any], name: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+@contextmanager
+def writing(path: Path) -> Iterator[None]:
+    """Turn an OSError into a ConfigError that names the file which cannot be written."""
+    try:
+        yield
+    except OSError as error:
+        hint = "Set PYPTR_HOME to a folder you can write." if path.is_relative_to(home()) else None
+        raise ConfigError(f"Cannot write {path}: {error.strerror or error}.", hint=hint) from None
+
+
 def update_object(path: Path, change: Callable[[dict[str, Any]], None], *, private: bool = True) -> str:
-    """Change the JSON object in a file under its lock and return the text written. A file that cannot be read stays."""
-    with locked(path):
+    """Change the JSON object in a file under its lock and return the text written. A file that cannot be read stays.
+
+    Raises:
+        ConfigError: It cannot be read or written.
+    """
+    with writing(path), locked(path):
         value = read_object(path)
         change(value)
         text = json.dumps(value, indent=2, ensure_ascii=False) + "\n"
@@ -302,9 +333,17 @@ def update_object(path: Path, change: Callable[[dict[str, Any]], None], *, priva
 # ---------------------------------------------------------------- folders
 
 
+def user_home(path: str | Path = "~") -> Path:
+    """The user's home folder, or a path that starts there. ConfigError when the system knows none."""
+    try:
+        return Path(path).expanduser()
+    except RuntimeError:
+        raise ConfigError("There is no home folder.", hint="Set HOME to a folder.") from None
+
+
 def home() -> Path:
     """The user's pyptr folder: $PYPTR_HOME, else ~/.pyptr. It is created by the first write."""
-    return Path(os.environ.get("PYPTR_HOME") or "~/.pyptr").expanduser()
+    return user_home(os.environ.get("PYPTR_HOME") or "~/.pyptr")
 
 
 @lru_cache(maxsize=8)
@@ -342,11 +381,12 @@ def project_root(start: Path | None = None) -> Path | None:
     """The project a folder belongs to.
 
     That is the nearest folder upwards with `.pyptr`, `.git` or `pyproject.toml`, else the folder itself.
+    A marker that another user put into a folder everybody may write does not count.
     The home directory and the folders above it are never a project; there the result is None.
     $PYPTR_PROJECT_ROOT overrides the search from the working directory.
     """
     if start is None and (named := os.environ.get("PYPTR_PROJECT_ROOT")):
-        start = Path(named).expanduser().resolve()
+        start = user_home(named).resolve()
         return None if _above_home(str(start)) else start
     try:
         first = working_dir() if start is None else os.path.realpath(start)
@@ -354,80 +394,142 @@ def project_root(start: Path | None = None) -> Path | None:
         return None
     folder = first
     while not _above_home(folder):
-        if any(os.path.exists(os.path.join(folder, mark)) for mark in (".pyptr", ".git", "pyproject.toml")):
-            return Path(folder)
+        for mark in (".pyptr", ".git", "pyproject.toml"):
+            if os.path.exists(os.path.join(folder, mark)) and not _planted(folder, mark):
+                return Path(folder)
         folder = os.path.dirname(folder)
     return None if _above_home(first) else Path(first)
 
 
 def _above_home(folder: str) -> bool:
-    user = _real(os.path.expanduser("~"))
+    user = _real(str(user_home()))
     return folder == user or os.path.dirname(folder) == folder or user.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+def _planted(folder: str, name: str) -> bool:
+    """Whether somebody else put this name into a folder that everybody may write, such as /tmp."""
+    if not hasattr(os, "getuid"):
+        return False
+    try:
+        return bool(os.stat(folder).st_mode & 0o002) and os.lstat(os.path.join(folder, name)).st_uid != os.getuid()
+    except OSError:
+        return False
 
 
 CACHE_RULES = "\n# the setting cache_commit\n!.gitignore\n!cache/\n!cache/s1/\n!cache/s1/**\n"
 
 
 def project_dir(*, create: bool = False) -> Path | None:
-    """`<project>/.pyptr`, which may not exist yet, or None without a project.
+    """`<project>/.pyptr`, which may not exist yet, or None without a project or when another user put it there.
 
     `create` makes it, ignored by Git, except for the answers of System 1 when the person wants to share them. The
     rules for that go with the project, so they stay where the setting `cache_commit` is not given.
     """
     root = project_root()
-    if root is None:
+    if root is None or _planted(str(root), ".pyptr"):
         return None
     folder = root / ".pyptr"
     if create:
         folder.mkdir(exist_ok=True)
         ignored = folder / ".gitignore"
-        old = ignored.read_text("utf-8", errors="surrogateescape") if ignored.exists() else None
-        new = "*\n" if old is None else old
+        try:
+            old = ignored.read_text("utf-8")
+        except FileNotFoundError:
+            old = ""
+        except UnicodeDecodeError:  # the person's own
+            return folder
+        new = old if old.strip() else "*\n"
         layer, wanted = layers("cache_commit")[0]
         if layer != "default":
             new = new.replace(CACHE_RULES, "") + (CACHE_RULES if wanted else "")
         if new != old:
-            ignored.write_text(new, "utf-8", errors="surrogateescape")
+            write_file(ignored, new)
     return folder
 
 
 _temporary: tempfile.TemporaryDirectory[str] | None = None
+_temporary_lock = fork_safe(threading.Lock())
+_warned = False  # that the sessions of the project are kept there
+
+
+def _remove_temporary(folder: tempfile.TemporaryDirectory[str], pid: int) -> None:
+    if os.getpid() == pid:  # a forked process that ends leaves it to the one that made it
+        folder.cleanup()
+
+
+def temporary() -> Path:
+    """A folder of this process, removed when Python ends."""
+    global _temporary
+    with _temporary_lock:
+        if _temporary is None:
+            _temporary = tempfile.TemporaryDirectory(prefix="pyptr-", ignore_cleanup_errors=True, delete=False)
+            atexit.register(_remove_temporary, _temporary, os.getpid())
+        return Path(_temporary.name)
+
+
+def _private_dir(path: Path) -> Path:
+    """Make a folder that only this user can enter, which covers every file in it. One that exists is closed too."""
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):  # it may belong to someone else
+        path.chmod(0o700)
+    return path
 
 
 def sessions_dir(*, create: bool = True) -> Path:
     """The folder for session files, created if needed. `create=False` only tells where it is or would be.
 
-    It is `.pyptr/sessions` of the project. In the home directory, or where that cannot be written, it is a
-    temporary folder of this process, removed at exit.
+    It is `.pyptr/sessions` of the project. In the home directory, or where that cannot be used, it is `temporary()`.
+    A project that cannot be used gets a warning then.
     """
-    global _temporary
+    global _warned
     with contextlib.suppress(OSError):
         if folder := project_dir(create=create):
             sessions = folder / "sessions"
             if create:
-                sessions.mkdir(exist_ok=True)
+                _private_dir(sessions)
             there = next(path for path in (sessions, *sessions.parents) if path.exists())
             if os.access(there, os.W_OK):
                 return sessions
-    if _temporary is None:
-        _temporary = tempfile.TemporaryDirectory(prefix="pyptr-", ignore_cleanup_errors=True)
-        atexit.register(_temporary.cleanup)
-    return Path(_temporary.name)
+    if not _warned and (root := project_root()):
+        _warned = True
+        why = "has a .pyptr folder that another user made" if _planted(str(root), ".pyptr") else "cannot be written"
+        warn(
+            f"{root} {why}. Its sessions are kept in a temporary folder that is removed when Python ends. "
+            "pyptr.record(path) also keeps them in a file you choose."
+        )
+    return temporary()
 
 
 # ---------------------------------------------------------------- layers
 
 _session: dict[str, Any] = {}  # replaced, never changed
-_session_lock = threading.Lock()
+_session_lock = fork_safe(threading.Lock())
 _call: contextvars.ContextVar[Mapping[str, Any]] = contextvars.ContextVar("pyptr_settings", default={})  # noqa: B039
 
 
 def _file_settings(path: Path) -> Mapping[str, Any]:
-    """The usable settings of a file. It is read again only after a change."""
+    """The usable settings of a file."""
+    return _settings_file(path)[0]
+
+
+def check_files() -> None:
+    """Raise ConfigError when a settings file of the user or the project cannot be read or holds a value that is not
+    valid. A name that pyptr does not know is no error."""
+    for folder in (home(), project_dir()):
+        if folder and (problems := _settings_file(folder / "settings.json")[1]):
+            raise ConfigError(
+                problems[0],
+                hint="Correct or remove the file. pyptr starts no run with settings it cannot read, because a rule in "
+                "them would be lost.",
+            )
+
+
+def _settings_file(path: Path) -> tuple[Mapping[str, Any], list[str]]:
+    """The usable settings of a file, and what is wrong with the others. It is read again only after a change."""
     try:
         stat = os.stat(path)
     except OSError:
-        return {}
+        return {}, []
     version = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
     if time.time_ns() - stat.st_mtime_ns < 2_000_000_000:  # a second change could leave the same time stamp
         return _parse_settings.__wrapped__(path, version)
@@ -435,13 +537,14 @@ def _file_settings(path: Path) -> Mapping[str, Any]:
 
 
 @lru_cache(maxsize=16)
-def _parse_settings(path: Path, version: tuple[int, ...]) -> Mapping[str, Any]:
+def _parse_settings(path: Path, version: tuple[int, ...]) -> tuple[Mapping[str, Any], list[str]]:
     out: dict[str, Any] = {}
+    problems: list[str] = []
     try:
         raw = read_object(path)
     except ConfigError as exc:
-        warnings.warn(f"{exc.message} Its settings are not used.", stacklevel=2)
-        return out
+        warn(f"{exc.message} Its settings are not used.")
+        return out, [exc.message]
     for key, value in _flat(raw):
         if value is None or key in ("version", "consent"):
             continue
@@ -450,8 +553,10 @@ def _parse_settings(path: Path, version: tuple[int, ...]) -> Mapping[str, Any]:
                 raise _unknown(key)
             out[key] = _checked(key, value)
         except ConfigError as exc:
-            warnings.warn(f"{path}: {exc} It is not used.", stacklevel=2)
-    return out
+            warn(f"{path}: {exc} It is not used.")
+            if any(f"{name}.".startswith(f"{key}.") for name in DEFAULTS):  # a setting, or a group that is no object
+                problems.append(f"{path}: {exc}")
+    return out, problems
 
 
 def _project_value(key: str, value: Any, below: Any, root: Path) -> Any:
@@ -483,7 +588,10 @@ def layers(key: str) -> list[tuple[str, Any]]:
         raise _unknown(key)
     found = [(name, layer[key]) for name, layer in (("call", _call.get()), ("session", _session)) if key in layer]
     if key == "replay" and (value := os.environ.get("PYPTR_REPLAY")):
-        found.append(("environment", _checked(key, value)))
+        if value not in _CHOICES[key]:
+            choices = ", ".join(_CHOICES[key])
+            raise ConfigError(f"The environment variable PYPTR_REPLAY takes one of {choices}, not {value!r}.")
+        found.append(("environment", value))
     user = _file_settings(home() / "settings.json").get(key, _MISSING)
     root = project_root()
     if root is not None:
@@ -534,23 +642,32 @@ def override(**settings: Any) -> Iterator[None]:
 
 
 class Settings(dict[str, Any]):
-    """The settings in force. `sources` says which layer each value comes from."""
+    """The settings in force. `sources` says which layer each value comes from. After a change only what was changed is
+    shown."""
 
     sources: dict[str, str]
+    _shown: frozenset[str] = frozenset()
 
     def __repr__(self) -> str:
         from ._redact import redact
 
-        rows = [(key, redact(json.dumps(value, default=str)), self.sources[key]) for key, value in self.items()]
+        shown = {key: value for key, value in self.items() if key in self._shown or not self._shown}
+        rows = [(key, redact(json.dumps(value, default=str)), self.sources[key]) for key, value in shown.items()]
         cut = [(key, text if len(text) <= 60 else text[:57] + "...", source) for key, text, source in rows]
         wide = [max(map(len, column)) for column in zip(*cut, strict=True)]
         return "\n".join(f"{key:<{wide[0]}}  {text:<{wide[1]}}  [{source}]" for key, text, source in cut)
 
 
-def refuse_agent(what: str, why: str = "it changes pyptr's configuration") -> None:
-    """Raise PermissionDenied while agent code runs."""
-    if in_agent():
-        raise PermissionDenied(f"Code that the model runs cannot use {what}: {why}.", hint="Ask the user to run it.")
+AGENT_ENV = "PYPTR_AGENT"  # set in the environment of the programs that agent code starts
+
+
+def refuse_agent(what: str, why: str = "it changes pyptr's configuration", *, stored: bool = True) -> None:
+    """Raise PermissionDenied for code that the agent wrote, and for what is `stored` also in a program that it started."""
+    if (wrote := by_agent()) or (stored and os.environ.get(AGENT_ENV)):
+        raise PermissionDenied(
+            f"Code that the model {'wrote' if wrote else 'runs'} cannot use {what}: {why}.",
+            hint="Ask the user to run it.",
+        )
 
 
 def config(*, scope: str = "session", **changes: Any) -> Mapping[str, Any]:
@@ -567,7 +684,7 @@ def config(*, scope: str = "session", **changes: Any) -> Mapping[str, Any]:
 
     Raises:
         ConfigError: A name or a value is wrong. Nothing is changed then.
-        PermissionDenied: Code run by the model tried to change a setting.
+        PermissionDenied: Code that the model wrote tried to change a setting.
 
     Examples:
         >>> pyptr.config(model="sonnet", budget={"cost": 2})["model"]
@@ -577,7 +694,7 @@ def config(*, scope: str = "session", **changes: Any) -> Mapping[str, Any]:
     if scope not in SCOPES:
         raise ConfigError(f'The scope is one of {", ".join(SCOPES)}, not "{scope}".')
     if changes:
-        refuse_agent("pyptr.config(...)")
+        refuse_agent("pyptr.config(...)", stored=scope != "session")
         allowed = changes.pop("consent", {})
         if not isinstance(allowed, dict) or not all(
             isinstance(name, str) and _PROVIDER_ID.fullmatch(name) and isinstance(ok, bool)
@@ -597,7 +714,7 @@ def config(*, scope: str = "session", **changes: Any) -> Mapping[str, Any]:
         for provider, ok in allowed.items():
             set_consent(provider, ok)
     view = Settings()
-    view.sources = {}
+    view.sources, view._shown = {}, frozenset(key for key, _ in _flat(changes))
     for key in DEFAULTS:
         found = layers(key)
         view[key], view.sources[key] = _combined(key, found), found[0][0]
@@ -632,18 +749,24 @@ def _save_project(changes: Mapping[str, Any]) -> None:
         if key == "providers" and any(entry.get("local_only") is False for entry in (value or {}).values()):
             raise ConfigError("A project cannot set local_only to False.", hint='Use scope="session" or scope="user".')
     was_trusted, _ = trust_state(root)
-    project_dir(create=True)
-    text = _save(root / ".pyptr" / "settings.json", changes, private=False)
+    path = root / ".pyptr" / "settings.json"
+    with writing(path):
+        if project_dir(create=True) is None:
+            raise ConfigError(
+                f"{root} has a .pyptr folder that another user made.", hint="Start Python in a folder of your own."
+            )
+    text = _save(path, changes, private=False)
     for provider, entry in (new.get("providers") or {}).items():
         if entry.get("base_url"):
             set_address(provider, entry["base_url"])
-    if was_trusted:  # only for these bytes: any other change still ends the trust
+    if was_trusted and "plugins" in new:  # other files count now
+        store_trust(root, True)
+    elif was_trusted:  # only for these bytes: any other change still ends the trust
         store_trust(root, True, _stored("projects", root)["files"] | {".pyptr/settings.json": _digest(text.encode())})
     else:
-        warnings.warn(
+        warn(
             "Saved in .pyptr/settings.json. Until you trust this project with pyptr.trust(), only settings that make "
-            "pyptr stricter are used.",
-            stacklevel=3,
+            "pyptr stricter are used."
         )
     project_dir(create=True)  # its rules for Git follow the settings
 
@@ -678,6 +801,23 @@ def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+_digests: dict[str, tuple[tuple[int, ...], str]] = {}
+
+
+def _file_digest(path: str) -> str:
+    """The fingerprint of a file. It is read again only after a change."""
+    stat = os.stat(path)
+    version = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
+    known = _digests.get(path)
+    if known and known[0] == version:
+        return known[1]
+    with open(path, "rb", buffering=0) as file:
+        digest = _digest(file.read())
+    if time.time_ns() - max(version[:2]) >= 2_000_000_000:  # before, a second change could leave the same time stamp
+        _digests[path] = version, digest
+    return digest
+
+
 def gated_files(root: Path) -> dict[str, str]:
     """Fingerprints of the project files that can run code, choose servers or change settings."""
     paths = [os.path.join(root, name) for name in _GATED]
@@ -690,12 +830,18 @@ def gated_files(root: Path) -> dict[str, str]:
             seen.add(real)
             folders[:] = [name for name in folders if name != "__pycache__"]
             paths += [os.path.join(folder, name) for name in files]
+    for text in _file_settings(root / ".pyptr" / "settings.json").get("plugins", []):
+        from . import _plugins
+
+        with contextlib.suppress(ValueError):  # it is no path
+            plugin = Path(os.path.realpath(root / os.path.expanduser(text)))
+            if plugin.is_relative_to(root):
+                paths += map(str, _plugins.files(plugin))
     out = {}
     for path in paths:
         name = path.removeprefix(f"{root}{os.sep}").replace(os.sep, "/")
         try:
-            with open(path, "rb", buffering=0) as file:
-                out[name] = _digest(file.read())
+            out[name] = _file_digest(path)
         except FileNotFoundError:
             continue
         except OSError:
@@ -742,7 +888,7 @@ def trusted(root: Path | None = None) -> bool:
 
 def store_trust(root: Path, ok: bool, files: Mapping[str, str] | None = None) -> None:
     """Store what the person says about a project as it is now, or as these fingerprints say."""
-    known = files or (gated_files(root) if ok else {})
+    known = files if files is not None else gated_files(root) if ok else {}
 
     def change(raw: dict[str, Any]) -> None:
         record = {"trusted": ok, "date": date.today().isoformat(), "files": known}
@@ -794,7 +940,7 @@ def trust(path: str | Path | None = None, *, revoke: bool = False, check: bool =
 
     Raises:
         ConfigError: The folder is the home directory or does not exist.
-        PermissionDenied: Code run by the model called it.
+        PermissionDenied: Code that the model wrote called it.
 
     Examples:
         >>> pyptr.trust()
@@ -802,8 +948,8 @@ def trust(path: str | Path | None = None, *, revoke: bool = False, check: bool =
     """
     if not check:
         refuse_agent("pyptr.trust()")
-    folder = None if path is None else Path(path).expanduser()
-    if folder and not folder.is_dir():
+    folder = None if path is None else user_home(path)
+    if folder and not os.path.isdir(folder):
         raise ConfigError(f"{path} is not a folder.")
     root = project_root(folder)
     if root is None:
@@ -811,7 +957,7 @@ def trust(path: str | Path | None = None, *, revoke: bool = False, check: bool =
     if not check:
         store_trust(root, not revoke)
         for address in new_addresses(root):
-            warnings.warn(ADDRESS_TEXT.format(*address), stacklevel=2)
+            warn(ADDRESS_TEXT.format(*address))
     return trust_state(root)[0]
 
 
@@ -848,11 +994,17 @@ def can_ask() -> bool:
     forced = get("interactive")
     if forced is not None:
         return forced
-    ipython = sys.modules.get("IPython")
-    kernel = getattr(ipython.get_ipython(), "kernel", None) if ipython else None
+    from . import _workspace
+
+    kernel = getattr(_workspace.shell(), "kernel", None)
     if kernel is not None:
         return bool(getattr(kernel, "_allow_stdin", False))
     try:
-        return sys.stdin is not None and sys.stdin.isatty()
+        if sys.stdin is None or not sys.stdin.isatty():
+            return False
     except (AttributeError, ValueError):  # not a real stream, or closed
         return False
+    try:  # a job in the background (`python job.py &`) is stopped for good when it reads from its terminal
+        return os.tcgetpgrp(sys.stdin.fileno()) == os.getpgrp()
+    except (AttributeError, ValueError, OSError):  # Windows, or a terminal without job control
+        return True

@@ -1,7 +1,8 @@
 """One trial of a harness in a process of its own: `python -m pyptr._child JOB RESULT`.
 
 `coach()` wrote the job as JSON, and what the trials share, such as the person's objects and tools, as pickles. The
-result is JSON: the code of a trial could change it, so its reader trusts nothing in it and never unpickles.
+secrets to redact come on standard input, because no file may hold them. The result is JSON: the code of a trial could
+change it, so its reader trusts nothing in it and never unpickles.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import operator
 import os
 import pickle
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -39,6 +41,10 @@ _ARRAY_BYTES = 16 * 2**20
 _INT_BITS = 10_000  # Python does not write longer numbers as text
 _SAID = 50_000  # characters of a transcript
 _INTERPRETERS = re.compile(r"(python|pypy|rscript|r|perl|ruby|node|julia|ipython|jupyter)[\d.]*")
+_AWKS = ("awk", "gawk", "mawk", "nawk")
+_AWK_WRITES = re.compile(
+    r"""-i\s*inplace|\s-f|\s--file|\bsystem\s*\(|\bprint[^;}"\n]*("[^"]*"[^;}"\n]*)*[>|]|"\s*\|\s*getline"""
+)
 _LOGINS = re.compile(r"\.codex/auth\.json|\.claude/\.credentials\.json|find-generic-password")
 
 FENCE_TEXT = "the coaching run's fence: {}"
@@ -57,8 +63,11 @@ _PARTS: dict[type, Any] = {  # what pickle does not take, and what it is made of
     MappingProxyType: lambda x: (dict(x),),
     ForwardRef: lambda x: (x.__forward_arg__,),
 }
-_FUNCTION = ("__defaults__", "__kwdefaults__", "__name__", "__qualname__", "__module__", "__doc__", "__annotations__")
-_NOT_COPIED = ("__dict__", "__weakref__", "__module__", "__slots__", "_abc_impl", "__annotate_func__")  # of a class
+_FUNCTION = ("__defaults__", "__kwdefaults__", "__name__", "__qualname__", "__module__", "__doc__")
+_NOT_COPIED = (  # of a class
+    *("__dict__", "__weakref__", "__module__", "__slots__", "_abc_impl", "__annotate_func__"),
+    "__classdictcell__",  # Python 3.14 and later leave it in a typing.NamedTuple
+)
 _ENUM_OWN = re.compile(r"__new__|(?!_missing_)_[^_].*_")  # what Python itself puts into an Enum class
 
 
@@ -84,7 +93,8 @@ class _Pickler(pickle.Pickler):
             names = {name: x.__globals__[name] for name in used if name in x.__globals__}
             modules = [name for y in names.values() if isinstance(y, ModuleType) for name in _submodules(y, x.__code__)]
             cells = [cell.cell_contents for cell in x.__closure__ or ()]
-            state = names, cells, {name: getattr(x, name) for name in _FUNCTION} | vars(x)
+            own = {name: getattr(x, name) for name in _FUNCTION} | {"__annotations__": _annotations(x)} | vars(x)
+            state = names, cells, own
             return _function, (marshal.dumps(x.__code__), home, modules), state, None, None, _fill
         ready, members = kind is enum.EnumType, vars(x).get("_member_map_", {})
         if kind not in (type, ABCMeta, enum.EnumType) or (ready and vars(x).keys() & {"__init__", "__new_member__"}):
@@ -96,6 +106,8 @@ class _Pickler(pickle.Pickler):
             and not isinstance(value, MemberDescriptorType)
             and not (ready and _ENUM_OWN.fullmatch(name))
         }
+        if vars(x).get("__annotate_func__"):  # Python 3.14 and later: they are not in vars()
+            rest["__annotations__"] = _annotations(x)
         if ready:
             *mixin, base = x.__bases__
             values = {name: member.value for name, member in members.items()}
@@ -104,6 +116,18 @@ class _Pickler(pickle.Pickler):
         body = {name: vars(x)[name] for name in ("__module__", "__slots__") if name in vars(x)}
         made = x.__name__, x.__bases__, body | {"__qualname__": x.__qualname__}
         return kind, made, ({}, (), rest), None, None, _fill
+
+
+def _annotations(x: Any) -> dict[str, Any]:
+    """The annotations. From Python 3.14 on, they are text when a name in them has no value."""
+    try:
+        return x.__annotations__
+    except Exception:
+        import annotationlib
+
+        with suppress(Exception):  # `"Node" | None` has no value and no text
+            return annotationlib.get_annotations(x, format=annotationlib.Format.STRING)
+        return {}
 
 
 def _importable(x: Any) -> bool:
@@ -291,11 +315,17 @@ def fence(folders: tuple[str, ...]) -> Any:
     """A policy that keeps a trial in its own folders."""
     from . import _gate
 
-    programs = {*_gate.table()["shells"], *_gate.table()["managers"]}
+    known = _gate.table()
+    programs = {*known["shells"], *known["managers"]}
+    # the gate tells what these write; awk is read here, and what `find` starts comes on its own
+    seen = {*_AWKS, "find", *known["delete"], *known["move"], *known["copy"], *known["change"]}
+
+    def outside(path: str) -> bool:
+        return not _gate.is_inside(path, folders) and not _gate._DEVICE.match(path)
 
     def policy(op: Op) -> Verdict | None:
         why = ""
-        if op.kind in ("write", "delete", "chdir") and not _gate.is_inside(op.target, folders):
+        if op.kind in ("write", "delete", "chdir") and outside(op.target):
             why = "it stays in its scratch folder" if op.kind == "chdir" else "it writes only inside its scratch folder"
         elif op.kind in ("read", "spawn") and _LOGINS.search(op.target):
             why = "it does not read the login of Claude Code or Codex"
@@ -305,8 +335,17 @@ def fence(folders: tuple[str, ...]) -> Any:
                 own = "/" in "".join(words[:1]) and _gate.is_inside(
                     os.path.realpath(os.path.join(cwd, words[0])), folders
                 )
-                if own or name in programs or _INTERPRETERS.fullmatch(name):
+                awk = name in _AWKS and _AWK_WRITES.search(" ".join(words))
+                if own or awk or name in programs or _INTERPRETERS.fullmatch(name):
                     why = "it installs nothing and starts no shell or interpreter, whose code pyptr cannot read"
+                elif name not in seen and _gate.risk(shlex.join(words), kind="sh").level:
+                    given = [
+                        re.sub(r"^-\w+(?=[/~.$])", "", word).rpartition("=")[2]
+                        for word in words[1:]
+                        if "://" not in word
+                    ]
+                    if any(outside(_gate.real_path(_gate._joined(cwd, word))) for word in (".", *given)):
+                        why = "only a program that just reads may use a path outside its scratch folder"
         return _gate.Verdict("deny", FENCE_TEXT.format(why)) if why else None
 
     return policy
@@ -408,11 +447,16 @@ def _transcript(messages: list[Message]) -> str:
 
 
 def write_result(result: dict[str, Any], path: str) -> None:
-    """Write the file in one step. When it is too large, the objects are only described."""
-    text = json.dumps(result, ensure_ascii=False)
-    if len(text) > RESULT_BYTES // 4:
-        result |= {"value": {"summary": "(too large)"} if result["value"] is not None else None}
-        result |= {"objects": {name: {"summary": "(too large)"} for name in result["objects"]}}
+    """Write the file in one step. When it is too large, it goes without the largest values."""
+    text, none = json.dumps(result, ensure_ascii=False), {"summary": "(too large)"}
+    if (over := len(text) - RESULT_BYTES // 4) > 0:
+        places = [(result, "value"), *((result["objects"], name) for name in result["objects"])]
+        sized = [(len(json.dumps(home[name], ensure_ascii=False)), home, name) for home, name in places]
+        for size, home, name in sorted(sized, key=lambda x: x[0], reverse=True):
+            if over <= 0 or size <= len(json.dumps(none)):
+                break
+            home[name] = none
+            over -= size - len(json.dumps(none))
         text = json.dumps(result, ensure_ascii=False)
     with open(f"{path}.new", "w", encoding="utf-8", errors="backslashreplace") as file:
         file.write(text)
@@ -437,11 +481,16 @@ def read_result(path: Path) -> dict[str, Any]:
 def kill_below(pid: int) -> None:
     """Kill what a process started, also what has a process group of its own."""
     below: dict[int, list[int]] = {}
-    with suppress(OSError, ValueError, subprocess.SubprocessError):
-        rows = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=30).stdout
-        for row in rows.splitlines():
-            one, parent = map(int, row.split())
-            below.setdefault(parent, []).append(one)
+    for path in Path("/proc").glob("[0-9]*/stat"):  # Linux, where `ps` may not be installed
+        with suppress(OSError):  # it ended meanwhile
+            parent = path.read_text(errors="replace").rpartition(")")[2].split()[1]
+            below.setdefault(int(parent), []).append(int(path.parent.name))
+    if not below:
+        with suppress(OSError, ValueError, subprocess.SubprocessError):
+            rows = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=30).stdout
+            for row in rows.splitlines():
+                one, above = map(int, row.split())
+                below.setdefault(above, []).append(one)
     found = below.get(pid, [])
     for one in found:
         found += below.get(one, [])
@@ -450,6 +499,9 @@ def kill_below(pid: int) -> None:
 
 
 def main(job: str, result: str) -> None:
+    from ._redact import from_parent
+
+    from_parent(sys.stdin.buffer.read())  # before anything can show one of these values
     parent = os.getppid()
 
     def watch() -> None:

@@ -10,7 +10,10 @@
   // The site's own light switch: the same storage key and value; the system's scheme until the reader chooses.
   const paletteKey = new URL(".", location).pathname + ".__palette";
   let dark = matchMedia("(prefers-color-scheme: dark)").matches;
-  try { dark = JSON.parse(localStorage.getItem(paletteKey)).color.scheme === "slate"; } catch {}
+  try {
+    const { color } = JSON.parse(localStorage.getItem(paletteKey));
+    if (color.media !== "(prefers-color-scheme)") dark = color.scheme === "slate";
+  } catch {}
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 </script>
 <style>
@@ -270,23 +273,26 @@ b("Try a log model.")</dt><dd>Branch: its own new names, the same objects.</dd>
           <tr><td><code>/help [name]</code></td><td>Commands, input and keys</td></tr>
           <tr><td><code>/model</code> <code>/mode</code></td><td>Show or switch either</td></tr>
           <tr><td><code>/status</code> <code>/usage</code></td><td>Session; tokens and cost</td></tr>
+          <tr><td><code>/calls [n]</code></td><td>The last tool calls in full</td></tr>
           <tr><td><code>/compact</code></td><td>Summarize the older turns</td></tr>
           <tr><td><code>/clear</code></td><td>New chat, same objects</td></tr>
           <tr><td><code>/resume [id]</code></td><td>List or reopen sessions</td></tr>
           <tr><td><code>/fork</code></td><td>Branch the session</td></tr>
           <tr><td><code>/doc</code> <code>/export</code></td><td>The recording; a plain script</td></tr>
           <tr><td><code>/skills</code> <code>/agents</code></td><td>List what Peter can use</td></tr>
-          <tr><td><code>/mcp [serve]</code></td><td>Servers; serve this session</td></tr>
+          <tr><td><code>/env</code> <code>/tools</code></td><td>Your objects; its tools</td></tr>
+          <tr><td><code>/mcp [serve]</code></td><td>Servers; serve this process</td></tr>
           <tr><td><code>/&lt;name&gt;</code></td><td>Your own prompt template</td></tr>
           <tr><td><code>/permissions</code></td><td>Show or change rules</td></tr>
           <tr><td><code>/undo</code> <code>/redo</code></td><td>Undo or redo a turn</td></tr>
+          <tr><td><code>/retry</code></td><td>Undo it and ask again</td></tr>
           <tr><td><code>/rewind [k]</code></td><td>Keep turns 1 to k</td></tr>
           <tr><td><code>/goal</code> <code>/loop</code></td><td>Rounds until met; until done</td></tr>
           <tr><td><code>/setup [name]</code></td><td>Provider and default model</td></tr>
           <tr><td><code>/quit</code></td><td>Leave; return the session</td></tr>
         </table>
         <h3>While an answer runs</h3>
-        <p>Enter steers: Peter reads your text before its next step. Tab queues a follow-up. Ctrl-C stops the run and keeps your draft; twice at an empty prompt, it leaves. Completion opens after <code>/</code> <code>@</code> <code>$</code> (skills) and <code>peter.</code></p>
+        <p>Enter steers: Peter reads your text before its next step. Tab queues a follow-up. Ctrl-C stops the run and keeps your draft; twice when empty, it leaves. Completion opens after <code>/</code> <code>@</code> <code>$</code> (skills) and <code>peter.</code></p>
         <p>Approvals: <b>[y]</b>es, <b>[a]</b>lways (session), <b>[p]</b> always (project), <b>[n]</b>o; <code>n &lt;text&gt;</code> says what to do instead. After <code>/plan</code>: <b>[a]</b>uto, <b>[e]</b>dits, <b>[m]</b>anual, <b>[k]</b>eep planning.</p>
       </section>
     </div>
@@ -325,7 +331,7 @@ rct = peter("Is this an RCT?", texts,
   levels=["low", "mid", "high"])</dt><dd>A <code>float</code>: the expected level, counted from 0.</dd>
           <dt>heavy = peter("Is this car heavy?", cars,
   model="jev")
-cars[heavy]</dt><dd>One answer per row, on the same index.</dd>
+cars[heavy]; pyptr.prob(heavy)</dt><dd>One answer per row, on the same index.</dd>
           <dt>peter("Is this an RCT?", texts,
   model="jev", min_confidence=0.8)</dt><dd>Less sure: <code>NoAnswer</code>, or <code>uncertain=</code>.</dd>
           <dt>if run("Did it succeed?", model="jev"):
@@ -405,7 +411,7 @@ cars[heavy]</dt><dd>One answer per row, on the same index.</dd>
     <div class="col">
       <section class="panel">
         <h2>Record, replay and export</h2>
-        <p>Every session is a notebook in <code>.pyptr/sessions/</code>: prompts, answers, the code that ran and its output. It is a plain file you own; anyone can run it again, with no server or store.</p>
+        <p>Every session is a notebook in <code>.pyptr/sessions/</code>: prompts, answers, code and output. Anyone can run it again.</p>
         <figure>
           <svg viewBox="0 0 240 34" role="img" aria-label="Choose a file, run a prompt, then replay the recorded code without a model.">
             <rect class="box" x="1" y="1" width="66" height="27" rx="3"/>
@@ -423,19 +429,22 @@ cars[heavy]</dt><dd>One answer per row, on the same index.</dd>
 fake = pyptr.fake(fake.script)
 peter("Correlate wt and mpg as r.",
   cars, model=fake)
-pyptr.record(False)</dt><dd>Also record where you choose: <code>.ipynb</code>, <code>.py</code> or <code>.qmd</code>. Page 1's fake starts over.</dd>
-          <dt>pyptr.replay("analysis.ipynb")</dt><dd>Run the recorded code here, in order, with no model call. <code>live=True</code> asks the model again.</dd>
-          <dt>pyptr.export("analysis.ipynb", "corr.py")</dt><dd>A plain script of the code that ran.</dd>
-          <dt data-kind="shell">PYPTR_REPLAY=replay python analysis.py</dt><dd>A script with <code>peter()</code> calls, after one recorded run: each call is answered from the recording.</dd>
+pyptr.record(False)</dt><dd>Also record to an <code>.ipynb</code>, <code>.py</code> or <code>.qmd</code>.</dd>
+          <dt>pyptr.replay("analysis.ipynb")</dt><dd>Run the recorded code, with no model call.</dd>
+          <dt>pyptr.turns("analysis.ipynb")
+pyptr.export("analysis.ipynb", "corr.py")</dt><dd>Its prompts with their cost; a plain script of its code.</dd>
+          <dt data-kind="shell">PYPTR_REPLAY=replay python analysis.py</dt><dd>A script's <code>peter()</code> calls, answered from a recording.</dd>
           <dt>peter("Raise R2; peter.ret() it.", cars,
-  until=lambda s: s.value &gt; 0.9)</dt><dd>Rounds until the test holds, at most 5. A sentence works too, judged by a model; so do <code>"/goal …"</code> and <code>"/loop …"</code> prompts.</dd>
+  until=lambda s: s.value &gt; 0.9)</dt><dd>At most 5 rounds. Or a sentence, for a judge; also <code>"/goal …"</code> and <code>"/loop …"</code> prompts.</dd>
+          <dt data-kind="template">pyptr.improve("fit.py", "Raise r2.",
+  until="r2 &gt;= 0.9")</dt><dd>Edit and rerun in rounds; keep the best.</dd>
         </dl>
       </section>
       <section class="panel">
         <h2>Jupyter</h2>
         <dl>
           <dt data-kind="jupyter">%load_ext pyptr
-%peter Which cars are outliers?</dt><dd>Ask in one line; each prompt continues the notebook's session.</dd>
+%peter Which cars are outliers?</dt><dd>Each prompt continues the session.</dd>
           <dt data-kind="jupyter">%%peter mode="plan", thinking="high"
 Compare a linear and a log model.</dt><dd>A cell as the prompt; options as in a call.</dd>
         </dl>
@@ -445,7 +454,7 @@ Compare a linear and a log model.</dt><dd>A cell as the prompt; options as in a 
         <h2>Learn more</h2>
         <dl>
           <dt>peter.search("mcp server")
-print(peter.help("sql"))</dt><dd>Search helpers, skills and MCP tools; read the help of one, as Peter does.</dd>
+print(peter.help("sql"))</dt><dd>Search helpers, skills and MCP tools; read one's help.</dd>
         </dl>
         <p><a href="https://broccolito.github.io/pyptr/guide/getting-started/">Start</a>, <a href="https://broccolito.github.io/pyptr/guide/harnesses/">harnesses</a>, <a href="https://broccolito.github.io/pyptr/guide/security/">security</a>; <a href="https://broccolito.github.io/pyptr/reference/ask-peter/">reference</a>, <a href="https://broccolito.github.io/pyptr/agent-sheet/">agents</a>.</p>
       </section>
@@ -563,7 +572,7 @@ h = pyptr.tailor("units.yaml")</dt><dd>One file you can read, share and load.</d
     dark = !dark;
     show();
     const scheme = dark ? "slate" : "default";
-    const value = { index: Number(dark), color: { media: `(prefers-color-scheme: ${dark ? "dark" : "light"})`, scheme, primary: "custom", accent: "custom" } };
+    const value = { index: 1 + dark, color: { media: `(prefers-color-scheme: ${dark ? "dark" : "light"})`, scheme, primary: "custom", accent: "custom" } };
     try { localStorage.setItem(paletteKey, JSON.stringify(value)); } catch {}
   });
 </script>

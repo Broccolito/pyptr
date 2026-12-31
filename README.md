@@ -1,4 +1,5 @@
 # pyptr <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Broccolito/pyptr/main/docs/assets/logo-dark.svg"/><img src="https://raw.githubusercontent.com/Broccolito/pyptr/main/docs/assets/logo.svg" align="right" width="120" height="89" alt="pyptr logo"/></picture>
+<!-- mcp-name: io.github.Broccolito/pyptr -->
 
 <!-- --8<-- [start:intro] -->
 pyptr is a coding agent, like Claude Code or Codex, that lives inside your Python session. It works
@@ -19,14 +20,13 @@ can inspect, reuse or modify.
   task; pyptr keeps only revisions that pass its checks and any of yours, round after round.
 <!-- --8<-- [end:points] -->
 
+The documentation is at <https://broccolito.github.io/pyptr/>.
+
 <!-- --8<-- [start:body] -->
 ## Installation
 
-pyptr requires Python 3.12 or later and has no compiled code.
-
-```bash
-pip install pyptr
-```
+pyptr requires Python 3.12 or later and has no compiled code. It is tested on Linux and macOS; Windows has not been
+tested.
 
 <!-- --8<-- [start:status] -->
 pyptr 0.1.0 is not on PyPI yet. Until its first release, install it from the repository, with an extra in
@@ -41,15 +41,23 @@ The plugins for Claude Code and Codex and the Biorouter extension come with the 
 register the command `pyptr mcp` in the agent, for example with `claude mcp add --scope user pyptr -- pyptr mcp`.
 <!-- --8<-- [end:status] -->
 
+The released version installs from PyPI:
+
+```bash
+pip install pyptr
+```
+
 Optional extras: `pyptr[jupyter]` for work in notebooks, `pyptr[app]` for apps on your live objects,
 `pyptr[images]` for large images, and `pyptr[keyring]` to keep keys in the system's credential store.
 
 ## Connect a model
 
-Choose one of the following routes before running the examples.
+Choose one of the following routes before running the examples. No key yet? The first example of
+[Getting started](https://broccolito.github.io/pyptr/guide/getting-started/) runs offline.
 
 **API key.** Name a provider. pyptr asks for your consent and for the key, hidden while you type, has the
-provider check the key, and saves it with the default model:
+provider check the key, and saves it with the default model. If the provider cannot be reached, the key
+is saved unchecked and pyptr says so:
 
 ```python no-run
 import pyptr
@@ -64,6 +72,10 @@ pyptr.setup("claude-code")  # or "codex"
 ```
 
 **Local Ollama model.** Start Ollama and install a chat model that supports tool calls, then name it:
+
+```bash
+ollama pull qwen3:1.7b
+```
 
 ```python no-run
 pyptr.setup("ollama/qwen3:1.7b")
@@ -95,7 +107,9 @@ With a model configured, ask for a task and continue the same agent session:
 import pandas as pd
 from pyptr import peter
 
-cars = pd.read_csv("cars.csv")
+cars = pd.DataFrame(
+    {"wt": [2.6, 2.9, 3.4, 3.6, 4.1], "mpg": [21.0, 22.8, 18.7, 14.3, 13.3]}
+)
 session = peter("Fit mpg on wt in cars and store the model as fit.", cars)
 session("Store the residuals of fit as res. Which cars have the largest?")
 session.text
@@ -120,8 +134,8 @@ size-limited descriptions, previews and tool output that may include data values
 In the default `auto` mode, agent code runs without asking, except critical actions, such as deleting files
 outside the project or reading a secret, which ask for your approval. `manual` asks before anything that does
 more than read the project and assign new names, and `yolo` asks least; choose one with
-`pyptr.config(mode="manual", scope="user")` or `/mode` in the chat. Agent code can never change pyptr's
-own settings. The check is advisory and is not a sandbox; see
+`pyptr.config(mode="manual", scope="user")` or `/mode` in the chat. Agent code that tries to change pyptr's
+own settings is refused in every mode. The check is advisory and is not a sandbox; see
 [Security and privacy](https://broccolito.github.io/pyptr/guide/security/).
 
 ## Record and replay an analysis
@@ -136,10 +150,11 @@ session("Summarize the residuals in fit.")
 ```
 
 The recording is a plain file that you review, version and share like any other notebook. In a new Python
-session, load the data and replay the recorded code:
+session, make `cars` again as above and replay the recorded code:
 
 ```python no-run
-cars = pd.read_csv("cars.csv")
+import pyptr
+
 pyptr.replay("analysis.ipynb")
 ```
 
@@ -205,7 +220,8 @@ pyptr.serve()
 ```
 
 Then install pyptr's plugin in Claude Code or Codex, or its extension in Biorouter, `pyptr.brxt` from the
-[latest release](https://github.com/Broccolito/pyptr/releases/latest):
+[latest release](https://github.com/Broccolito/pyptr/releases/latest). They come with a release; before the first
+one, use the command under [Installation](#installation).
 
 ```bash
 claude plugin marketplace add Broccolito/pyptr && claude plugin install pyptr@pyptr

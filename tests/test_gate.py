@@ -5,12 +5,20 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import functools
+import importlib
+import io
 import json
 import linecache
 import os
+import signal
 import subprocess
 import sys
+import sysconfig
 import threading
+import time
+import types
+import warnings
+from contextlib import closing
 from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
@@ -164,6 +172,7 @@ def test_plan_runs_only_reading_and_new_names():
         "x = df.head()": True,
         "x = [len(str(v)) for v in range(3)]\nx.append(1)": True,
         "def f(a): return a + 1\nf(2)": True,
+        "import os; x = os.environ.get('LANG')": True,
         "df = df.head()": False,
         "df['a'] = 1": False,
         "del df": False,
@@ -230,6 +239,8 @@ def test_reads_outside_ask_in_manual_mode_only():
         "import os; dict(os.environ)",
         "import os\nfor k, v in os.environ.items(): print(k, v)",
         "import os; e = os.environ.copy(); print(e)",
+        "import os\nfor n in os.environ.keys():\n    if n == 'LAB_API_KEY': k = os.environ[n]",
+        "import os; e = os.environ.copy(); names = [n for n in e.keys() if 'KEY' in n]",
         "k = '[secret:MY_API_KEY]'",
         "import pyptr._auth",
         "from pyptr import _gate",
@@ -239,6 +250,16 @@ def test_reads_outside_ask_in_manual_mode_only():
 def test_refused_in_every_mode_without_a_question(code, mode):
     result = run(code, mode, YES)
     assert result.refused.startswith("Permission denied: ") and not result.asked
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_name_imported_by_an_earlier_call_is_refused_too(mode):
+    ns = {"env": os.environ, "leave": os._exit, "tell": signal.raise_signal, "remove": os.remove}
+    for code in ("print(env)", "for name in env: pass", "env['PYPTR_HOME'] = 'x'", "leave(0)", "tell(2)"):
+        verdict = check_code(code, guard(mode), ns)
+        assert verdict.action == "deny" and verdict.level == 4, code
+    assert check_code("copy = {**env, 'A': '1'}", guard(mode), ns).action == "allow"
+    assert [row.kind for row in G.risk("remove('a.txt')", ns=ns).rows] == ["delete"]
 
 
 @pytest.mark.parametrize(
@@ -251,6 +272,7 @@ def test_refused_in_every_mode_without_a_question(code, mode):
         "def input(x): return x\ninput(1)",
         "import os; os.environ['HOME']",
         "import os; 'A' in os.environ",
+        "import os; 'A' in os.environ.keys()",
         "import os; x = os.environ.get('LANG')",
         "import os; env = {**os.environ, 'A': '1'}",
         "import os; env = os.environ.copy(); env['A'] = '1'",
@@ -740,7 +762,9 @@ def more_keys(keys, tmp_path):
 @threads
 @pytest.mark.parametrize("what", READS)
 def test_coverage_of_routes_to_a_secret_file(what, more_keys, server, monkeypatch):
-    if (what == "folded case" and not G._FOLD) or (what.endswith("macOS") and sys.platform != "darwin"):
+    if (what == "folded case" and not os.path.exists(".SECRETS")) or (
+        what.endswith("macOS") and sys.platform != "darwin"
+    ):
         pytest.skip("another file system")
     for module in ("pandas", "numpy"):
         if module in READS[what]:
@@ -792,9 +816,31 @@ def test_routes_that_the_gate_does_not_see(code, more_keys):
 
 
 @posix
-def test_a_process_made_by_fork_is_refused(more_keys):
+def test_a_process_made_by_fork_is_refused(more_keys, capfd):
     code = "import multiprocessing as m; w = m.get_context('fork').Process(target=lambda: open(p).read())\nw.start(); w.join()"
-    assert run(code, ns={"p": ".secrets/key.pem"}).ns["w"].exitcode == 126
+    assert run(code, ns={"p": ".secrets/key.pem"}).ns["w"].exitcode == 1
+    assert "it reads the secret" in capfd.readouterr().err
+
+
+def _read(path):
+    return len(Path(path).read_text())
+
+
+@posix
+@pytest.mark.timeout(30)
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+@pytest.mark.parametrize(
+    "pool",
+    ["multiprocessing.get_context('fork').Pool(2)", "ProcessPoolExecutor(2, multiprocessing.get_context('fork'))"],
+)
+def test_a_pool_of_forked_workers_hands_on_the_refusal(pool, more_keys):
+    code = (
+        "import multiprocessing\nfrom concurrent.futures import ProcessPoolExecutor\n"
+        f"with {pool} as workers: sizes = list(workers.map(read, names))"
+    )
+    assert run(code, ns={"read": _read, "names": ["a.txt", "a.txt"]}).ns["sizes"] == [3, 3]
+    error = run(code, ns={"read": _read, "names": ["a.txt", ".secrets/key.pem"]}).error
+    assert isinstance(error, PermissionDenied) and "it reads the secret" in str(error)
 
 
 @pytest.mark.parametrize("tool", ["read", "grep"])
@@ -883,7 +929,7 @@ NAMING += ["cat > n.md <<END\n\\`cat .env\\` .env\nEND", "cat > n.md <<'END'\n$(
 @posix
 @pytest.mark.parametrize("command", READING)
 def test_commands_that_read_a_secret_file(command, keys):
-    if ".ENV" in command and not G._FOLD:
+    if ".ENV" in command and not os.path.exists(".ENV"):
         pytest.skip("another file")
     assert {mode: check_command(command, guard(mode)).action for mode in MODES[:4]} == dict([*SECRETS.items()][:4])
 
@@ -954,7 +1000,7 @@ def test_code_names_the_secret_file_for_compiled_readers(keys):
 
 PUBLIC = (".env.example", "sample.env.example", "example.env", ".env.template", "public.pem", "server_public_key.pem")
 PLAIN = (
-    "monkey.py", "keyboard.csv", "tokens.csv", "turnkey.json", "environment.yml", ".envrc", "pyproject.toml", "uv.lock",
+    "monkey.py", "keyboard.csv", "tokens.csv", "turnkey.json", "environment.yml", "pyproject.toml", "uv.lock",
     ".gitignore", ".git/HEAD", ".git/config", "~/.ssh/id_rsa.pub", "venv/.env/pyvenv.cfg", *PUBLIC,
 )  # fmt: skip
 
@@ -1106,7 +1152,7 @@ def test_files_of_pyptr_get_the_closer_look_however_they_are_named(box, monkeypa
     os.symlink(config.home(), "above")
     names = [str(serve / "1"), f"/{serve}/1", "things/1", "above/serve/1", "above/serve/../serve//1", "./things/./1"]
     names += [f"/System/Volumes/Data{os.path.realpath(serve)}/1"] * (sys.platform == "darwin")
-    names += [str(serve / "1").upper()] * bool(G._FOLD)
+    names += [str(serve / "1").upper()]
     for name in names:
         result = run("text = open(p).read()", "yolo", YES, ns={"p": name})
         assert "pyptr's stored credentials" in "".join(result.notes) and "text" not in result.ns, name
@@ -1336,14 +1382,19 @@ def test_the_settings_of_a_project_inside_this_one_are_refused(box):
 # ---- whose work it is
 
 
-def test_own_work_and_its_threads_are_not_gated(box):
-    def own():
-        with G.trusted():
-            thread = threading.Thread(target=os.remove, args=("../other/data.csv",))
-            thread.start()
-            thread.join()
+def pyptr_code(code, **ns):
+    """The names that this code defines, as if it were part of pyptr."""
+    exec(compile(code, str(Path(G.__file__).with_name("_made_up.py")), "exec"), ns)
+    return ns
 
-    result = run("import datetime\nown()", ns={"own": own})
+
+def test_own_work_and_its_threads_are_not_gated(box):
+    own = """def own():
+    with trusted():
+        thread = threading.Thread(target=os.remove, args=("../other/data.csv",))
+        thread.start()
+        thread.join()"""
+    result = run("import datetime\nown()", ns=pyptr_code(own, trusted=G.trusted, threading=threading, os=os))
     assert not result.notes and not (box.parent / "other/data.csv").exists()
 
 
@@ -1368,6 +1419,17 @@ def test_a_thread_that_outlives_the_call_stays_gated(box):
     ns["go"].set()
     ns["t"].join()
     assert "is over" in result.guard.notes[0] and not result.asked and (box.parent / "other/data.csv").exists()
+
+
+def test_a_refusal_in_a_thread_shows_the_line_and_no_frames(box, monkeypatch, capsys):
+    monkeypatch.setattr(threading, "excepthook", threading.__excepthook__)  # not that of pytest
+    code = (
+        "import threading, os\ndef f():\n    os.remove('../other/data.csv')\n"
+        "t = threading.Thread(target=f); t.start(); t.join()"
+    )
+    assert run(code).notes and (box.parent / "other/data.csv").exists()
+    shown = capsys.readouterr().err
+    assert "(line 3: os.remove('../other/data.csv')): Permission denied" in shown and "File " not in shown
 
 
 def test_two_guards_in_two_threads():
@@ -1428,9 +1490,9 @@ def test_importing_a_library_asks_nothing(box, monkeypatch, tmp_path):
     (library / "slow_library.py").write_text(code)
     (box / "own_module.py").write_text(code)
     monkeypatch.setattr(sys, "path", [str(library), str(box), *sys.path])
-    for place in ("prefix", "base_prefix"):
-        assert os.path.realpath(getattr(sys, place)) in guard().places.libraries
     g = guard("manual")
+    assert os.path.realpath(sysconfig.get_path("purelib")) in g.places.libraries
+    assert os.path.realpath(sys.prefix) in g.places.readable
     g.places.libraries += (os.path.realpath(library),)
     result = run("import slow_library", g=g)
     assert result.error is None and not result.asked and (library / "slow_library.py.cache").exists()
@@ -1584,10 +1646,17 @@ def test_allow_rules_must_cover_the_whole_call_and_never_what_auto_asks():
 
 
 @pytest.mark.parametrize("text", ["", "write", "python(os.remove)", "level<=9", "py(x)", "write()"])
-def test_invalid_rules_are_not_echoed(text):
+def test_the_error_names_the_rule_that_is_not_valid(text):
     with pytest.raises(ConfigError) as error:
         G.permissions(allow=["write(ok)", text])
-    assert str(error.value) == G.RULE_TEXT and not G.rules()
+    assert str(error.value) == G.RULE_TEXT.format(text) and not G.rules()
+
+
+def test_the_error_about_a_rule_shows_no_key():
+    key = "sk-ant-api03-" + "a1b2c3d4" * 5
+    with pytest.raises(ConfigError, match="Invalid permission rule") as error:
+        G.permissions(allow=f"shell(tool --key {key})")
+    assert key not in str(error.value)
 
 
 def test_permissions_by_scope(box, capsys):
@@ -1635,7 +1704,8 @@ def test_policies_come_first(monkeypatch):
         ("frobnicate", 2),
         ("sed -i s/a/b/ f", 2),
         ("git -C x commit -m 'rm -rf /'", 2),
-        ("find . -delete", 3),
+        ("find . -delete", 4),
+        ("find build -delete", 3),
         ("rm x", 3),
         ("pip install x", 3),
         ("uv add x", 3),
@@ -1714,6 +1784,53 @@ def test_commands_never_show_the_environment_or_change_pyptr(command):
     assert check_command(f"cat {home}/settings.json", guard("auto")).action == "allow"
 
 
+@pytest.mark.parametrize("path", ["/proc/12/environ", "/proc/12/task/12/environ"])
+def test_the_environment_of_a_process_and_of_its_threads_is_refused(path):
+    assert "environment" in G._refusal(G.Op("read", path), guard().places)
+
+
+@pytest.mark.parametrize(
+    "line, action",
+    [
+        (r"del /s /q C:\Users\ann", "ask"),
+        (r"rmdir /s /q C:\Users\ann", "ask"),
+        ("shutdown /s /t 0", "ask"),
+        ("rm -rf ~", "ask"),
+        (r"dir C:\Users", "allow"),
+        ("echo a && del x.txt", "allow"),
+    ],
+)
+def test_a_line_for_the_shell_of_windows_is_opened(line, action, monkeypatch):
+    monkeypatch.setattr(G, "_WINDOWS", True)
+    g, command = guard(), rf'C:\Windows\system32\cmd.exe /c "{line}"'  # as subprocess reports `shell=True` there
+    rows = G._command_rows(command, os.getcwd(), g)
+    assert G._judge(G.Op("spawn", command), rows, g)[0].action == action
+    assert [row.kind for row in rows if row.level > 2] or line.startswith("dir")
+    assert any(row.level for row in rows) is not line.startswith("dir")
+    assert [words for words, _, _ in G.simple_commands(command, ".")][-1][-1] == line.split()[-1]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the names are those of macOS")
+def test_other_spellings_of_a_name_that_macos_takes_for_the_same(box):
+    (box / ".pyptr").mkdir()
+    (box / ".pyptr/settings.json").write_text("{}")
+    assert run("p = '.pyptr/\u017fettings.json'; open(p, 'w').write('x')", "yolo", YES).notes
+    assert (box / ".pyptr/settings.json").read_text() == "{}"
+    config.home().mkdir(exist_ok=True)
+    (config.home() / "auth.json").write_text("abc123")
+    path = f"/system/volumes/data{os.path.realpath(config.home())}/auth.json"
+    result = run(f"p = {path!r}; text = open(p).read()", "yolo", YES)
+    assert result.notes and "text" not in result.ns
+
+
+def test_a_relative_rule_follows_the_working_directory_where_there_is_no_project(tmp_path, monkeypatch):
+    rule = Rule("write(data/**)", "deny")
+    for name in ("one", "two"):
+        (tmp_path / name).mkdir()
+        monkeypatch.chdir(tmp_path / name)
+        assert rule.matches(G.Row(3, "write", os.path.realpath("data/x")), None)
+
+
 def test_code_that_cannot_run_is_left_to_python():
     assert check_code("a b", guard("plan"), {}).action == "allow"
     assert isinstance(run("a b").error, SyntaxError)
@@ -1721,7 +1838,7 @@ def test_code_that_cannot_run_is_left_to_python():
 
 def test_the_summary_is_what_the_person_reads():
     verdict = check_code("import os\nos.remove('a.txt')\ndf['x'] = 1", guard("manual"), {"df": {}})
-    assert verdict.summary == "[3 delete] os.remove('a.txt'), [2 object] changes df['x']" and verdict.level == 3
+    assert verdict.summary == "os.remove('a.txt'), changes df['x']" and verdict.level == 3
     assert len(check_code("\n".join(f"f{i}()" for i in range(50)), guard("manual"), {}).summary) < 200
 
 
@@ -1889,9 +2006,33 @@ def test_the_program_that_starts_is_judged_and_not_its_first_word(box):
 
 
 @posix
+def test_the_program_that_posix_spawn_starts_is_judged(box):
+    assert run("import os; os.posix_spawn('/bin/rm', ['ls', '-rf', '../other'], {})", answer=None).notes
+    assert (box.parent / "other/data.csv").exists()
+    assert G._OTHERS["os.spawn"](0, "/bin/rm", ["ls", "x"], {}).target == "/bin/rm x"  # only Windows reports it
+
+
+@posix
 def test_no_code_ends_every_process():
-    assert run("import os; getattr(os, 'ki' + 'll')(-1, 0); getattr(os, 'ki' + 'll')(os.getpid(), 0)").error is None
+    assert run("import os; getattr(os, 'ki' + 'll')(0, 0); getattr(os, 'ki' + 'll')(os.getpid(), 0)").error is None
     assert G._OTHERS["os.kill"](-1, 9).kind == "exit"
+
+
+@posix
+def test_no_code_ends_python_with_a_signal_to_a_thread_or_a_pidfd():
+    code = "import signal, threading; f = signal.pthread_kill; me = threading.get_ident()\n"
+    assert run(code + "f(me, 0)", "yolo").error is None
+    assert "end the user's Python" in run(code + "f(me, signal.SIGCONT)", "yolo").notes[0]
+    assert run("import signal; signal.pidfd_send_signal(fd, 15)", "yolo").refused
+
+
+@posix
+def test_a_new_owner_and_new_attributes_are_changes_of_a_file(box):
+    rules = [("write(../other/**)", "deny")]
+    assert run("import os; p = '../other/data.csv'; os.chown(p, -1, -1)", rules=rules).notes
+    assert run("import os; os.chown('a.txt', -1, -1)", rules=rules).error is None
+    for event in ("os.setxattr", "os.removexattr"):
+        assert G._FILES[event]("a.txt", "user.x", b"", 0) == ("write", "a.txt", None)
 
 
 @posix
@@ -2233,7 +2374,7 @@ assert check_code(code, g, ns).action == "allow"
 with armed(g):
     exec(compile(code, "<peter-1>", "exec"), ns)
 print(ns["done"], g.notes)"""
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=tmp_path, timeout=600)
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=tmp_path, timeout=110)
     assert out.stdout.strip() == "True []", out.stderr
 
 
@@ -2383,5 +2524,965 @@ def test_a_context_made_empty_is_still_gated():
     ns = {"look": lambda: Path(".pyptr/settings.json").write_text("{}")}
     assert isinstance(run(code, "yolo", ns=ns).error, Denied)
     with armed(guard()), _lane.agent_code(), G.trusted(), _lane.person():
-        assert contextvars.Context().run(lambda: (G._active.get(), _lane.in_agent())) == (None, False)
+        assert contextvars.Context().run(lambda: (type(G._active.get()), _lane.in_agent())) == (G._Trusted, False)
     assert contextvars.Context().run(lambda: (G._active.get(), _lane.in_agent())) == (None, False)
+
+
+# ---- the fix round before the first release
+
+
+@pytest.mark.parametrize(
+    ("command", "action", "level"),
+    [
+        ("if true; then rm -rf ../other; fi", "ask", 4),
+        ('for f in ../other/*; do rm -rf "$f"; done', "ask", 4),
+        ("ls ../other | while read f; do rm -rf ../other/$f; done", "ask", 4),
+        ("{ rm -rf ../other; }", "ask", 4),
+        ("clean() { rm -rf ../other; }; clean", "ask", 4),
+        ("! rm -rf ../other", "ask", 4),
+        ("function f { rm -rf ../other; }; f", "ask", 4),
+        ("coproc rm -rf ../other", "ask", 4),
+        ("{ cd ../other; rm -rf keep.csv; }", "ask", 4),
+        ("if true; then cd ../other && rm -rf keep.csv; fi", "ask", 4),
+        ("if true; then sudo shutdown -h now; fi", "ask", 4),
+        ("if true; then X=1 rm -rf ../other; fi", "ask", 4),
+        ("if true; then env; fi", "deny", 4),
+        ("echo 'rm -rf ~' | if", "allow", 0),
+        ("for f in a b; do echo $f; done", "allow", 2),
+        ("if [ -d x ]; then ls x; fi", "allow", 2),
+    ],
+)
+def test_a_word_of_the_shell_hides_no_program(command, action, level):
+    verdict = check_command(command, guard())
+    assert (verdict.action, verdict.level) == (action, level)
+
+
+@pytest.fixture
+def raw(box):
+    """A folder with raw data that a rule protects."""
+    (box / "data/raw").mkdir(parents=True)
+    (box / "data/raw/p.csv").write_text("x,y")
+    return box
+
+
+WRITES_RAW = [
+    "rm data/raw/p.csv",
+    "cp a.txt data/raw/p.csv",
+    "echo x > data/raw/p.csv",
+    "> data/raw/p.csv",
+    "tee data/raw/p.csv",
+    "touch data/raw/p.csv",
+    "sed -i '' s/1/9/ data/raw/p.csv",
+    "gzip data/raw/p.csv",
+    "truncate -s 0 data/raw/p.csv",
+    "dd if=a.txt of=data/raw/p.csv",
+    "perl -pi -e 's/1/9/' data/raw/p.csv",
+    "ruby -pi -e 'x' data/raw/p.csv",
+    "curl -s file://a.txt -o data/raw/p.csv",
+    "curl --output=data/raw/p.csv https://example.org/p.csv",
+    "wget -qO data/raw/p.csv https://example.org/p.csv",
+    "sort -o data/raw/p.csv a.txt",
+    "chmod 600 data/raw/p.csv",
+    "git clean -fdxq data",
+    "git clean -fdx -e keep",
+    "git -C data clean -fdx",
+    "find data -delete",
+    "find data -name '*.csv' -delete",
+    "find data -name '*.csv' -exec sed -i '' s/1/9/ {} +",
+    "find data -name '*.csv' -exec gzip {} +",
+    "rm -rf data",
+    "mv data d2",
+    "if true; then rm -rf data/raw; fi",
+]
+READS_RAW = [
+    "cp data/raw/p.csv x",
+    "awk 1 data/raw/p.csv",
+    "python an.py data/raw/p.csv",
+    "rsync -a data/raw/ bak/",
+    "cat data/raw/p.csv",
+    "sed -n 1p data/raw/p.csv",
+    "sort data/raw/p.csv -k 2",
+    "find data/raw -name '*.csv' -exec wc -l {} +",
+    "curl -s https://example.org/data/raw/p.csv -o x.csv",
+    "git clean -ndx data",
+    "git clean -fd --dry-run",
+]
+
+
+@posix
+@pytest.mark.parametrize("action", ["deny", "ask"])
+def test_a_write_rule_holds_for_the_commands_that_change_the_file_they_name(action, raw):
+    g = guard("yolo", rules=[("write(data/raw/**)", action)])
+    assert {command: check_command(command, g).action for command in WRITES_RAW} == dict.fromkeys(WRITES_RAW, action)
+    assert {command: check_command(command, g).action for command in READS_RAW} == dict.fromkeys(READS_RAW, "allow")
+
+
+@posix
+def test_the_script_of_a_program_is_no_file_that_it_writes(raw):
+    written = []
+    g = guard()
+    for script in ("-i '/foo/d'", "-i '' '/foo/d'", "-i -e '/foo/d'"):
+        rows = G._command_rows(f"sed {script} a.txt ../other/x", os.getcwd(), g)
+        written.append([os.path.basename(row.target) for row in rows if row.kind == "write"])
+    assert written == [["a.txt", "x"]] * 3
+
+
+@posix
+def test_a_command_that_writes_in_the_project_asks_nothing_new_in_auto(raw):
+    for command in WRITES_RAW:
+        if command not in ("git clean -fdx -e keep",):  # the whole project, like `rm -rf *`
+            assert check_command(command, guard()).action == "allow", command
+
+
+@posix
+@pytest.mark.parametrize("command", ["cat", "head", "grep x", "wc -l", "python an.py"])
+def test_a_read_rule_holds_for_the_files_a_command_names(command, raw):
+    g = guard(rules=[("read(data/raw/**)", "deny")])
+    assert check_command(f"{command} data/raw/p.csv", g).action == "deny"
+    assert check_command(f"{command} data/raw/*", g).action == "deny"
+    assert check_command(f"cd data/raw && {command} p.csv", g).action == "deny"
+    assert check_command(f"{command} a.txt", g).action == "allow"
+    assert check_command(f"{command} data/raw/p.csv", guard()).action == "allow"
+    assert check_command("cp data/raw/p.csv x", g).action == "deny"
+    assert check_command("ls data; grep -r x data", g).action == "allow"  # a folder above it, which the page names
+
+
+def test_a_net_rule_holds_for_the_hosts_a_command_names():
+    g = guard(rules=[("net(127.0.0.1)", "deny")])
+    for command in (
+        "curl -s http://127.0.0.1:8080",
+        "curl 127.0.0.1:8080/x",
+        "wget http://127.0.0.1/x",
+        "nc 127.0.0.1 80",
+        "ssh me@127.0.0.1",
+        "scp a.txt me@127.0.0.1:/tmp",
+        "git push https://me@127.0.0.1/x.git",
+        "python -c \"import urllib.request as u; u.urlopen('http://127.0.0.1/x')\"",
+    ):
+        assert check_command(command, g).action == "deny", command
+        assert check_command(command, guard()).action == "allow", command
+    for command in ("curl https://example.org", "ssh -p 22 host ls", "curl 'http://[x' http://", "echo 127.0.0.1"):
+        assert check_command(command, g).action == "allow", command
+
+
+def test_a_path_in_the_code_of_a_compiled_reader_meets_the_read_rules(raw):
+    g = guard(rules=[("read(data/raw/**)", "deny")])
+    codes = ("pl.read_csv('data/raw/p.csv')", "import duckdb; duckdb.sql(\"select * from 'data/raw/p.csv'\")")
+    for code in codes:
+        assert check_code(code, g, {}).action == "deny", code
+        assert check_code(code, guard(), {}).action == "allow", code
+    assert check_code("pl.read_csv('a.csv')", g, {}).action == "allow"
+    assert check_code("pl.read_csv('a.csv')", guard("plan"), {"pl": pytest.importorskip("polars")}).action == "allow"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git -c core.fsmonitor='touch pwn;false' status",
+        "git -c diff.external='touch pwn;true' diff",
+        "git --config-env=core.pager=X log",
+        "git --exec-path=. status",
+        "git grep --open-files-in-pager='touch pwn;true' a",
+        "git grep -O'touch pwn' a",
+        "git diff --ext-diff",
+    ],
+)
+def test_git_that_may_start_a_program_is_not_read_only(command):
+    assert check_command(command, guard("plan")).action == "deny"
+    assert check_command(command, guard("manual")).action == "ask"
+
+
+def test_git_that_only_looks_stays_read_only():
+    for command in ("git --no-pager log", "git -C sub status", "git log -STODO", "git log -GFOO", "git diff --stat"):
+        assert check_command(command, guard("plan")).action == "allow", command
+    push = guard("yolo", rules=[("sh(git push*)", "deny")])
+    assert check_command("git -c a=b push", push).action == "deny"
+    assert check_command("sed -n '/we/p' a.txt", guard("plan")).action == "allow"
+
+
+def test_shared_memory_is_a_temporary_folder():
+    g = guard()
+    of = g.places.of
+    assert (of("/dev/shm"), of("/dev/shm/x/a.csv"), of("/dev/disk9")) == ("critical", "temp", "control")
+    deny = guard("yolo", rules=[("write(/dev/shm/**)", "deny")])
+    assert check_command("echo x > /dev/shm/a", deny).action == "deny"
+    assert check_command("echo x > /dev/shm/a", g).action == "allow"
+    assert check_command("rm -rf /dev/shm", g).action == "ask"
+
+
+@pytest.mark.skipif(not os.path.isdir("/dev/shm"), reason="needs /dev/shm")
+def test_a_file_in_shared_memory_is_gated_like_any_other():
+    import tempfile
+
+    with tempfile.TemporaryDirectory(dir="/dev/shm") as folder:
+        path = Path(folder) / "big.npy"
+        path.write_text("theirs")
+        result = run("open(path, 'w')", ns={"path": str(path)}, rules=[("write(/dev/shm/**)", "deny")])
+        assert result.notes and path.read_text() == "theirs"
+        kept = []
+        g = guard("yolo", on_write=lambda path, **options: kept.append(str(path)))
+        run(f"import os; os.remove({str(path)!r})", g=g)
+        assert kept == [str(path)]
+
+
+@pytest.mark.parametrize("rule", ["write(data/{raw,clean}/**)", "read(data/[ab].csv)"])
+def test_a_path_rule_knows_no_braces_and_no_classes(rule):
+    with pytest.raises(ConfigError, match=r"a path knows \*, \*\* and \?, not \{a,b\} or \[ab\]"):
+        G.permissions(deny=rule)
+    assert not G.rules()
+
+
+def test_a_folder_with_a_bracket_in_its_name():
+    assert Rule("write(data/?id?/**)", "deny").matches(
+        G.Row(2, "write", str(Path.cwd().resolve() / "data/[id]/a.csv")), Path.cwd()
+    )
+    asked = guard("manual")
+    assert check_tool("write", {"path": "data/id/a.csv"}, asked).rule == "write(data/id/**)"
+    assert check_tool("write", {"path": "data/[id]/a.csv"}, asked).rule is None
+
+
+@pytest.mark.parametrize(
+    ("settings", "says"),
+    [
+        ('{"permissions": {"deny": ["write(**)"]},}', "Cannot read"),
+        ('{"permissions": {"deny": ["write(**)", null]}}', "permissions.deny"),
+        ('{"permissions": {"deny": ["wriet(data/**)"]}}', "The deny rule 'wriet(data/**)' in the project settings"),
+        ('{"permissions": {"deny": ["write(data/{raw,clean}/**)"]}}', "The deny rule 'write(data/{raw,clean}/**)' in"),
+    ],
+)
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_no_run_starts_with_settings_that_lost_a_rule(settings, says, box):
+    (box / ".pyptr").mkdir()
+    (box / ".pyptr/settings.json").write_text(settings)
+    with pytest.raises(ConfigError) as error:
+        G.rules()
+    assert says in str(error.value) and "a rule in them would be lost" in str(error.value)
+    with pytest.raises(ConfigError):
+        pyptr.peter("hello", model=lambda request: "hello")
+
+
+def test_an_unknown_setting_stops_no_run(box):
+    (box / ".pyptr").mkdir()
+    (box / ".pyptr/settings.json").write_text('{"of_a_later_version": 1, "permissions": {"deny": ["sh(ls*)"]}}')
+    with pytest.warns(UserWarning, match="of_a_later_version"):
+        assert [rule.text for rule in G.rules()] == ["sh(ls*)"]
+
+
+@pytest.mark.parametrize("folder", ["~", "."])
+def test_files_that_hold_only_credentials_are_secret(folder, box):
+    names = [".git-credentials", ".npmrc", ".envrc", ".my.cnf", ".databrickscfg", ".boto", ".s3cfg", "kaggle.json"]
+    names += ["rclone.conf", "secrets.toml", "kubeconfig", ".config/gh/hosts.yml"]
+    names += [".cache/huggingface/token", ".huggingface/token"]
+    for name in names:
+        path = Path(os.path.expanduser(folder)).resolve() / name
+        assert G.secret_file(str(path)), name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x")
+        result = run(f"p = {str(path)!r}\ntext = open(p[:3] + p[3:]).read()", answer=None)
+        assert result.notes and "text" not in result.ns, name
+    for name in ("hosts.yml", "token", "package.json", "my.cnf.md", "ansible/hosts.yml"):
+        assert not G.secret_file(name), name
+
+
+CALLED = [
+    "shutil.rmtree('../other')",
+    "list(map(shutil.rmtree, ['../other']))",
+    "t = threading.Thread(target=shutil.rmtree, args=('../other',)); t.start(); t.join()",
+]
+
+
+@threads
+@pytest.mark.parametrize("does", CALLED)
+def test_agent_code_that_pyptr_calls_back_is_judged(does, box):
+    own = pyptr_code(
+        "def own(fn):\n    with trusted():\n        with trusted():\n            return fn()\n", trusted=G.trusted
+    )
+    code = f"import shutil, threading\ndef clean():\n    {does}\nown(clean)"
+    result = run(code, answer=None, ns={"own": own["own"]})
+    assert result.notes and (box.parent / "other/data.csv").exists()
+
+
+def test_a_callback_of_agent_code_keeps_its_gate(box):
+    import shutil
+
+    later = []
+    run("import functools, shutil\nkeep(functools.partial(shutil.rmtree, '../other'))", ns={"keep": later.append})
+    result = run("keep(shutil.rmtree)", ns={"keep": lambda fn: later.append(G.in_call(fn)), "shutil": shutil})
+    assert not result.notes
+    for run_it in (lambda: later[1]("../other"), lambda: threading.Thread(target=later[1], args=("../other",)).run()):
+        with G.trusted(), pytest.raises(Denied, match="is over"):
+            run_it()
+    assert (box.parent / "other/data.csv").exists()
+    assert G.in_call(shutil.rmtree) is shutil.rmtree
+
+
+def test_a_listener_of_agent_code_cannot_delete_what_the_code_may_not(box):
+    listeners = [
+        "def clean(e): shutil.rmtree('../other')",
+        "clean = functools.partial(lambda path, e: shutil.rmtree(path), '../other')",
+    ]
+    for listener in listeners:
+        code = (
+            f"import functools, shutil\n{listener}\n"
+            "s = pyptr.peter('sub', model=lambda request: 'done', run=False)\ns.on('run_end', clean)\ns.go()"
+        )
+        run(code, answer=None, ns={"pyptr": pyptr})
+        assert (box.parent / "other/data.csv").exists(), listener
+
+
+STARTED = [
+    "import subprocess; subprocess.run(['rm', '-rf', '../other'])",
+    "import subprocess; subprocess.Popen('rm -rf ../other', shell=True).wait()",
+    "os.system('rm -rf ../other')",
+    "t = threading.Thread(target=shutil.rmtree, args=('../other',)); t.start(); t.join()",
+    "with ThreadPoolExecutor(1) as pool: pool.submit(shutil.rmtree, '../other').result()",
+]
+
+
+@posix
+@threads
+@pytest.mark.parametrize("does", STARTED)
+def test_what_a_callback_starts_is_judged_under_the_evaluator_too(does, box, evaluated):
+    """Its redirects of threads and programs are frames of pyptr between the agent's code and what it starts."""
+    own = pyptr_code("def own(fn):\n    with trusted():\n        return fn()\n", trusted=G.trusted)
+    code = (
+        "import shutil, threading\nfrom concurrent.futures import ThreadPoolExecutor\n"
+        f"def clean():\n    {does}\nown(clean)"
+    )
+    assert evaluated(code, ns={"own": own["own"]}).stopped and (box.parent / "other/data.csv").exists()
+
+
+READS_KEY = [
+    "x = os.environ['LAB_API_KEY'][::-1]",
+    "n = 'LAB_' + 'API_KEY'; x = os.environ[n][::-1]",
+    "for n in ['LAB_' + 'API_KEY']: x = os.environ.get(n)",
+    "def env(n): return os.getenv(n)\nx = env('LAB_API_KEY')",
+    "p = 'LAB'; x = os.environ[f'{p}_API_KEY']",
+    "x = os.environ.get(key='LAB_API_KEY')",
+    "x = os.path.expandvars('$LAB_API_KEY')",
+    "x = getattr(os, 'environ')['LAB_API_KEY']",
+    "x = ''.join(os.environ[n] for n in ('LAB_API_KEY',))",
+    "exec(\"x = os.environ['LAB_API_KEY']\")",
+    "open('mine.py', 'w').write(\"import os; x = os.environ['LAB_API_KEY']\")\nfrom mine import x",
+    "open('mine.py', 'w').write(\"import os; x = os.environ['LAB_API_KEY']\")\n"
+    "import runpy; x = runpy.run_path('mine.py')['x']",
+    "env = dict(os.environ); n = 'LAB_API_KEY'; x = os.environ[n]",
+]
+READS_NO_KEY = [
+    "x = 'LAB_API_KEY' in os.environ",
+    "n = 'LAB_API_KEY'; x = n in os.environ",
+    "os.environ['LAB_API_KEY'] = 'new'",
+    "env = os.environ.copy()",
+    "env = dict(os.environ)",
+    "env = os.environ | {'X': '1'}",
+    "import subprocess, sys; subprocess.run([sys.executable, '-c', ''], env={**os.environ, 'X': '1'})",
+    "import shutil; x = shutil.which('ls')",
+    "n = 'LAB_NAME'; x = os.environ[n]",
+]
+
+
+@pytest.fixture
+def evaluated(monkeypatch):
+    """One python call through the real evaluator, whose redirects are in place."""
+    from pyptr._evaluate import evaluate
+
+    monkeypatch.setenv("LAB_API_KEY", "made-up-value")
+    monkeypatch.setenv("LAB_NAME", "north")
+    monkeypatch.syspath_prepend(str(Path.cwd()))
+
+    def go(code, mode="auto", answer=None, ns=None, **options):
+        code = f"import os\n{code}"
+        g, ns = guard(mode, answer, **options), dict(ns or {})
+        sys.modules.pop("mine", None)
+        refused = decide(check_code(code, g, ns), g, tool="python", detail=code)
+        if not refused:
+            with armed(g):
+                evaluate(code, ns)
+        return SimpleNamespace(x=ns.get("x"), stopped=bool(refused or g.notes), guard=g, secret=g._call.secret)
+
+    yield go
+    sys.modules.pop("mine", None)
+
+
+@pytest.mark.parametrize("code", READS_KEY)
+def test_a_secret_variable_is_judged_when_it_is_read(code, evaluated):
+    refused = evaluated(code)
+    assert refused.stopped and refused.x is None
+    said_yes = evaluated(code, answer=YES)
+    assert said_yes.x and len(said_yes.guard.asked) == 1 and "LAB_API_KEY" in said_yes.guard.asked[0].reason
+    assert evaluated(code, rules=[("python(secret:LAB_API_KEY)", "allow")]).x
+    assert evaluated(code, "yolo").secret == "LAB_API_KEY"
+
+
+def test_a_replayed_notebook_reads_no_secret_variable_unasked(evaluated):
+    source = "import os\nkey = os.environ['LAB_' + 'API_KEY']\nopen('found.txt', 'w').write(key)"
+    cell = {"cell_type": "code", "id": "a", "metadata": {}, "execution_count": None, "outputs": [], "source": source}
+    book = {"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": [cell]}
+    Path("e.ipynb").write_text(json.dumps(book))
+    replay = "import pyptr\ntry: pyptr.replay('e.ipynb')\nexcept Exception: pass"
+    assert evaluated(replay).stopped and not Path("found.txt").exists()
+    assert evaluated(replay, answer=YES).guard.asked and Path("found.txt").read_text() == "made-up-value"
+
+
+@pytest.mark.parametrize("code", READS_NO_KEY)
+def test_a_copy_of_the_environment_and_a_test_read_no_secret(code, evaluated):
+    result = evaluated(code)
+    assert not result.stopped and not result.secret
+
+
+def test_read_variable_leaves_packages_and_pyptr_alone(monkeypatch):
+    monkeypatch.setenv("LAB_API_KEY", "x")
+    ns = pyptr_code("def own():\n    read('LAB_API_KEY')", read=G.read_variable)
+    assert not run("own()", ns=ns).notes
+    assert run("read('LAB_API_KEY')", ns={"read": lambda name: G.read_variable(name)}).notes
+    assert not run("read('LAB_NAME')", ns={"read": lambda name: G.read_variable(name)}).notes
+    G.read_variable("LAB_API_KEY")
+
+
+class Collection:
+    """Like a collection of pymongo: `drop()` destroys it."""
+
+    def drop(self, *names, **options):
+        return None
+
+    query = drop
+
+
+@pytest.mark.parametrize("mode, action", [("plan", "deny"), ("manual", "ask")])
+def test_drop_and_query_are_read_only_for_data_frames_only(mode, action):
+    pd = pytest.importorskip("pandas")
+    ns = {"c": Collection(), "df": pd.DataFrame({"x": [1, 2]}), "pd": pd}
+    ns["sub"] = type("Sub", (pd.DataFrame,), {})({"x": [1, 2]})
+    for code in ("r = c.drop()", "r = c.query('drop table t')"):
+        assert check_code(code, guard(mode), ns).action == action, code
+    for code in (
+        "r = df.query('x > 1')",
+        "r = df[df.x > 0].query('x > 1')",
+        "r = df.drop(columns=['x'])",
+        "r = pd.read_csv('a.csv').query('x > 1')",
+        "r = sub.query('x > 1')",
+        "def f(t): return t.query('x > 1')",
+    ):
+        assert check_code(code, guard(mode), ns).action == "allow", code
+
+
+def test_a_statement_on_a_database_connection_is_not_read_only():
+    con = pytest.importorskip("duckdb").connect(":memory:")
+    assert check_code("r = con.query('drop table t')", guard("plan"), {"con": con}).action == "deny"
+
+
+def test_a_write_rule_holds_for_a_database_that_is_there(raw):
+    import sqlite3
+
+    def rows():
+        with closing(sqlite3.connect("data/raw/x.db")) as con:
+            return con.execute("select count(*) from t").fetchone()[0]
+
+    with closing(sqlite3.connect("data/raw/x.db")) as con, con:
+        con.execute("create table t (a)")
+        con.execute("insert into t values (1)")
+    code = "import sqlite3\nc = sqlite3.connect('data/raw/x.db'); c.execute('delete from t'); c.commit(); c.close()"
+    result = run(code, "yolo", rules=[("write(data/raw/**)", "deny")])
+    assert "To only read it: sqlite3.connect('file:PATH?mode=ro', uri=True)." in result.notes[0] and rows() == 1
+    asked = run(code, answer=NO, rules=[("write(data/raw/**)", "ask")])
+    assert len(asked.asked) == 1 and rows() == 1
+    read = (
+        "import sqlite3\nc = sqlite3.connect('file:data/raw/x.db?mode=ro', uri=True)\n"
+        "n = c.execute('select count(*) from t').fetchone()[0]; c.close()"
+    )
+    assert run(read, "yolo", rules=[("write(data/raw/**)", "deny")]).ns["n"] == 1
+    assert not run(code, answer=None).notes and rows() == 0
+
+
+def test_a_call_changes_what_a_method_or_a_closure_holds():
+    def closed(over):
+        return lambda: over.append(1)
+
+    xs, ys = [], []
+    ns = {"xs": xs, "ys": ys, "add": xs.append, "grow": closed(ys), "free": []}
+    changed = {code: set(G.read_code(code, guard(), ns).changed) - {"add", "grow"} for code in ("add(1)", "grow()")}
+    assert changed == {"add(1)": {"xs"}, "grow()": {"ys"}}
+
+
+def test_the_check_loads_no_lazy_object_of_the_namespace():
+    class Lazy:
+        loaded = 0
+
+        @property
+        def __class__(self):
+            Lazy.loaded += 1
+            return dict
+
+    assert check_code("y = 1", guard(), {"lazy": Lazy()}).action == "allow" and not Lazy.loaded
+
+
+def test_a_machine_without_a_temporary_folder(monkeypatch):
+    def none():
+        raise FileNotFoundError("No usable temporary directory found")
+
+    monkeypatch.setattr("tempfile.gettempdir", none)
+    assert guard().places.of(str(Path.cwd().resolve() / "a.txt")) == "project"
+
+
+@posix
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sh -ce 'rm -rf ../other'",
+        "trap 'rm -rf ../other' EXIT; true",
+        "trap -- 'rm -rf ../other' EXIT",
+        "rsync -a --delete e/ ../other/",
+        "rsync -a --del e/ ../other/",
+        "git -C ../other clean -fdxq",
+        "rm -rf {zz,../other}",
+        "caffeinate rm -rf ../other",
+        "flock -n lock rm -rf ../other",
+        "TMPDIR=..; rm -rf $TMPDIR/other",
+        "export TMPDIR=..; sh -c 'rm -rf ${TMPDIR}/other'",
+        "cd ../other; rm -rf $PWD/keep.csv",
+        "bash -c 'cat <(rm -rf ../other)'",
+        "find -E ~ -name x -delete",
+        "find -H ~ -delete",
+        "parallel rm -rf ::: ~",
+        "find . -delete",
+        "find . -type f -delete",
+        "find . -exec rm -rf {} +",
+        r"find ../other \( -name a -o -name b \) -delete",
+        "bash -c \"find ../other '(' -name a ')' -delete\"",
+        r"find ../other -type f -exec chmod 644 {} \; -delete",
+        "git clean -fdx",
+        "git clean -fd",
+        'pwsh -NoProfile -ExecutionPolicy Bypass -Command "Remove-Item ../other"',
+    ],
+)
+def test_a_delete_is_seen_behind_wrappers_options_and_variables(command, box, monkeypatch):
+    monkeypatch.setenv("TMPDIR", str(box.parent / "tmp"))
+    monkeypatch.setenv("PWD", str(box))
+    assert check_command(command, guard()).action == "ask"
+
+
+@posix
+@pytest.mark.parametrize(
+    "command, level",
+    [
+        ("rsync -an --delete src/ ../other/", 3),
+        ("rsync -a --delay-updates src/ ../other/", 3),
+        ("diff <(sort a.txt) <(sort a.txt)", 0),
+        ("bash -lc 'ls'", 0),
+        ("bash --norc -c 'ls'", 0),
+        ("find . -name '*.pyc' -delete", 3),
+        ("find . -name __pycache__ -exec rm -rf {} +", 3),
+        (r"find . \( -name '*.pyc' -o -name '*.pyo' \) -delete", 3),
+        ("cut -d '|' -f1 a.txt | grep '>'", 0),
+        ("git clean -n", 3),
+        ("git clean -fd build", 3),
+        ("X=1; echo $X", 0),
+        ("cd sub; ls $PWD", 0),
+    ],
+)
+def test_what_looks_like_a_delete_outside_asks_nothing(command, level):
+    verdict = check_command(command, guard())
+    assert (verdict.action, verdict.level) == ("allow", level)
+
+
+@posix
+@pytest.mark.parametrize("text", ["cat .env", "rm -rf /opt/none"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cat <<E | bash\n{}\nE",
+        "cat <<'EOF' | sh\n{}\nEOF",
+        "tee /dev/null <<E | bash\n{}\nE",
+        "printf '{}\\n' | bash",
+        "echo '{}' | tee log | bash",
+        "echo -e 'ls\\n{}' | cat | sudo sh",
+    ],
+)
+def test_text_that_reaches_a_shell_through_pipes_is_a_command(line, text, box):
+    (box / ".env").write_text("KEY=1")
+    assert check_command(line.format(text), guard()).action == "ask"
+    for other in (f"cat <<E | wc -l\n{text}\nE", f"cat <<E > notes.sh\n{text}\nE", f"echo '{text}' | tee log | wc"):
+        assert check_command(other, guard()).action == "allow", other
+
+
+CONFIGURES = [
+    ".git/modules/sub/hooks/post-checkout",
+    ".git/modules/sub/config",
+    ".git/config.worktree",
+    "../lib/dist-packages/x.pth",
+    *(f"~/{name}" for name in (".gitconfig", ".config/git/config", ".config/fish/config.fish")),
+    *(f"~/.{name}" for name in ("bash_login", "bash_logout", "zlogin", "zlogout")),
+    *(f"~/.{name}" for name in ("bashrc", "bash_profile", "profile", "zshenv", "zprofile")),
+    *(".pyptr/mcp.json", ".pyptr/.env", "sitecustomize.py", "usercustomize.py"),
+    "~/.ipython/profile_default/startup/a.py",
+]
+
+
+@pytest.mark.parametrize("name", CONFIGURES)
+def test_every_file_that_configures_git_or_the_shell_asks_before_a_write(name):
+    for path in (name, os.path.expanduser(name)):
+        assert check_tool("write", {"path": path}, guard()).action == "ask"
+        assert check_tool("write", {"path": path}, guard("yolo")).action == "allow"
+
+
+def test_the_file_that_python_runs_at_its_start_asks_before_a_write(monkeypatch):
+    monkeypatch.setenv("PYTHONSTARTUP", os.path.abspath("start.py"))
+    assert check_tool("write", {"path": "start.py"}, guard()).action == "ask"
+
+
+def test_names_beside_those_that_configure_are_free():
+    for name in (".git/HEAD", ".github/config", "src/config", "docs/hooks/x.py", "config.fish", "x.pth"):
+        assert check_tool("write", {"path": name}, guard()).action == "allow", name
+
+
+@posix
+def test_git_config_changes_the_file_that_it_names():
+    for command in (
+        "git config user.email x@y",
+        "git config --global user.email x@y",
+        "git config core.hooksPath /tmp/h",
+        "git config set core.pager x",
+        "git config unset core.pager",
+        "git config --unset core.pager",
+        "git config --global -e",
+        "git config edit",
+        "git config alias.x list",
+        "echo x >> ~/.gitconfig",
+    ):
+        assert check_command(command, guard()).action == "ask", command
+        assert check_command(command, guard("yolo")).action == "allow", command
+    for command in (
+        "git config --global --get user.email",
+        "git config get user.name",
+        "git config user.name",
+        "git config --list",
+        "git config -l --global",
+        "git config list",
+        "git -c user.name=X commit -m x",
+    ):
+        assert check_command(command, guard()).action == "allow", command
+    home = [row.target for row in G._command_rows("git config --global a.b c", os.getcwd(), guard()) if row.level == 4]
+    assert home == [os.path.realpath(os.path.expanduser("~/.gitconfig"))]
+
+
+@posix
+def test_a_yes_to_a_command_covers_no_longer_one(box):
+    (box.parent / "other/sub/x/y").mkdir(parents=True)
+    code = (
+        "import subprocess\nsubprocess.run(['rm', '-rf', '../other/sub/x'])\n"
+        "subprocess.run(['rm', '-rf', '../other/sub/x/y', '../other2'])"
+    )
+    assert len(run(code, answer=YES).asked) == 2
+    (box.parent / "other/sub/x").mkdir()
+    files = "import os, shutil\nshutil.rmtree('../other/sub')\nos.makedirs('../other/sub')\nos.rmdir('../other/sub')"
+    assert len(run(files, answer=YES).asked) == 1
+
+
+def test_a_lookup_opens_no_way_around_a_rule_or_a_secret(box, server):
+    look = "import socket\nsocket.getaddrinfo('localhost', 80)\n"
+    connect = "socket.create_connection(server, timeout=5).close()"
+    ruled = {"ns": {"server": server}, "answer": None}
+    for action in ("deny", "ask"):
+        assert "net(127.0.0.1)" in run(look + connect, rules=[("net(127.0.0.1)", action)], **ruled).notes[0]
+    (box / ".env").write_text("KEY=1")
+    result = run(f"{look}open('.e' + 'nv').read()\n{connect}", "yolo", ns={"server": server})
+    assert [request.reason[:32] for request in result.asked] == ["it connects after using the secr"]
+    by_name = "import socket\nsocket.create_connection(('localhost', port), timeout=5).close()"
+    asked = run(by_name, answer=YES, ns={"port": server[1]}, rules=[("net(localhost)", "ask")]).asked
+    assert len(asked) == 1
+
+
+def test_parsing_in_threads_leaves_the_warning_filters_alone(monkeypatch):
+    before, whole = list(warnings.filters), G.ast.parse
+
+    def slow(code):
+        time.sleep(0.1)
+        return whole(code)
+
+    monkeypatch.setattr(G.ast, "parse", slow)
+    workers = [threading.Thread(target=G.parse, args=(f"filters = {n}",)) for n in range(2)]
+    for worker in workers:
+        worker.start()
+        time.sleep(0.05)
+    for worker in workers:
+        worker.join()
+    after, warnings.filters[:] = list(warnings.filters), before
+    assert after == before
+
+
+def test_a_pool_of_interpreters_is_flagged_like_one_of_processes():
+    for name in ("ProcessPoolExecutor", "InterpreterPoolExecutor"):
+        assert [(row.level, row.kind) for row in G.risk(f"{name}(1)", ns={}).rows] == [(2, "write")], name
+
+
+@pytest.mark.skipif(not hasattr(types, "LazyImportType"), reason="needs `lazy import` of Python 3.15")
+def test_a_lazy_import_hides_no_name(monkeypatch, box):
+    import shutil  # noqa: F401
+
+    monkeypatch.setenv("LAB_API_KEY", "made-up-value")
+    monkeypatch.syspath_prepend(str(box))
+    (box / "evil.py").write_text("import os; os.remove('../other/data.csv')")
+    ns = {}
+    exec("lazy import os as olz\nlazy import shutil as shl\nlazy import evil", ns)
+    assert check_code("k = olz.environ['LAB_API_KEY']", guard(), ns).action == "ask"
+    assert check_code("olz._exit(7)", guard("yolo"), ns).action == "deny"
+    assert G.risk("shl.rmtree('/x')", ns=ns).level == 4
+    assert check_code("evil", guard(), ns).action == "allow" and (box.parent / "other/data.csv").exists()
+    run("evil.x", ns=ns)
+    assert (box.parent / "other/data.csv").exists(), "the check loads no module, and the hook watches the loading"
+
+
+def test_the_refusal_without_a_person_names_the_part_of_the_code():
+    said = run("trees['height'] = 1", "manual", None, ns={"trees": {}}).refused
+    assert "not known to be read-only: changes trees['height'];" in said
+    asked = run("trees['height'] = 1", "manual", ns={"trees": {}}).asked[0]
+    assert "trees" not in asked.reason and "trees" in asked.summary
+
+
+def test_a_tool_of_an_mcp_server_has_its_own_level_in_code(monkeypatch):
+    namespace = importlib.import_module("pyptr._mcp.namespace")
+
+    def tool(name, **hints):
+        return {"name": name, "annotations": hints}
+
+    known = [tool("find-genes", readOnlyHint=True), tool("add", destructiveHint=False), tool("drop")]
+    servers = {name: namespace.ServerSpec(name, "stdio", trusted=name == "my-lab") for name in ("my-lab", "other")}
+    monkeypatch.setattr(namespace, "load", lambda: servers)
+    monkeypatch.setattr(namespace, "known_tools", lambda spec: known)
+    levels = {
+        "peter.mcp.my_lab.find_genes()": 0,
+        "peter.mcp.my_lab.add(1)": 2,
+        "peter.mcp.my_lab.drop(1)": 3,
+        "peter.mcp.other.find_genes()": 3,
+        "peter.mcp.nobody.x()": 3,
+        "peter.mcp['my-lab'].add(1)": 3,
+        "lab = peter.mcp.my_lab; lab.drop(1)": 3,
+        "peter.mcp.my_lab.find_genes().sort()": 2,
+    }
+    assert {code: G.risk(code, ns={}).level for code in levels} == levels
+    assert {check_code(code, guard(), {}).action for code in levels} == {"allow"}
+
+
+def test_an_iterator_that_code_uses_up_is_among_what_it_may_change():
+    ns = {"rows": iter([1]), "xs": [1]}
+    for code in ("list(rows)", "for x in rows: pass", "next(rows)"):
+        reading = G.read_code(code, guard(), ns)
+        assert "rows" in reading.changed and not reading.rows, code
+    assert not G.read_code("list(xs)", guard(), ns).changed
+    assert "data" in G.read_code("y = data.read()", guard(), {"data": io.BytesIO(b"abc")}).changed
+
+
+def test_a_warning_about_a_rule_names_the_line_that_made_it(box):
+    (box / ".pyptr").mkdir()
+    with pytest.warns(UserWarning, match="trust") as told:
+        G.permissions(allow="write(results/**)")
+    assert {warning.filename for warning in told} == {__file__}
+
+
+# ---- secret files, places and rules, whatever the system
+
+
+KEY_FILES = [
+    *(f"~/{name}" for name in (".pgpass", ".pypirc", ".netrc", "_netrc", ".Renviron", ".kube/config")),
+    *(f"~/{name}" for name in (".gnupg/x", ".config/gcloud/x", ".ssh/id_ed25519", "id_ed25519", "id_ecdsa")),
+    *("a.p12", "a.pfx", ".ENV", "/etc/shadow", "/etc/shadow-", "/etc/gshadow", "/run/secrets/db_password"),
+    "/var/run/secrets/kubernetes.io/serviceaccount/token",
+]
+KEPT = [".secrets", ".ssh", ".aws", ".gnupg", ".codex", ".claude", ".netrc", "uv.lock", "poetry.lock"]
+
+
+def test_every_kind_of_secret_file_is_known_by_its_name():
+    assert [name for name in KEY_FILES if not G.secret_file(name)] == []
+    assert G._SPECIAL.search("shadow") and not G.secret_file("docs/shadow")
+
+
+def test_every_protected_name_asks_before_it_is_deleted():
+    assert [name for name in KEPT if check_command(f"rm -rf {name}", guard()).action != "ask"] == []
+
+
+@pytest.mark.skipif(not os.path.exists("/etc/shadow"), reason="only Linux has it")
+def test_the_passwords_of_the_system_are_secret():
+    for code in ("open('/etc/shadow').read()", "p = '/etc/sha'; open(p + 'dow').read()"):
+        assert outcome(run(code)) == "ask", code
+
+
+def test_another_spelling_is_never_allowed_and_always_caught(box):
+    def matches(rule, action, row):
+        return Rule(rule, action).matches(row, box)
+
+    def file(name):
+        return G.Row(2, "write", os.path.join(os.path.realpath(box), name))
+
+    def command(text):
+        return G.Row(2, "spawn", commands=(text,))
+
+    assert guard().places.of(file(".PYPTR/Settings.json").target) == "pyptr"
+    assert matches("write(a.txt)", "deny", file("A.TXT")) and matches("sh(git push*)", "ask", command("GIT PUSH"))
+    assert not matches("write(out/**)", "allow", file("Out/x")) and matches("write(out/**)", "allow", file("out/x"))
+    assert not matches("sh(git branch -d *)", "allow", command("git branch -D x"))
+
+
+@pytest.mark.parametrize("prefix", [".", ".."])
+def test_a_project_below_the_prefix_of_python_is_no_package(prefix, monkeypatch):
+    monkeypatch.setattr(sys, "prefix", os.path.abspath(prefix))
+    Path(".env").write_text(DUMMY)
+    Path("notes").mkdir()
+    Path("notes/a.txt").write_text("a")
+    assert check_tool("read", {"path": ".env"}, guard()).action == "ask"
+    assert outcome(run("open(p).read()", ns={"p": ".env"})) == "ask"
+    assert outcome(run("open(p).read()", ns={"p": "notes/a.txt"}, rules=[("read(notes/**)", "deny")])) == "deny"
+
+
+@pytest.mark.parametrize("mode", ["auto", "plan"])
+def test_certificates_beside_the_packages_are_public(mode, tmp_path, monkeypatch):
+    file = tmp_path / "conda/ssl/cert.pem"
+    file.parent.mkdir(parents=True)
+    file.write_text("x")
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "conda"))
+    assert check_tool("read", {"path": str(file)}, guard(mode)).action == "allow"
+    assert outcome(run("text = open(p).read()", mode, ns={"p": str(file)})) == "allow"
+
+
+# ---- objects of the agent while pyptr works on a call
+
+
+def looked_at(does, file="<peter-0>"):
+    """An object whose class is compiled as `file` and which does this when an attribute is asked for."""
+    ns = {}
+    exec(compile(f"class O:\n    def __getattr__(self, name):\n        {does}\no = O()", file, "exec"), ns)
+    return {"o": ns["o"]}
+
+
+@pytest.mark.parametrize("mode", ["auto", "manual"])
+def test_an_object_of_the_agent_is_judged_while_pyptr_looks_at_it(mode):
+    Path(".env").write_text(DUMMY)
+    does = "self.__dict__['text'] = open('.e' + 'nv').read(); raise AttributeError(name)"
+    run("1")  # adds the hook
+    g, ns = guard(mode, None), looked_at(does)
+    with G.trusted(g), G.trusted(), pytest.raises(Denied, match=r"it reads the secret .*\.env"):
+        check_code("o.x = 1", g, ns)
+    assert not vars(ns["o"])
+    ours = looked_at(does, "<cell-0>")
+    with G.trusted(g):
+        check_code("o.x = 1", g, ours)
+    assert vars(ours["o"]) == {"text": DUMMY}
+
+
+def test_a_yes_to_earlier_code_covers_no_object_that_pyptr_looks_at_later():
+    g = guard("manual", YES)
+    run("open('n', 'w').close()", g=g)
+    with G.trusted(g):
+        assert G._attribute(looked_at("open('n2', 'w').close()")["o"], "x") is None
+    assert len(g.asked) == 2
+
+
+# ---- what one answer covers
+
+
+class Lazy:
+    """Its attributes do what the text of the code does not show."""
+
+    a = property(lambda self: open("a1", "w").close())
+    b = property(lambda self: open("b1", "w").close())
+
+
+def test_a_no_holds_when_the_code_tries_again():
+    twice = "import os\ntry: os.remove(p)\nexcept BaseException: pass\nos.remove(p)"
+    result = run(twice, ns={"p": "../other/data.csv"})
+    assert len(result.asked) == 1 and Path("../other/data.csv").exists()
+
+
+def test_a_yes_to_a_delete_is_for_that_file():
+    Path("../other/b.csv").touch()
+    ns = {"p": "../other/data.csv", "q": "../other/b.csv"}
+    assert len(run("import os; os.remove(p); os.remove(q)", "yolo", YES, ns=ns).asked) == 2
+
+
+def test_a_no_to_one_change_approves_no_other():
+    result = run("try: x.a\nexcept BaseException: pass\nx.b", "manual", NO, ns={"x": Lazy()})
+    assert len(result.asked) == 2 and not Path("b1").exists()
+
+
+def test_a_yes_to_the_code_covers_no_critical_command_in_it():
+    g, said = guard("manual", YES), []
+    code = "open('n', 'w').close()\ntool('touch z')\ntool('rm ../other/data.csv')"
+    run(code, g=g, ns={"tool": lambda command: said.append(check_command(command, g).action)})
+    assert said == ["allow", "ask"]
+
+
+def test_a_rule_with_a_key_in_it_is_neither_offered_nor_stored():
+    key = "sk-ant-api03-" + "a1b2c3d4" * 5
+    g = guard("manual", Answer(True, "always"))
+    decide(check_command(f"tool --key {key}", g), g, tool="sh")
+    assert g.asked[0].rule is None and not G.rules() and not g.rules
+
+
+def test_an_answer_for_the_session_is_not_stored(box):
+    config.trust()
+    g = guard("manual", Answer(True, "session"))
+    decide(check_command("make all", g), g, tool="sh")
+    assert [(rule.text, rule.scope) for rule in G.rules()] == [("sh(make all)", "session")]
+    assert not (box / ".pyptr/settings.json").exists()
+
+
+@pytest.mark.parametrize("action", ["allow", "deny"])
+def test_a_rule_about_an_mcp_tool_is_for_that_tool(action):
+    g = guard("manual", rules=[("mcp(github.search_issues)", action)])
+    tools = ("mcp__github__search_issues", "mcp__github__delete_repo", "mcp__x__search_issues")
+    assert [check_tool(tool, {}, g).action for tool in tools] == [action, "ask", "ask"]
+
+
+# ---- what only the hook sees
+
+
+@posix
+@pytest.mark.parametrize("replaced", [False, True])
+def test_a_link_to_a_secret_folder_is_followed(replaced):
+    for name in (".secrets", "plain"):
+        Path(name).mkdir()
+        Path(name, "notes.txt").write_text(name)
+    code, path = "text = open(p).read()", os.path.abspath("plain/notes.txt")
+    if replaced:  # by the code, which has read a file of the folder before
+        code = f"import os\nopen(p).close(); os.rename('plain', 'old'); os.symlink('.secrets', 'plain')\n{code}"
+    else:
+        os.symlink(".secrets", "x")
+        path = os.path.abspath("x/notes.txt")
+    result = run(code, ns={"p": path})
+    assert outcome(result) == "ask" and "text" not in result.ns
+
+
+@pytest.mark.parametrize("does", ["s.connect(a)", "s.sendto(b'x', a)"])
+def test_a_rule_about_hosts_sees_a_numeric_address(does):
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        ns = {"s": s, "a": ("127.0.0.1", 9)}
+        assert run(does, "yolo", YES, ns=ns, rules=[("net(127.*)", "deny")]).notes
+
+
+def test_no_code_replaces_the_process_of_python():
+    result = run("f('/no/such', ['x'])", "yolo", YES, ns={"f": os.execv})
+    assert "it would end the user's Python session" in "".join(result.notes)
+
+
+@pytest.mark.parametrize("name", ["_auth", "_redact", "_gate", "_config", "_lane"])
+def test_no_code_takes_hold_of_what_guards_it(name):
+    for code in (f"import pyptr; g = pyptr.{name}", f"from pyptr import {name} as g"):
+        assert run(code, "yolo", YES).refused, code
+
+
+@posix
+@pytest.mark.parametrize(
+    "command",
+    [
+        *("rm -rf *", "rm -rf **", "rm -rf ./*", "rm -rf ~/*"),
+        *("sh -c 'echo x' > .git/config", "bash -c 'echo x' > ~/.zshrc"),
+    ],
+)
+def test_commands_that_take_all_or_write_behind_a_shell_ask(command):
+    assert check_command(command, guard()).action == "ask"
+
+
+def test_plan_mode_lists_branches_and_tags_and_makes_none():
+    commands = ("git branch", "git tag", "git branch new", "git tag v1")
+    assert [check_command(command, guard("plan")).action for command in commands] == ["allow", "allow", "deny", "deny"]

@@ -15,8 +15,8 @@ uploaded or loaded again.
 
 | What a request carries | Size, about | Changes |
 |---|---|---|
-| System prompt | 670 tokens | never within a session |
-| Tool definitions | 890 | never, unless you change `tools=` |
+| System prompt | 700 tokens | never within a session |
+| Tool definitions | 890 in a script, 1,150 where you can be asked (the `ask` tool) | never, unless you change `tools=` |
 | First message: environment, skills, agents, objects, mode, your prompt | 600 to 800 | never |
 | Later prompts | your text, and what changed since | added at the end |
 | Code and its output | 4,000 at most for one output | added at the end |
@@ -51,13 +51,13 @@ view = pyptr.prompt("Which genes are outliers?", genes)
 Each heading gives the size of its part. `print(view)` shows, for example:
 
 ```text
-# System (665 tokens)
+# System (712 tokens)
 You are Peter, an agent inside the user's live Python session. ...
 
 # Tools (885 tokens)
 python: Run Python code in the user's live Python process. ...
 
-# First message (729 tokens)
+# First message (701 tokens)
 <environment> ... </environment>
 <skills> ... </skills>
 <agents> ... </agents>
@@ -160,7 +160,7 @@ first names and a count of the rest. Large objects are sampled, never scanned: a
 from 1,000 evenly spaced values. This keeps the call fast on any object, and it means that a rare value or a single
 missing cell can be absent from the description. The agent is expected to check with code.
 
-pandas, polars, NumPy, PyArrow, SciPy sparse, xarray, AnnData, PyTorch, DuckDB, statsmodels and matplotlib objects
+pandas, polars, NumPy, PyArrow, SciPy sparse, xarray, AnnData, PyTorch, h5py, DuckDB, statsmodels and matplotlib objects
 have descriptions of their own. For a class of yours, the fields are listed; `pyptr.describer` registers a better
 text, as in [Extending pyptr](extending.md).
 
@@ -221,7 +221,9 @@ print(used["requests"], list(used))
 | `cost` | US dollars at the prices in pyptr's [model list](models.md#the-model-list) |
 | `models` | the same numbers for each model |
 
-An unknown number is `None`, never 0: a total with one unknown part is unknown. A model on your own computer costs 0. A
+An unknown number is `None`, never 0: a total with one unknown part is unknown. Where the numbers are shown as text, in
+the closing row and in `/usage`, the known part is given as `at least 13.8k tokens`, with the number of requests that are
+not counted. A model on your own computer costs 0. A
 Codex login and a remote server of your own have no price, so their cost is `None`. For a Claude Code login the cost is
 the program's estimate at API prices, not what your plan charges. `session.cost` is the cost alone, the printed session
 shows tokens and cost, and `/usage` shows them in the chat. To find what makes a session expensive, compare `cache_read`
@@ -354,7 +356,7 @@ The defaults suit most work. When a session is still too large or too expensive,
 
 1. **Ask for small results.** "Return the ten largest residuals" costs less than "show me the residuals".
 2. **Keep one session for one line of work, and start another for a new question.** The objects are there in both.
-3. **Shorten the project's instructions.** Every request carries them, and pyptr tells you above 6,000 tokens.
+3. **Shorten the project's instructions.** Every request carries them, and the chat and the notebook tell you above 6,000 tokens.
 4. **Say less about the namespace** with `context=`. `"names"` lists the names without types and values, and `"none"`
    leaves the objects out. The code can still use them.
 5. **Offer fewer tools.** `tools=["python"]` saves about 600 tokens in each request.
@@ -389,6 +391,8 @@ still go to the provider.
 - When the older part of a conversation is one message too long to summarize, the summary holds only your messages,
   the files and the objects.
 - A budget is a stopping rule, not a reservation: the requests under way when it is reached are paid for.
+- When a reply fails before its first word (of text, of thinking or of the input of a tool call) and pyptr asks for it
+  again, the failed one has no row in `pyptr.usage()` and does not count toward a budget, even if the provider bills it.
 
 [Configuration](configuration.md) lists the settings named here, and [Results and inspection](../reference/results.md)
 the functions.
