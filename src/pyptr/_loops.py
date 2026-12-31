@@ -10,6 +10,7 @@ import operator
 import os
 import re
 import secrets
+import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from itertools import zip_longest
@@ -539,9 +540,7 @@ class _Improving:
             return ", ".join(sorted(lost))
         ns = self.session.ns
         old = [name for name in self.names if not callable(x := ns.get(name)) and not isinstance(x, ModuleType)]
-        made = map(ns.get, self.bound)  # an import computes nothing, but a function of the document itself does
-        new = any(not hasattr(x, "__name__") or getattr(x, "__module__", "") in ("__main__", None) for x in made)
-        return score if old and not new else ""
+        return score if old and all(_imported(ns.get(name), ns) for name in self.bound) else ""
 
     @contextmanager
     def watched(self) -> Iterator[set[str]]:
@@ -594,6 +593,13 @@ class _Improving:
                 if result.is_error and not may_fail:
                     return " ".join(result.text.split())[-500:]
         return ""
+
+
+def _imported(x: Any, ns: Mapping[str, Any]) -> bool:
+    """Whether an import gave this: a module, or a function or class that a module, other than that of `ns`, holds."""
+    home = sys.modules.get(getattr(x, "__module__", None) or "")
+    held = callable(x) and getattr(home, getattr(x, "__name__", ""), None) is x
+    return isinstance(x, ModuleType) or (held and vars(home) is not ns)
 
 
 def _tree(code: str) -> ast.Module | None:

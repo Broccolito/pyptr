@@ -57,11 +57,11 @@ _BASE64 = r"(?:[A-Za-z0-9+/=]|\\++/)"  # some JSON has a backslash before a slas
 # What stands around the lines of a key: a number or the place that grep gives, escaped line ends, what code and HTML
 # put there, and every mark but those that end prose or assign, and the dashes of the last line.
 _PEM_GAP = (
-    r"""(?:(?:(?<=\n) *+\S{0,200}?|\b)\d{1,9}+(?:[:,\t -] ?|(?=<))|\\++[nrt]?+|[bBrRuU]{1,2}+(?=["'])|[\w.]{1,40}+\("""
-    r"|<[^<>]{1,80}+>|&#?\w{1,6}+;|[^\w.:=<&-]|\.{3}|-(?!----[^-]))"
+    r"""(?:(?<=\n) *+\S{0,200}?\d[:,\t -]|\b\d{1,9}+\b\.?|\\++[nrt]?+|[bBrRuU]{1,2}+(?=["'])|[\w.]{1,40}+\("""
+    r"|<[^<>]{1,80}+>|&#?\w{1,6}+;|[^\w.=<-]|\.{3}|-(?!----[^-]))"
 )
 _PEM_HEADER = r"""[A-Z][A-Za-z-]{1,40}: [^\n\\"'<&]*"""
-_PEM_LINES = rf"{_BASE64}{{24,}}+(?:{_PEM_GAP}++{_BASE64}{{24,}}+)*+"  # words are shorter
+_PEM_LINES = rf"{_BASE64}{{24,}}+(?:{_PEM_GAP}++{_BASE64}{{24,}}+)*+"  # hardly a word is as long
 _AUTH = "(?:" + _after(_WORD, "[Bb]") + r"(?:earer|(?<=B)(?:EARER|asic|ASIC)))"
 _KEY_WORD = r"(?:API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|SECRET|TOKEN|PASS(?:WORD|WD|PHRASE)|CREDENTIAL)"
 _KEY_NAME = (
@@ -87,7 +87,7 @@ _RULES: tuple[tuple[str, re.Pattern[str], str | Callable[[re.Match[str]], str]],
             rf"{_PEM_HEAD}(?:{_PEM_GAP}|{_PEM_HEADER})*+"
             rf"(?:{_PEM_LINES}(?:{_PEM_GAP}++{_BASE64}++){{0,2}}{_PEM_GAP}*+{_PEM_TAIL}"
             # or as far as it goes when the text was cut
-            rf"|(?={_BASE64}{{40}}){_PEM_LINES}(?:(?:\s|\\++[nr])++{_BASE64}++(?![ \t]*+[\w=(]))?+)",
+            rf"|(?={_BASE64}{{40}}){_PEM_LINES}(?:(?:\s|\\++[nr])++{_BASE64}++(?![ \t]*+[\w=(:]))?+)",
             None,
         ),
         ("anthropic-key", _after(_SLUG, "sk-ant-") + r"[a-z]{2,8}[0-9]{2}-[A-Za-z0-9_-]{16,}", None),
@@ -342,7 +342,7 @@ class Redactor:
         cut = self._cut()
         ready, self._held = _replace(self._held[:cut]), self._held[cut:]
         if len(self._held) > HOLD_MAX:
-            self._skip_to = _PEM_END if self._held.startswith("-----BEGIN") else _NOT_TOKEN
+            self._skip_to = _PEM_END if _OPEN_PEM.search(self._held) else _NOT_TOKEN
             self._held = ""
             ready += "[...]"
         return ready

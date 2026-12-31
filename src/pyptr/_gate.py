@@ -643,7 +643,7 @@ def _bare(words: list[str]) -> list[str]:
 
 
 def _opened(words: list[str], cwd: str, writes: list[str], said: str = "") -> Generator[_Simple, None, list[str]]:
-    """The programs that words start, with `said` as their input. Returns the words without wrappers."""
+    """The programs that words start, with `said` as their input. Returns the words that the shell itself runs."""
     known = table()
     name = program_of(words)
     if name == "eval":
@@ -666,7 +666,7 @@ def _opened(words: list[str], cwd: str, writes: list[str], said: str = "") -> Ge
             inner = yield from _opened(inner, cwd, writes, said)
             if name in ("sudo", "su", "doas"):
                 yield _Simple(words[:1], cwd, [])
-            return inner
+            return inner if name in ("builtin", "command", "time") else words  # the others start a process
     if name in known["shells"]:
         flag = next((i for i, word in enumerate(words) if re.fullmatch(r"-\w*c|-c\w*|/[cC]|-[cC]ommand", word)), None)
         if flag is not None and len(words) > flag + 1:
@@ -840,8 +840,7 @@ def _secrets_read(name: str, rest: list[str], folder: str, guard: Guard) -> Iter
     if name in known["delete"] or not {name, f"{name} {plain[0] if plain else ''}"}.isdisjoint(known["names_only"]):
         return
     given = list(rest)
-    has = lambda option: any(re.match(option, word) for word in rest)  # noqa: E731
-    if name in (*known["copy"], *known["move"]) and len(plain) > 1 and not has("-t|--t"):
+    if name in (*known["copy"], *known["move"]) and len(plain) > 1 and not _into(name, rest):
         given.remove(plain[-1])  # the copy
     if script := _script(name, rest, plain):
         given.remove(script)
@@ -906,7 +905,8 @@ def _program_level(name: str, rest: list[str], plain: list[str]) -> int:
         return 3
     if name in known["managers"] and plain and plain[0] in known["install_words"]:
         return 3
-    if rest in (["--version"], ["--help"], ["-V"], ["-h"]) or _has_option("reading", name, rest, plain):
+    given = [re.split("[A-Z]", word)[0] for word in rest]  # a capital may take the rest as its value: -Ccrc32
+    if rest in (["--version"], ["--help"], ["-V"], ["-h"]) or _has_option("reading", name, given, plain):
         return 0
     lists = key not in known["only_lists"] or len(plain) <= key.count(" ")
     return level if lists and not _has_option("writing", name, rest, plain) else max(level, 2)

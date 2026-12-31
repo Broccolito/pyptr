@@ -303,14 +303,15 @@ def test_a_cut_private_key_is_still_hidden():
     cut = f"-----BEGIN PRIVATE KEY-----\n{key}\n{key}"
     for text in (json.dumps({"key": cut, "mail": "ann@lab.org", "n": 3}), f"k = {cut!r}\nload('results.csv')\n"):
         assert redact(text) == text.replace(repr(cut)[1:-1], "[secret:private-key]")
+    assert redact(f"{cut}\nmail: ann") == "[secret:private-key]\nmail: ann"
     prose = "Files that start with -----BEGIN PRIVATE KEY----- hold a key. Keep them safe."
     assert redact(prose) == prose
 
 
 FORMS = (
-    *("  3 | {}", "(3, '{}')", "['{}']", "3,{}", "web-1  | {}", "{{'{}'}}", "`{}`"),  # print() and logs
+    *("  3 | {}", "(3, '{}')", "['{}']", "3,{}", "web-1  | {}", "{{'{}'}}", "3. {}", "{} 64"),  # print() and logs
     *(" * {}", "% {}", "-- {}", "-{}", "!! {}"),  # comments, and a line that a commit removed
-    *("| {} |", "  3 | {}    +", "│ 3   ┆ {} │", "3  {}...", "<th>3</th>\n <td>{}</td>"),  # tables
+    *("| {} |", "  3 | {}    +", "3 & {} \\\\", "│ 3   ┆ {} │", "3  {}...", "<th>3</th>\n <td>{}</td>"),  # tables
 )
 
 
@@ -336,7 +337,9 @@ def test_a_private_key_is_hidden_with_what_stands_around_its_lines():
         "\n".join(f"{n} {line}" for n, line in enumerate(lines[3:-1], 2)).join([lines[0] + "\n", "\n9 " + lines[-1]]),
         *("\n".join(form.format(line) for line in [lines[0], *lines[3:]]) for form in FORMS),
         str(dict(enumerate([lines[0], *lines[3:]]))),
+        json.dumps(dict(enumerate([lines[0], *lines[3:]]))),
         str(list(enumerate([lines[0], *lines[3:]]))),
+        str(dict.fromkeys([lines[0], *lines[3:]], 64)),
     ):
         text = f"x\n{text}\nz = 1"
         clean = redact(text)
@@ -496,15 +499,16 @@ def test_stream_leaves_out_what_it_cannot_decide():
     stream = Redactor()
     shown = "".join(stream.feed("x" * 1000) for _ in range(9)) + stream.feed("yz done ") + stream.flush()
     assert shown == "[...] done "
-    stream = Redactor()
-    parts = [
-        "see -----BEGIN PRIVATE KEY-----\n",
-        *[made(70) + "\n" for _ in range(100)],
-        "-----END PRI",
-        "VATE KEY-----",
-        " ok ",
-    ]
-    assert "".join(map(stream.feed, parts)) + stream.flush() == "see [...] ok "
+    for quote in ("", "'"):
+        stream = Redactor()
+        parts = [
+            f"see {quote}-----BEGIN PRIVATE KEY-----\n",
+            *[made(70) + "\n" for _ in range(100)],
+            "-----END PRI",
+            "VATE KEY-----",
+            " ok ",
+        ]
+        assert "".join(map(stream.feed, parts)) + stream.flush() == "see [...] ok "
 
 
 # ---------------------------------------------------------------- names, files, children

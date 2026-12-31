@@ -632,6 +632,12 @@ def test_an_old_object_is_no_score_of_the_document(document, start, until, heard
         ("res['auc'] >= 0.85", "res['auc'] = 0.1\n", "def main():\n    res['auc'] = 0.9\n\nmain()\n"),
         ("sum(res.values()) >= 0.85", "res = {'auc': 0.1}\n", "res['auc'] = 0.9\n"),
         ("score(predict, X) >= 3", "def predict(x):\n    return 0\n", "def predict(x):\n    return x\n"),
+        (
+            "score(low, X) < 1",
+            "import statistics as s\nlow = s.NormalDist(0).cdf\n",
+            "import statistics as s\nlow = s.NormalDist(9).cdf\n",
+        ),
+        ("named.auc >= 0.85", "named = Named(auc=0.1)\n", "named = Named(auc=0.9)\n"),
         ("sum(x > k for x in found) >= 2", "found, k = [1], 1\n", "found, k = [1, 2, 3], 1\n"),
         ("max([X, found], key=lambda one: one[0])[0] >= 3", "found = [1]\n", "found = [3]\n"),
     ],
@@ -639,7 +645,8 @@ def test_an_old_object_is_no_score_of_the_document(document, start, until, heard
 def test_what_the_document_computes_with_what_is_there(document, until, start, text):
     """It changes an object in place, or gives a function for the person's data. A condition has names of its own."""
     document.write_text(start)
-    ns = {"res": {"auc": 0.1}, "X": [1, 2], "score": lambda f, X: sum(map(f, X))}
+    named = type("Named", (dict,), {"__getattr__": dict.__getitem__})  # a KeyError for a name that it lacks
+    ns = {"res": {"auc": 0.1}, "X": [1, 2], "score": lambda f, X: sum(map(f, X)), "Named": named}
     session = _loops.improve(document, "Raise it", until=until, ns=ns, model=scripted(versions(document, text)))
     assert session.turns == 1 and document.read_text() == text
 

@@ -894,7 +894,7 @@ def test_a_glob_of_the_tools_shows_no_secret(more_keys):
 READING = """
 cat ./.env | cat .//.env | cat .ENV | cat .e"n"v | cat "$PWD/.env" | cat ${PWD}/.env | cat absent/../.env
 head -n1 .env | tail -n +1 .env | less .env | od -c .env | xxd .env | strings .env | sort .env | cut -d= -f2 .env
-cp -p .env x | cp -t deploy .env | mv .env x | ln .env x | ln -s .env x | rsync .env x | tar czf x .env | zip x .env
+cp -p .env x | cp -t deploy .env | cp -vt deploy .env | install -Dt deploy .env | mv .env x | ln .env x | ln -s .env x | rsync .env x | tar czf x .env | zip x .env
 tar -C ~/.ssh -cf - id_rsa | base64 .env | base64 -i .env | base64 -i.env | openssl enc -base64 -in .env
 sed -n p .env | sed -nep .env | awk 1 .env | awk -F= '{print $2}' .env | grep API .env | grep -he. .env
 grep -r API .env | grep -rn API ~/.ssh | grep -A 3 API .env | cat <> .env | cat 0<.env | cat<.env | exec 3<.env
@@ -955,10 +955,13 @@ def test_the_folder_and_the_lines_of_a_command(keys):
 
 
 @posix
-def test_the_folder_is_followed_behind_every_wrapper(box):
-    """`command cd` and `eval cd` move the shell as `cd` does, and `sh -c` moves only itself."""
-    before = [*G.table()["wrappers"], "eval", "command -p", "X=1 builtin", "time command", "command eval"]
+def test_the_folder_is_followed_only_where_the_shell_itself_moves(box):
+    """`command cd` and `eval cd` move the shell as `cd` does, `env cd` and `sh -c` move only themselves."""
+    own = ["builtin", "command", "time"]
+    before = [*own, "eval", "command -p", "X=1 builtin", "time command", "command eval"]
     commands = [f"{word} cd ../other && rm data.csv" for word in before]
+    before = [*(word for word in G.table()["wrappers"] if word not in own), "env command", "command env"]
+    commands += [f"{word} cd sub && rm ../other/data.csv" for word in before]
     commands += ["builtin pushd ../other; rm data.csv", "cd ../other; command cd ..; builtin cd -; rm data.csv"]
     commands += ["eval 'cd .. && cd other'; rm data.csv", "cd ..; eval 'cd other; ls'; rm data.csv"]
     commands += ["sh -c 'cd sub'; rm ../other/data.csv", "eval 'cd ../other'; ls; rm data.csv"]
@@ -2639,6 +2642,11 @@ WRITES_RAW = [
     "gunzip -f data/raw/p.csv.gz",
     "zstd --rm data/raw/p.csv -o p.zst",
     "gunzip -c p.csv.gz > data/raw/p.csv",
+    "xz -Ccrc32 data/raw/p.csv",
+    "gzip -Sbzc data/raw/p.csv",
+    "install -d data/raw/new x",
+    "wget -P data/raw https://example.org/p.csv",
+    "curl -O --output-dir data/raw https://example.org/p.csv",
 ]
 READS_RAW = [
     "cp data/raw/p.csv x",
@@ -2669,7 +2677,8 @@ READS_ONLY = [
     "gzip --test data/raw/p.csv.gz",
     "bzip2 -dkc data/raw/p.csv.bz2",
     "xz --decompress --stdout data/raw/p.csv.xz",
-    "zstd -dc data/raw/p.csv.zst",
+    "zstd -dcT0 data/raw/p.csv.zst",
+    "zcat data/raw/p.csv.gz",
     "dd if=data/raw/p.csv bs=1 count=9",
     "sort data/raw/p.csv -o -",
 ]
