@@ -1049,7 +1049,7 @@ inside = []
 sys.setswitchinterval(1e-6)
 
 def work(name):
-    code = f"import importlib._bootstrap as b\\nwhile True:\\n    b._lock_unlock_module({name!r})\\n    sum(range(1000))"
+    code = f"import importlib._bootstrap as b\\nwhile True:\\n    b._lock_unlock_module({name!r})\\n    sum(range(20000))"
     for _ in range(40):
         tb = evaluate(code, {}, timeout=.001).error.__traceback__  # None when it was stopped before it began
         while tb and tb.tb_next:

@@ -505,14 +505,21 @@ def test_calls(chat):
     assert "print(3)" in c.type("/calls") and "print(2)" not in c.type("/calls") and "print(2)" in c.type("/calls 2")
 
 
-def test_doc_shows_names_and_stops_the_file(chat, isolated, monkeypatch):
+def test_doc_names_the_file_that_is_written(chat, isolated, monkeypatch):
     monkeypatch.setitem(_config.DEFAULTS, "record", True)
-    c = chat()
+    c = chat(["ok"])
+
+    def doc(args=""):
+        return c.type(f"/doc {args}".strip()).replace("\n  ", "").strip()
+
     try:
-        assert c.type("/doc") == "  Not recording.\n"
-        assert c.type("/doc a.ipynb") == "  Recording into a.ipynb.\n"
-        assert re.search(r"Recording into .*a\.ipynb\.", c.type("/doc").replace("\n  ", ""))
-        assert c.type("/doc off") == "  Recording stopped.\n" and c.type("/doc") == "  Not recording.\n"
+        assert doc() == "Not recording."  # nothing is written before the first prompt
+        assert re.fullmatch(r"Recording into .*a\.ipynb\.", doc("a.ipynb")) and doc() == doc("a.ipynb")
+        assert doc("off") == "Not recording."
+        c.type("go")
+        own = f"Recording into {c.session.notebook}."
+        assert c.session.notebook.exists() and doc() == own
+        assert "a.ipynb" in doc("a.ipynb") and doc("off") == own and doc() == own
         assert "error: Cannot record in False." in c.type("/doc False")
     finally:
         record(False)

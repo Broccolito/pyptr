@@ -1,5 +1,6 @@
 """Loops: rounds, what stops them, the judge, budgets, and replay."""
 
+import builtins
 import json
 
 import pytest
@@ -589,7 +590,16 @@ def test_until_with_two_conditions_asks_no_judge(heard):
     assert judged(model) == [] and "does not hold yet" in str(model.requests[-1]) and heard[-1].endswith("2 rounds.")
 
 
-@pytest.mark.parametrize("text", ["val_auc = 0.5\n", "def main():\n    auc = 0.6\n\nmain()\n"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "val_auc = 0.5\n",
+        "def main():\n    auc = 0.6\n\nmain()\n",
+        "def main():\n    global auc\n    auc = 0.6\n",  # nobody calls it
+        "try:\n    auc = float('x')\nexcept ValueError:\n    pass\n",
+        "if not 1:\n    auc = 0.6\n",
+    ],
+)
 def test_a_value_from_elsewhere_is_no_score_of_the_document(document, text, heard):
     """The agent tried the name out, and its document no longer computes it."""
     start = document.read_bytes()
@@ -615,21 +625,26 @@ def test_a_condition_may_use_objects_that_are_there(document, until):
     assert session.turns == 1 and ns["w"] == 2
 
 
-def test_names_that_a_document_gives_a_value():
-    used, bound = _loops._globals(["import a.b as c\ndef f():\n    global g\n    g = h = i", "j += 1; await k.l"])
-    assert bound == {"c", "f", "g", "j"} and used == {"c", "f", "g", "i", "j", "k"}
-    cell = "async with a as b:\n    c = await(d) + -await e.f\n    g = [i async for i in h]\nasync for i in j: 'await'"
-    used, bound = _loops._globals([cell])
-    assert bound == {"b", "c", "g", "i"} and used == bound | {"a", "d", "e", "h", "j"}
+@pytest.mark.parametrize("text", ["errors = 0\n", "def main():\n    global errors\n    errors = 0\n\nmain()\n"])
+def test_a_value_that_is_the_same_as_before_is_computed(document, text, heard):
+    """The person ran the document before, and there is only one 0 in Python."""
+    document.write_text(text)
+    ns = {"errors": 0}
+    _loops.improve(document, "Mend it", until="errors == 0", ns=ns, model=scripted([]))
+    assert "holds already (errors = 0)" in heard[-1] and ns["errors"] == 0
 
 
-def test_names_under_a_magic(monkeypatch):
-    from IPython.core.inputtransformer2 import TransformerManager
-
-    monkeypatch.setattr(_loops._workspace, "shell", lambda: TransformerManager())
-    for cell in ("%%time\nauc = 1", "%time auc = 1", "%%capture out\n%matplotlib inline\nauc = 1"):
-        assert "auc" in _loops._globals([_loops._python(cell)])[1], cell
-    assert _loops._ELSEWHERE.search(_loops._python("%run other.py"))
+def test_a_document_may_read_and_rebind_what_the_person_has(document):
+    """Each run begins with the person's own values, not with those of the run before or of the agent."""
+    code = "X = X + [n]\nn += 1\nw = len(X) - {}\n"
+    document.write_text(code.format(2))
+    ns = {"X": [1, 2], "n": 3}
+    model = scripted([py("X = [0] * 9; n = 9"), *versions(document, code.format(1))])
+    session = _loops.improve(document, "Raise it", until="len(X) * n * w >= 24", ns=ns, model=model)
+    assert session.turns == 1 and {name: ns[name] for name in "Xnw"} == {"X": [1, 2, 3], "n": 4, "w": 2}
+    assert not hasattr(builtins, "n")
+    session.rewind(0)
+    assert {name: ns.get(name) for name in "Xnw"} == {"X": [1, 2], "n": 3, "w": None}
 
 
 @pytest.mark.parametrize("text", ["exec('auc = 0.9')\n", "from scores import *\n"])

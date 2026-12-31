@@ -302,8 +302,8 @@ A type is a class such as `float` or `pd.DataFrame`, a container with its elemen
 `Literal`, a `TypedDict` or a dataclass. The value is checked, never converted. A model that gives no fitting value is
 reminded once. The run then ends as usual with a warning and `session.value` is `None`, so test for that before you go on.
 
-`value` is the value of the last call that asked for one with `returns=`. Such a call starts with `value` None, so a
-value you read after it is its own.
+`value` is the object last passed to `peter.ret()`. A call with `returns=` starts with `value` None, so a value you read
+after it is its own.
 
 ## What the session retains
 
@@ -359,9 +359,11 @@ object done: would be removed
 
 `session.redo()` takes the rewind back. A change you made after the call is a conflict: the report names it
 and your version stays, unless you pass `force=True`. This holds for objects that the call made, too. A change deep
-inside such a new object, such as in a dict within a dict, is not noticed. After a rewind that left something, call
-`session.redo()` first and then `session.rewind(force=True)`. When Python was killed during a call, the resumed session
-still has the old content of its files: `session.rewind(-1, force=True)` puts it back.
+inside such a new object, such as in a dict within a dict, is not noticed. Of a large one, such as a column above 1 MB or
+a list of more than 1,000 items, only a sample is compared, so one changed value can be missed: the report says so, and
+`session.redo()` brings that version back. After a rewind that left something, call `session.redo()` first and then
+`session.rewind(force=True)`. When Python was killed during a call, the resumed session still has the old content of its
+files: `session.rewind(-1, force=True)` puts it back.
 
 In a function, `rewind()` and `redo()` also change the function's variables when that function calls them. A variable
 that the agent gave its first value cannot be removed, and the report says so.

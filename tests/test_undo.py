@@ -449,6 +449,35 @@ def test_what_the_person_changed_in_a_new_object_is_kept():
     assert calls.redo().not_restored == {"object df": CONFLICT_TEXT}
 
 
+def test_a_rewind_says_which_new_objects_were_too_large_to_compare_in_full():
+    df = pd.DataFrame({"x": np.ones(200_000)})
+    calls = Calls(df=df, rows=[0], n=1)
+    first = calls("df = df + 1; rows = list(range(3000)); big = rows * 2; few = [1]; n = 2")
+    calls.ns["df"].loc[100_003, "x"] = -5
+    preview, report = calls.rewind(preview=True), calls.rewind()
+    assert not report.not_restored and calls.ns["df"] is df and calls.ns["rows"] == [0]
+    assert preview.restored == {
+        "object df": f"would be restored ({U.SAMPLED_TEXT})",
+        "object rows": f"would be restored ({U.SAMPLED_TEXT})",
+        "object big": f"would be removed ({U.SAMPLED_TEXT})",
+        "object few": "would be removed",
+        "object n": "would be restored",
+    }
+    assert report.restored == {
+        "object df": f"restored ({U.SAMPLED_TEXT})",
+        "object rows": f"restored ({U.SAMPLED_TEXT})",
+        "object big": f"removed (created by the call; {U.SAMPLED_TEXT})",
+        "object few": "removed (created by the call)",
+        "object n": "restored",
+    }
+    calls.redo()
+    assert calls.ns["df"].x[100_003] == -5  # the version of the person can be reached
+    calls("rows = [1]")
+    calls("rows = list(range(3000))")
+    for how in ({"preview": True}, {}):  # also when an earlier version was compared in full
+        assert calls.rewind(first, **how).restored["object rows"].endswith(f"({U.SAMPLED_TEXT})")
+
+
 def test_a_new_object_that_a_later_call_changed_is_no_conflict():
     calls = Calls(pd=pd)
     first = calls("rows = [1]; df = pd.DataFrame({'a': [1, 2]}); import types")

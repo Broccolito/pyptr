@@ -53,7 +53,15 @@ _SLUG = "A-Za-z0-9_-"
 
 _PEM_HEAD = r"-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----"
 _PEM_TAIL = r"-----END[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----"
-_PEM_BODY = r"[^-]*(?:-(?!-)[^-]*)*"
+_BASE64 = "[A-Za-z0-9+/=]"
+# What stands around the lines of a key: the place that grep and cat -n give, white space and escaped line ends, the
+# marks of code, and those of HTML.
+_PEM_GAP = (
+    r"""(?:(?<=\n) *+\S{0,200}?\d[:\t-] ?|[\s"'`,;)#>+]|\\++[nrt]?+|//(?=\s)|[bBrRuU]{1,2}+(?=["'])|[\w.]{1,40}+\("""
+    r"|<[^<>]{1,80}+>|&#?\w{1,6}+;)"
+)
+_PEM_HEADER = r"""[A-Z][A-Za-z-]+: [^\n\\"'<&]*"""
+_PEM_LINES = rf"{_BASE64}{{16,}}+(?:{_PEM_GAP}++{_BASE64}{{16,}}+)*+"  # words are shorter
 _AUTH = "(?:" + _after(_WORD, "[Bb]") + r"(?:earer|(?<=B)(?:EARER|asic|ASIC)))"
 _KEY_WORD = r"(?:API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|SECRET|TOKEN|PASS(?:WORD|WD|PHRASE)|CREDENTIAL)"
 _KEY_NAME = (
@@ -76,8 +84,10 @@ _RULES: tuple[tuple[str, re.Pattern[str], str | Callable[[re.Match[str]], str]],
     for name, pattern, replacement in (
         (
             "private-key",
-            _PEM_HEAD  # to its end, or as far as it goes when the text was cut
-            + rf"(?:{_PEM_BODY}{_PEM_TAIL}|(?:\s|\\[nr]|[A-Z][A-Za-z-]+: [^\n\\]*(?:\\r)?(?:\n|\\n))*[A-Za-z0-9+/=]{{40,}}(?:[A-Za-z0-9+/=\s]|\\[nr])*)",
+            rf"{_PEM_HEAD}(?:{_PEM_GAP}|{_PEM_HEADER})*+"
+            rf"(?:{_PEM_LINES}(?:{_PEM_GAP}++{_BASE64}++){{0,2}}{_PEM_GAP}*+{_PEM_TAIL}"
+            # or as far as it goes when the text was cut
+            rf"|(?={_BASE64}{{40}}){_PEM_LINES}(?:{_PEM_GAP}++{_BASE64}++(?![ \t]*+[\w=(]))?+)",
             None,
         ),
         ("anthropic-key", _after(_SLUG, "sk-ant-") + r"[a-z]{2,8}[0-9]{2}-[A-Za-z0-9_-]{16,}", None),
@@ -108,7 +118,8 @@ _RULES: tuple[tuple[str, re.Pattern[str], str | Callable[[re.Match[str]], str]],
         ),
         (
             "url-password",
-            r"(://(?<=[A-Za-z0-9+.-]://)[^/\s:@\[]*:)[^/\s@\[]{3,}(@)",
+            # digits before a comma, a semicolon or a quote are a port
+            r"""(://(?<=[A-Za-z0-9+.-]://)[^/\s:@\["']*:)(?!\d{1,5}["',;])[^/\s@\["']{3,}(@)""",
             r"\1[secret:url-password]\2",
         ),
         (
@@ -297,10 +308,13 @@ def _each(x: Any, around: tuple[int, ...] = ()) -> Any:
 
 # Before a value, the words that make it a secret: "Bearer ", "API_KEY = ".
 _LEAD = re.compile(rf"(?:{_AUTH}|{_after(_WORD, '[A-Z]')}[A-Z0-9_]{{0,150}}[ \t]*[=:]?)[ \t]+\Z")
-_OPEN_PEM = re.compile(rf"-----BEGIN[ A-Z0-9_-]{{0,100}}\Z|{_PEM_HEAD}{_PEM_BODY}(?:--[ A-Z0-9_-]{{0,120}})?\Z")
+_OPEN_PEM = re.compile(
+    rf"-----BEGIN[ A-Z0-9_-]{{0,100}}\Z|{_PEM_HEAD}(?:{_PEM_GAP}|{_PEM_HEADER}|{_BASE64}++)*+"
+    r"(?:--[ A-Z0-9_-]{0,120}|<[^<>]{0,80}|\S{0,200})?\Z"
+)
 _PEM_END = re.compile(_PEM_TAIL)
 # An address whose password may not be complete. The limit is for text without spaces, which would never be shown.
-_OPEN_URL = re.compile(r"://[^/\s@\[]{0,200}\Z")
+_OPEN_URL = re.compile(r"""://[^/\s@\["']{0,200}\Z""")
 
 
 class Redactor:

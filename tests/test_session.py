@@ -715,6 +715,29 @@ def test_rewind_restores_what_a_sub_agent_changed_in_place():
     assert xs == [1, 5, 6] and d == {"a": 1, "b": 2, "c": 3}
 
 
+def test_rewind_restores_what_a_member_of_a_team_changed_in_place(monkeypatch):
+    """Nobody but the member changes `xs`; the team above it runs no code of its own."""
+    monkeypatch.setitem(_config.DEFAULTS, "subagents.max_depth", 2)
+    xs, d = [1], {"a": 1}
+    work = {
+        "go": "peter('agent')\nd['c'] = 3",
+        "agent": "d['a'] = 0\npyptr.parallel(['member'])",
+        "member": "xs.append(6)\nd['b'] = 2",
+    }
+
+    def script(request):
+        asked = [m for m in request.messages if m.role == "user"][-1].content[-1].text
+        return "ok" if request.messages[-1].role == "tool" else code(work[asked])
+
+    s = peter("go", ns={"xs": xs, "d": d, "pyptr": pyptr}, model=fake(script))
+    assert xs == [1, 6] and d == {"a": 0, "b": 2, "c": 3}
+    report = s.rewind(-1)
+    assert xs == [1] and d == {"a": 1} and report.restored.keys() == {"object xs", "object d"}
+    assert not report.not_restored
+    s.redo()
+    assert xs == [1, 6] and d == {"a": 0, "b": 2, "c": 3}
+
+
 def test_the_parent_restores_what_it_had_before_the_sub_agent():
     xs = [1]
     s = with_a_sub_agent({"xs": xs}, "xs.append(5)", before="xs.append(2)", after="xs.append(3)")

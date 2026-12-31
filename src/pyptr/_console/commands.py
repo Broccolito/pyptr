@@ -515,16 +515,16 @@ def _loop(chat: Chat, args: str) -> str | None:
     return _rounds(chat, "loop", args)
 
 
-@_command("doc", "Show the file the session records into, record into another file, or stop: /doc [file | off]")
+@_command(
+    "doc",
+    "Show the file the session records into, also record into another file, or stop that other file: /doc [file | off]",
+)
 def _doc(chat: Chat, args: str) -> str:
     from .._notebook import record
 
-    if args == "off":
-        record(False)
-        return "Recording stopped."
     if args:
-        record(args)
-    file = args or record()
+        record(False if args == "off" else args)
+    file = record() or chat.session.notebook
     return f"Recording into {file}." if file else "Not recording."
 
 

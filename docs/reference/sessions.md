@@ -49,8 +49,8 @@ empty or says how a loop ended.
 | `aborted` | `cancel()` or Ctrl-C stopped it. |
 | `interrupted` | Resumed from a run that never ended, such as after a crash. |
 
-`value` is the value of the last call that asked for one with `returns=`. Such a call starts with `value` None, so a
-value you read after it is its own.
+`value` is the object last passed to `peter.ret()`. A call with `returns=` starts with `value` None, so a value you read
+after it is its own.
 
 ::: pyptr._session.Session.stream
     options: { heading: "Session.stream", toc_label: "Session.stream", heading_level: 3 }

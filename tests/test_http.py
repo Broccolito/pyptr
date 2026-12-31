@@ -742,6 +742,7 @@ def test_a_refused_certificate_is_final_and_says_what_to_do(server, network, mon
     connect = socket.create_connection
     monkeypatch.setattr(socket, "create_connection", lambda address, *args, **more: connect(server.server_address))
     monkeypatch.setattr(truststore.SSLContext, "wrap_socket", refuse)
+    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", refuse)  # Linux
     with pytest.raises(ProviderError) as error:
         _http.send("GET", f"https://{host}/v1")
     assert error.value.message == f"{host} has a certificate that this computer does not trust: {reason}"

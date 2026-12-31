@@ -201,6 +201,47 @@ def test_values_and_types():
     assert team.value == {"1": {"n": 1}, "2": {"n": 2}}
 
 
+def test_a_team_that_was_asked_for_a_value_and_gave_none_has_none():
+    model = by_prompt({"a": ("peter.ret(1)", "ok"), "b": ("peter.ret(2)", "ok"), "Sum": ("peter.ret(3)", "ok")})
+    team = parallel(["a", "b"], ns={}, model=model)
+    of_members = {"1": 1, "2": 2}
+    team("Go on", model=fake("ok"))
+    with pytest.raises(ConfigError):
+        team("Sum", returns=int, model="nobody/none")  # refused, so nobody was asked
+    assert team.value == of_members
+
+    def ask_in_vain():
+        with pytest.warns(UserWarning, match="session.value has none"):
+            team("Give one total", returns=int, model=fake(["no", "no"]))
+        assert team.value is None and team.status == "done"
+
+    ask_in_vain()
+    team("Thanks", model=fake("ok"))
+    assert team.value is None
+    team.rewind(-2)
+    assert team.value == of_members  # the call that asked is undone
+    team.redo()
+    assert team.value is None
+    assert team("Sum", returns=int, model=model).value == 3
+    ask_in_vain()
+
+
+def test_the_rewind_of_a_team_points_to_the_members():
+    rows = [[1], [2]]
+    model = fake(lambda request: "ok" if last(request).role == "tool" else code("item.append('agent')"))
+    team = peter("add", rows, parallel=2, ns={}, model=model)
+    of_team = {"preview": True}, {"turn": -1, "preview": True}, {}, {"turn": -1}
+    for how, turns in zip(of_team, (1, 1, 1, 0), strict=True):  # without a call to undo, the team keeps the reports
+        report = team.rewind(**how)
+        assert not report.restored and rows == [[1, "agent"], [2, "agent"]] and team.turns == turns
+        assert "team.members['1'].rewind(-1)" in report.not_restored["objects and files of the members"]
+    assert str(team.rewind(workspace=False)) == "Nothing to undo."
+    team.members["1"].rewind(-1)
+    assert rows == [[1], [2, "agent"]] and "team.members['2']" in str(team.rewind())
+    team.members["2"].rewind(-1)
+    assert rows == [[1], [2]] and str(team.rewind()) == "Nothing to undo."
+
+
 # ---------------------------------------------------------------- stopping
 
 

@@ -761,7 +761,8 @@ def test_a_provider_is_chosen_by_its_id_too(monkeypatch):
 def test_a_question_is_on_the_terminal_when_the_output_goes_to_a_file(tmp_path):
     from ptyterm import ENTER, Term
 
-    code = "from pyptr._setup import Terminal as T; print(T().choose('Which?', ['one', 'two']), T().confirm('Go?'))"
+    code = "import ipykernel; from pyptr._setup import Terminal as T; "  # the module alone is no notebook
+    code += "print(T().choose('Which?', ['one', 'two']), T().confirm('Go?'))"
     out = tmp_path / "out.txt"
     with Term(
         ["/bin/sh", "-c", f"{shlex.quote(sys.executable)} -c {shlex.quote(code)} > {shlex.quote(str(out))}"]

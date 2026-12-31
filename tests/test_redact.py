@@ -212,7 +212,15 @@ def test_header_url_and_assignment():
     assert redact("lab_db://u:hunter2x@db") == "lab_db://u:[secret:url-password]@db"
     assert redact("LAB_TOKEN = 'abc123def456ghi'") == "LAB_TOKEN = '[secret:LAB_TOKEN]'"
     assert redact("TOKEN=abc123def456ghi") == "TOKEN=[secret:TOKEN]"
+    assert redact("http://me:pa,55@db http://me:12345678,9@db") == (
+        "http://me:[secret:url-password]@db http://me:[secret:url-password]@db"
+    )
     for text in (
+        '{"url":"http://host:8080","mail":"ann@lab.org"}',
+        "http://host:8080,ann@lab.org,5",
+        "url='http://localhost:8888';owner='ann@lab.org'",
+        "http://localhost:8888;ann@lab.org",
+        '{url:"http://host",mail:ann@lab.org}',
         "Bearer token",
         "KEY_PATH=/home/me/keys/id1",
         "https://a.b/c:d@e",
@@ -286,8 +294,61 @@ def test_a_cut_private_key_is_still_hidden():
     for text in (PEM[:120], json.dumps(PEM[:140])):
         clean = redact("k " + text)
         assert "[secret:private-key]" in clean and PEM[60:80] not in clean
+    text = f"{PEM[:140]}\nimportant = 40\nprint('-----END PRIVATE KEY-----')"
+    assert redact(text) == "[secret:private-key]\nimportant = 40\nprint('-----END PRIVATE KEY-----')"
     prose = "Files that start with -----BEGIN PRIVATE KEY----- hold a key. Keep them safe."
     assert redact(prose) == prose
+
+
+def test_a_private_key_is_hidden_with_what_stands_around_its_lines():
+    lines = PEM.split("\n")
+    calls = [f"f.write({line + chr(10)!r})" for line in lines]
+    for text in (
+        "key = (" + "\n    ".join(json.dumps(line + "\n") for line in lines) + ")",
+        "key = [" + ", ".join(map(repr, lines)) + "]",
+        "\n".join(f"b{line!r} + \\" for line in lines),
+        "\n".join(f"#> {line}" for line in lines),
+        "\n".join(f"    // {line}" for line in lines),
+        "\r\n".join(lines),
+        " ".join(lines[:1] + lines[3:]),
+        json.dumps(json.dumps(PEM)),
+        "; ".join(calls),
+        "\n".join(calls),
+        "\n".join(f"{n:6}\t{line}" for n, line in enumerate(lines[3:-1], 2)).join([lines[0] + "\n", "\n" + lines[-1]]),
+        "\n".join(f"a-1/key.py-{n}- {line}" for n, line in enumerate([lines[0], *lines[3:]])),
+        "<span>&quot;" + '<span class="se">\\n</span>'.join(lines) + "&quot;</span>",
+        PEM.replace("RSA PRIVATE KEY", "PGP PRIVATE KEY BLOCK").replace("\n-----END", "\nab12==\n=Ab1c\n-----END"),
+    ):
+        text = f"x\n{text}\nz = 1"
+        clean = redact(text)
+        assert "[secret:private-key]" in clean and not any(line in clean for line in lines[3:]), text
+        assert clean.startswith("x\n") and clean.endswith("\nz = 1")
+        assert through(text, iter(lambda: 1, 0)) == clean
+
+
+@pytest.mark.parametrize(
+    "between",
+    [
+        "important = 40 + 2",
+        "characteristically = 40 + 2 + 3",
+        "Note: the value\nimportant = 40",
+        f"sha = '{made(64)}'\nprint(sha, important)",
+        "",
+    ],
+)
+def test_what_is_no_key_stays_between_the_marks_of_one(isolated, between):
+    begin, end = "print('-----BEGIN PRIVATE KEY-----')", "print('-----END PRIVATE KEY-----')"
+    code = f"x = '-----BEGIN PRIVATE KEY-----'\n{between}\ny = '-----END PRIVATE KEY-----'"
+    text = f"# %%\n{begin}\n\n# %%\n{between}\n\n# %%\n{end}\n\n{code}\n{PEM}\n"
+    clean = text.replace(PEM, "[secret:private-key]")
+    (isolated / "a.py").write_text(text)
+    scrub(isolated / "a.py", write=True)
+    assert (isolated / "a.py").read_text() == clean == redact(text) == through(text, iter(lambda: 3, 0))
+
+
+def test_stream_goes_on_after_the_first_line_of_a_key():
+    stream = Redactor()
+    assert stream.feed("-----BEGIN PRIVATE KEY----- is how a key starts. ").endswith("starts. ")
 
 
 def test_hostile_text_takes_linear_time():
@@ -295,6 +356,12 @@ def test_hostile_text_takes_linear_time():
     for text in (
         head * 1000,
         head + "Abc: " * 5000,
+        head + "Abc: x\n" * 9000,
+        head + "\\" * 60000,
+        head + "\n" * 60000,
+        head + ("a" * 20 + "\n") * 5000,
+        head + ("a" * 9 + " ") * 9000,
+        head + "<a " * 9000,
         "KEY" * 15000,
         "a." * 25000,
         "Bearer " * 7000,

@@ -10,9 +10,8 @@ import operator
 import os
 import re
 import secrets
-import symtable
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from itertools import zip_longest
 from numbers import Number
 from pathlib import Path
@@ -20,6 +19,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 from . import _config, _lane, _notebook, _text, _workspace
+from ._describe import PLAIN
 from ._errors import BudgetExceeded, ConfigError, PermissionDenied, ProviderError, ReplayError
 from ._redact import redact
 from ._types import Message, Request, Text, ToolCall, Usage
@@ -113,7 +113,6 @@ _BETTER: dict[type[ast.cmpop], tuple[Callable[[Any, Any], Any], int]] = {
 }
 _HOLDS = "the condition holds"
 _EXITS = ("sys.exit", "exit", "quit", "SystemExit")
-_ELSEWHERE = re.compile(r"import\s*\*|\b(exec|globals)\(|_magic\('run'")  # its text does not tell what this binds
 _VERDICTS = ("met", "not_met", "impossible")
 _SCHEMA = {
     "type": "object",
@@ -429,7 +428,11 @@ class _Improving:
         self.sign = rule.sign if rule else 0  # 0: there is no score, so a round is kept when the document runs
         self.best, self.printed, self.ran = file.read_bytes(), "", False
         self.score: float | None = None
-        self.bound: set[str] = set()  # names that some version of the document gives a value
+        self.names = rule.names if rule else set()  # of the values that the condition is about
+        self.plain: dict[str, Any] = {}  # those that the person had: numbers and texts
+        self.objects: dict[str, Any] = {}  # and others
+        self.bound: set[str] = set()  # by the last run
+        self.needed: set[str] = set()  # by some run, or not there before
         self.known = _config.home() / "cache/improve.json"  # how each loop ended, and the hash of the file it left
         self.key = _hash(repr((str(file), prompt, str(until), most)).encode())
 
@@ -456,7 +459,10 @@ class _Improving:
 
     def run(self, budget: Mapping[str, float], options: dict[str, Any], ended: str) -> None:
         """Go round by round. `ended`: how the same loop ended before; a model is asked only if that is out of date."""
-        rows = len(self.session.usage.rows)
+        rows, ns = len(self.session.usage.rows), self.session.ns
+        for name in self.names & ns.keys():
+            (self.plain if issubclass(type(ns[name]), (*PLAIN, Number)) else self.objects)[name] = ns[name]
+        self.needed = self.names - ns.keys()
         verdict, self.score, now = self.look(0, judge=not ended)
         if verdict == "met":
             self.end(f"{_HOLDS} already{f' ({now})' if self.rule else ''}, so the file stays as it is.")
@@ -513,7 +519,7 @@ class _Improving:
         self.ran, verdict, score, now = not problem, "not_met", None, "it ran"
         if problem:
             now = f"it does not run: {problem}"
-        elif self.rule and (lost := self.lost(self.rule)):
+        elif self.rule and (lost := self.lost(self.rule.left)):
             self.ran, now = False, f"the document does not compute {lost}"
         elif self.rule:
             met, score, now = self.rule.look(self.session.ns)
@@ -525,18 +531,34 @@ class _Improving:
             now = f'the judge says {verdict.replace("_", " ")} ("{reason}")'
         return verdict, score, now
 
-    def lost(self, rule: _Rule) -> str:
-        """The names of a condition that this version leaves to what is there: an old value would pass for a new one."""
-        codes = [code for code, _ in self.cells()]
-        if any(map(_ELSEWHERE.search, codes)):
-            return ""
-        used, bound = _globals(codes)
-        self.bound |= bound
-        if lost := rule.names & self.bound - bound:
+    def lost(self, score: str) -> str:
+        """What of the condition this run left to what was there: an old value would pass for a new one."""
+        self.needed |= self.bound
+        if lost := self.needed - self.bound:
             return ", ".join(sorted(lost))
-        ns = self.session.ns
-        values = {name for name in rule.names if not callable(x := ns.get(name)) and not isinstance(x, ModuleType)}
-        return "" if not values or values & used else rule.left
+        values = {name for name in self.names if not isinstance(self.session.ns.get(name), ModuleType)}
+        return score if values and values <= self.plain.keys() - self.bound else ""
+
+    @contextmanager
+    def watched(self) -> Iterator[None]:
+        """See which names of the condition the run in the block binds. It begins with what the person had, or nothing.
+
+        A plain value of the person is a builtin meanwhile: the same number again is the same object, and tells nothing.
+        """
+        ns, undo = self.session.ns, self.session.checkpoints
+        undo.before(ns, "", label=f"before {self.file.name} runs", turn=self.session.turns)
+        ns.update(self.objects)
+        for name in self.names - self.objects.keys():
+            ns.pop(name, None)
+        undo.after(ns)
+        vars(builtins).update(self.plain)
+        try:
+            yield
+        finally:
+            for name in self.plain:
+                vars(builtins).pop(name, None)
+            self.bound = {name for name in self.names & ns.keys() if ns[name] is not self.objects.get(name, self)}
+            ns.update((name, self.plain[name]) for name in self.plain.keys() - ns.keys())
 
     def cells(self) -> list[tuple[str, bool]]:
         """The code of the document as it runs here, cell by cell, and whether a cell may fail."""
@@ -556,7 +578,7 @@ class _Improving:
             cells = self.cells()
         except (ConfigError, UnicodeDecodeError) as error:
             return str(error)
-        with run.active(), _replaying.as_document(self.file, self.session.ns):
+        with run.active(), _replaying.as_document(self.file, self.session.ns), self.watched():
             for code, may_fail in cells:
                 id = f"document_{secrets.token_hex(4)}"
                 result = _tools.dispatch(run, ToolCall(id, "python", {"code": code}))
@@ -626,25 +648,6 @@ def _exits(body: list[ast.stmt]) -> Iterator[tuple[ast.stmt, str]]:
         call = given.func if isinstance(given, ast.Call) else given if isinstance(node, ast.Raise) else None
         if call and ast.unparse(call) in _EXITS:
             yield node, ast.unparse(given.args[0]) if isinstance(given, ast.Call) and given.args else "pass"
-
-
-def _globals(codes: Iterable[str]) -> tuple[set[str], set[str]]:
-    """The global names that this code uses, and those that it gives a value, also under a magic such as %%time."""
-    used, bound, codes = set(), set(), list(codes)
-    for code in codes:
-        with suppress(SyntaxError, ValueError, RecursionError):
-            # From Python 3.14 on, symtable refuses `await` at the top of a cell. The names are the same without it.
-            plain = re.sub(r"\basync\s+(?=(for|with)\b)", "", re.sub(r"\bawait\b", "-", code))
-            tables = [symtable.symtable(plain, "document", "exec")]
-            for table in tables:
-                tables += table.get_children()
-                own = [x for x in table.get_symbols() if table is tables[0] or x.is_global()]
-                used |= {x.get_name() for x in own}
-                bound |= {x.get_name() for x in own if x.is_assigned() or x.is_imported() or x.is_namespace()}
-            for x in ast.walk(ast.parse(code)):
-                if isinstance(x, ast.Call) and ast.unparse(x.func).endswith(("run_cell_magic", "run_line_magic")):
-                    codes += [_python(str(last.value)) for last in x.args[-1:] if isinstance(last, ast.Constant)]
-    return used, bound
 
 
 def _cleared(new: bytes, old: bytes) -> bytes:

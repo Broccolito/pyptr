@@ -102,7 +102,7 @@ class Input:
 class Places(Checkpoints):
     """The checkpoints of a session. What a sub-agent changes counts for the running call of its parent too."""
 
-    def __init__(self, parent: Checkpoints | None) -> None:
+    def __init__(self, parent: Places | None) -> None:
         super().__init__()
         self.parent = parent
 
@@ -117,7 +117,10 @@ class Places(Checkpoints):
             self.parent.save_command(*args)
 
     def after(self, *args: Any, **kwargs: Any) -> list[str]:
-        point, above = self._open, self.parent and self.parent._open
+        point, parent = self._open, self.parent
+        while parent and not parent._open:  # a team runs no code of its own while its members do
+            parent = parent.parent
+        above = parent and parent._open
         mine = {} if point is None else point.before or {}
         notes = super().after(*args, **kwargs)
         if point and above:
@@ -184,7 +187,7 @@ class Session:
         self.reason: str | None = None
         self.messages: list[Message] = []
         self.value: Any = None
-        self._valued: int | None = None  # how many messages there were when the value was given
+        self._valued: int | None = None  # how many messages there were when the value was given, or asked for
         self.children: list[Session] = []
         self.settings: dict[str, Any] = {}
         self.state: dict[str, Any] = {}
@@ -625,7 +628,7 @@ class Session:
             if cut < size and self.messages[cut].role == "assistant":
                 to = min(id for id, place in places.items() if place == cut)
             start = max((start for start in starts if start < cut), default=0)
-            if all(message.role == "user" for message in self.messages[start:cut]):
+            if to is not None and all(message.role == "user" for message in self.messages[start:cut]):
                 cut = start  # nothing is left of the turn but its prompt
         report, stopped = RewindReport(), None
         if workspace and (to is not None or turn is None):
@@ -1001,7 +1004,7 @@ class Session:
             self.use(model)
             self.settings.pop("thinking", None)  # it was for the model before
         if "returns" in options:
-            self.value = self._valued = None  # what this call finds there is its own
+            self.value, self._valued = None, len(self.messages) + 1  # what this call finds there is its own
         self.name = options.pop("name", self.name)
         self.settings.update(options)
         return back

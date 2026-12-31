@@ -684,6 +684,18 @@ def test_a_dumb_terminal():
         assert t.exit_status() == 0 and b"\x1b" not in t.raw
 
 
+@pytest.mark.parametrize("to", ["> out.txt", "| tee out.txt", "> /dev/null"])
+def test_the_chat_is_on_the_terminal_when_the_output_of_the_script_goes_elsewhere(tmp_path, to):
+    code = CHAT.replace("\nchat(", "\nprint('before')\nchat(") + "print('after')\n"
+    with Term(["/bin/sh", "-c", f'cd "$1"; "$2" -c "$3" manual {to}', "sh", str(tmp_path), sys.executable, code]) as t:
+        t.wait("peter[manual]>").send("ask\n").wait("Allow python?").at("  >").send("n\n").wait("done ·")
+        t.wait("peter[manual]>").send("!print(fitted * 6)\n").wait("    42").send("/quit\n")
+        assert t.exit_status() == 0
+    if "null" not in to:
+        text = (tmp_path / "out.txt").read_text()
+        assert "Allow python?" in text if "tee" in to else text == "before\nafter\n"
+
+
 def test_a_dumb_terminal_answers_what_waits_while_nothing_is_typed():
     code = """
 from pyptr._console.plain import Plain

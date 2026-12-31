@@ -27,6 +27,7 @@ from ._redact import redact
 from ._session import Input, Session, is_answer, new_session, stricter
 from ._text import Listing
 from ._types import Answer, Approval, Event, Message, ModelInfo, Provider, Question, Text
+from ._undo import RewindReport
 from ._workspace import Layer, caller_frame, has_locals, of_frame
 
 REPORT_TOKENS = 2000  # of one member's answer, for the model that goes on with a team
@@ -315,7 +316,7 @@ class Team(Session):
         members: The sessions of the sub-agents, by name. `team["stats"]`, `team[0]` and `team.stats` are short forms.
             `"stats" in team` tells whether there is one, and `len(team.members)` how many.
         text: The answers of the members under their names, or the answer of the team itself once it has one.
-        value: The members' values by name, or the team's own.
+        value: The members' values by name, or the team's own once it was asked for one or gave one.
         objects: The members' objects by name of the member, and those that the team itself made.
 
     Examples:
@@ -348,9 +349,9 @@ class Team(Session):
 
     @property
     def value(self) -> Any:
-        """The members' values by name, or the team's own once it has one."""
-        own = self.__dict__.get("value")
-        return {name: member.value for name, member in self.members.items()} if own is None else own
+        """The members' values by name, or the team's own once it was asked for one or gave one."""
+        own = self._valued is not None
+        return self.__dict__["value"] if own else {name: member.value for name, member in self.members.items()}
 
     @value.setter
     def value(self, value: Any) -> None:
@@ -359,6 +360,15 @@ class Team(Session):
     @property
     def objects(self) -> dict[str, Any]:
         return {name: member.objects for name, member in self.members.items()} | super().objects
+
+    @functools.wraps(Session.rewind)
+    def rewind(self, *args: Any, **how: Any) -> RewindReport:
+        report = super().rewind(*args, **how)
+        name = next((name for name, member in self.members.items() if member.checkpoints.list()), None)
+        if name and how.get("workspace", True) and not (report.restored or report.not_restored):
+            way = f"rewind the members, such as team.members[{name!r}].rewind(-1)"
+            report.add("objects and files of the members", why=f"the team itself has nothing to undo: {way}")
+        return report
 
     def __contains__(self, item: object) -> bool:
         """Whether it is the name of a member, or a member."""

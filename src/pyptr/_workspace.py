@@ -369,6 +369,7 @@ def _public(ns: Mapping[str, Any]) -> Iterator[tuple[str, Any]]:
 # ---------------------------------------------------------------- signatures
 
 _WHOLE = 1_000_000  # bytes of an array that are read in full; of a larger one, some values
+_SOME: Any = object()  # in a signature that was made of some of the values only
 
 
 @typed
@@ -380,7 +381,12 @@ def _signature(x: Any, /) -> Any:
     if shape_of.find(type(x)) is not shape_of.__wrapped__:
         return shape_of(x)
     fields = fields_of(x) or {}
-    return tuple(map(id, fields.values())) if len(fields) <= 100 else len(fields)
+    return tuple(map(id, fields.values())) if len(fields) <= 100 else (len(fields), _SOME)
+
+
+def sampled(sign: Any) -> bool:
+    """Whether a signature was made of some of the values only, so that it can miss a change."""
+    return sign is _SOME or (isinstance(sign, tuple | list) and any(map(sampled, sign)))
 
 
 _signature.register(bool, int, float, complex, range)(hash)  # an id can be used again by another number
@@ -395,7 +401,7 @@ def _(x: Any) -> Any:
 @_signature.register(list, set, deque, dict)
 def _(x: Any) -> Any:
     items = [*sample(dict.keys(x), 1000), *sample(dict.values(x), 1000)] if isinstance(x, dict) else sample(x, 1000)
-    return len(x), hash(tuple(map(id, items)))
+    return len(x), hash(tuple(map(id, items))), len(x) > 1000 and _SOME
 
 
 @_signature.register("numpy.ndarray")
@@ -403,14 +409,14 @@ def _array(x: Any) -> Any:
     if x.nbytes <= _WHOLE:
         return x.shape, x.dtype, zlib.crc32(x.tobytes())  # of an array of objects, their addresses
     parts = x.flat[:1000], x.flat[:: x.size // 1000 + 1], x.flat[-1000:]
-    return x.shape, x.dtype, *(zlib.crc32(part.tobytes()) for part in parts)
+    return x.shape, x.dtype, _SOME, *(zlib.crc32(part.tobytes()) for part in parts)
 
 
 @_signature.register("pandas.DataFrame", "pandas.Series")
 def _(x: Any) -> Any:
     """By column: pandas may join the blocks that hold them when it only reads. Of a wide table, some columns."""
     step = x.size // max(1, len(x)) // 100 + 1
-    found = {}
+    found: dict[int, Any] = {-1: _SOME} if step > 1 else {}
     for block in x._mgr.blocks:
         where, values = block.mgr_locs.as_array[: None if x.ndim == 2 else 1], block.values  # of a series, all rows
         for i in (where % step == 0).nonzero()[0]:
@@ -433,9 +439,10 @@ def _column(x: Any) -> Any:
 
 @_signature.register("polars.DataFrame", "polars.Series")
 def _(x: Any) -> Any:
-    columns = sample(x.get_columns() if hasattr(x, "get_columns") else [x])
-    some = [(c.name, c.dtype, c.gather_every(c.estimated_size() // _WHOLE + 1)) for c in columns]
-    return x.shape, [(name, dtype, zlib.crc32(part.hash().to_numpy())) for name, dtype, part in some]
+    columns = x.get_columns() if hasattr(x, "get_columns") else [x]
+    steps = [(c, c.estimated_size() // _WHOLE + 1) for c in sample(columns)]
+    found = [(c.name, c.dtype, zlib.crc32(c.gather_every(step).hash().to_numpy())) for c, step in steps]
+    return x.shape, found, (len(columns) > len(steps) or any(step > 1 for _, step in steps)) and _SOME
 
 
 @_signature.register("torch.Tensor")
