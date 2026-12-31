@@ -7242,7 +7242,256 @@
     }
    ],
    "notes": "No blocker found. The seams hold: signatures, renamed names, rulings and the requests between lanes fit, apart from the points above. Most rulings were checked by reading the code, not by running each case. The deliberate departure of PLAT-3 needs a word from the ruler. My probe scripts are in scratch/fixround/V3/work/ (p2.py and p5.py show the /doc defect, p7.py the lock files); temporary homes and the mypy cache are removed."
+  },
+  "sweep:3": {
+   "items": [
+    {
+     "id": "H4-0",
+     "state": "gone",
+     "how": "Ran the original call in the real jupyter console 6.6.3 (installed from the uv cache into my scratch folder) in tmux, Python 3.13: peter('Set', model=fake([code('import shutil; shutil.rmtree(\"nothere\")'), 'ok']), mode='manual'). The code, the reason and the choices now stand above the question. After 'n' it shows the refusal, the answer and the closing line. A plain answer is shown, and a session as last value prints its text, not <IPython.core.display.Markdown object>. Other doors that work: approval with y, the ask tool, %peter, the chat with peter(), ctrl-c at the question, ctrl-c in code and then stop, a figure, parallel= and agents= (the members' answers are printed too). Mistake of mine: one badly set up probe had no model, so %peter started the installed Claude Code program once, in an empty scratch home. It answered 'Not logged in' and no prompt was answered. I cannot exclude that the program itself opened a connection. After that I took claude and codex off the PATH."
+    },
+    {
+     "id": "H5-0",
+     "state": "gone",
+     "how": "Positron itself was not opened. I started the kernel program of the installed Positron.app (positron_language_server.py --session-mode console, PositronShell, its own ipykernel 6.31.0) without a window and drove it over the Jupyter protocol, on 3.13 and 3.12, and again on 3.13 with the newest source. The committed source shows the old defect there: only text/markdown displays, a bare 'Allow it?', a Markdown object for the session. The new source sends only stream rows. The answer is shown, and the code and reason stand above the question on the input line. One interrupt ends the run at the question (0.3 s) and in running code (at once), status stopped. A figure is one image/png display. The session as last value is its one-line repr. Also right: a wrong answer is asked again, the chat, %peter, parallel=, agents=, background= with wait(), aio(), and setup() with a hidden key. Not covered: what Positron's window, Viewer and stop button draw."
+    },
+    {
+     "id": "H8-0",
+     "state": "gone",
+     "how": "peter('How many?', pd.Series of 80,000 strings, model=fake) takes 0.09 s on 3.13 and 0.02 s on 3.12, after a warm-up call (35 s in the report). snapshot() of 1 million strings takes 0.6 to 0.7 s (127 s in the report). Repeated on the newest source, because _workspace.py changed after my first copy. Other types all stay under 0.4 s in a call: object, int, float, category, datetime, sparse and list Series of 100,000 to 1 million rows, Index, MultiIndex, a string index, numpy object arrays, polars, and a dict of 2,000 Series. Snapshot time does not grow with the square of the length for Series up to 4 million rows, for frames up to 20,000 columns, or for a Series subclass. The slowest call was a frame of 5,000 string columns, 1.7 s."
+    },
+    {
+     "id": "H2-0",
+     "state": "partly",
+     "how": "The reported case is gone. In tmux I ran a job that needs approval with '> out', '| tee out', '> out 2>&1' and '> out 2> err'. Each time the code, the reason and 'Allow it?' are on the screen, y is taken, and the file holds only the script's own lines (with 2>&1 also the progress). Also right: an answer 'n use e', ctrl-c, python -m IPython job.py, a script started by another script, aio(), and pyptr.setup() with its menu, consent and hidden key.\n\nStill there through another door: the chat. For a script that opens peter() without a prompt, run as 'python chat.py > ch.txt', the screen stays empty. The prompt 'peter[manual]>' and the approval question '? Allow python?' with its code go into the file, and a blind 'y' makes the change. docs/guide/console.md says that a question then goes to the terminal.\n\nSmall rest: in a script that imports ipykernel, the line 'Allow it? y yes · n no' goes into the file, while the code and the reason are on the screen.\n\nOne first version of my probe was refused by the safety check because it removed two scratch files; I ran it without the removal."
+    },
+    {
+     "id": "H2-1",
+     "state": "gone",
+     "how": "In an interactive zsh in tmux on macOS: 'nohup python job.py > log 2>&1 &' ends with 'done', jobs lists nothing, and the action was refused (d stays {}). The same holds for 'job.py &', 'job.py > f &', 'job.py | cat &', '(job.py &)', a background session in a background job, and a job that was stopped with ctrl-z and continued with bg before its question. setup() in the background ends with SetupError and the command to use. The chat in the background ends with NobodyToAsk. A question that is stopped with ctrl-z and brought back with fg still takes the answer. Not run on Linux or in bash."
+    },
+    {
+     "id": "X2-1",
+     "state": "partly",
+     "how": "Both original probes are gone, on 3.13 and 3.12, checked against the committed source, where both still destroy data. With the PEM head and tail in separate calls, the .jsonl keeps 22 of 22 valid lines, _store.read() gives 14 of 14 messages, and both files stay byte for byte the same. With the e-mail and URL code on separate lines, the entry keeps status, done and its whole code. Also right: a late key inside JSON, a key used as a JSON key, a byte order mark, CRLF, a key over several lines of a notebook cell, and a damaged line in a .jsonl.\n\nStill there through another door: a recording in a .py file. With pyptr.record('a.py'), one turn printed the BEGIN line, the next ran 'important = 40 + 2', and a third printed the END line. The default pyptr.scrub(write=True) then cut the file from 58 to 36 lines. The turn between them, with its code and answer, was gone, and the report said only 'private-key (1)'. The same happens to JSON lines in a file whose suffix is not exactly .jsonl (.ndjson, .JSONL, .log, .txt): 4 records became 1."
+    },
+    {
+     "id": "X2-2",
+     "state": "gone",
+     "how": "Original probe on 3.13 and 3.12, and again on the newest source: the agent overwrites conf.yml and deletes old.csv, the value becomes known, then pyptr.scrub(write=True) and session.rewind(). The undo copies are reported with '(an undo copy of your file, left as it is)', and all files come back with their exact bytes. A third file that only the URL rule hits comes back too. On the committed source the same script writes '[secret:LATE_TOKEN]' into conf.yml. Other doors give the same good result: scrub on the undo folder, on the project folder, on each copy by its path, through a symbolic link, and with the undo folder as working directory."
+    },
+    {
+     "id": "W2-0",
+     "state": "gone",
+     "how": "Loopback server as AZURE_OPENAI_ENDPOINT, map gpt-6.2-sol=my-dep, on 3.13 and 3.12. azure/gpt-6.2-sol, azure/gpt-6.2-sol:high, azure/gpt-6-sol and azure/my-dep all POST to /openai/v1/responses with 4 tools and the api-key header. The mapped model is sent as my-dep, and :high is sent as reasoning effort high. With providers.azure.api='openai-chat' the requests go to /openai/v1/chat/completions, and the map is used there too. Other doors: an endpoint that already ends in /openai/v1, pyptr.setup('azure/gpt-6.2-sol', url=...), and the default model that this sets. docs/guide/models.md names the chat setting. No real Azure account was called."
+    },
+    {
+     "id": "C4-1",
+     "state": "partly",
+     "how": "The reported cases are gone, with the same results on 3.13 and 3.12. A stray auc=0.99 with the file rewritten to val_auc gives 'the document does not compute auc; undone' twice, and the first file comes back. A caller's auc=0.9 with 'val = 0.5' gives 'the document does not compute auc'. auc moved into def main() as a local name is undone. until='sum(X) * w >= 12' with the caller's X still works. ok == True, res.auc and m2['auc'] with objects that the document made are right too.\n\nStill there: improve() reads the text of the document and does not check that the run set the value. With a stray auc = 0.99 in the namespace these versions are kept as 'auc = 0.99', 'the condition holds': (a) 'try: auc = float(\"x\")' with 'except ValueError: pass'; (b) 'if n > 10: auc = 0.5' where n is 5; (c) 'def main(): global auc; auc = 0.6' without a call of main(). With the caller's auc = 0.9, a document 'val = 0.5; print(auc)' gives 'the condition holds already (auc = 0.9)'. The engineer's report names (b) and print(auc) as left open. The checker's better_fix, point 2 (take the names out before the run), would cover (a) to (c)."
+    }
+   ],
+   "defects": [
+    {
+     "title": "improve() still accepts an old value when the document binds the name in code that did not run",
+     "where": "src/pyptr/_loops.py, _Improving.lost() and look()",
+     "how_to_see": "a.py holds 'auc = 0.5'. Call improve('a.py', ..., until='auc >= 0.85', model=fake) where the agent runs auc = 0.99 and writes this file: try: auc = float('x') / except ValueError: pass. Output: 'Round 1 of 5: auc = 0.99; kept.' and 'the condition holds; auc = 0.99.' The person's file is replaced by a version that never computes a score. The same happens with an 'if' that is false, and with a main() that sets a global auc but is never called.",
+     "severity": "should"
+    },
+    {
+     "title": "The chat writes its prompt and its approval question into the file when standard output is redirected",
+     "where": "src/pyptr/_console/plain.py:184-203 (rows and questions go to real_stdout()); promise in docs/guide/console.md, section 'A terminal without an input line'",
+     "how_to_see": "A script with peter(model=fake([...]), mode='manual') and no prompt, run in a terminal as 'python chat.py > ch.txt'. The screen stays empty. Type 'go': the question 'Allow python?' with its code is only in ch.txt. Type 'y': the change is made. With '| tee' it is right.",
+     "severity": "should"
+    },
+    {
+     "title": "scrub(write=True) removes whole turns from a .py recording between a printed BEGIN and END line of a key",
+     "where": "src/pyptr/_redact.py, _clean_file() for text that is not JSON, rule private-key (_PEM_BODY)",
+     "how_to_see": "pyptr.record('a.py'); turn 1 runs print('-----BEGIN PRIVATE KEY-----'), turn 2 runs important = 40 + 2, turn 3 runs print('-----END PRIVATE KEY-----'); then pyptr.scrub(write=True). No key is present. The file goes from 58 to 36 lines and turn 2 is gone. The rule has no limit on what may lie between the two lines in plain text; the same happens in .md, .html, .log and .ndjson files. Cleaning a .py recording cell by cell, or allowing only base64 text and header lines between the two marks, would stop it.",
+     "severity": "should"
+    },
+    {
+     "title": "The URL password rule swallows data when a port and a later e-mail address have no space, slash or [ between them",
+     "where": "src/pyptr/_redact.py, rule url-password",
+     "how_to_see": "pyptr.redact('{\"url\":\"http://host:8080\",\"mail\":\"ann@lab.org\"}') gives '{\"url\":\"http://host:[secret:url-password]@lab.org\"}': the port and the key mail are gone. 'http://host:8080,ann@lab.org,5' loses a column. Compact JSON and CSV output look like this, and the model and the recording get the changed text. Code is hit too: url='http://localhost:8888';owner='ann@lab.org' was already recorded wrongly in a.py before any scrub. Not allowing quotes in the password part, or not starting it with a port number and then a quote or comma, would avoid it.",
+     "severity": "should"
+    },
+    {
+     "title": "In a script that imports ipykernel, the line with the choices still goes into the redirected file",
+     "where": "src/pyptr/_setup.py:165 (the test '\"ipykernel\" not in sys.modules')",
+     "how_to_see": "'import ipykernel' on the first line of a script that needs approval, run as 'python ipk.py > out.txt'. The screen shows the code and 'It needs your approval', then nothing; 'Allow it? y yes · n no' is in out.txt. Testing for a running kernel instead of the loaded module would fix it. The tester of lane F4c saw this and left it.",
+     "severity": "nice"
+    },
+    {
+     "title": "aio() tells a caller who already awaits it to call wait()",
+     "where": "src/pyptr/_session.py, the notice 'Background session ... is waiting for approval ... Call its wait()'",
+     "how_to_see": "asyncio.run() of a function with 'await peter.aio('go', model=fake([code, 'ok']), mode='manual')' in a terminal, or the same in Positron's kernel. The first row is 'Background session s... is waiting for approval: changes d[1]. Call its wait()', and the question follows at once. The second pass reported the same notice for the chat.",
+     "severity": "nice"
+    }
+   ]
+  },
+  "verify:linux": {
+   "results": [
+    {
+     "what": "Setup",
+     "result": "Container from the local image python:3.12 (Linux aarch64, Python 3.12.16), your copy mounted. The files git would commit were copied to the container's own disk and installed with `uv sync --locked` as in ci.yml. Tests ran as user ci (uid 1001), not root. My first copy is from about 15:21. The round was committed as 3babf58 at 16:01 while I worked, and _session.py, _team.py, _undo.py and _workspace.py plus their tests have further uncommitted edits (15:52). I took a second copy of that state and repeated the affected tests. Both of my containers are stopped and removed."
+    },
+    {
+     "what": "1. Whole suite as CI runs it (python -m pytest -rs, CI=true), first copy",
+     "result": "RED: 6579 passed, 6 failed, 6 errors, 17 skipped in 9:39. Four failures are test_http.py::test_a_refused_certificate_is_final_and_says_what_to_do. One is test_evaluate.py::test_a_stop_leaves_no_import_locked. The other failure and all 6 errors (test_the_printed_sheet_fits and the browser fixture of test_app.py) come from my container having no Chrome: these tests fail instead of skipping when CI is set. Path.glob on an unreadable folder no longer fails."
+    },
+    {
+     "what": "1b. Whole suite again, with both failing tests corrected in the container only, 4 CPUs, CI not set, in two halves",
+     "result": "4250 passed and 15 skipped (6:10), then 2334 passed and 9 skipped (1:52). No failure and no flaky test. The 7 Chrome tests skip here, so they were NOT checked on Linux. With an extra group for the user, test_tools_files.py passes 95 of 95 with no skip."
+    },
+    {
+     "what": "2. test_gate, test_redact, test_undo, test_tools_proc, test_coach, test_evaluate alone",
+     "result": "2337 passed, 1 failed, 14 skipped in 3:17. The one failure is test_a_stop_leaves_no_import_locked again (90 s until it gives up). The gate, secrets, undo, child process and coach tests all pass on Linux."
+    },
+    {
+     "what": "CI's torch step (pytest tests/test_undo.py -k tensor), with torch installed by pip in the container",
+     "result": "6 passed, on 3.12. CI runs this step on 3.13."
+    },
+    {
+     "what": "CI's lint job, in the container on 3.12",
+     "result": "ruff check, mypy (72 files), uv build, twine check --strict and the wheel in a clean environment all pass. This tree had my two test corrections in it."
+    },
+    {
+     "what": "3a. Probe: agent code reads os.environ of a secret name (LAB_API_KEY with a made-up value)",
+     "result": "As security.md says. Reading by name is refused in plan, refused in manual and auto when nobody can answer, and runs in yolo. Printing it directly and dumping the environment are refused in auto and yolo. A computed name is refused in auto; in yolo the output shows [secret:LAB_API_KEY]. The Linux paths /proc/self/environ, /proc/<pid>/environ, /proc/$PPID/environ and `cd /proc/self && cat environ` are refused. peter.sh does not pass the variable on. An allow rule for the secret works. In a real terminal the question appears, and y and n both do what they say. The value was never found in tool output or under .pyptr."
+    },
+    {
+     "what": "3b. Probe: `sed -i` on a file under the deny rule write(data/raw/**), in auto and yolo",
+     "result": "Refused, with the file unchanged, for -i, -i.bak, --in-place, --in-place=.b, -Ei, -n -i, -i after the script, `cd data/raw &&`, a glob, bash -c, sudo, env, /usr/bin/sed, find -exec, a link to the file or folder, peter.bg, subprocess (list, shell and computed name), os.system and perl -pi. Reading with sed and `sed -i` on another file still run. Two spellings got through and changed the file: `sed --in-pl` and `$PWD/data/raw/plate1.csv` (see defects)."
+    },
+    {
+     "what": "3c. Probe: rewind after a shell command changed a file",
+     "result": "Restored, and redo works, for sed -i, >, >>, rm, mv of a file, chmod, cp, truncate, loops over globs, cd then sed, subprocess, os.system, peter.bg, a write through a link and a write in a forked worker. A file that the command does not name is reported as not restored. NOT acceptable: after `mv` of a FOLDER, rewind deletes the moved files and does not bring the originals back (first defect)."
+    },
+    {
+     "what": "Current working tree (second copy, 15:52 edits) on Linux: test_undo, test_session, test_team, test_workspace, test_console_commands, test_docs, test_public, test_http",
+     "result": "908 passed, 5 failed: the same 4 certificate tests and the new test_session.py::test_rewind_restores_what_members_of_teams_changed_in_place. That one failed 12 of 12 repeats on Linux and also fails on macOS 3.13. The data loss after moving a folder is still there in this tree."
+    }
+   ],
+   "defects": [
+    {
+     "title": "rewind() deletes the person's data after agent code moved or packed a folder with a shell command",
+     "where": "src/pyptr/_undo.py: Journal.watch() (does not keep the files of a folder that the command names), _compare() (marks the old files as 'lost'), finish()/_restore() (removes the new folder as 'created by the call')",
+     "how_to_see": "In a project with results/fit.csv, let the agent run peter.sh('mv results old'), then session.rewind(). Afterwards neither results/ nor old/ exists. The report says 'results/fit.csv: not restored' and 'old/fit.csv: removed (created by the call)'. The same loss happens with subprocess.run(['mv', ...]), `mkdir -p bak && mv results bak/`, `git mv results old`, `mkdir done && find results -name '*.csv' -exec mv {} done/ \\;`, `tar czf results.tgz results && rm -r results` and `python -m zipfile -c r.zip results && rm -rf results`. session.redo() in the same process brings the moved files back. After Python has ended, resume() and redo() say 'Nothing to undo.' and only an unnamed copy under .pyptr/sessions/undo is left. preview=True does show it beforehand. Seen on Linux 3.12 and macOS 3.13, in the current tree and already in c9d8783, so it is not new in this round. os.rename and shutil.move are fine. Possible fix: keep the files of a folder that a command names; at least never remove created files while the same call has deleted files that cannot be restored.",
+     "severity": "blocker"
+    },
+    {
+     "title": "The certificate test fails on Linux because it replaces a class that Linux does not use",
+     "where": "tests/test_http.py:744, test_a_refused_certificate_is_final_and_says_what_to_do (4 cases)",
+     "how_to_see": "Run it on Linux: 'Cannot reach 127.0.0.1: [SSL: WRONG_VERSION_NUMBER]' instead of the certificate message. httpcore2/_ssl.py uses truststore.SSLContext only on macOS and Windows and a plain ssl.SSLContext elsewhere. The choice depends on the platform, not the Python version, so I expect all four ubuntu jobs to be red (run only on 3.12). The product is right: against a real self-signed server on 127.0.0.1 in the container it gives the intended message and hint, not retryable. Fix checked on Linux and macOS (4 passed on each): add `monkeypatch.setattr(ssl.SSLContext, \"wrap_socket\", refuse)` beside the existing line. Still unfixed after commit 3babf58.",
+     "severity": "blocker"
+    },
+    {
+     "title": "test_a_stop_leaves_no_import_locked fails every time on Linux 3.12 and costs 90 s",
+     "where": "tests/test_evaluate.py:1052 (`sum(range(1000))`); src/pyptr/_evaluate.py _stop_in() and _watch()",
+     "how_to_see": "Run it on Linux 3.12: \"assert '[] 3\\n' == '[] 0\\n'\". It failed in both test runs, and the same script run alone failed 5 of 5 times. No lock is kept: the three threads are still running after 30 s each. pyptr does not stop a thread that is inside the import system, and with three threads competing for the import lock the check every 0.05 s nearly always finds them there. It passes on macOS, and the older form of the test in c9d8783 passes on Linux. Fix checked in the container: `sum(range(20000))` passes 5 of 5 in 1.3 to 2.7 s. I did not check that the corrected test still catches the old stop. Agent code that really imports in a loop stops in at most 0.17 s on Linux, so I see no effect for users. Not run on Linux 3.13 to 3.15.",
+     "severity": "blocker"
+    },
+    {
+     "title": "With subagents.max_depth = 2, a member of a team started by agent code cannot start sub-agents; the new test for it is red",
+     "where": "src/pyptr/_gateway.py count_call() and src/pyptr/_prompt.py may_start(): both count the Team as a level of its own; tests/test_session.py:718",
+     "how_to_see": "pytest tests/test_session.py -k what_members_of_teams fails on Linux (12 of 12) and macOS in the working tree at 16:02: xs is [1, 5], not [1, 5, 6]. Agent code calls pyptr.parallel(['outer']) and the member calls pyptr.parallel(['inner']): 'A sub-agent cannot start another one here (subagents.max_depth is 2)'. docs/guide/configuration.md says the setting is how deep agents may start agents, 0, 1 or 2. The behaviour is old (same in c9d8783); the test is new and uncommitted, so a repair may be in progress. Committed as it is, it turns every CI job red.",
+     "severity": "should"
+    },
+    {
+     "title": "Undo does not restore a folder deleted by `rm -r`, and the documentation does not say so",
+     "where": "docs/guide/execution.md, 'What can be undone'; src/pyptr/_undo.py Journal.watch()",
+     "how_to_see": "peter.sh('rm -r results') and then rewind(): 'results/fit.csv: not restored (it was changed by a command or compiled code)'. The same for `find results -type f -delete`, `$PWD/a.txt`, and a file that a started script changes under a computed name. `rm results/*` and shutil.rmtree('results') are restored. The page lists only 'files changed by a command in a project of more than 5,000 files', which reads as if smaller projects were covered. In auto the agent deletes a data folder of the project without a question, so the reader should know. Either keep the files of a named folder, up to the existing limits, or add to the list: files that a command changes without naming them, such as the contents of a folder given to `rm -r`.",
+     "severity": "should"
+    },
+    {
+     "title": "A deny rule does not see a path written with $PWD",
+     "where": "src/pyptr/_gate.py, reading of shell commands",
+     "how_to_see": "With deny write(data/raw/**), peter.sh(\"sed -i 's/1/9/' $PWD/data/raw/plate1.csv\") changes the file in auto and yolo. security.md says a rule sees a command only when the command itself names the file, so this is arguably covered, but its examples are variables that the command sets itself. The value of $PWD is known to the check. Either resolve it or name it on the page.",
+     "severity": "nice"
+    },
+    {
+     "title": "A deny rule misses GNU sed's shortened option --in-pl",
+     "where": "src/pyptr/_gate.py, the options of sed",
+     "how_to_see": "On Linux, with deny write(data/raw/**), peter.sh(\"sed --in-pl 's/1/9/' data/raw/plate1.csv\") changes the file without a question. GNU programs accept any clear beginning of a long option. A model is unlikely to write it.",
+     "severity": "nice"
+    },
+    {
+     "title": "A symbolic link replaced or deleted by a command is neither restored nor reported",
+     "where": "src/pyptr/_undo.py: _inventory() lists regular files only, and watch() keeps the target of a link and not the link",
+     "how_to_see": "peter.sh('ln -sf d/b.txt ln') or peter.sh('rm ln'), then rewind(): the link stays changed or gone, and neither the report nor the note to the model names it. Seen on Linux; `ln -sf` also on macOS.",
+     "severity": "nice"
+    }
+   ],
+   "notes": "CI on ubuntu will be red with commit 3babf58 as it stands: lines 744 of test_http.py and 1052 of test_evaluate.py are unchanged in it. Both corrections are one line each; with them the whole suite passed in the container on 3.12.\n\nNot checked: the 7 tests that need Chrome or a browser (no Chrome in the image, and I installed only through pip; I expect GitHub's ubuntu runner to have Chrome but did not verify it), Linux on Python 3.13, 3.14 and 3.15, and x86-64 (this container is aarch64).\n\nTime against the 20 minute limit of a CI job: 9:39 as CI runs it on 16 CPUs, 90 s of which is the import lock test; about 8 minutes on 4 CPUs with that test corrected. GitHub's runner may be slower.\n\nThe repository was not changed by me. On macOS I ran three single tests from it, writing nothing there on purpose. Logs and probe scripts are in scratch/fixround/V2/ (suite1.log, six.log, half1.log, half2.log, again.log, probes/). The probes for the data loss are scratch/fixround/V2/probes/mv.py and scratch/fixround/V2/probes/mv2.py; each takes a folder to work in as its argument. The folder is small (tens of MB) and I left it in place."
   }
  },
- "targeted repair, 30 Dec 2026": {}
+ "repair R1, 30 Dec 2026": {
+  "fix:R1": {
+   "items": [
+    {
+     "id": "SW2-1",
+     "status": "fixed",
+     "what": "Kept from the cut-off engineer after checking. A signature made of only some of the values now carries a mark (_workspace._SOME, read by _workspace.sampled()). rewind(), rewind(preview=True) and redo() add to that object: 'too large to compare in full: a change made to it in place after the call may not be noticed'. I kept 'may not' instead of the decision's 'would not', because the sample can hit the changed value and then the report is a conflict. No comparison or copy was added. Covers arrays, columns, frames of more than about 100 columns, lists, dicts, sets, polars, AnnData and objects with more than 100 fields. In the reproduction, redo() brings the person's -5 back. I added one sentence to docs/guide/execution.md beside the one about nested content.",
+     "tests": [
+      "tests/test_undo.py::test_a_rewind_says_which_new_objects_were_too_large_to_compare_in_full",
+      "tests/test_workspace.py::test_a_signature_tells_whether_it_was_made_of_some_values_only"
+     ]
+    },
+    {
+     "id": "SW2-2",
+     "status": "fixed",
+     "what": "Places.after() walks up to the nearest ancestor with an open point and hands it the copies. In the reproduction df is ['a'] again, the file is removed, and redo() works. The source change was right as I found it, but its test was not: it failed every time, because a team counts as a level of subagents.max_depth and the innermost team was refused. A first correction also passed on the old source. I rewrote the test so that only the member changes xs, and it now fails on the old source. The sentence in docs/guide/teams.md is now true and stays as it is.",
+     "tests": [
+      "tests/test_session.py::test_rewind_restores_what_a_member_of_a_team_changed_in_place"
+     ]
+    },
+    {
+     "id": "SW2-3",
+     "status": "fixed",
+     "what": "A call with returns= now sets Session._valued to the position of its prompt, and Team.value uses the members' values only while _valued is None. After a call that asked in vain, team.value is None, also when the team had given a value before. A refused call changes nothing. Rewinding the call that asked gives the members' values again, and redo() gives None again.",
+     "tests": [
+      "tests/test_team.py::test_a_team_that_was_asked_for_a_value_and_gave_none_has_none"
+     ]
+    },
+    {
+     "id": "SW2-4",
+     "status": "fixed",
+     "what": "Team.rewind() calls Session.rewind(). When the report is empty and a member has something to undo, it says: \"objects and files of the members: not restored (the team itself has nothing to undo: rewind the members, such as team.members['1'].rewind(-1))\". It names the first member that still has something, also with preview=True, and says 'Nothing to undo.' when none is left. With workspace=False nothing is added. Rewinding the members by that call restores the rows.",
+     "tests": [
+      "tests/test_team.py::test_the_rewind_of_a_team_points_to_the_members"
+     ]
+    }
+   ],
+   "tests_run": {
+    "py313": "tests/test_undo.py, test_session.py, test_team.py, test_workspace.py, test_docs.py: 730 passed, 7 skipped. Also test_public, test_replaying, test_console_commands, test_tools_python, test_evaluate, test_typed, test_notebook, test_gateway, test_members: 833 passed.",
+    "py312": "The five test files of the lane: 730 passed, 7 skipped.",
+    "ruff": "ruff check: all passed; ruff format: nothing to change",
+    "mypy": "no issues in the 4 source files of the lane"
+   },
+   "needs_from_others": [],
+   "docs_requests": [],
+   "contract_changes": [
+    {
+     "item": "SW2-4",
+     "where": "dev/CONTRACT.md, class Team (line 845), after the line of steer()",
+     "text": "    def rewind(self, *args: Any, **how: Any) -> RewindReport  # As `Session.rewind()`; when only members have something to undo, the report says so and names the way"
+    },
+    {
+     "item": "SW2-3",
+     "where": "dev/CONTRACT.md, class Team (line 851), the line `value: Any`",
+     "text": "    value: Any  # The members' values by name, or the team's own once it was asked for one or gave one"
+    },
+    {
+     "item": "SW2-1",
+     "where": "dev/CONTRACT.md, row R8 (Undo), after the sentence 'Everything that cannot be restored is named with its reason.'",
+     "text": "A new object that is too large to compare in full (a column above 1 MB, a list of more than 1,000 items) is compared by a sample, and the report says so."
+    }
+   ],
+   "notes": "Size: 23 code lines more than main in the four source files, so about 29,903 by the count given in the task. No other code of the first pass was removed.\n\nEach of the five new tests was run against main's version of the four source files, and each fails there. The two for SW2-1 fail there because the new names are missing, not by comparing behaviour.\n\nSeen outside my list, not changed:\n1. src/pyptr/_gateway.py count_call() and src/pyptr/_prompt.py may_start() count a Team as a level. With subagents.max_depth=2, a member of a team that agent code started can start no sub-agent, although a plain sub-agent can.\n2. src/pyptr/_console/commands.py: when everything was restored, /undo prints only 'Undone.' and /redo only 'Done again.', so the clause about a sampled object is not shown in the console.\n3. team.rewind() without a number, on a team with no turn of its own, takes the reports of the members out of the team's conversation. redo() brings them back, and a second redo() is then needed for an earlier rewind. This part of Session.rewind() is not changed here.\n\nFiles changed in this lane: src/pyptr/_undo.py, _session.py, _team.py, _workspace.py; docs/guide/execution.md; tests/test_undo.py, test_session.py, test_team.py, test_workspace.py. docs/guide/teams.md and tests/test_docs.py are unchanged."
+  }
+ },
+ "repair R2, 30 Dec 2026": {},
+ "repair R3, 30 Dec 2026": {},
+ "sweep of the last nine blockers, 30 Dec 2026": {}
 }
