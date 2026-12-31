@@ -955,6 +955,36 @@ def test_the_folder_and_the_lines_of_a_command(keys):
 
 
 @posix
+def test_the_folder_is_followed_behind_every_wrapper(box):
+    """`command cd` and `eval cd` move the shell as `cd` does, and `sh -c` moves only itself."""
+    before = [*G.table()["wrappers"], "eval", "command -p", "X=1 builtin", "time command", "command eval"]
+    commands = [f"{word} cd ../other && rm data.csv" for word in before]
+    commands += ["builtin pushd ../other; rm data.csv", "cd ../other; command cd ..; builtin cd -; rm data.csv"]
+    commands += ["eval 'cd .. && cd other'; rm data.csv", "cd ..; eval 'cd other; ls'; rm data.csv"]
+    commands += ["sh -c 'cd sub'; rm ../other/data.csv", "eval 'cd ../other'; ls; rm data.csv"]
+    assert {command: check_command(command, guard()).action for command in commands} == dict.fromkeys(commands, "ask")
+    for command in (
+        "sh -c 'cd ../other'; rm a.txt",
+        "eval '(cd ../other)'; rm a.txt",
+        "command cd sub; eval cd -; rm a.txt",
+    ):
+        assert check_command(command, guard()).action == "allow", command
+
+
+@posix
+def test_a_shell_reads_what_it_is_given_behind_a_wrapper():
+    given = "rm ../other/data.csv"
+    for command in (
+        f"command echo '{given}' | env sh",
+        f"env bash <<< '{given}'",
+        f"cat <<< '{given}' | command cat | sh",
+    ):
+        assert check_command(command, guard()).action == "ask", command
+    for command in (f"echo '{given}' | cat", f"cat <<< '{given}'; sh", f"grep x <<< '{given}' | sh"):
+        assert check_command(command, guard()).action == "allow", command
+
+
+@posix
 @pytest.mark.parametrize(
     "cell",
     [
@@ -1606,7 +1636,7 @@ def test_command_rules_deny(rule, commands):
     for command in commands:
         verdict = check_command(command, guard("yolo", rules=[(rule, "deny")]))
         assert verdict.action == "deny" and rule in verdict.reason, command
-    assert check_command("dd if=x", guard("yolo", rules=[(rule, "deny")])).action == (
+    assert check_command("dd if=x of=y", guard("yolo", rules=[(rule, "deny")])).action == (
         "deny" if "category" in rule else "allow"
     )
 
@@ -2593,6 +2623,22 @@ WRITES_RAW = [
     "rm -rf data",
     "mv data d2",
     "if true; then rm -rf data/raw; fi",
+    "command cd data/raw && rm p.csv",
+    "eval cd data/raw; gzip p.csv",
+    "curl -sodata/raw/p.csv https://example.org/p.csv",
+    "wget -qOdata/raw/p.csv https://example.org/p.csv",
+    "sort -odata/raw/p.csv a.txt",
+    "cp -t data/raw a.txt",
+    "cp -vtdata/raw a.txt",
+    "cp --target-directory=data/raw a.txt",
+    "cp --target-directory data/raw/ a.txt",
+    "mv -t data/raw a.txt",
+    "mv -t . data/raw/p.csv",
+    "install -m 644 a.txt data/raw/p.csv",
+    "install -t data/raw a.txt",
+    "gunzip -f data/raw/p.csv.gz",
+    "zstd --rm data/raw/p.csv -o p.zst",
+    "gunzip -c p.csv.gz > data/raw/p.csv",
 ]
 READS_RAW = [
     "cp data/raw/p.csv x",
@@ -2606,6 +2652,26 @@ READS_RAW = [
     "curl -s https://example.org/data/raw/p.csv -o x.csv",
     "git clean -ndx data",
     "git clean -fd --dry-run",
+    "dd if=data/raw/p.csv of=out.csv",
+    "sort data/raw/p.csv -o out.csv",
+    "sort -oout.csv data/raw/p.csv",
+    "tree data/raw -o out.txt",
+    "curl -T data/raw/p.csv -o out.txt https://example.org",
+    "cp -t . data/raw/p.csv",
+    "install data/raw/p.csv x",
+    "zstd -d data/raw/p.csv.zst -o p.csv",
+    "gzip -c data/raw/p.csv > p.csv.gz",
+]
+READS_ONLY = [
+    "gunzip -c data/raw/p.csv.gz | head",
+    "gzip -dc data/raw/p.csv.gz",
+    "gzip -l data/raw/p.csv.gz",
+    "gzip --test data/raw/p.csv.gz",
+    "bzip2 -dkc data/raw/p.csv.bz2",
+    "xz --decompress --stdout data/raw/p.csv.xz",
+    "zstd -dc data/raw/p.csv.zst",
+    "dd if=data/raw/p.csv bs=1 count=9",
+    "sort data/raw/p.csv -o -",
 ]
 
 
@@ -2615,6 +2681,13 @@ def test_a_write_rule_holds_for_the_commands_that_change_the_file_they_name(acti
     g = guard("yolo", rules=[("write(data/raw/**)", action)])
     assert {command: check_command(command, g).action for command in WRITES_RAW} == dict.fromkeys(WRITES_RAW, action)
     assert {command: check_command(command, g).action for command in READS_RAW} == dict.fromkeys(READS_RAW, "allow")
+
+
+@posix
+def test_a_command_that_only_reads_meets_no_write_rule_and_runs_in_plan_mode(raw):
+    allowed = dict.fromkeys(READS_ONLY, "allow")
+    for g in (guard("yolo", rules=[("write(**)", "deny")]), guard("plan")):
+        assert {command: check_command(command, g).action for command in READS_ONLY} == allowed
 
 
 @posix

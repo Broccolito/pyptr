@@ -23,7 +23,7 @@ import threading
 import time
 import types
 import warnings
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field, replace
 from functools import cached_property, lru_cache, wraps
@@ -575,11 +575,11 @@ def _substituted(text: str) -> list[str]:
     return [a or b for a, b in _SUBSTITUTED.findall(text)]
 
 
-def simple_commands(command: str | Sequence[str], cwd: str) -> Iterator[_Simple]:
-    """The programs a command starts: a shell line is split, wrappers such as `sudo` and `sh -c` are opened."""
+def simple_commands(command: str | Sequence[str], cwd: str) -> Generator[_Simple, None, str]:
+    """The programs a command starts, those behind `sudo` and `sh -c` too. Returns the folder where it ends."""
     if not isinstance(command, str):
         yield from _opened([str(word) for word in command], cwd, [])
-        return
+        return cwd
     command = re.sub(r"(?<=\s)\\\n", " ", command)  # one line, written on two
     command = _HERE_TEXT.sub(_without_text, command)
     # a quoted operator such as the `\(` of `find` is a word: the mark keeps it from the operators below
@@ -600,11 +600,7 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Iterator[_Simple]
         if token and not set(token) - set("();<>|&`"):
             ahead = token if set(token) & set("<>") and "(" not in token else ""  # <(command) is no redirect
             if not ahead and (words or writes):
-                words = _bare(words)
-                opened = list(_opened(words, cwd, writes))
-                yield from opened
-                if said and opened and program_of(opened[0].words) in table()["shells"]:  # echo 'rm x' | sh
-                    yield from simple_commands(said, cwd)
+                words = yield from _opened(_bare(words), cwd, writes, said)
                 if token[0] == "|" and program_of(words) in ("echo", "printf"):
                     said = " ".join(dropwhile(lambda word: word.startswith("-"), words[1:]))
                     said = said.replace("\\n", "\n").replace("\\t", "\t")
@@ -627,8 +623,7 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Iterator[_Simple]
             assigned.add(found[1])
         for inner in _substituted(token):
             yield from simple_commands(inner, cwd)
-        if ahead == "<<<" and program_of(words) in table()["shells"]:
-            yield from simple_commands(token, cwd)
+        said = token if ahead == "<<<" else said
         if ahead:
             if ahead in ("<", "<>"):
                 yield _Simple(["<", token], cwd, [])
@@ -637,6 +632,7 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Iterator[_Simple]
             ahead = ""
         else:
             words.append(token)
+    return cwd
 
 
 def _bare(words: list[str]) -> list[str]:
@@ -646,11 +642,14 @@ def _bare(words: list[str]) -> list[str]:
     return words
 
 
-def _opened(words: list[str], cwd: str, writes: list[str]) -> Iterator[_Simple]:
+def _opened(words: list[str], cwd: str, writes: list[str], said: str = "") -> Generator[_Simple, None, list[str]]:
+    """The programs that words start, with `said` as their input. Returns the words without wrappers."""
     known = table()
     name = program_of(words)
     if name == "eval":
-        yield from simple_commands(" ".join(words[1:]), cwd)
+        yield _Simple(words, cwd, writes)
+        to = yield from simple_commands(" ".join(words[1:]), cwd)
+        return words if to == cwd else ["cd", to]  # it moves the shell itself
     if name == "trap":
         yield from simple_commands(next((word for word in words[1:] if not word.startswith("-")), ""), cwd)
     if name in known["wrappers"]:
@@ -664,10 +663,10 @@ def _opened(words: list[str], cwd: str, writes: list[str]) -> Iterator[_Simple]:
             inner = words[(named or rest)[0] :]
             if name == "xargs" and program_of(inner) in known["delete"]:
                 inner = [*inner, "$"]  # paths nobody knows yet
-            yield from _opened(inner, cwd, writes)
+            inner = yield from _opened(inner, cwd, writes, said)
             if name in ("sudo", "su", "doas"):
                 yield _Simple(words[:1], cwd, [])
-            return
+            return inner
     if name in known["shells"]:
         flag = next((i for i, word in enumerate(words) if re.fullmatch(r"-\w*c|-c\w*|/[cC]|-[cC]ommand", word)), None)
         if flag is not None and len(words) > flag + 1:
@@ -675,7 +674,8 @@ def _opened(words: list[str], cwd: str, writes: list[str]) -> Iterator[_Simple]:
             yield from simple_commands(text, cwd)
             if writes:
                 yield _Simple([], cwd, writes)
-            return
+            return words
+        yield from simple_commands(said, cwd)  # echo 'rm x' | sh
     if name == "find":
         for i, word in enumerate(words):
             if word in ("-exec", "-execdir", "-ok", "-okdir"):
@@ -694,6 +694,7 @@ def _opened(words: list[str], cwd: str, writes: list[str]) -> Iterator[_Simple]:
                 yield from _opened(sub, cwd, [])
     if words or writes:
         yield _Simple(words, cwd, writes)
+    return words
 
 
 _WITH_VALUE = ("-u", "-C", "-g", "-I", "-s")  # options of wrappers whose next word is no program
@@ -751,7 +752,8 @@ def _command_rows(command: str | Sequence[str], cwd: str, guard: Guard, *, holds
                 rest = rest[2 if rest[0] in ("-C", "-c", "--config-env") else 1 :]
         commands = tuple(dict.fromkeys((shlex.join([name, *rest]), line)))
         plain = [word for word in rest if not word.startswith("-")]
-        level = max(_program_level(name, rest, plain), 2 * configured)
+        into = _into(name, rest)
+        level = max(_program_level(name, rest, plain), 2 * (configured or bool(into)))
         ops: list[Op] = []
         named: list[Row] = []
         if name in known["dumps"] and (
@@ -764,21 +766,23 @@ def _command_rows(command: str | Sequence[str], cwd: str, guard: Guard, *, holds
             ops += _deletes(folder, _found(words))
         if name in known["delete"]:
             ops += _deletes(folder, plain)
-        elif name in known["move"] and len(plain) > 1:
-            ops += _deletes(folder, plain[:-1]) + _writes(folder, plain[-1:], guard)
+        elif name in known["move"] and plain:
+            into = into or plain[-1:]
+            ops += _deletes(folder, [word for word in plain if word not in into])
         elif name in known["copy"] and plain:
-            ops += _writes(folder, plain[-1:], guard)
+            into = into or plain[-1:]
             if name == "rsync" and any(re.match("--del(ete|$)", word) for word in rest) and not _is_dry(rest):
-                ops += _deletes(folder, plain[-1:])
-        elif name in known["change"]:
-            ops += _writes(folder, dict.fromkeys(x for word in plain for x in (word, word.rpartition("=")[2])), guard)
+                ops += _deletes(folder, into)
+        elif name in known["change"] and level:
+            into = into or plain
         elif name == "git" and plain[:1] == ["clean"] and not _is_dry(rest):
-            kept = [word for option, word in pairwise(rest) if _is_option(option, "-e") or option == "--exclude"]
+            kept = [word for option, word in pairwise(rest) if _option(option, "-e") or option == "--exclude"]
             ops += _deletes(folder, [word for word in plain[1:] if word not in kept] or ["."])
         elif name == "git" and plain[:1] == ["config"] and _sets_config(rest, plain):
             file = {"--global": "~/.gitconfig", "--system": "/etc/gitconfig"}
-            ops += _writes(folder, [next((file[word] for word in rest if word in file), ".git/config")], guard)
-        changes = name != "find" and _has_writing_option(name, rest, plain)  # what `find` starts has rows of its own
+            into = [next((file[word] for word in rest if word in file), ".git/config")]
+        ops += _writes(folder, into, guard)
+        changes = name != "find" and _has_option("writing", name, rest, plain)  # what `find` starts has its own rows
         script = _script(name, rest, plain)
         for option, word in zip(["", *rest], rest, strict=False):  # any word may name a file that configures something
             if option == "-i" and name in known["network"]:  # ssh reads the key for itself
@@ -799,7 +803,7 @@ def _command_rows(command: str | Sequence[str], cwd: str, guard: Guard, *, holds
                     op.kind = "write" if level and not runs else "read"  # `python .pyptr/skills/x/run.py`
                     secret = op.kind == "read" and guard.places.secret(op.target)  # that is judged below
                     if (
-                        (changes and not urls and word != script and not re.fullmatch(r"-\w*e", option))
+                        (changes and word != script and not re.fullmatch(r"-\w*e", option))
                         or _refusal(op, guard.places)
                         or (guard.places.of(op.target) == "control" and not secret)
                     ):
@@ -902,29 +906,35 @@ def _program_level(name: str, rest: list[str], plain: list[str]) -> int:
         return 3
     if name in known["managers"] and plain and plain[0] in known["install_words"]:
         return 3
-    if rest in (["--version"], ["--help"], ["-V"], ["-h"]):
+    if rest in (["--version"], ["--help"], ["-V"], ["-h"]) or _has_option("reading", name, rest, plain):
         return 0
     lists = key not in known["only_lists"] or len(plain) <= key.count(" ")
-    return level if lists and not _has_writing_option(name, rest, plain) else max(level, 2)
+    return level if lists and not _has_option("writing", name, rest, plain) else max(level, 2)
 
 
-def _has_writing_option(name: str, rest: list[str], plain: list[str]) -> bool:
-    """Whether the program has an option with which it writes a file or starts another program."""
-    options = table()["writing_options"]
+def _has_option(kind: str, name: str, rest: list[str], plain: list[str]) -> bool:
+    """Whether an option makes it write no file (`reading`), or change what it names or start a program (`writing`)."""
+    options = table()[f"{kind}_options"]
     given = (*options.get(name, ()), *(options.get(f"{name} {plain[0]}", ()) if plain else ()))
-    return any(_is_option(word, option) for option in given for word in rest)
+    return any(_option(word, option) for option in given for word in rest)
 
 
-def _is_option(word: str, option: str) -> bool:
-    """Whether a word gives the option: --output=x, -i.bak and -ni count for --output and -i."""
-    if option.startswith("--"):
-        return word.partition("=")[0] == option
-    return word == option or (len(option) == 2 and bool(re.match(rf"-\w*{option[1]}", word)))
+def _into(name: str, rest: list[str]) -> list[str]:
+    """The files or folders that options name as the place where the program writes. `-` is no file."""
+    options = table()["into_options"].get(name, ())
+    found = [(x, after) for word, after in pairwise([*rest, ""]) for option in options if (x := _option(word, option))]
+    return [to for given, after in found if (to := given[1] or after) not in ("", "-")]
+
+
+def _option(word: str, option: str) -> re.Match[str] | None:
+    """The option in a word, with what the word gives it: --output=x, of=x, -ox and -sox."""
+    short = re.fullmatch("-.", option)
+    return re.fullmatch(rf"-\w*?{option[1]}(.*)" if short else rf"{option}(?:=(.*))?", word, re.DOTALL)
 
 
 def _is_dry(words: list[str]) -> bool:
     """Whether `rsync` or `git clean` only says what it would do."""
-    return any(_is_option(word, option) for word in words for option in ("-n", "--dry-run"))
+    return any(_option(word, option) for word in words for option in ("-n", "--dry-run"))
 
 
 # ---------------------------------------------------------------- one run

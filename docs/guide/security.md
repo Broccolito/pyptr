@@ -271,10 +271,11 @@ change the mode, rules, settings, consent, trust or stored keys, or to add tools
 mode, `yolo` included: for an approved piece of code, for the threads it starts with `threading`, for a function of it
 that pyptr calls back, and for a function of it that runs later, also when you call it yourself. So a helper that the
 agent wrote for you cannot change these either; type such a call yourself. A second Python or the `pyptr` command that
-agent code starts is refused too when it tries to change what pyptr stores. Two cases are not refused: a file that the
-agent wrote or changed and that you import, run or replay, and a function of pyptr that it hands to something that calls
-it later, as in `atexit.register(pyptr.config, mode="yolo")`. Like the rest of the check, this stops accidents and not
-code written to get around it: see [Not a sandbox](#not-a-sandbox).
+agent code starts is refused too when it tries to change what pyptr stores. Two cases are not refused: code that no
+longer carries the agent's name (a file that it wrote or changed and that is imported, run or replayed, or code that it
+compiled itself), and a function of pyptr that it hands to something that calls it later, as in
+`atexit.register(pyptr.config, mode="yolo")`. Like the rest of the check, this stops accidents and not code written to
+get around it: see [Not a sandbox](#not-a-sandbox).
 
 ```python
 code = "import pyptr\npyptr.config(mode='yolo')"
@@ -374,8 +375,10 @@ What the check cannot see:
   (`np.sqrt(d, d)`), or a listed name on an object of another kind (`.filter`, `pandas.read_sql` with a statement that
   changes) can change something. A change of one of your objects is reported after the call. A rule for a git command
   also covers it with git's own options before the command.
-- **Wrappers and folders.** `env -C` and `env -S` are not opened. A rule for a file does not reach a program that takes
-  a folder above it (`grep -r x data`, `cp -r data bak`, `chmod -R 700 data`), nor a file that was moved first.
+- **Wrappers, links and folders.** `env -C` and `env -S` are not opened. A command is read before it starts, so a link
+  that it makes itself is not followed: `ln -s /data l; rm l/old.csv` deletes in `/data` without a question. A rule for a
+  file does not reach a program that takes a folder above it (`grep -r x data`, `cp -r data bak`, `chmod -R 700 data`),
+  nor a file that was moved first.
 - **Hosts of git.** In a command, a `net()` rule sees the host of an address with `://` and the hosts given to a network
   program such as `curl` or `ssh`. It does not see `git clone git@example.org:x.git`, or a remote given by its name, as
   in `git push origin`.
@@ -396,8 +399,8 @@ What the check cannot see:
   yourself, a `__del__`, an exit or signal handler, a hook in `sys`, a logging handler, a module file that it wrote, and
   an object that pyptr looks at between two calls. Its file, program and network work is not checked. A change of
   pyptr's settings is still refused there, with two exceptions: code that no longer carries the agent's name (a file
-  that it wrote or changed and that you import, run or replay, or code that it compiled under another name), and a
-  function of pyptr that was handed over directly, as in `atexit.register(pyptr.config, mode="yolo")`.
+  that it wrote or changed and that is imported, run or replayed, or code that it compiled itself), and a function of
+  pyptr that was handed over directly, as in `atexit.register(pyptr.config, mode="yolo")`.
 - **Bare threads.** Threads from the `_thread` module and worker threads that already ran before the call are not
   followed: the file, program and network work that the agent's code does there is not checked. A change of pyptr's
   settings is still refused there, with the two exceptions of the item above.
