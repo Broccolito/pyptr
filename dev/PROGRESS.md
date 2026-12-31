@@ -79,10 +79,13 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
   `dev/reports/fix-round.json` and `dev/reports/fix-round-second.json`. Source: 29,880 code lines.
 - The documentation site is online, https://broccolito.github.io/pyptr/, and follows `main`.
 - OPEN, in work on the branch `fix-round`, not all tested: three small repairs of what the verifiers found. The first is a blocker: `rewind()` can delete
-  files after agent code moved or packed a folder with a shell command. No release before it is repaired. The other two: rewind and values of teams; `improve()`,
+  files after agent code moved or packed a folder with a shell command. No release before it and SEC1-0 (below) are repaired. The other two: rewind and values of teams; `improve()`,
   the chat with redirected output, and two rules of the redaction that remove too much.
 
-Next, in order: finish and test the three repairs; reproduce the last nine blockers (SEC2-0 C7-0 SEC1-1 SEC1-0 X4-1 X3-0 X4-0 X2-0 C4-0) once more; what is
+- The last nine blockers were reproduced again: seven are gone, SEC1-0 and SEC1-1 only partly. A word before `cd` (`command cd ../other && rm keep.csv`) still deletes
+  outside the project without a question; a `write()` rule misses `cp -t`, and refuses `gunzip -c`, which only reads. This is a fourth small repair, not started.
+
+Next, in order: finish and test the three repairs; make the fourth; what is
 not a blocker goes to `dev/reports/ledger.json`; whole suite in a clean copy, push, CI green; battery on every live route; a short check by hand of terminal and
 JupyterLab; release notes, README status note, repository topics. Publishing 0.1.0 to PyPI is the maintainer's step, before any announcement.
 
