@@ -571,6 +571,10 @@ class Entry:
         """The files that change when this is undone."""
         return () if self.kind == "lost" else (self.path, self.keep) if self.kind == "moved" else (self.path,)
 
+    def stays(self) -> bool:
+        """Whether a rewind leaves it as it is, forced or not."""
+        return self.kind == "lost" or self.stay == KEPT_TEXT
+
     def gone(self) -> bool:
         """Whether something was there and nothing of its kind is there now, not even changed."""
         old, new = self.before, self.after
@@ -844,7 +848,7 @@ class Journal:
                     os.unlink(e.keep)
         whole = self.whole and all(is_inside(top, [self.root or ""]) for top in self.partly)
         # what is older than the call, and was not in the project, came from elsewhere, and undo does not know from where
-        known = {*(self.scan or {}).values(), *(e.before for e in self.entries)}
+        known = {*(self.scan or {}).values(), *(e.before for e in self.entries), *(e.after for e in moves)}
         for e in self.entries:
             old = self.scan is not None and e.after and 0 < e.after[2] < self.started - 10**9 and e.after not in known
             e.stay = KEPT_TEXT if old or (e.kind == "absent" and not whole) else e.stay * bool(e.after)
@@ -863,7 +867,7 @@ class Journal:
         for e in self.entries:
             mode, size, _ = e.after or (stat.S_IFREG, 0, 0)  # it was deleted, or the process was killed
             any_file = lost if e.kind == "absent" else gone and stat.S_ISREG(mode)
-            if any_file or size in sizes or e.after in moved:
+            if e.kind != "moved" and (any_file or size in sizes or e.after in moved):
                 yield e
 
     def _now(self, sign: Callable[[str], Sig]) -> list[Sig]:
@@ -912,7 +916,7 @@ class Journal:
         other = [e for e in self.entries if e.after and e.gone()]  # a file is a folder now, or the reverse
         # what does not come back, and then all that stays because it may be the only copy of that
         out = later | refused
-        held = {id(e): e for e in self.entries if e.kind == "lost" or e.stay == KEPT_TEXT or e.path in out}
+        held = {id(e): e for e in self.entries if e.stays() or e.path in out}
         size = -1
         while size != (size := len(held)):
             going = {e.path for e in self.entries if e.gone() or (e.kind == "absent" and id(e) not in held)} - out
@@ -1194,10 +1198,8 @@ class Checkpoints:
         point.surely = point.surely | (modified & point.missed.keys())
         for name in sorted(point.surely & point.missed.keys()):
             notes.append(f"{name} was modified without an undo copy ({point.missed[name]}).")
-        lost = [
-            f"{_shown(path)} was {what} without an undo copy ({why})" for what, path, why in point.files.finish() if why
-        ]
-        notes += [f"{text}." for text in lost[:NOTES_MAX]]
+        lost = [row for row in point.files.finish() if row[2]]
+        notes += [f"{_shown(path)} was {what} without an undo copy ({why})." for what, path, why in lost[:NOTES_MAX]]
         if len(lost) > NOTES_MAX:
             notes.append(f"{len(lost) - NOTES_MAX} more files were changed without an undo copy.")
         gone = [e for e in point.files.entries if e.kind == "lost" and e.before]
@@ -1257,11 +1259,11 @@ class Checkpoints:
             last = {(e[0], str(e[3])): e for e in entries}  # a file can be kept twice, and the second copy counts
             left = [e for e in last.values() if e[1] == "moved" or _signature(e[0]) != (e[3] and tuple(e[3]))]
             row |= {"objects": [], "files": left}
-        for path, kind, keep, before, after, owner, stay, *_ in row["files"]:  # a later version may add to a row
+        for path, kind, keep, before, after, owner, *more in row["files"]:  # a later version may add to a row
             if kind == "file" and not stat.S_ISREG((_signature(keep := str(folder / Path(keep).name)) or (0,))[0]):
                 kind, keep = "lost", "its copy was larger than undo.capture_max"  # or a link that somebody planted
             sigs = before and tuple(before), after and tuple(after)
-            files.entries.append(Entry(str(path), kind, str(keep), *sigs, owner and tuple(owner), str(stay)))
+            files.entries.append(Entry(str(path), kind, str(keep), *sigs, owner and tuple(owner), *map(str, more[:1])))
         id, missed = int(folder.name), {str(name): EARLIER_TEXT for name in row["objects"]}
         self.places[id] = int(row["place"])
         return _Checkpoint(id, int(row["turn"]), str(row["label"]), files, time=float(row["time"]), missed=missed)
@@ -1380,9 +1382,7 @@ class Checkpoints:
                 "time": c.time,
                 "objects": c.objects(),
                 "files": list(dict.fromkeys(_shown(e.path) for e in c.files.entries)),
-                "lost": sorted(
-                    [*c.missed, *c.state, *(_shown(e.path) for e in c.files.entries if e.kind == "lost" or e.stay)]
-                ),
+                "lost": sorted([*c.missed, *c.state, *(_shown(e.path) for e in c.files.entries if e.stays())]),
             }
             for c in self._done
         ]
@@ -1436,11 +1436,8 @@ class Checkpoints:
                 todo += way.parts(image.content)
                 cells += [] if new_column else way.cells(image.content)
                 # what a subclass adds, such as the mask of an array; the file of a memory map is no content
-                fields = (
-                    None
-                    if way.put in (_put_fields, _put_drawn, _put_class, _CUSTOM.put)
-                    else getattr(x, "__dict__", None)
-                )
+                known = way.put in (_put_fields, _put_drawn, _put_class, _CUSTOM.put)
+                fields = None if known else getattr(x, "__dict__", None)
                 if fields is not None and fields is not x and "_mmap" not in fields:
                     images.append(_Image(x, _ATTRIBUTES, name))
                     todo += fields.values()

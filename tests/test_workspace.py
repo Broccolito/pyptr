@@ -530,6 +530,26 @@ def test_user_ran_at_the_python_prompt(monkeypatch):
     assert _workspace.mark() == 6 and user_ran(1) == ["y = [1, 2]", "y.append(4)"]
 
 
+def test_a_prompt_that_cannot_tell_its_history_has_no_cells(monkeypatch):
+    def broken():
+        raise RuntimeError("terminal doesn't have the required clear capability")
+
+    history = types.SimpleNamespace(get_current_history_length=broken)
+    monkeypatch.setattr(sys, "ps1", ">>> ", raising=False)
+    monkeypatch.setitem(sys.modules, "_pyrepl.readline", history)
+    monkeypatch.setitem(sys.modules, "readline", None)
+    assert _workspace.mark() == 0 and user_ran(0) == []
+
+
+def test_a_match_on_a_long_text_does_not_change_by_itself():
+    found = re.search(r"age (\d+)", "Patient 17, age 45. " * 20)
+    held, seen = [], set()
+    for i in range(50):
+        seen.add(_workspace._signature(found))
+        held.append([1000 + i])  # a number at an address that is free now
+    assert len(seen) == 1
+
+
 def test_user_ran(monkeypatch):
     cells = [
         "",

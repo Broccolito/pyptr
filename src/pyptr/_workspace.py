@@ -381,7 +381,8 @@ def _signature(x: Any, /) -> Any:
     if shape_of.find(type(x)) is not shape_of.__wrapped__:
         return shape_of(x)
     fields = fields_of(x) or {}
-    return tuple(map(id, fields.values())) if len(fields) <= 100 else (len(fields), _SOME)
+    values = (x if type(x) is int else id(x) for x in fields.values())  # a new int each time it is read
+    return tuple(values) if len(fields) <= 100 else (len(fields), _SOME)
 
 
 def sampled(sign: Any) -> bool:
@@ -619,6 +620,7 @@ def _cells() -> list[str]:
     if shell() or not hasattr(sys, "ps1"):
         return getattr(getattr(shell(), "history_manager", None), "input_hist_parsed", [])
     for name in ("_pyrepl.readline", "readline"):  # the prompt of 3.13 and later, and the one before
-        if (history := sys.modules.get(name)) and (n := history.get_current_history_length()):
-            return [history.get_history_item(i) or "" for i in range(1, n + 1)]
+        with contextlib.suppress(Exception):  # that of 3.13 is loaded, but fails, where the terminal cannot show it
+            if (history := sys.modules.get(name)) and (n := history.get_current_history_length()):
+                return [history.get_history_item(i) or "" for i in range(1, n + 1)]
     return []

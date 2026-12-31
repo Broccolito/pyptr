@@ -288,7 +288,7 @@ def test_an_undo_leaves_the_persons_own_code_in_the_recordings(chat, isolated, n
     """It stays done. What it did with an object that is gone now fails, and the rest runs all the same."""
     record(name)
     c = chat([python("ic50 = 4.33"), "Fitted.", python("total = extra + 1"), "Added."])
-    for typed in ("fit", "!extra = 41", "!round(ic50, 1)", "!1 / 0"):
+    for typed in ("fit", "!extra = 41", "!round(ic50, 1)", "!1 / 0", "!# only a comment"):
         c.type(typed)
     files = [isolated / name, c.session.notebook]
     before = [file.read_text() for file in files]

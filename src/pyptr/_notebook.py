@@ -505,8 +505,8 @@ def _inert(text: str) -> str:
 def plain(code: str, fails: bool = False) -> str | None:
     """The code for a script, or None when plain Python cannot run it. Code that fails goes on, as it did."""
     try:
-        if fails:
-            strings = [node for node in ast.walk(ast.parse(code)) if isinstance(node, ast.Constant | ast.JoinedStr)]
+        if fails and (tree := ast.parse(code)).body:  # not for a comment alone
+            strings = [node for node in ast.walk(tree) if isinstance(node, ast.Constant | ast.JoinedStr)]
             inside = {n for node in strings for n in range(node.lineno + 1, (node.end_lineno or 0) + 1)}
             lines = enumerate(text_lines(code), 1)
             block = "\n".join(line if n in inside or not line.strip() else f"    {line}" for n, line in lines)

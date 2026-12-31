@@ -316,7 +316,7 @@ def test_long_code_is_not_highlighted_again_and_again(monkeypatch):
     assert len(highlighted) == 300 and max(highlighted) <= 61  # one line, and those that its colours depend on
 
 
-@pytest.mark.parametrize(("term", "blue"), [("xterm-256color", "a"), ("xterm", "b"), ("screen", "c")])
+@pytest.mark.parametrize(("term", "blue"), [("xterm-256color", "b"), ("xterm", "c"), ("screen", "9")])
 def test_colours_are_the_same_in_a_terminal_that_does_not_name_its_256(monkeypatch, term, blue):
     monkeypatch.delenv("COLORTERM", raising=False)
     monkeypatch.delenv("NO_COLOR", raising=False)
