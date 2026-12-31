@@ -28,7 +28,6 @@ EVERY = 0.1  # seconds between two draws of a block
 BLOCKS = 40  # displays of their own; JupyterLab hides the outputs of a cell after 50
 LAST = 45  # outputs, from which on the last display takes all that follows
 SHARED = 100_000  # characters of a shared display, which is sent whole each time
-OUTPUT_TOKENS = 1000  # of a result that are shown
 CUT_TEXT = "Earlier output is left out here. The notebook of the session has it."
 PAUSED_TEXT = "Paused. Enter continues, text steers, stop ends the run:"
 
@@ -317,7 +316,7 @@ class NotebookUI(PlainUI):
         assert self._call
         ended = "stopped · " if self._ended else "failed · " if result.is_error else ""
         state = "refused" if refused else f"{ended}{seconds(elapsed)}"
-        output = safe(_text.middle(clean(result.text), OUTPUT_TOKENS)[0])
+        output = safe(clean(result.text))
         self._show(self._call.fold(state, output, shared=self._shared), done=True)
         self._call = None
         for figure in _figures(result):

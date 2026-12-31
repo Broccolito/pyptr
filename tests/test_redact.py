@@ -499,10 +499,10 @@ def test_stream_leaves_out_what_it_cannot_decide():
     stream = Redactor()
     shown = "".join(stream.feed("x" * 1000) for _ in range(9)) + stream.feed("yz done ") + stream.flush()
     assert shown == "[...] done "
-    for quote in ("", "'"):
+    for mark in ("", "'"):
         stream = Redactor()
         parts = [
-            f"see {quote}-----BEGIN PRIVATE KEY-----\n",
+            f"see {mark}-----BEGIN PRIVATE KEY-----\n",
             *[made(70) + "\n" for _ in range(100)],
             "-----END PRI",
             "VATE KEY-----",

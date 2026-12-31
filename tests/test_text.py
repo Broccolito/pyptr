@@ -117,3 +117,27 @@ def test_a_listing_prints_as_a_table_without_control_codes():
     rows.footer = "and 3 more"
     assert repr(rows).endswith("\nand 3 more") and repr(Listing()) == "(none)" and rows[0]["on"] is True
     assert len(repr(Listing([{"text": "x" * 500}])).split("\n")[1]) == 100
+
+
+def test_the_rows_of_a_listing_fit_and_the_items_stay_whole():
+    row = {
+        "id": "sd9aa4506a7",
+        "file": "/home/ada/growth/.pyptr/sessions/20261231T203044_sd9aa4506a7.jsonl",
+        "created": "2026-12-31T20:30:44.203Z",
+        "updated": "2026-12-31T20:30:44Z",
+        "title": "Look at the plate and tell me whether anything is odd with t",
+        "turns": 1,
+        "model": "anthropic/claude-opus-5-5",
+        "status": "interrupted",
+    }
+    other = dict(reversed(row.items())) | {"title": "Go on", "updated": None}  # its keys come in another order
+    rows = Listing([row, other])
+    assert repr(rows).splitlines() == [
+        "id           updated            title                  turns  model                      status",
+        "sd9aa4506a7  2026-12-31T20:30Z  Look at the plate an…  1      anthropic/claude-opus-5-5  interrupted",
+        "sd9aa4506a7                     Go on                  1      anthropic/claude-opus-5-5  interrupted",
+    ]
+    assert rows[0] is row and row["title"].endswith(" with t") and row["updated"].endswith(":44Z")
+    agent = {"name": "qc", "description": "word " * 40, "tools": "read, " * 20, "path": "/home/ada/agents/qc.md"}
+    widest = max(repr(Listing([agent])).splitlines(), key=len)
+    assert len(widest) == 100 and widest.endswith("  qc.md")

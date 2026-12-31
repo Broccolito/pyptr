@@ -461,13 +461,19 @@ def test_many_runs_in_one_cell_share_the_displays(notebook):
     assert len(notebook.pub.outputs) == before + 2
 
 
-def test_long_output_and_control_characters(notebook):
+def test_control_characters(notebook):
     front = notebook.ui()
     start(front, "x\u202ey")
-    end(front, "\x1b[31mred\x1b[0m\n" + "line\n" * 20_000 + "end")
+    end(front, "\x1b[31mred\x1b[0m\nline")
     fold = notebook.pub.shown[0]
-    assert "\x1b" not in fold and "\u202e" not in fold and "x<U+202E>y" in fold
-    assert "red\nline" in fold and "omitted" in fold and len(fold) < 10_000
+    assert "\x1b" not in fold and "\u202e" not in fold and "x<U+202E>y" in fold and "red\nline" in fold
+
+
+def test_a_fold_shows_a_long_output_as_the_model_read_it(notebook):
+    long = "print('x' * 5000)\nfor i in range(3000):\n    print(i)"
+    said = peter("Go", model=fake([code(long), "Done."]), ns={}).messages[-2].text
+    fold = notebook.pub.shown[0]
+    assert said in fold and fold.count(" omitted ...]") == 1 and "All 3001 lines: peter.out(" in fold
 
 
 def test_lines_of_pyptr_wait_for_the_call(notebook):

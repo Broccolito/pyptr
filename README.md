@@ -229,7 +229,6 @@ pyptr.serve()
 
 Then install pyptr's plugin in Claude Code or Codex, or its extension in Biorouter, `pyptr.brxt` from the
 [latest release](https://github.com/Broccolito/pyptr/releases/latest). They need [uv](https://docs.astral.sh/uv/).
-They come with a release; before the first one, use the command under [Installation](#installation).
 
 ```bash
 claude plugin marketplace add Broccolito/pyptr && claude plugin install pyptr@pyptr

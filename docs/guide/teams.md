@@ -184,7 +184,8 @@ elements that wait are not started.
 - **Its own assignments.** A name that a member assigns stays with it, in `member.objects`. Bring results back with
   `peter.ret()`, which fills `value`. In a team of two or more, code that would change a shared object in place is
   refused, in every mode, and the member is told to work on a copy. Only its own `item` of `parallel=` may be changed.
-  A single sub-agent, a team of one and a fork are not refused: what they change in place changes for you too.
+  A single sub-agent, also one that a member starts, a team of one and a fork are not refused: what they change in
+  place changes for you too.
 - **One call at a time.** Members wait for their models side by side, but only one piece of agent code runs
   at a moment, so two of them never touch an object together. A fan-out saves the time of the models, not that of
   long computations. For those, let the agent start programs with

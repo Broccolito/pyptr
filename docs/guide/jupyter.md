@@ -113,7 +113,7 @@ The output grows while the agent works: the answer as formatted text, and each c
 
 Viability falls by 36 points per tenfold dose. The IC50 is in ic50.
 
-done · fake/scripted · 2 requests · 4.9k tokens
+done · fake/scripted · 2 requests · 2.7k tokens
 ```
 
 Unfolded, a call shows its code, its output and what the model was told about new names:
@@ -241,6 +241,8 @@ updated when the call or the chat ends, and its figures are also in the Plots pa
 
 pyptr records every session as a notebook of its own in `.pyptr/sessions/`, with the prompts, the code that ran, its output and
 its figures. Your notebook keeps your question and the answer; the recording keeps how the answer was made.
+Jupyter hides folders whose name begins with a dot. To open a recording there, start Jupyter on the file itself, or record
+into a file of your own, as below.
 
 To make your notebook reproducible, choose the file at the top:
 
@@ -282,6 +284,8 @@ notebook with `nbconvert`.
   finished, and a call when it has ended.
 - **In VS Code, the first press of the stop button ends the run** instead of pausing it.
 - **In a Positron notebook,** a press of the stop button right after you answered in the input box can be lost; press it
-  again. A box that was open at a stop can stay: press Escape, what you type there is ignored.
+  again.
+- **An input box that was open at a stop can stay,** in JupyterLab below a `peter(...)` cell and in a Positron notebook,
+  where Escape closes it. What you type there is ignored.
 - This page was tried by hand on macOS with ipykernel 7 in JupyterLab 4, Jupyter Notebook 7, `jupyter console` and VS Code 1.151,
   and in Positron 2025.11, whose kernel is ipykernel 6. Colab and JupyterHub have not been tried yet.

@@ -129,7 +129,9 @@ Mice on the rich diet gained 0.75 g a week more.
 
 The file is written while the session runs, one cell at a time. Open it in Jupyter or VS Code and run
 all its cells: the code is plain Python and does not need pyptr, unless the agent's own code called
-`peter`.
+`peter`. Jupyter hides folders whose name begins with a dot, so start it on the file itself, as in
+`jupyter lab .pyptr/sessions/<name>.ipynb`, or record into a file of your own with
+`pyptr.record("name.ipynb")`.
 
 | What happened | In the notebook |
 |---|---|
@@ -300,6 +302,9 @@ session = pyptr.resume()  # the newest; or an id from the list
 pyptr.replay(session.notebook)  # make its objects again
 session("Now add the confidence interval.")
 ```
+
+The list prints as a table that shortens long values and leaves out `file` and `created`. Each row is a dictionary with
+all of them in full: `pyptr.sessions()[0]["file"]`.
 
 `pyptr.resume()` restores what the model remembers, not the objects: `session.objects` is empty until the code has run
 again. Load the data that you made yourself before the replay. Peter is told which objects are there now, and the next

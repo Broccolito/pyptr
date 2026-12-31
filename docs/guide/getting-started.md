@@ -318,7 +318,8 @@ plugins that come with a project are used only after you [trust it](configuratio
 A model that is asked twice may write different code. For a result that others can check, what counts is
 the code that ran. pyptr therefore records every session as a Jupyter notebook, without being asked, in
 `.pyptr/sessions/` of your project: each prompt, the code with its output, and the answer.
-`session.notebook` is its path, and `pyptr.recordings()` lists all of them.
+`session.notebook` is its path, and `pyptr.recordings()` lists all of them. Jupyter hides folders whose name
+begins with a dot: start it on the file itself, or record into a file of your own.
 
 To keep a recording beside your analysis, name the file before you start:
 

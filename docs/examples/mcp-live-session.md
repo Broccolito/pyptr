@@ -47,7 +47,7 @@ claude plugin marketplace add Broccolito/pyptr
 claude plugin install pyptr@pyptr
 ```
 
-[Connect an agent](../guide/mcp.md#connect-an-agent) has the commands for Codex, Biorouter and others, and says what to use before the first release.
+[Connect an agent](../guide/mcp.md#connect-an-agent) has the commands for Codex, Biorouter and others.
 Then ask in the agent's own chat, for example "Compare the arms in my cohort". It finds seven tools, of
 which `inspect` and `python` do the work. The stand-in below calls them as an MCP client does:
 

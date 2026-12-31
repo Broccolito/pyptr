@@ -122,20 +122,23 @@ def _printable(text: str) -> str:
 
 
 class Listing(list[dict[str, Any]]):
-    """Rows as dicts. Prints as a table."""
+    """Rows as dicts. Prints as a table whose rows have at most about 100 characters; the dicts hold all in full."""
 
     footer = ""
 
     def __repr__(self) -> str:
-        if not self:
-            return "\n".join(filter(None, ["(none)", self.footer]))
-        cells = [list(self[0]), *([self._cell(value) for value in row.values()] for row in self)]
-        widths = [max(map(len, column)) for column in zip(*cells, strict=True)]
-        lines = ["  ".join(map(str.ljust, row, widths)).rstrip() for row in cells]
-        return "\n".join(filter(None, [*lines, self.footer]))
+        # The id of a session leads to its file, whose name tells when it was made: a row has no room for these.
+        names = [x for row in self[:1] for x in row if x not in ("file", "created")] or ["(none)"]
+        columns = [[x, *(self._cell(x, row[x]) for row in self)] for x in names]
+        widths = [max(map(len, column)) for column in columns]
+        for i in sorted(range(len(widths)), key=widths.__getitem__, reverse=True):  # the widest column is cut first
+            n = widths[i] = min(widths[i], max(17, widths[i] + 102 - sum(widths) - 2 * len(widths)))  # a time has 17
+            columns[i] = [x.ljust(n) if len(x) <= n else x[: n - 1] + "…" for x in columns[i]]
+        return "\n".join(filter(None, [*("  ".join(row).rstrip() for row in zip(*columns, strict=True)), self.footer]))
 
     @staticmethod
-    def _cell(value: Any) -> str:
+    def _cell(name: str, value: Any) -> str:
+        """A value in short: a path by its name, a time to the minute."""
         text = "" if value is None else {True: "yes", False: "no"}[value] if isinstance(value, bool) else str(value)
-        text = _printable(text).replace("\n", " ")
-        return text if len(text) <= 100 else text[:97] + "..."
+        text = text.rpartition("/")[2] if name == "path" else re.sub(r"(?<=^....-..-..T..:..):[\d.]+Z$", "Z", text)
+        return _printable(text).replace("\n", " ")
