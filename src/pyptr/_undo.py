@@ -1128,7 +1128,8 @@ class Checkpoints:
         if self._open:
             found = [(word, c.cwd) for c in _gate.simple_commands(command, folder) for word in (*c.words, *c.writes)]
             rows = _gate._command_rows(command, folder, Guard("auto", None, Rules(), None))
-            looks = all(row.level < 2 for row in rows if row.kind == "spawn")  # no program of it takes anything away
+            # no program of it takes anything away, and it writes to no file whose name only the shell knows
+            looks = all(row.level < 2 if row.kind == "spawn" else "$" not in row.target for row in rows)
             self._open.files.watch(found + [(word, folder) for word in _words_of(command)], looks=looks)
 
     def after(self, ns: dict[str, Any], *, changes: Changes | None = None, spawned: bool = False) -> list[str]:

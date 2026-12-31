@@ -441,12 +441,9 @@ def real_path(path: str, *, link: bool = False) -> str:
     """The real path. `link`: the last part keeps its name, as when it is deleted. No path at all stays as it is."""
     try:
         path = os.path.expanduser(path)
-        if link:
-            if os.pardir in path:  # above a link is above the folder it leads to
-                folder, name = os.path.split(path)
-                path = os.path.join(os.path.realpath(folder), name)
-            folder, name = os.path.split(os.path.abspath(path))
-            path = os.path.join(os.path.realpath(folder), name)
+        if link:  # what is above a link, and the folder `link/`, are where it leads to
+            folder, name = os.path.split(path)
+            path = os.path.abspath(os.path.join(os.path.realpath(folder), name))
         else:
             path = os.path.realpath(path)
         size = len(_DATA_VOLUME)
@@ -620,12 +617,12 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Generator[_Simple
                 elif sign == ")" and outer:
                     cwd, before = outer.pop()
             continue
-        token = re.sub(r"\$(OLDPWD\b|\{OLDPWD\})", lambda _: before, token.replace("\0", ""))  # noqa: B023
-        token = _VARIABLE.sub(lambda m: "$" if (m[1] or m[2]) in assigned else m[0], token)
+        token = _VARIABLE.sub(lambda m: "$" if (m[1] or m[2]) in assigned else m[0], token.replace("\0", ""))
         if found := re.match(r"(\w+)=", token):
             assigned.add(found[1])
-        for inner in _SUBSTITUTED.findall(token):
+        for inner in _SUBSTITUTED.findall(token):  # it may move, so its $OLDPWD is its own
             yield from simple_commands(inner, cwd)
+        token = re.sub(r"\$(OLDPWD\b|\{OLDPWD\})", lambda _: before, token)  # noqa: B023
         said = token if ahead == "<<<" else said
         if ahead:
             if ahead in ("<", "<>"):
@@ -780,7 +777,7 @@ def _command_rows(command: str | Sequence[str], cwd: str, guard: Guard, *, holds
         elif name in known["copy"] and plain:
             into = into or plain[-1:]
             if name == "rsync" and any(re.match("--del(ete|$)", word) for word in rest) and not _is_dry(rest):
-                ops += _deletes(folder, into)
+                ops += _deletes(folder, [f"{to}/" for to in into])  # what is in it, also behind a link
         elif name in known["change"] and level:
             into = into or plain
         elif name == "git" and plain[:1] == ["clean"] and not _is_dry(rest):

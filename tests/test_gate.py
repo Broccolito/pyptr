@@ -1382,6 +1382,17 @@ def test_a_link_counts_as_its_target(box):
 
 
 @posix
+def test_what_is_in_a_folder_behind_a_link_is_deleted_where_it_is(box):
+    (box / "theirs").symlink_to("../other")
+    (box / "own").symlink_to("sub")
+    commands = ["rm -rf {}/*", "rm -rf {}/", "find {}/ -delete", "git -C {} clean -fd", "rsync -a --delete x/ {}"]
+    for command in commands:
+        assert check_command(command.format("theirs"), guard()).action == "ask", command
+        assert check_command(command.format("own"), guard()).action == "allow", command
+    assert check_command("rm theirs", guard()).action == "allow", "only the link"
+
+
+@posix
 def test_a_folder_given_by_its_descriptor(box, monkeypatch):
     monkeypatch.chdir(".")
     (box / "sub").mkdir()

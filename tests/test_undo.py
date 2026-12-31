@@ -1513,6 +1513,8 @@ def test_what_a_command_made_of_a_folder_it_only_names_stays(box, monkeypatch, d
     ("change", "stays"),
     [
         ("sh ../clean.sh", True),
+        ("f=$(ls raw/de*/fit.csv); echo worse > $f", True),
+        ("echo worse > `ls raw/deep/*.csv`", True),
         ("ls -l . > list.txt", False),
         ("true", False),
     ],

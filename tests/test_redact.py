@@ -387,6 +387,8 @@ def test_a_long_run_between_the_marks_of_a_key_is_hidden_and_the_words_stay():
         assert redact(f"{begin}\n{far}{run}\n{end}") == f"{mark}\n{far}{mark}\n{mark}"
         text = f"the mark '{begin}' starts one\n{far}{run}"
         assert redact(text) == through(text, iter(lambda: 1, 0)) == text
+    path = "/home/ann/Documents/projects/analysis/keys/server"  # as long as a line of a key, and of the same signs
+    assert redact(f"{begin!r}; open('{path}.pem')") == f"'{mark}'; open('{mark}.pem')"
     text = json.dumps({"log": f"line: {begin}\nline: {made(64)}\nline: {end}"})
     assert json.loads(redact(text)) == {"log": f"line: {mark}\nline: {mark}\nline: {mark}"}
 
