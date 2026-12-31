@@ -279,7 +279,7 @@ def test_listings_print_as_a_table():
     assert [line.split()[-3:] for line in lines[1:]] == [["fake/scripted", "done", x] for x in ("yes", "no")]
     assert all(row["file"].is_file() and row["created"] for row in _store.sessions())
     for rows in (_store.sessions(), providers(), agents(), turns(s.notebook)):
-        assert all(len(line) <= 100 for line in repr(rows).splitlines())
+        assert all(len(line) <= 95 for line in repr(rows).splitlines())
     s("More", model=fake("ok"), background=True)
     assert repr(_store.jobs()).splitlines()[0].split() == ["kind", "id", "name", "status"]
     s.wait()

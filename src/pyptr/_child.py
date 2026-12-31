@@ -318,7 +318,7 @@ def fence(folders: tuple[str, ...]) -> Any:
     known = _gate.table()
     programs = {*known["shells"], *known["managers"]}
     # the gate tells what these write; awk is read here, and what `find` starts comes on its own
-    seen = {*_AWKS, "find", *known["delete"], *known["move"], *known["copy"], *known["change"]}
+    seen = {*_AWKS, "find", "sort", *known["delete"], *known["move"], *known["copy"], *known["change"]}
 
     def outside(path: str) -> bool:
         return not _gate.is_inside(path, folders) and not _gate._DEVICE.match(path)

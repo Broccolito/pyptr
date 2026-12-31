@@ -116,7 +116,7 @@ def test_a_listing_prints_as_a_table_without_control_codes():
     assert repr(rows) == "name  on   note\na     yes\nlong  no   x [31m y"
     rows.footer = "and 3 more"
     assert repr(rows).endswith("\nand 3 more") and repr(Listing()) == "(none)" and rows[0]["on"] is True
-    assert len(repr(Listing([{"text": "x" * 500}])).split("\n")[1]) == 100
+    assert len(repr(Listing([{"text": "x" * 500}])).split("\n")[1]) == 95
 
 
 def test_the_rows_of_a_listing_fit_and_the_items_stay_whole():
@@ -133,11 +133,12 @@ def test_the_rows_of_a_listing_fit_and_the_items_stay_whole():
     other = dict(reversed(row.items())) | {"title": "Go on", "updated": None}  # its keys come in another order
     rows = Listing([row, other])
     assert repr(rows).splitlines() == [
-        "id           updated            title                  turns  model                      status",
-        "sd9aa4506a7  2026-12-31T20:30Z  Look at the plate an…  1      anthropic/claude-opus-5-5  interrupted",
-        "sd9aa4506a7                     Go on                  1      anthropic/claude-opus-5-5  interrupted",
+        "id           updated            title              turns  model                     status",
+        "sd9aa4506a7  2026-12-31T20:30Z  Look at the plat…  1      anthropic/claude-opus-5…  interrupted",
+        "sd9aa4506a7                     Go on              1      anthropic/claude-opus-5…  interrupted",
     ]
     assert rows[0] is row and row["title"].endswith(" with t") and row["updated"].endswith(":44Z")
-    agent = {"name": "qc", "description": "word " * 40, "tools": "read, " * 20, "path": "/home/ada/agents/qc.md"}
-    widest = max(repr(Listing([agent])).splitlines(), key=len)
-    assert len(widest) == 100 and widest.endswith("  qc.md")
+    name, noisy = "bioinformatics-pipeline-reviewer", 0.1 + 0.2
+    agent = {"name": name, "description": "word " * 40, "tools": "read, " * 20, "path": "/agents/qc.md", "cost": noisy}
+    line = repr(Listing([agent])).splitlines()[1]  # the name, which a person types, is not cut
+    assert len(line) == 94 and line.startswith(f"{name}  word") and line.endswith("  qc.md  0.3")

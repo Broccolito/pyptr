@@ -17,7 +17,7 @@ from .._errors import ConfigError, PyptrError
 from .._gateway import peter
 from .._registry import Command
 from .._types import Block, Image, Message, Text, Tool, ToolCall, Usage, to_json
-from .._undo import RewindReport
+from .._undo import SAMPLED_TEXT, RewindReport
 from .grammar import counted, known, uncounted
 from .markdown import WIDTH
 
@@ -174,11 +174,14 @@ def _plan(chat: Chat, args: str) -> Any:
 @_command("permissions", "Show the rules; /permissions allow write(out/**)")
 def _permissions(chat: Chat, args: str) -> Any:
     action, _, rule = args.partition(" ")
+    before = _gate.permissions()
     if not args:
-        return _gate.permissions()
+        return before
     if action not in ("allow", "ask", "deny", "remove") or not rule.strip():
         return "Usage: /permissions [allow|ask|deny|remove <rule>]"
-    _gate.permissions(**{action: rule}, scope="session")
+    now = _gate.permissions(**{action: rule}, scope="session")
+    if action == "remove" and now == before:
+        return f"There is no rule {rule.strip()} for this process.\n{now}"
     done = "Removed" if action == "remove" else f"Added {action} rule"
     return f"{done} {rule.strip()} for this process."
 
@@ -212,8 +215,8 @@ def _last_text(message: Message) -> str:
     return next((block.text for block in reversed(message.content) if isinstance(block, Text)), "")
 
 
-def _back(chat: Chat, keep: int, *, code: bool = True, talk: bool = True) -> RewindReport | None:
-    """Keep this many turns and undo the later ones. None when nothing was undone."""
+def _back(chat: Chat, keep: int, *, code: bool = True, talk: bool = True) -> str | None:
+    """Keep this many turns and undo the later ones. What to say about it, or None when nothing was undone."""
     session, places = chat.session, chat.session.checkpoints.places
     session.check_free()
     points = [point for point in session.checkpoints.list() if places[point["id"]] > session._starts[keep]]
@@ -222,11 +225,13 @@ def _back(chat: Chat, keep: int, *, code: bool = True, talk: bool = True) -> Rew
         if chat.ask("Undo the rest?", ["undo", "cancel"]) != "undo":
             return None
     report = session.rewind(keep, conversation=talk, workspace=code)
-    return report if talk or report.checkpoints or report.not_restored else None
+    return _said("Undone", report) if talk or report.checkpoints or report.not_restored else None
 
 
-def _said(report: RewindReport) -> str:
-    return f"Undone, in part:\n{report}" if report.not_restored else "Undone."
+def _said(done: str, report: RewindReport) -> str:
+    """What to say about it: what was not put back, or else where a change by the person may have been missed."""
+    unsure = [f"{item}: {how}" for item, how in report.restored.items() if SAMPLED_TEXT in how]
+    return f"{done}, in part:\n{report}" if report.not_restored else "\n".join([f"{done}.", *unsure])
 
 
 @_command("undo", "Undo the last turn: objects, files and conversation")
@@ -235,8 +240,8 @@ def _undo(chat: Chat, args: str) -> str:
     if not turn:
         return "Nothing to undo."
     prompt = " ".join(_prompt_of(chat.session, turn).split())
-    report = _back(chat, turn - 1)
-    return "Nothing was undone." if report is None else f"{_said(report)}\nThe prompt was: {prompt}"
+    said = _back(chat, turn - 1)
+    return f"{said}\nThe prompt was: {prompt}" if said else "Nothing was undone."
 
 
 @_command("retry", "Undo the last turn and send its prompt again")
@@ -245,11 +250,10 @@ def _retry(chat: Chat, args: str) -> str | None:
     if not turn:
         return "There is no answer to retry."
     asked = session.messages[session._starts[turn - 1]]
-    report = _back(chat, turn - 1)
-    if report is None:
+    if not (said := _back(chat, turn - 1)):
         return "Nothing was undone."
-    if report.not_restored:
-        chat.print(_said(report))
+    if said != "Undone.":
+        chat.print(said)
     session.state["ran"] = session.state.get("told", {}).get(turn, []) + session.state.get("ran", [])
     chat.prompt(_last_text(asked), [block for block in asked.content if isinstance(block, Image)])
     return None
@@ -260,8 +264,7 @@ def _redo(chat: Chat, args: str) -> str:
     chat.session.check_free()
     if not chat.session._undone:
         return "Nothing to redo."
-    report = chat.session.redo()
-    return f"Done again, in part:\n{report}" if report.not_restored else "Done again."
+    return _said("Done again", chat.session.redo())
 
 
 @_command("rewind", "Keep turns 1 to k: /rewind 2; alone, choose the turn")
@@ -286,8 +289,7 @@ def _rewind(chat: Chat, args: str) -> str:
         what = chat.ask("What goes back?", ["both", "conversation", "code", "never mind"])
         if what not in ("both", "conversation", "code"):
             return "Nothing was undone."
-    report = _back(chat, kept, code=what != "conversation", talk=what != "code")
-    return "Nothing was undone." if report is None else _said(report)
+    return _back(chat, kept, code=what != "conversation", talk=what != "code") or "Nothing was undone."
 
 
 @_command("checkpoints", "The calls that can be undone, and what each changed")

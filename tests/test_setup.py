@@ -1030,3 +1030,10 @@ def test_a_key_of_this_process_reaches_a_child(web):
         assert _auth.child_keys("openai") == {"OPENAI_API_KEY": OLD}
     finally:
         del os.environ["OPENAI_API_KEY"]
+
+
+@pytest.mark.parametrize("path", [".env", "~nosuchuser/lab.env"])
+def test_load_env_of_a_link_to_itself_or_a_home_that_is_not_there(isolated, path):
+    (isolated / ".env").symlink_to(".env")
+    with pytest.raises(ConfigError, match="There is no file"):
+        _setup.load_env(path)

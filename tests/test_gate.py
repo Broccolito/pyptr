@@ -916,6 +916,7 @@ READING += [
     "# don't\ncat .env # it's",
 ]
 READING += ["cat a.txt | tee x\ncat .env", "cat .env | wc -c", "false || cat .env"]
+READING += ["cp --target deploy .env", "mv --target-dir deploy .env", "install --target=deploy a.txt .env"]
 NAMING = """
 ls -a | grep .env | find . -name .env | find . -name .env -exec ls -l {} ; | find . -name .env -exec rm {} ;
 find . -name '*.py' -exec cat {} + | cat .{a,b} | echo {a,b} | cat a.txt # .env | echo $((1+2)) | chmod 600 .env
@@ -2639,7 +2640,14 @@ WRITES_RAW = [
     "mv -t . data/raw/p.csv",
     "install -m 644 a.txt data/raw/p.csv",
     "install -t data/raw a.txt",
+    "install -gstaff a.txt data/raw/p.csv",
+    "install -Doroot -m644 a.txt data/raw/p.csv",
+    "install -gstaff -vtdata/raw a.txt",
+    "cp --target data/raw a.txt",
+    "ln --target-dir=data/raw a.txt",
     "gunzip -f data/raw/p.csv.gz",
+    "bunzip2 -f data/raw/p.csv.bz2",
+    "unxz data/raw/p.csv.xz",
     "zstd --rm data/raw/p.csv -o p.zst",
     "gunzip -c p.csv.gz > data/raw/p.csv",
     "xz -Ccrc32 data/raw/p.csv",
@@ -2676,6 +2684,8 @@ READS_ONLY = [
     "gzip -l data/raw/p.csv.gz",
     "gzip --test data/raw/p.csv.gz",
     "bzip2 -dkc data/raw/p.csv.bz2",
+    "bunzip2 -c data/raw/p.csv.bz2",
+    "unxz --list data/raw/p.csv.xz",
     "xz --decompress --stdout data/raw/p.csv.xz",
     "zstd -dcT0 data/raw/p.csv.zst",
     "zcat data/raw/p.csv.gz",
@@ -3141,6 +3151,42 @@ def test_a_delete_is_seen_behind_wrappers_options_and_variables(command, box, mo
     monkeypatch.setenv("TMPDIR", str(box.parent / "tmp"))
     monkeypatch.setenv("PWD", str(box))
     assert check_command(command, guard()).action == "ask"
+
+
+HERE = ("$PWD", "${PWD}", '"$PWD"', "~+", "$(pwd)", '"$(pwd)"', "`pwd`")  # the folder of a shell
+BEFORE = ("$OLDPWD", "${OLDPWD}", "~-")
+
+
+@posix
+def test_a_command_names_the_folder_it_runs_in_and_not_that_of_python(raw, monkeypatch):
+    """The two differ after os.chdir(), with cwd=, and in a kernel from its start."""
+    monkeypatch.setenv("PWD", str(raw))
+    monkeypatch.setenv("OLDPWD", os.path.abspath("../other"))
+    commands = [f"cd ../other && rm {name}/data.csv" for name in HERE]
+    commands += [f"rm {name}/data.csv" for name in BEFORE] + ["rm -r ~-", "mv ~-/data.csv .", "cd ~-; rm data.csv"]
+    commands += ["cd - && rm data.csv", "cd ../other; cd ..; rm $OLDPWD/data.csv", "cd data; rm ${OLDPWD%/*}/other/a"]
+    commands += ["X=../other; rm $X/data.csv", "X=$PWD/..; rm $X/other/data.csv", "PWD=../other; rm $PWD/data.csv"]
+    commands += ["sh -c 'cd ../other; rm $PWD/data.csv'", "(cd ../other; rm $PWD/data.csv)", "rm `ls`", 'rm "`ls`"']
+    assert {command: check_command(command, guard()).action for command in commands} == dict.fromkeys(commands, "ask")
+    for name in HERE:
+        assert check_command(f"rm {name}/data.csv", guard(), cwd="../other").action == "ask", name
+        assert check_command(f"cd data; rm {name}/raw/p.csv", guard()).action == "allow", name
+    commands = ["cd data; rm ~-/a.txt", "cd ../other; cd $OLDPWD; rm a.txt", "(cd ../other); rm $PWD/a.txt"]
+    for command in (*commands, "cd ../other; eval 'cd -'; rm a.txt", "sh -c 'cd data; rm $OLDPWD/a.txt'"):
+        assert check_command(command, guard()).action == "allow", command
+    code = "import subprocess; subprocess.run('rm $PWD/data.csv', shell=True, cwd='../other')"
+    assert outcome(run(code)) == "ask" and Path("../other/data.csv").exists()
+
+
+@posix
+def test_a_write_rule_knows_the_folder_of_the_shell(raw, monkeypatch):
+    monkeypatch.setenv("PWD", os.path.abspath("../other"))
+    monkeypatch.delenv("OLDPWD", raising=False)
+    g = guard("yolo", rules=[("write(data/raw/**)", "deny")])
+    commands = [f"echo 9 > {name}/data/raw/p.csv" for name in HERE]
+    commands += [f"cd data && sed -i '' s/1/9/ {name}/raw/p.csv" for name in HERE]
+    commands += [f"cd data; dd if=a.txt of={name}/data/raw/p.csv" for name in BEFORE]
+    assert {command: check_command(command, g).action for command in commands} == dict.fromkeys(commands, "deny")
 
 
 @posix

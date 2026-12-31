@@ -311,6 +311,7 @@ def test_a_cut_private_key_is_still_hidden():
 FORMS = (
     *("  3 | {}", "(3, '{}')", "['{}']", "3,{}", "web-1  | {}", "{{'{}'}}", "3. {}", "{} 64"),  # print() and logs
     *(" * {}", "% {}", "-- {}", "-{}", "!! {}"),  # comments, and a line that a commit removed
+    *("line: {}", "2026-12-31 10:00:00,123 INFO root: {}", "line = '{}'", '{{"line": "{}", "n": 3}}'),
     *("| {} |", "  3 | {}    +", "3 & {} \\\\", "│ 3   ┆ {} │", "3  {}...", "<th>3</th>\n <td>{}</td>"),  # tables
 )
 
@@ -354,9 +355,8 @@ def test_a_private_key_is_hidden_with_what_stands_around_its_lines():
         "important = 40 + 2",
         "characteristically = 40 + 2 + 3",
         "confirmedInfections = 1200",
-        f"sha1 = '{made(40)}'",
+        f"md5 = '{made(39)}'",
         "Note: the value\nimportant = 40",
-        f"sha = '{made(64)}'\nprint(sha, important)",
         "",
     ],
 )
@@ -368,6 +368,26 @@ def test_what_is_no_key_stays_between_the_marks_of_one(isolated, between):
     (isolated / "a.py").write_text(text)
     scrub(isolated / "a.py", write=True)
     assert (isolated / "a.py").read_text() == clean == redact(text) == through(text, iter(lambda: 3, 0))
+
+
+def test_a_long_run_between_the_marks_of_a_key_is_hidden_and_the_words_stay():
+    begin, end, mark = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----", "[secret:private-key]"
+    far = "word " * 100
+    for run in (made(40), made(64), made(38) + "=="):
+        for text in (
+            f"print('{begin}')\nsha = '{run}'\nn = 40\nprint('{end}')",
+            f"line: {begin}\nline: {run}\nline: {run}\nn = 40",  # cut
+            f"{begin}\n{run}\n{run}\n[INFO] still there\n{run}\n{end}",
+        ):
+            hidden = text.replace(f"{begin}\n{run}\n{run}", begin)
+            for part in (begin, run, end):
+                hidden = hidden.replace(part, mark)
+            assert redact(text) == through(text, iter(lambda: 1, 0)) == hidden
+        assert redact(f"{begin}\n{far}{run}\n{end}") == f"{mark}\n{far}{mark}\n{mark}"
+        text = f"the mark '{begin}' starts one\n{far}{run}"
+        assert redact(text) == through(text, iter(lambda: 1, 0)) == text
+    text = json.dumps({"log": f"line: {begin}\nline: {made(64)}\nline: {end}"})
+    assert json.loads(redact(text)) == {"log": f"line: {mark}\nline: {mark}\nline: {mark}"}
 
 
 def test_stream_goes_on_after_the_first_line_of_a_key():
@@ -387,6 +407,8 @@ def test_hostile_text_takes_linear_time():
         head + ("a" * 9 + " ") * 9000,
         head + "<a " * 9000,
         head + "Ab-" * 30000,
+        (head + ("a" * 39 + " ") * 10) * 500,
+        head + "-" * 60000,
         "KEY" * 15000,
         "a." * 25000,
         "Bearer " * 7000,

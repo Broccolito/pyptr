@@ -54,7 +54,7 @@ session with `session.mode = "manual"`, and for good with `pyptr.config(mode="ma
 | What the agent does | `plan` | `manual` | `edits` | `auto` | `yolo` |
 |---|---|---|---|---|---|
 | Run code that only reads, or that assigns a new name | runs | runs | runs | runs | runs |
-| Read a file outside the project | refused | asks | asks | runs | runs |
+| Read a file outside the project, other than with a [shell command that only reads](#not-a-sandbox) | refused | asks | asks | runs | runs |
 | Use the `write` or `edit` tool inside the project | refused | asks | runs | runs | runs |
 | Change an object, write a file, delete a file of the project, start a program or connect | refused | asks | asks | runs | runs |
 | Read a secret | refused | asks | asks | asks | runs |
@@ -370,13 +370,14 @@ What the check cannot see:
   `multiprocessing` worker that was not forked. `grep -r KEY .` and `tar` read `.env` without a question. A second
   Python cannot change what pyptr stores as long as it keeps the variable `PYPTR_AGENT` that pyptr gives it.
 - **The lists of `plan` and `manual`.** They run without a question the commands and calls on a list of those that
-  usually only read. A variable or a script that makes a reading program write or run another
-  (`GIT_EXTERNAL_DIFF=... git diff`, sed's `w` command), a call that writes into an object passed by position
-  (`np.sqrt(d, d)`), or a listed name on an object of another kind (`.filter`, `pandas.read_sql` with a statement that
-  changes) can change something. A change of one of your objects is reported after the call. A rule for a git command
-  also covers it with git's own options before the command.
+  usually only read. Such a command also reads files outside the project: `cat ../notes.txt`. A variable or a script
+  that makes a reading program write or run another (`GIT_EXTERNAL_DIFF=... git diff`, sed's `w` command), a call that
+  writes into an object passed by position (`np.sqrt(d, d)`), or a listed name on an object of another kind (`.filter`,
+  `pandas.read_sql` with a statement that changes) can change something. A change of one of your objects is reported
+  after the call. A rule for a git command also covers it with git's own options before the command.
 - **Wrappers, links and folders.** `env -C` and `env -S` are not opened. A command is read before it starts, so a link
-  that it makes itself is not followed: `ln -s /data l; rm l/old.csv` deletes in `/data` without a question. A rule for a
+  that it makes itself is not followed: `ln -s /data l; rm l/old.csv` deletes in `/data` without a question. A `cd` that
+  fails is taken as done, so `cd absent; rm ../x.csv` deletes a file beside the project without a question. A rule for a
   file does not reach a program that takes a folder above it (`grep -r x data`, `cp -r data bak`, `chmod -R 700 data`),
   nor a file that was moved first.
 - **Hosts of git.** In a command, a `net()` rule sees the host of an address with `://` and the hosts given to a network
@@ -478,11 +479,12 @@ secret environment variable directly is refused, `peter.sh()` does not pass them
 a session file is searched for known values, which become `[secret:NAME]`. The known values are those of environment
 variables with a secret-looking name and of keys you stored with pyptr, together with their URL, JSON and one-line base64
 forms. A key in the system's keyring becomes known when it is first used. Texts in the format of a key are replaced too,
-whatever their value: private key blocks; keys that start with `sk-`, as those of Anthropic and OpenAI do; keys of
-Google, GitHub, Slack, Hugging Face, Groq, xAI, Cerebras, Fireworks, Together and the Vercel gateway; AWS access key ids;
-web tokens (JWT); `Bearer` and `Basic` headers; passwords in addresses; and values after an upper-case name such as
-`API_KEY=`. A key of another service is known only by its value, so keep it in the environment or store it with pyptr.
-Of a known value longer than 4,000 characters, the start and the end can be seen in the description of an object.
+whatever their value: private key blocks, also with other text around each line (a last line under 40 characters then
+stays); keys that start with `sk-`, as those of Anthropic and OpenAI do; keys of Google, GitHub, Slack, Hugging Face,
+Groq, xAI, Cerebras, Fireworks, Together and the Vercel gateway; AWS access key ids; web tokens (JWT); `Bearer` and
+`Basic` headers; passwords in addresses; and values after an upper-case name such as `API_KEY=`. A key of another
+service is known only by its value, so keep it in the environment or store it with pyptr. Of a known value longer than
+4,000 characters, the start and the end can be seen in the description of an object.
 
 ```python
 pyptr.redact("Authorization: Bearer abcdef0123456789abcdef")

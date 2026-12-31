@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin
 from . import _config, _providers
 from ._errors import ConfigError, NoAnswerError, ProviderError, ReplayError, SetupError, warn
 from ._providers import _catalog, _http
+from ._providers.fake import Fake
 from ._redact import _replace, _scan_environment, redact
 from ._text import json_in
 from ._types import Delta, Image, Message, ModelInfo, Provider, Request, Text, Usage
@@ -1127,7 +1128,8 @@ def _answers(
         if session is not None and len(misses) > 1:
             text = f"System 1 {route.ref}: {waiting:,} inputs to judge ({len(misses):,} requests)."
             session.emit("notice", text=text, level="info")
-        known |= _at_once(one, misses, 1 if route.on_ollama else _config.get("s1_max_active"))
+        in_turn = route.on_ollama or (isinstance(provider, Fake) and len(provider.script) > 1)  # its list is in order
+        known |= _at_once(one, misses, 1 if in_turn else _config.get("s1_max_active"))
     meta = {
         "ref": route.ref,
         "model": ", ".join(sorted(versions)) or name,

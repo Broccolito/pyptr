@@ -549,7 +549,13 @@ _STREAM = re.compile(  # the 2 of 2>, and comments
     r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<![^\s;&|(])(?<!\\\s)(?:\d+(?=[<>])|\#[^\n]*)""", re.DOTALL
 )
 _QUOTED_SIGNS = re.compile(r"""^(?:\\|(['"]))([();<>|&`]+)(?(1)\1)$""")
-_SUBSTITUTED = re.compile(r"(?<!\\)\$\((?!\()((?:[^()]|\([^()]*\))*)(?:\)|$)|(?<!\\)`([^`]*)`")  # $(command)
+_SUBSTITUTED = re.compile(r"(?<!\\)\$\((?!\()((?:[^()]|\([^()]*\))*)(?:\)|$)")  # $(command)
+_SPELLINGS = {  # of a line written on two, of $(command), and of the folder and the one before it
+    r"(?<=\s)\\\n": " ",
+    r"(?<!\\)`([^`]*)`": r"$(\1)",
+    r"\$\(pwd\)|(?<=[\s=<>])~\+(?![^/\s;&|)'\"])": "$PWD",
+    r"(?:(?<=[\s=<>])~|(?<=\bcd ))-(?![^/\s;&|)'\"])": "$OLDPWD",
+}
 _INTERPRETER = re.compile(r"python[\d.]*|uvx?|rscript|julia|node|ruby|(ba|z)?sh")
 _HERE_TEXT = re.compile(
     r"^([^\n]*?)<<-?\s*(['\"]?)(\w+)\2([^\n]*)\n((?:.*?\n)??)[ \t]*\3[ \t]*$", re.DOTALL | re.MULTILINE
@@ -568,11 +574,7 @@ def _without_text(here: re.Match[str]) -> str:
     """A command without the text that follows it, unless a shell reads that. The commands inside the text stay."""
     if _program_in(f"{here[1]} {here[4].partition('|')[2]}", table()["shells"]):  # sh <<E, or cat <<E | sh
         return here[0]
-    return " ; ".join([here[1] + here[4], *([] if here[2] else _substituted(here[5]))])
-
-
-def _substituted(text: str) -> list[str]:
-    return [a or b for a, b in _SUBSTITUTED.findall(text)]
+    return " ; ".join([here[1] + here[4], *([] if here[2] else _SUBSTITUTED.findall(here[5]))])
 
 
 def simple_commands(command: str | Sequence[str], cwd: str) -> Generator[_Simple, None, str]:
@@ -580,7 +582,8 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Generator[_Simple
     if not isinstance(command, str):
         yield from _opened([str(word) for word in command], cwd, [])
         return cwd
-    command = re.sub(r"(?<=\s)\\\n", " ", command)  # one line, written on two
+    for other, usual in _SPELLINGS.items():
+        command = re.sub(other, usual, command)
     command = _HERE_TEXT.sub(_without_text, command)
     # a quoted operator such as the `\(` of `find` is a word: the mark keeps it from the operators below
     command = _STREAM.sub(lambda m: _QUOTED_SIGNS.sub("'\0\\2'", m[1] or ""), command).replace("\n", " ; ")
@@ -594,7 +597,7 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Generator[_Simple
         tokens = re.sub(r"([;&|<>()`]+)", r" \1 ", command).split()
     words: list[str] = []
     writes: list[str] = []
-    ahead, before, outer, said = "", cwd, [], ""
+    ahead, before, outer, said = "", "$OLDPWD", [], ""
     assigned: set[str] = set()  # the shell gives these variables another value than this process has
     for token in [*tokens, ";"]:
         if token and not set(token) - set("();<>|&`"):
@@ -609,7 +612,6 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Generator[_Simple
                 if program_of(words) in ("cd", "pushd", "popd"):
                     to = words[-1] if len(words) > 1 else "~" if words[0] == "cd" else "-"
                     cwd, before = before if to == "-" else real_path(_joined(cwd, to)), cwd
-                    assigned |= {"PWD", "OLDPWD"}
                 words, writes = [], []
             for sign in token:  # what a subshell does to the folder ends with it
                 if sign == "(":
@@ -617,11 +619,11 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Generator[_Simple
                 elif sign == ")" and outer:
                     cwd = outer.pop()
             continue
-        token = token.replace("\0", "")
-        token = _VARIABLE.sub(lambda m: "$" if (m[1] or m[2]) in assigned else m[0], token)  # noqa: B023
+        token = re.sub(r"\$(OLDPWD\b|\{OLDPWD\})", lambda _: before, token.replace("\0", ""))  # noqa: B023
+        token = _VARIABLE.sub(lambda m: "$" if (m[1] or m[2]) in assigned else m[0], token)
         if found := re.match(r"(\w+)=", token):
             assigned.add(found[1])
-        for inner in _substituted(token):
+        for inner in _SUBSTITUTED.findall(token):
             yield from simple_commands(inner, cwd)
         said = token if ahead == "<<<" else said
         if ahead:
@@ -722,9 +724,14 @@ def program_of(words: Sequence[str]) -> str:
     return os.path.basename(words[0].replace("\\", "/")).lower().removesuffix(".exe") if words else ""
 
 
+def expanded(cwd: str, word: str) -> str:
+    """A word with the values of its variables. The `$PWD` of a shell is the folder it runs in, not Python's."""
+    return os.path.expandvars(os.path.expanduser(re.sub(r"\$(PWD\b|\{PWD\})", lambda _: cwd, word)))
+
+
 def _joined(cwd: str, word: str) -> str:
     """The path a word of a command names. A final `*` stands for the folder's content, so for the folder."""
-    path = os.path.expandvars(os.path.expanduser(word.removeprefix("file://")))
+    path = expanded(cwd, word.removeprefix("file://"))
     whole = path.rpartition("/")[2] in ("*", "**")
     return os.path.join(cwd, path.rstrip("*") if whole else path)
 
@@ -848,8 +855,7 @@ def _secrets_read(name: str, rest: list[str], folder: str, guard: Guard) -> Iter
         if (option == "-i" and name in known["network"]) or option == "--exclude" or word.startswith("--exclude"):
             continue  # ssh reads it for itself, and the others pass over it
         for part in {x for whole in islice(_braces(word), 100) for x in (whole, *re.split(r"^-\w|[=:@]", whole))}:
-            part = re.sub(r"\$(PWD\b|\{PWD\})", lambda _: folder, part).removesuffix("/_")  # `/_`: what `find` finds
-            part = os.path.expandvars(os.path.expanduser(part))
+            part = expanded(folder, part.removesuffix("/_"))  # `/_`: what `find` finds
             matches = glob.iglob(os.path.join(glob.escape(folder), part)) if re.search(r"[*?[]", part) else ()
             with suppress(ValueError):  # it is no path
                 for file in (os.path.join(folder, part), *islice(matches, 1000)):
@@ -927,7 +933,7 @@ def _into(name: str, rest: list[str]) -> list[str]:
 
 
 def _option(word: str, option: str) -> re.Match[str] | None:
-    """The option in a word, with what the word gives it: --output=x, of=x, -ox and -sox."""
+    """The option, which may be a pattern, in a word, with what the word gives it: --output=x, of=x, -ox and -sox."""
     short = re.fullmatch("-.", option)
     return re.fullmatch(rf"-\w*?{option[1]}(.*)" if short else rf"{option}(?:=(.*))?", word, re.DOTALL)
 

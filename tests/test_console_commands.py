@@ -20,11 +20,13 @@ from pyptr._console.complete import TriggerCompleter, triggered
 from pyptr._console.grammar import mentions
 from pyptr._errors import ConfigError, ProviderError, SetupError
 from pyptr._gateway import peter
-from pyptr._notebook import record
+from pyptr._notebook import export, record
 from pyptr._providers.fake import fake
 from pyptr._redact import register_secret
+from pyptr._replaying import replay
 from pyptr._session import new_session
 from pyptr._types import Image, ModelInfo, Usage
+from pyptr._undo import SAMPLED_TEXT
 
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
@@ -209,6 +211,9 @@ def test_permissions(chat):
     assert "python(fn:os.remove)" in c.type("/permissions")
     assert "Allow python?" not in c.type("remove it") and c.session.status == "done"
     assert "Removed python(fn:os.remove)" in c.type("/permissions remove python(fn:os.remove)")
+    c.type("/permissions allow write(./a.csv)")
+    text = "  There is no rule write(a.csv) for this process.\n  allow write(./a.csv)  [session]\n"
+    assert c.type("/permissions remove write(a.csv)") == text
     assert "Usage: /permissions" in c.type("/permissions grant x") and "Usage" in c.type("/permissions allow")
     assert "error: " in c.type("/permissions allow nonsense(")
 
@@ -278,6 +283,29 @@ def test_nothing_to_undo_leaves_nothing_to_redo(chat):
     assert c.session.ns["y"] == 2
 
 
+@pytest.mark.parametrize("name", ["a.ipynb", "a.py", "a.qmd"])
+def test_an_undo_leaves_the_persons_own_code_in_the_recordings(chat, isolated, name):
+    """It stays done. What it did with an object that is gone now fails, and the rest runs all the same."""
+    record(name)
+    c = chat([python("ic50 = 4.33"), "Fitted.", python("total = extra + 1"), "Added."])
+    for typed in ("fit", "!extra = 41", "!round(ic50, 1)", "!1 / 0"):
+        c.type(typed)
+    files = [isolated / name, c.session.notebook]
+    before = [file.read_text() for file in files]
+    c.type("/undo")
+    c.type("/redo")
+    assert [file.read_text() for file in files] == before
+    c.type("/undo")
+    c.type("add")
+    record(False)
+    for n, file in enumerate(files):
+        ns, script = {}, export(file, f"{n}.py")
+        replay(file, ns)
+        assert (ns["extra"], ns["total"]) == (41, 42) and "ic50" not in ns, file
+        exec(compile(script.read_text(), "script", "exec"), ns := {})
+        assert (ns["extra"], ns["total"]) == (41, 42) and "ic50" not in ns, file
+
+
 def test_undo_leaves_code_that_was_kept_before(chat):
     c = chat([python("x = 1"), "First.", python("x = 2"), "Second.", python("y = 5"), "Third."])
     for prompt in ("one", "two"):
@@ -291,6 +319,17 @@ def test_undo_leaves_code_that_was_kept_before(chat):
     c.type("/redo")
     c.type("/redo")
     assert c.session.ns["y"] == 5 and c.session.ns["x"] == 2 and c.session.turns == 2
+
+
+def test_undo_says_that_a_large_object_was_only_sampled(chat):
+    names = [f"n{i}" for i in range(3000)]
+    c = chat([python("names = [n.upper() for n in names]"), "Done."], ns={"names": names})
+    c.type("go")
+    c.type("!names[1501] = 'FIXED'")
+    row = f"object names: restored ({SAMPLED_TEXT})"
+    assert " ".join(c.type("/undo").split()) == f"Undone. {row} The prompt was: go"
+    assert c.session.ns["names"][1501] == "n1501"
+    assert " ".join(c.type("/redo").split()) == f"Done again. {row}" and c.session.ns["names"][1501] == "FIXED"
 
 
 def test_undo_waits_for_a_background_run(chat):

@@ -38,14 +38,15 @@ FILES_TEXT = "Files of this skill: read skill:{}/<path>."
 CUT_TEXT = "[... the rest is left out: read skill:{}/SKILL.md]"
 UNTRUSTED_TEXT = "Files of this project are used only when it is trusted: pyptr.trust()."
 EXPLAIN_TEXT = (
-    "Explain $ARGUMENTS for someone who knows Python but not this project. Inspect it in the live session first "
-    "(type(), .shape, .head(), peter.describe()) instead of guessing, keep the explanation short, and point out "
-    "anything surprising or risky."
+    "Explain ${ARGUMENTS:-the last code or answer of this session} for someone who knows Python but not this project. "
+    "Inspect it in the live session first (type(), .shape, .head(), peter.describe()) instead of guessing, keep the "
+    "explanation short, and point out anything surprising or risky."
 )
 REVIEW_TEXT = (
-    "Review $1 for ${2:-correctness, statistical validity and reproducibility}. Read the code and inspect the objects "
-    "it uses in the live session before judging; change nothing. List the problems in order of importance, each with "
-    "the line or object it concerns and a concrete fix, then say briefly what you checked and found sound."
+    "Review ${1:-the last code or answer of this session} for ${2:-correctness, statistical validity and "
+    "reproducibility}. Read the code and inspect the objects it uses in the live session before judging; change "
+    "nothing. List the problems in order of importance, each with the line or object it concerns and a concrete fix, "
+    "then say briefly what you checked and found sound."
 )
 
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
@@ -453,8 +454,8 @@ def templates() -> dict[str, Template]:
             about = text.word("description") or (first if len(first) <= 60 else first[:60] + "...")
             found.setdefault(name, Template(name, about, text.word("argument-hint"), text.body, place.source))
     for name, about, hint, body in (
-        ("explain", "Explain an object, a function or a piece of code", "<object, function or file>", EXPLAIN_TEXT),
-        ("review", "Review code or an analysis", "<file or object> [focus]", REVIEW_TEXT),
+        ("explain", "Explain an object, a function or a piece of code", "[object, function or file]", EXPLAIN_TEXT),
+        ("review", "Review code or an analysis", "[file or object] [focus]", REVIEW_TEXT),
     ):
         found.setdefault(name, Template(name, about, hint, body, "builtin"))
     return found

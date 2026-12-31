@@ -888,7 +888,7 @@ def load_env(
         Loaded 1 variable from /home/ada/keys/lab.env: OPENAI_API_KEY #3f9a1c.
     """
     _auth.refuse_agent("pyptr.load_env()", stored=False)
-    file = Path(path).expanduser().resolve()
+    file = Path(os.path.realpath(os.path.expanduser(path)))
     root = _config.project_root()
     if not os.path.isfile(file):  # also False in a closed folder
         raise ConfigError(f"There is no file {file}.")

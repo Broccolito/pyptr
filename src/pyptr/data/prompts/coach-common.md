@@ -9,7 +9,7 @@ Read the evidence from runs of one task, and improve the coaching so that peter 
 - Prefer a skill over always-on text, and cut text to pay for any text you add.
 - Never change the shape of the result the task asks for.
 - Keeping the coaching as it is is a real answer.
-- Generalise, do not memorise: leave facts about this data out of the coaching.
+- Generalize, do not memorize: leave facts about this data out of the coaching.
 - Never tell peter to work around a rule or a denial.
 - Switch on review only when a run finished with a mistake it could have caught by looking again.
 - Add a rule only when a run shows the forbidden action, or the missing required one, and prose was not enough. Try a note or a skill first. A rule must not block valid completion or name facts about this data.

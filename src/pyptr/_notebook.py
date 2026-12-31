@@ -194,6 +194,8 @@ def _uses_peter(code: str) -> bool:
 
 def _undone(cell: Cell, why: str) -> Cell:
     """A cell of a call that was taken back or replaced: it is shown and does not run."""
+    if why == UNDONE and "by" in about(cell):  # the person's own code stays done. It may need what is gone, and fail
+        return cell | {"metadata": cell["metadata"] | {"tags": ["raises-exception"]}}
     source = cell["source"]
     text = f"{why}:\n\n{fence(source, 'python')}" if cell["cell_type"] == "code" else f"{source}\n\n*{why}.*"
     metadata = {"pyptr": about(cell) | _OFF[why]}
@@ -408,13 +410,17 @@ class _Script(_Book):
 
         def off(mark: str, body: str) -> tuple[str, str]:
             noted = _noted(mark)
-            code = noted.get("kind") in ("code", "import")
-            cell = {"id": noted["id"], "metadata": {"pyptr": noted | _OFF[why]}}
-            mark = _mark(cell | {"cell_type": "code" if code else "markdown"}, kind)
+            code, stays = noted.get("kind") in ("code", "import"), why == UNDONE and "by" in noted  # as in `_undone()`
+            if not stays:
+                cell = {"id": noted["id"], "metadata": {"pyptr": noted | _OFF[why]}}
+                mark = _mark(cell | {"cell_type": "code" if code else "markdown"}, kind)
             if code and kind == ".qmd":  # the first chunk: others are the person's
-                body = re.sub(r"^(`{3,})\{python\}", r"\1python", body, count=1, flags=re.MULTILINE)
-            elif code:
+                chunk = r"\1{python}\n#| error: true" if stays else r"\1python"
+                body = re.sub(r"^(`{3,})\{python\}(\n#\| error: true)?", chunk, body, count=1, flags=re.MULTILINE)
+            elif code and not stays:
                 body = re.sub(r"^(?!#[>~])(?=.*\S)", "#~ ", body, flags=re.MULTILINE)
+            elif code and "failed" not in noted:
+                body = f"\n{plain(body[1:], True) or body[1:]}"
             return mark, body
 
         self._change(ids, off)

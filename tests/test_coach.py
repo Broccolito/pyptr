@@ -758,6 +758,7 @@ def test_a_command_writes_only_inside_the_scratch_folder(tmp_path):
         *(f"sed -i.bak s/a/b/ {tmp_path}/keep", f"truncate -s 0 {tmp_path}/keep", f"sort /etc/hosts -o {out}"),
         *(f"dd if=/etc/hosts of={out}", f"tar cf {out} .", f"git init {out}", f"mkdir {out}", f"split job {out}"),
         *(f"awk 'BEGIN {{print 1 > \"{out}\"}}'", f"cd {tmp_path} && mkdir new", f"curl -s file:///etc/hosts -o {out}"),
+        *(f"sort -o{out} /etc/hosts", f"install -d {out} x", f"install -gstaff /etc/hosts {out}"),
     ]
     seen = []
     task = "COMMANDS:" + "\n".join(commands)
@@ -789,19 +790,14 @@ def test_the_programs_of_a_run(tmp_path):
         *("ls -l", "grep python notes.txt", "git log --author R", "echo pip", "sort a | uniq -c", "tar cf a.tar b"),
         *("cat /etc/hosts", "awk 'NR > 1 {print $1 \"|\"}' /etc/hosts", "curl https://a.b/c?d=/e -o x", "mkdir -p a/b"),
         *("cp /etc/hosts x", "git commit -m 'read/write'", "find /etc -name hosts", "tar tf a.tar > /dev/null"),
+        *("sort /etc/hosts -o x", "sort -oa/b.csv a", "install -gstaff /etc/hosts x"),
     ):
         assert judge(Op("spawn", command, str(tmp_path))) is None, command
     for command in (
         *("python3.13 x.py", "/usr/bin/env python -c 1", "R -e 1", "bash x.sh", "pip install x", "ls | xargs perl"),
         *("./x.sh", f"{script}", "cat ~/.codex/auth.json", "true && uv sync", "find . -exec node {} ;"),
         *("tar cf ../x .", "tar --directory=/opt -xf a", "git -C /opt commit", "cd /opt; git init", "split a /opt/b"),
-        *(
-            "awk '{print > \"x\"}' a",
-            "awk '{system($1)}' a",
-            "awk -f x.awk a",
-            "sort -o/opt/x a",
-            "find . -exec mkdir /opt/x ;",
-        ),
+        *("awk '{print > \"x\"}' a", "awk '{system($1)}' a", "awk -f x.awk a", "find . -exec mkdir /opt/x ;"),
         "mawk '{print > \"/opt/x\"}' a",
     ):
         assert judge(Op("spawn", command, str(tmp_path))).action == "deny", command

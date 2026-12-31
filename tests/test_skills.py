@@ -368,10 +368,12 @@ def test_templates(isolated):
     write(isolated / ".pyptr/prompts/explain.md", "\n" + "Say what it does " * 5)
     write(isolated / ".pyptr/prompts/two words.md", "Not a command")
     assert set(_skills.templates()) == {"explain", "review"}  # the project is not trusted
-    assert _skills.templates()["review"].expand("a.py") == _skills.REVIEW_TEXT.replace("$1", "a.py").replace(
-        "${2:-correctness, statistical validity and reproducibility}",
-        "correctness, statistical validity and reproducibility",
-    )
+    given = {name: template.expand("a.py") for name, template in _skills.templates().items()}
+    alone = {name: template.expand() for name, template in _skills.templates().items()}
+    assert given["review"].startswith("Review a.py for correctness, statistical validity and reproducibility. Read")
+    assert alone["review"].startswith("Review the last code or answer of this session for correctness, statistical")
+    assert given["explain"].startswith("Explain a.py for someone")
+    assert alone["explain"].startswith("Explain the last code or answer of this session for someone")
     _config.trust()
     found = _skills.templates()
     assert found["fix"][:3] == ("fix", "Fix it", "<file>") and found["fix"].expand("a.py") == "Fix a.py."

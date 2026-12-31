@@ -590,6 +590,17 @@ def test_steering_is_handed_over_and_its_receipt_not_repeated(show):
     assert "use the median" not in term.text  # the input line has shown it
 
 
+def test_a_blank_row_between_two_answers(show):
+    """A steer that came while the first one was written gets the second."""
+    term = Terminal()
+
+    def first(request):
+        term.sent.append("use the median")
+        return "The mean is 2."
+
+    assert "  The mean is 2.\n\n  The median is 3.\n" in show([first, "The median is 3."], term=term).text
+
+
 def test_a_stop_that_the_code_caught(show):
     term = Terminal()
 

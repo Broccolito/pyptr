@@ -137,7 +137,8 @@ class Places(Checkpoints):
                 if id(image.x) not in held:
                     image.label = named(image.label)
                     above.images.append(image)
-            above.missed = {named(name): why for name, why in point.missed.items()} | above.missed
+            missed = {name: why for name, why in point.missed.items() if id(mine.get(name)) not in held}
+            above.missed = {named(name): why for name, why in missed.items()} | above.missed
             above.surely = above.surely | {named(name) for name in point.surely}
         return notes
 

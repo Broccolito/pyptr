@@ -7,6 +7,7 @@ import threading
 import pytest
 
 from pyptr._errors import ConfigError
+from pyptr._gateway import peter
 from pyptr._providers import resolve
 from pyptr._providers.fake import fake
 from pyptr._types import Delta, Image, Message, Request, Text, Thinking, ToolCall, Usage
@@ -207,3 +208,8 @@ def test_text_of_any_kind_comes_back_whole():
     for text in ("", " ", "\n\n", "a\u2028b\x00c \ud83d end", "\u00e9\u4e2d\U0001f600 " * 1000):
         deltas, message = ask(fake(text))
         assert "".join(d.text for d in deltas) == message.text == text
+
+
+def test_a_list_of_decisions_goes_to_the_inputs_in_order(isolated):
+    chances = [i / 100 for i in range(100)]
+    assert peter("Is it?", range(100), model=fake(chances, kind="decision")).prob == chances

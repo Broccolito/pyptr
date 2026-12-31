@@ -131,7 +131,8 @@ The file is written while the session runs, one cell at a time. Open it in Jupyt
 all its cells: the code is plain Python and does not need pyptr, unless the agent's own code called
 `peter`. Jupyter hides folders whose name begins with a dot, so start it on the file itself, as in
 `jupyter lab .pyptr/sessions/<name>.ipynb`, or record into a file of your own with
-`pyptr.record("name.ipynb")`.
+`pyptr.record("name.ipynb")`. Both editors look for a relative path such as `growth.csv` beside the
+notebook: when the code reads one, first copy the notebook to the folder where Python ran.
 
 | What happened | In the notebook |
 |---|---|
@@ -154,7 +155,8 @@ A recording names your model, the times, the calling script and the prompts of s
 whatever the code printed. Read it before you share it, and share the `.ipynb`, not the `.jsonl` of a
 session, which holds the full path of your folder and facts about your computer.
 
-`peter(..., name="growth")` names a session, which makes it easy to find in `pyptr.sessions()`.
+`pyptr.sessions()` lists the sessions with the start of their first prompt. The name that `peter(..., name="growth")`
+gives a session is in `repr(session)` and, while it runs in the background, in `pyptr.jobs()`, not in that list.
 `pyptr.recordings()` lists the notebooks of the project, newest first. The agent can search them too:
 it knows where its own notebook is, so it finds details that a [compaction](tokens.md) left out.
 

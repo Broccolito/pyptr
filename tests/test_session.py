@@ -738,6 +738,23 @@ def test_rewind_restores_what_a_member_of_a_team_changed_in_place(monkeypatch):
     assert xs == [1, 6] and d == {"a": 0, "b": 2, "c": 3}
 
 
+@pytest.mark.parametrize("ask", ["peter('sub')", "pyptr.parallel(['sub'])"])
+def test_what_the_parent_kept_is_not_named_because_the_sub_agent_could_not_foresee_it(ask):
+    """A function of the person changes `d`, which the code of the sub-agent does not name."""
+    ns = {"d": (d := {"n": 0}), "pyptr": pyptr}
+    exec("def hidden(name): d[name] = 1", ns)
+
+    def script(request):
+        done = request.messages[-1].role == "tool"
+        sub = request.messages[0].content[-1].text == "sub"
+        return "ok" if done else code("hidden('hidden')" if sub else f"d['before'] = 1\n{ask}\nd['after'] = 1")
+
+    s = peter("go", ns=ns, model=fake(script), mode="yolo")
+    assert d == {"n": 0, "before": 1, "hidden": 1, "after": 1}
+    report = s.rewind(-1)
+    assert d == {"n": 0} and not report.not_restored and "object d" in report.restored
+
+
 def test_the_parent_restores_what_it_had_before_the_sub_agent():
     xs = [1]
     s = with_a_sub_agent({"xs": xs}, "xs.append(5)", before="xs.append(2)", after="xs.append(3)")
