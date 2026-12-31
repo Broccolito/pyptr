@@ -828,7 +828,7 @@ class NotebookUI(PlainUI):  # Shows one run in a cell
 class Stopped(KeyboardInterrupt):  # The person ended the run
 def ui(session: Session) -> NotebookUI | None  # The front end for a call that runs in a cell of an ipykernel notebook, else None
 def shown(session: Session) -> bool  # Whether the cell that runs now already showed the session's answer while it arrived
-def chat(session: Session) -> Session | None  # `peter()` in a cell: one question after the other in the input box, until an empty one
+def chat(session: Session) -> Session | None  # `peter()` in a cell: one question after the other in the input box, until an empty one or /exit
 def go_on_with(session: Session) -> None  # The next `%peter` goes on with this session: the person resumed it, or its last turn comes from a recording
 def load_ipython_extension(ipython: Any) -> None  # Register `%peter` and `%%peter`
 ```
@@ -918,7 +918,8 @@ def artifacts(id: str | None = None, *, open: bool = False, stop: bool = False, 
 
 ## 4. Public API
 
-`pyptr.__all__`, with the owner. Session methods are in section 3.
+`pyptr.__all__`, with the owner. Session methods are in section 3. Public are those that the reference
+pages list; the others are interfaces between units and can change.
 
 | Name | Owner | Name | Owner |
 |---|---|---|---|

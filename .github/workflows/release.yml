@@ -1,7 +1,8 @@
 # A version tag builds the wheel, the sdist, the Biorouter extension pyptr.brxt and SHA256SUMS and attaches them to the
-# GitHub release of that tag. A tag that was moved to a fix replaces them, but only until the version is on PyPI, which
-# never takes other files for it: after that a fix needs a new version. Before a new tag: set the version in
-# pyproject.toml, src/pyptr/__init__.py and CITATION.cff, empty the section between the two status marks of README.md
+# GitHub release of that tag, whose text is the section of that version in docs/changelog.md. A tag that was moved to a
+# fix, or deleted and pushed again, replaces the files and the text, but only until the version is on PyPI, which never
+# takes other files for it: after that a fix needs a new version. Before a new tag: write that section, set the version
+# in pyproject.toml, src/pyptr/__init__.py and CITATION.cff, empty the section between the two status marks of README.md
 # (keep the marks: three guides include it), run `uv lock` and `uv run dev/plugins.py`, and commit.
 #
 # PyPI is a separate step that never starts by itself: run this workflow by hand (Actions, release, Run workflow) with
@@ -41,9 +42,10 @@ jobs:
           python-version: "3.13"
           version: "0.14.0"  # it is written into the wheel: another one makes other bytes
           enable-cache: false
-      - name: The tag, the package and the plugins have one version, and the README is that of a release
+      - name: The tag, the package, CITATION.cff and the plugins have one version, and the README is that of a release
         run: |
           test "$GITHUB_REF_NAME" = "v$(uv version --short)"
+          grep -Fx "version: ${GITHUB_REF_NAME#v}" CITATION.cff
           uv run --no-project dev/plugins.py --check
           if grep "not on PyPI yet" README.md; then exit 1; fi
       - run: uv sync --locked
@@ -83,9 +85,13 @@ jobs:
             echo "::error::PyPI has this version already, or did not say (HTTP $answer). A fix needs a new version."
             exit 1
           fi
-          gh release view "$GITHUB_REF_NAME" ||
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "pyptr ${GITHUB_REF_NAME#v}" --generate-notes
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/$GH_REPO/contents/docs/changelog.md?ref=$GITHUB_REF_NAME" > changelog.md
+          awk -v title="## ${GITHUB_REF_NAME#v}" '/^## / {on = ($0 == title); next} on' changelog.md > notes.md
+          # A new release is a draft until the last line. GitHub also makes a release a draft when its tag is deleted.
+          gh release view "$GITHUB_REF_NAME" || gh release create "$GITHUB_REF_NAME" --verify-tag --draft
           gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false --title "pyptr ${GITHUB_REF_NAME#v}" --notes-file notes.md
   pypi:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

@@ -29,7 +29,8 @@ The released version installs from PyPI:
 pip install pyptr
 ```
 
-The [home page](../index.md#installation) lists the optional extras.
+The [home page](../index.md#installation) lists the optional extras. The examples use pandas and NumPy, which pyptr
+does not install: `pip install pandas` brings both.
 
 `pip uninstall pyptr` removes the program. Your keys and settings stay in `~/.pyptr`, and the recordings and settings of
 a project in its `.pyptr/`; delete those folders to remove them. A key that you stored with `scope="keyring"` is in the

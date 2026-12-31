@@ -210,8 +210,9 @@ An agent whose work you cannot follow is hard to trust, and one that prints ever
 call therefore takes one row: the tool, the first line of the code, how many more lines there are, what changed
 and how long it took. `+` marks new names, `~` changed ones and `-` removed ones. Below it are up to five rows of
 output, up to twelve of a change to a file, or the error. A figure is saved beside the recording, and its path
-is shown. The rows of a [team](teams.md) that you start yourself begin with the name of the member, whose answer
-follows in one piece. For a team that Peter's code starts, the rows below the running call say which members have
+is shown. Before your first prompt, and in a chat that is not recorded, it goes to a temporary folder that is deleted
+when Python ends. The rows of a [team](teams.md) that you start yourself begin with the name of the member, whose
+answer follows in one piece. For a team that Peter's code starts, the rows below the running call say which members have
 started and ended.
 
 Ctrl-O or `/calls` shows the last call in full, all its code and output, and `/calls 3` the last three:

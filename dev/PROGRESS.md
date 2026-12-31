@@ -28,8 +28,6 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 - gptr (`~/Desktop/gptr`) is read-only. Never read or print `.secrets`. Live model calls only in the live-test phase.
 - Scratch space: the session scratchpad. Dev environment: `uv sync` in the repo (`.venv`, Python 3.13);
   run things with `uv run`.
-- Weekly plan usage was 33% at 20:30 PST on 28 Dec with the reset at 06:00 PST on 29 Dec. Check `get_usage` at each milestone;
-  start nothing new above 93%.
 - Health check every 10 to 20 minutes while agents run: idle time, pending calls, stray processes.
 
 ## Decisions taken outside DESIGN.md
@@ -46,9 +44,8 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 - HTTP library `httpx2>=2.12` (verified on PyPI: pydantic/httpx2). Build backend `uv_build`.
 - Documentation site: Zensical + mkdocstrings-python + markdown-exec (brief 21); fallback Great Docs.
 - Logo colours: gold `#d9a53a` (System 1), blue `#4f81b6` (System 2); contract R21 is the palette.
-- Live-test routes on this machine: Bedrock (AWS key pair in gptr's `.secrets/llm-passwords.env`, names
-  `AWS_ACCESS_KEY`, `AWS_SECRET_KEY`, `AWS_REGION`, and an `API_KEY` of unknown provider), Jev key
-  (`.secrets/jev-key.env`), Claude Code login, Codex login (ChatGPT). Ollama runs but has no model.
+- Live-test routes: Bedrock, an OpenAI-compatible gateway, TypeSafe (System 1), and the logins of Claude Code and Codex. Keys come from local files that are
+  named only in the local handoff.
 
 ## State
 

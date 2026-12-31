@@ -615,6 +615,35 @@ def test_a_document_that_never_computes_the_value_is_told_at_the_start(document,
     assert heard[0] == "improve(doc.py): the document does not compute auc."
 
 
+@pytest.mark.parametrize("start", ["1 / 0\nres = 0\n", "res = {'auc': 0.1}\n1 / 0\n", "import numpy as np\n"])
+@pytest.mark.parametrize("until", ["res['auc'] >= 0.85", "np.mean(res['auc']) >= 0.85", "mean([res['auc']]) >= 0.85"])
+def test_an_old_object_is_no_score_of_the_document(document, start, until, heard):
+    """Also when no version ever gave the name a value, or only one that failed. An import computes nothing."""
+    document.write_text(start)
+    ns, text = {"res": {"auc": 0.9}}, "import numpy as np\nfrom statistics import mean\nx = res['auc']\n"
+    _loops.improve(document, "Raise it", until=until, ns=ns, model=scripted([*versions(document, text), "No more."]))
+    assert document.read_text() == start
+    assert any("Round 1 of 5: the document does not compute " in line for line in heard)
+
+
+@pytest.mark.parametrize(
+    ("until", "start", "text"),
+    [
+        ("res['auc'] >= 0.85", "res['auc'] = 0.1\n", "def main():\n    res['auc'] = 0.9\n\nmain()\n"),
+        ("sum(res.values()) >= 0.85", "res = {'auc': 0.1}\n", "res['auc'] = 0.9\n"),
+        ("score(predict, X) >= 3", "def predict(x):\n    return 0\n", "def predict(x):\n    return x\n"),
+        ("sum(x > k for x in found) >= 2", "found, k = [1], 1\n", "found, k = [1, 2, 3], 1\n"),
+        ("max([X, found], key=lambda one: one[0])[0] >= 3", "found = [1]\n", "found = [3]\n"),
+    ],
+)
+def test_what_the_document_computes_with_what_is_there(document, until, start, text):
+    """It changes an object in place, or gives a function for the person's data. A condition has names of its own."""
+    document.write_text(start)
+    ns = {"res": {"auc": 0.1}, "X": [1, 2], "score": lambda f, X: sum(map(f, X))}
+    session = _loops.improve(document, "Raise it", until=until, ns=ns, model=scripted(versions(document, text)))
+    assert session.turns == 1 and document.read_text() == text
+
+
 @pytest.mark.parametrize("until", ["sum(X) * w >= 12", "total() >= 12"])
 def test_a_condition_may_use_objects_that_are_there(document, until):
     document.write_text("w = 1 + 0 * len(X)\n")

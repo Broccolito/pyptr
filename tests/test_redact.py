@@ -221,6 +221,9 @@ def test_header_url_and_assignment():
         "url='http://localhost:8888';owner='ann@lab.org'",
         "http://localhost:8888;ann@lab.org",
         '{url:"http://host",mail:ann@lab.org}',
+        "http://a.org,2026-12-31T19:00:05,ann@lab.org",
+        "|http://host:8080|ann@lab.org|",
+        "http://localhost:8080?email=ann@lab.org",
         "Bearer token",
         "KEY_PATH=/home/me/keys/id1",
         "https://a.b/c:d@e",
@@ -296,8 +299,19 @@ def test_a_cut_private_key_is_still_hidden():
         assert "[secret:private-key]" in clean and PEM[60:80] not in clean
     text = f"{PEM[:140]}\nimportant = 40\nprint('-----END PRIVATE KEY-----')"
     assert redact(text) == "[secret:private-key]\nimportant = 40\nprint('-----END PRIVATE KEY-----')"
+    key = PEM.split("\n")[3]
+    cut = f"-----BEGIN PRIVATE KEY-----\n{key}\n{key}"
+    for text in (json.dumps({"key": cut, "mail": "ann@lab.org", "n": 3}), f"k = {cut!r}\nload('results.csv')\n"):
+        assert redact(text) == text.replace(repr(cut)[1:-1], "[secret:private-key]")
     prose = "Files that start with -----BEGIN PRIVATE KEY----- hold a key. Keep them safe."
     assert redact(prose) == prose
+
+
+FORMS = (
+    *("  3 | {}", "(3, '{}')", "['{}']", "3,{}", "web-1  | {}", "{{'{}'}}", "`{}`"),  # print() and logs
+    *(" * {}", "% {}", "-- {}", "-{}", "!! {}"),  # comments, and a line that a commit removed
+    *("| {} |", "  3 | {}    +", "│ 3   ┆ {} │", "3  {}...", "<th>3</th>\n <td>{}</td>"),  # tables
+)
 
 
 def test_a_private_key_is_hidden_with_what_stands_around_its_lines():
@@ -312,12 +326,17 @@ def test_a_private_key_is_hidden_with_what_stands_around_its_lines():
         "\r\n".join(lines),
         " ".join(lines[:1] + lines[3:]),
         json.dumps(json.dumps(PEM)),
+        json.dumps("\n".join([lines[0], *["Ab1/cDef2/" * 6] * 3, lines[-1]])).replace("/", "\\/"),  # as pandas does
         "; ".join(calls),
         "\n".join(calls),
         "\n".join(f"{n:6}\t{line}" for n, line in enumerate(lines[3:-1], 2)).join([lines[0] + "\n", "\n" + lines[-1]]),
         "\n".join(f"a-1/key.py-{n}- {line}" for n, line in enumerate([lines[0], *lines[3:]])),
         "<span>&quot;" + '<span class="se">\\n</span>'.join(lines) + "&quot;</span>",
         PEM.replace("RSA PRIVATE KEY", "PGP PRIVATE KEY BLOCK").replace("\n-----END", "\nab12==\n=Ab1c\n-----END"),
+        "\n".join(f"{n} {line}" for n, line in enumerate(lines[3:-1], 2)).join([lines[0] + "\n", "\n9 " + lines[-1]]),
+        *("\n".join(form.format(line) for line in [lines[0], *lines[3:]]) for form in FORMS),
+        str(dict(enumerate([lines[0], *lines[3:]]))),
+        str(list(enumerate([lines[0], *lines[3:]]))),
     ):
         text = f"x\n{text}\nz = 1"
         clean = redact(text)
@@ -331,6 +350,8 @@ def test_a_private_key_is_hidden_with_what_stands_around_its_lines():
     [
         "important = 40 + 2",
         "characteristically = 40 + 2 + 3",
+        "confirmedInfections = 1200",
+        f"sha1 = '{made(40)}'",
         "Note: the value\nimportant = 40",
         f"sha = '{made(64)}'\nprint(sha, important)",
         "",
@@ -339,7 +360,7 @@ def test_a_private_key_is_hidden_with_what_stands_around_its_lines():
 def test_what_is_no_key_stays_between_the_marks_of_one(isolated, between):
     begin, end = "print('-----BEGIN PRIVATE KEY-----')", "print('-----END PRIVATE KEY-----')"
     code = f"x = '-----BEGIN PRIVATE KEY-----'\n{between}\ny = '-----END PRIVATE KEY-----'"
-    text = f"# %%\n{begin}\n\n# %%\n{between}\n\n# %%\n{end}\n\n{code}\n{PEM}\n"
+    text = f"# %%\n{begin}\n\n# %%\n{between}\n\n# %%\n{end}\n\n{begin}\n{between}\n{end}\n\n{code}\n{PEM}\n"
     clean = text.replace(PEM, "[secret:private-key]")
     (isolated / "a.py").write_text(text)
     scrub(isolated / "a.py", write=True)
@@ -362,6 +383,7 @@ def test_hostile_text_takes_linear_time():
         head + ("a" * 20 + "\n") * 5000,
         head + ("a" * 9 + " ") * 9000,
         head + "<a " * 9000,
+        head + "Ab-" * 30000,
         "KEY" * 15000,
         "a." * 25000,
         "Bearer " * 7000,

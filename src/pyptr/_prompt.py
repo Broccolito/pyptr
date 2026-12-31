@@ -92,9 +92,10 @@ def system_prompt(session: Session) -> str:
 
 def may_start(session: Session) -> bool:
     """Whether a session may start sub-agents: `subagents.max_depth` says how deep they go."""
-    deep, above = 0, session
-    while above.parent is not None:
-        deep, above = deep + 1, above.parent
+    deep, above = 0, session.parent
+    while above is not None:  # a member stands where its team does, and what the team itself starts is a level below
+        deep += above.parent is None or session not in getattr(above, "members", {}).values()
+        session, above = above, above.parent
     return deep < min(2, _config.get("subagents.max_depth"))
 
 

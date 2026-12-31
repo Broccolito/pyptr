@@ -623,22 +623,20 @@ def typed(text: str | None, **options: Any) -> Any:
 
 def count_call(run: Any, *, new: bool) -> None:
     """Keep the calls of model code within the limits."""
-    from . import _config
+    from . import _config, _prompt
 
-    most, deep = _config.get("max_nested_calls"), min(2, _config.get("subagents.max_depth"))
+    most = _config.get("max_nested_calls")
     run.nested += 1
     if run.nested > most:
         raise ConfigError(
             f"Too many peter() calls in one evaluation (limit {most}).",
             hint="Give the data as a list to one call, or use pyptr.parallel().",
         )
-    depth, above = 1, run.session
-    while above.parent is not None:
-        depth, above = depth + 1, above.parent
     active = _config.get("subagents.max_active")
     if new and sum(child._run is not None for child in run.session.children) >= active:
         raise ConfigError(f"There are {active} sub-agents at work, which is the most.", hint="Wait for one: s.wait().")
-    if new and depth > deep:
+    if new and not _prompt.may_start(run.session):
+        deep = _config.get("subagents.max_depth")
         raise ConfigError(
             f"A sub-agent cannot start another one here (subagents.max_depth is {deep}). Do the work itself."
         )

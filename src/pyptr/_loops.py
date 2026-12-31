@@ -235,7 +235,9 @@ class _Rule:
             holds, self.sign = _BETTER[type(node.ops[0])]
             self.left, names = ast.unparse(node.left), score
             self.parts = holds, self.left, ast.unparse(node.comparators[0])
-        self.names = names - vars(builtins).keys()  # of the values it is about
+        own = [x for x in ast.walk(node) if isinstance(x, ast.arg) or isinstance(getattr(x, "ctx", None), ast.Store)]
+        # of the values it is about, without the x of `sum(x > 1 for x in found)`
+        self.names = names - vars(builtins).keys() - {getattr(x, "id", getattr(x, "arg", "")) for x in own}
 
     def look(self, ns: Mapping[str, Any]) -> tuple[bool, float | None, str]:
         """Whether it holds, the score, and the values in words."""
@@ -431,8 +433,8 @@ class _Improving:
         self.names = rule.names if rule else set()  # of the values that the condition is about
         self.plain: dict[str, Any] = {}  # those that the person had: numbers and texts
         self.objects: dict[str, Any] = {}  # and others
-        self.bound: set[str] = set()  # by the last run
-        self.needed: set[str] = set()  # by some run, or not there before
+        self.bound: set[str] = set()  # by the last run, or changed in place
+        self.needed: set[str] = set()  # bound by some run, or not there before
         self.known = _config.home() / "cache/improve.json"  # how each loop ended, and the hash of the file it left
         self.key = _hash(repr((str(file), prompt, str(until), most)).encode())
 
@@ -533,19 +535,22 @@ class _Improving:
 
     def lost(self, score: str) -> str:
         """What of the condition this run left to what was there: an old value would pass for a new one."""
-        self.needed |= self.bound
         if lost := self.needed - self.bound:
             return ", ".join(sorted(lost))
-        values = {name for name in self.names if not isinstance(self.session.ns.get(name), ModuleType)}
-        return score if values and values <= self.plain.keys() - self.bound else ""
+        ns = self.session.ns
+        old = [name for name in self.names if not callable(x := ns.get(name)) and not isinstance(x, ModuleType)]
+        made = map(ns.get, self.bound)  # an import computes nothing, but a function of the document itself does
+        new = any(not hasattr(x, "__name__") or getattr(x, "__module__", "") in ("__main__", None) for x in made)
+        return score if old and not new else ""
 
     @contextmanager
-    def watched(self) -> Iterator[None]:
+    def watched(self) -> Iterator[set[str]]:
         """See which names of the condition the run in the block binds. It begins with what the person had, or nothing.
+        The block adds the names that it saw change.
 
         A plain value of the person is a builtin meanwhile: the same number again is the same object, and tells nothing.
         """
-        ns, undo = self.session.ns, self.session.checkpoints
+        ns, undo, changed = self.session.ns, self.session.checkpoints, set[str]()
         undo.before(ns, "", label=f"before {self.file.name} runs", turn=self.session.turns)
         ns.update(self.objects)
         for name in self.names - self.objects.keys():
@@ -553,11 +558,13 @@ class _Improving:
         undo.after(ns)
         vars(builtins).update(self.plain)
         try:
-            yield
+            yield changed
         finally:
             for name in self.plain:
                 vars(builtins).pop(name, None)
             self.bound = {name for name in self.names & ns.keys() if ns[name] is not self.objects.get(name, self)}
+            self.needed |= self.bound
+            self.bound |= self.names & changed
             ns.update((name, self.plain[name]) for name in self.plain.keys() - ns.keys())
 
     def cells(self) -> list[tuple[str, bool]]:
@@ -578,11 +585,12 @@ class _Improving:
             cells = self.cells()
         except (ConfigError, UnicodeDecodeError) as error:
             return str(error)
-        with run.active(), _replaying.as_document(self.file, self.session.ns), self.watched():
+        with run.active(), _replaying.as_document(self.file, self.session.ns), self.watched() as changed:
             for code, may_fail in cells:
                 id = f"document_{secrets.token_hex(4)}"
                 result = _tools.dispatch(run, ToolCall(id, "python", {"code": code}))
                 self.printed += f"{getattr(result.value, 'output', '')}\n"
+                changed.update(getattr(getattr(result.value, "changes", None), "modified", ()))
                 if result.is_error and not may_fail:
                     return " ".join(result.text.split())[-500:]
         return ""
