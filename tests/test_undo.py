@@ -1464,14 +1464,64 @@ subprocess.run(['mv', 'results', 'old'])""")
         "rm results/last",
         "rm results/last && ln -s deep results/last",
         "cp results/fit.csv new.csv && touch -t 202001010000 new.csv",  # rsync and tar also keep whole seconds only
+        # it only looks at a folder above the project, or at the temporary one, and takes nothing away
+        "ls .. > new.csv",
+        "ls $TMPDIR; echo 1 > new.csv",
+        "cd $TMPDIR && echo 1 > $OLDPWD/new.csv",
+        "mkdir out && (ls ..; find $TMPDIR -name '*.log') | sort > out/list.txt",
     ],
 )
 def test_nothing_else_keeps_what_a_command_made(box, command, monkeypatch):
+    monkeypatch.setenv("TMPDIR", str(box.parent / "tmp"))
+    monkeypatch.setattr(U, "NAMED_MAX", 6)
     results(box / "results")
     os.utime(box / "results/fit.csv", (time.mktime((2020, 1, 1, 0, 0, 0, 0, 0, -1)) + 0.5,) * 2)
     before, calls = tree_of(box), Shell()
     calls(command)
     assert calls.notes == [] and not calls.rewind().not_restored and tree_of(box) == before
+
+
+@posix
+@pytest.mark.parametrize("delete", ["; find $TMPDIR -name 'x*' -delete", " && sort -o $TMPDIR/x.log /dev/null"])
+@pytest.mark.parametrize("calls", [1, 2])
+def test_what_a_command_made_of_a_folder_it_only_names_stays(box, monkeypatch, delete, calls):
+    """The first program only looks, and tells another one what to take."""
+    monkeypatch.setenv("TMPDIR", str(box.parent / "tmp"))
+    (box.parent / "tmp/x.log").write_text("theirs")
+    run, make = Shell(), "find $TMPDIR -name 'x*' | xargs tar czf logs.tgz"
+    first = run(make + delete * (calls == 1))
+    if calls == 2:
+        run(f"true{delete}")
+    assert b"theirs" not in held(box.parent / "tmp")
+    run.rewind(first)
+    assert b"theirs" in held(box)
+
+
+@posix
+@pytest.mark.parametrize(
+    ("change", "stays"),
+    [
+        ("sh ../clean.sh", True),
+        ("ls -l . > list.txt", False),
+        ("true", False),
+    ],
+)
+def test_a_backup_stays_when_a_change_of_the_file_could_not_be_seen(box, monkeypatch, change, stays):
+    monkeypatch.setattr(U, "SCAN_MAX", 10)
+    (box / "raw/deep").mkdir(parents=True)
+    for i in range(12):
+        (box / f"raw/{i}").touch()
+    (box / "raw/deep/fit.csv").write_text("the only copy")
+    (box.parent / "clean.sh").write_text("for f in raw/de*/fit.csv; do echo worse > $f; done")
+    calls = Shell()
+    first = Calls.__call__(calls, "import shutil; shutil.copy('raw/deep/fit.csv', 'backup.csv')")
+    calls(change)
+    for force in (False, True):
+        report = calls.rewind(first, force=force)
+        assert report.not_restored == ({"file backup.csv": U.KEPT_TEXT} if stays else {})
+        assert b"the only copy" in held(box) and (box / "backup.csv").exists() is stays
+        assert not (box / "list.txt").exists()
+        calls.redo()
 
 
 @posix

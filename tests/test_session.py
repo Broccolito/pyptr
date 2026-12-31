@@ -74,6 +74,32 @@ def test_going_on():
         s | 3
 
 
+@pytest.mark.parametrize("answered", [False, True])
+def test_an_older_answer_is_not_shown_as_that_of_a_turn_that_was_stopped(monkeypatch, answered):
+    def stop(request):
+        raise KeyboardInterrupt
+
+    s = new_session(ns={}, model=fake("The mean is 4."))
+    if answered:
+        s("What is the mean?")
+    with pytest.raises(KeyboardInterrupt):
+        s("And the median?", model=fake(stop))
+    shown, line = [], repr(s)
+    assert "| aborted (interrupted) |" in line and s.text == ("The mean is 4." if answered else "")
+    assert str(s) == (f"{line}\n\nThe mean is 4." if answered else line)
+    display = SimpleNamespace(display=lambda x, raw=False: shown.append(x))
+    kernel = SimpleNamespace(get_parent=lambda: None)
+    monkeypatch.setitem(sys.modules, "IPython", SimpleNamespace(get_ipython=lambda: SimpleNamespace(kernel=kernel)))
+    monkeypatch.setitem(sys.modules, "IPython.display", display)
+    s._ipython_display_()
+    assert shown[0]["text/plain"] == str(s) and ("text/markdown" in shown[0]) is answered
+    if answered:
+        first, _, last = shown[0]["text/markdown"].partition("\n\n")
+        assert first.startswith("&lt;Session ") and last == "The mean is 4."
+    s.rewind(-1)
+    assert str(s) == s.text
+
+
 def test_repr_has_no_secret_and_one_line():
     s = ask([code("x = 1"), "ok"], name="first")
     assert repr(s).startswith(f"<Session {s.id} first | done | 1 turn | ") and repr(s).endswith("| fake/scripted>")
@@ -657,6 +683,36 @@ def test_fork_at_a_turn():
     assert s.fork(share=True).ns is s.ns
     with pytest.raises(ConfigError, match="no turn 3"):
         s.fork(3)
+
+
+@pytest.mark.parametrize("which", ["last()", "other"])
+def test_a_fork_that_agent_code_makes_is_a_sub_agent(which):
+    """It counts for the limits and the usage of the session whose code made it."""
+
+    def script(request):
+        return "ok" if request.messages[-1].role == "tool" else code(f"f = {which}.fork()\nf('go', model=m)")
+
+    ns = {"last": pyptr.last, "m": fake(script)}
+    ns["other"] = other = ask("before", ns=ns)
+    s = peter("go", ns=ns, model=ns["m"])
+    fork = s.children[0]
+    assert fork.parent is s and s.parent is None and pyptr.last() is s and fork.file == s.file
+    assert "cannot start another one" in fork.messages[-2].text and not fork.children and not other.children
+    assert len(s.usage.rows) == 4 and len(fork.usage.rows) == 2 and len(other.usage.rows) == 1
+    assert other.fork().parent is None  # that of a person
+
+
+def test_a_fork_of_a_sub_agent_reads_the_names_of_the_caller():
+    ns = {"xs": [1, 2, 3], "n": 1}
+    member = pyptr.parallel(["a", "b"], ns=ns, model=fake(lambda request: "ok"))[0]
+    member("name it", model=fake([code("mine = xs[:1]"), "ok"]))
+    fork, ns["n"] = member.fork(), 2
+    fork("again", model=fake([code("mine.append(n)\nother = len(xs)\nn = 5"), "ok"]))
+    assert (fork.ns["mine"], fork.ns["other"], fork.ns["n"]) == ([1, 2], 3, 5), fork.messages[-2].text
+    assert fork.objects.keys() == {"mine", "other", "n"} and "xs" not in fork.ns
+    assert member.objects.keys() == {"mine"} and "other" not in ns and ns["n"] == 2
+    member("again", model=fake([code("mine.append(n)"), "ok"]))
+    assert member.ns["mine"] == [1, 2, 2] and "n" not in member.ns
 
 
 def test_fork_while_a_call_runs(gate):

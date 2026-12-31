@@ -158,16 +158,12 @@ def _array(x: Any) -> How | None:
             a.resize(old.shape, refcheck=False)
         numpy.asarray(a)[...] = old  # not the mask, which has its own copy
 
+    def same(a: Any, old: Any) -> bool:
+        return bool(mark(a) == mark(old))
+
     if not x.flags.writeable:
         return None
-    return How(
-        lambda a: a.copy(order="K"),
-        put,
-        lambda a, old: mark(a) == mark(old),
-        size=lambda a: a.nbytes,
-        mark=mark,
-        cells=_cells,
-    )
+    return How(lambda a: a.copy(order="K"), put, same, size=lambda a: a.nbytes, mark=mark, cells=_cells)
 
 
 def _pandas(x: Any) -> How:
@@ -278,16 +274,8 @@ _segments _sizes _vzs _z_markers_idx
 _ARTIST_3D = frozenset(_ARTIST_3D_NAMES.split())
 _JOINED = "the plots it shares an axis with"
 # small, and changed in place
-_IN_PLACE = {
-    "_major_tick_kw",
-    "_minor_tick_kw",
-    "_minpos",
-    "_mtx",
-    "_points",
-    "_stale_viewlims",
-    "majorTicks",
-    "minorTicks",
-}
+_IN_PLACE = {"_major_tick_kw", "_minor_tick_kw", "_minpos", "_mtx", "_points", "_stale_viewlims"}
+_IN_PLACE |= {"majorTicks", "minorTicks"}
 
 
 def _is_a(x: Any, module: str, name: str) -> bool:
@@ -422,13 +410,7 @@ def _how(x: Any, /) -> How | str | None:
         return None  # a function
     if compiled or isinstance(x, collections.abc.Iterator) or not (hasattr(x, "__dict__") or slots):
         return "its content cannot be copied"
-    return How(
-        _fields,
-        _put_fields,
-        lambda x, old: _same_dict(_fields(x), old),
-        dict.values,
-        lambda x: 4000 + 64 * len(_fields(x)),
-    )
+    return _ATTRIBUTES._replace(size=lambda x: 4000 + 64 * len(_fields(x)))
 
 
 _how.register("pyptr.Session")(lambda x: "a session is taken back with its own rewind()")
@@ -445,17 +427,14 @@ _how.register(*_FIXED, *_FIXED_NAMES.split(), *_FUNCTIONS)(_never)
 _ATTRIBUTES = How(_fields, _put_fields, lambda x, old: _same_dict(_fields(x), old), dict.values, lambda x: 4000)
 _how.register(types.SimpleNamespace)(_always(_ATTRIBUTES))
 _how.register(types.ModuleType)(_always(_ATTRIBUTES._replace(parts=lambda content: (), size=lambda x: 0)))
-_how.register(type)(
-    _always(
-        How(
-            _own,
-            _put_class,
-            lambda x, old: _same_dict(_own(x), old),
-            lambda content: [value for value in content.values() if type(value) in (list, dict, set)],
-            lambda x: 0,
-        )
-    )
-)
+
+
+@_how.register(type)
+def _class(x: type) -> How:
+    parts = [value for value in _own(x).values() if type(value) in (list, dict, set)]
+    return How(_own, _put_class, lambda x, old: _same_dict(_own(x), old), lambda content: parts, lambda x: 0)
+
+
 _how.register(tuple)(_always(How(tuple, lambda x, old: None, lambda x, old: True, iter)))
 _how.register(list, collections.deque)(_always(How(list, _put_list, _same_items, iter)))
 _how.register(dict)(_always(How(_plain, _put_dict, _same_dict, dict.values)))
@@ -494,11 +473,8 @@ class _Image:
             self.after = (self.way.mark or self.way.copy)(self.x)
 
     def current(self) -> bool:
-        return bool(
-            self.way.mark(self.x) == self.after
-            if self.way.mark
-            else (self.way.kept or self.way.same)(self.x, self.after)
-        )
+        mark, same = self.way.mark, self.way.kept or self.way.same
+        return bool(mark(self.x) == self.after if mark else same(self.x, self.after))
 
 
 @typed
@@ -681,6 +657,7 @@ class Journal:
         self.scan: dict[str, Sig] | None = None  # the project before a command or a compiled writer ran
         self.whole = True  # the list has all its files
         self.partly: list[str] = []  # folders that a command names and that hold more than is kept or listed
+        self.blind = False  # something ran that may have taken away what is not seen
         self.started = time.time_ns()
         self.lock = threading.RLock()
 
@@ -764,11 +741,11 @@ class Journal:
         except (OSError, PyptrError) as error:  # an operation goes on also when its undo copy fails
             return "lost", getattr(error, "strerror", None) or type(error).__name__
 
-    def watch(self, words: Iterable[tuple[str, str]]) -> None:
+    def watch(self, words: Iterable[tuple[str, str]], *, looks: bool = False) -> None:
         """Something runs that announces no changes: list the project once, and keep what the words name.
 
         Each word comes with the folder it is looked up in. It names a file, or all that is in a folder. A new file is
-        removed by an undo only when they name it: anybody may make files meanwhile.
+        removed by an undo only when they name it: anybody may make files meanwhile. `looks`: it takes nothing away.
         """
         with self.lock:
             self._settle(threading.get_ident())
@@ -776,8 +753,9 @@ class Journal:
                 self.scan, self.whole = _inventory(self.root)
             there: list[str] = []
             ends: tuple[str, ...] = ()
+            known = len(self.partly)
             for word, folder in dict.fromkeys(words):
-                name, found = os.path.expanduser(os.path.expandvars(word)), []
+                name, found = _gate.expanded(folder, word), []
                 with suppress(ValueError):  # no path
                     found = list(itertools.islice(iglob(name, root_dir=folder), NAMED_MAX))
                 if len(found) == NAMED_MAX:
@@ -812,9 +790,10 @@ class Journal:
                 if shut or above or len(inside) > left:
                     self.partly.append(top)
                 left = max(0, left - len(inside))
+            self.blind |= not (looks or (self.whole and all(is_inside(top, [here]) for top in self.partly[known:])))
 
-    def finish(self) -> list[tuple[str, str, str]]:
-        """Close the journal. The net changes as (created, changed, deleted or moved; path; why it cannot be undone)."""
+    def finish(self) -> list[Entry]:
+        """Close the journal. Returns the changes that have no undo copy, one for each file."""
         with self.lock:
             for thread in list(self.pending):
                 self._settle(thread)
@@ -831,7 +810,6 @@ class Journal:
                     self.seen[path] = Entry(path, "absent")
                     self.entries.append(self.seen[path])
         moved = {e.path for e in moves}
-        rows = [("moved", f"{e.keep} -> {e.path}", "") for e in moves]
         first: dict[str, Entry] = {}
         for e, after in zip(self.entries, self._now(_signature), strict=True):
             e.after = after
@@ -839,24 +817,19 @@ class Journal:
                 e.kind, e.keep = "lost", f"undo keeps at most {NAMED_MAX:,} files of the folders that a command names"
             if e.kind != "moved" and e.path not in moved:
                 first.setdefault(e.path, e)
-        for e in first.values():
-            if e.after != e.before:
-                what = "created" if not e.before else "deleted" if not e.after else "changed"
-                rows.append((what, e.path, e.keep if e.kind == "lost" else ""))
         for e in self.entries:
             if e.after == e.before and e.kind == "file" and not moves:
                 with suppress(OSError):
                     os.unlink(e.keep)
-        whole = self.whole and all(is_inside(top, [self.root or ""]) for top in self.partly)
         # what is older than the call, and was not in the project, came from elsewhere, and undo does not know from where
         sigs = [*(self.scan or {}).values(), *(e.before for e in self.entries), *(e.after for e in moves)]
         known = {(size, made // 10**9) for _, size, made in filter(None, sigs)}  # rsync and tar keep whole seconds
         for e in self.entries:
             _, size, made = e.after or (0, 0, 0)
             old = self.scan is not None and 0 < made < self.started - 10**9 and (size, made // 10**9) not in known
-            e.stay = KEPT_TEXT if old or (e.kind == "absent" and not whole) else e.stay * bool(e.after)
+            e.stay = KEPT_TEXT if old or (e.kind == "absent" and self.blind) else e.stay * bool(e.after)
         self.entries = [e for e in self.entries if e.after != e.before or (moves and e.kind != "lost")]
-        return rows
+        return [e for e in first.values() if e.kind == "lost" and e.after != e.before]
 
     def only(self, lost: Iterable[Entry]) -> Iterator[Entry]:
         """What the call made or wrote over, and what may be the only copy of files that do not come back.
@@ -1154,7 +1127,9 @@ class Checkpoints:
         """A process is about to start: keep the files its command names, and list the project to see what changes."""
         if self._open:
             found = [(word, c.cwd) for c in _gate.simple_commands(command, folder) for word in (*c.words, *c.writes)]
-            self._open.files.watch(found + [(word, folder) for word in _words_of(command)])
+            rows = _gate._command_rows(command, folder, Guard("auto", None, Rules(), None))
+            looks = all(row.level < 2 for row in rows if row.kind == "spawn")  # no program of it takes anything away
+            self._open.files.watch(found + [(word, folder) for word in _words_of(command)], looks=looks)
 
     def after(self, ns: dict[str, Any], *, changes: Changes | None = None, spawned: bool = False) -> list[str]:
         """End the checkpoint. Returns notes on what changed and cannot be undone.
@@ -1206,11 +1181,15 @@ class Checkpoints:
         point.surely = point.surely | (modified & point.missed.keys())
         for name in sorted(point.surely & point.missed.keys()):
             notes.append(f"{name} was modified without an undo copy ({point.missed[name]}).")
-        lost = [row for row in point.files.finish() if row[2]]
-        notes += [f"{_shown(path)} was {what} without an undo copy ({why})." for what, path, why in lost[:NOTES_MAX]]
+        lost = point.files.finish()
+        for e in lost[:NOTES_MAX]:
+            what = "created" if not e.before else "deleted" if not e.after else "changed"
+            notes.append(f"{_shown(e.path)} was {what} without an undo copy ({e.keep}).")
         if len(lost) > NOTES_MAX:
             notes.append(f"{len(lost) - NOTES_MAX} more files were changed without an undo copy.")
         gone = [e for e in point.files.entries if e.kind == "lost" and e.before]
+        # and perhaps one that the list of the project does not have
+        gone += [Entry("", "lost", before=(0, 0, 0), after=(0, 0, 0))] * (point.files.blind and not point.files.whole)
         for earlier in self._done if gone else ():  # it may have made the only copy that is left
             if copies := [e for e in earlier.files.only(gone) if not e.stay]:
                 for e in copies:
@@ -1329,7 +1308,7 @@ class Checkpoints:
             PermissionDenied: Model code called this, and the person did not approve it.
         """
         if not preview:
-            _approved("undo calls of a session")
+            approved("undo calls of a session")
         report, way = report or RewindReport(), _Way(force, preview, confirm)
         way.conflict = f"{CONFLICT_TEXT}; {'' if preview else 'redo() and then '}{FORCE_TEXT}"
         group: builtins.list[_Checkpoint] = []
@@ -1367,7 +1346,7 @@ class Checkpoints:
         report: RewindReport | None = None,
     ) -> RewindReport:
         """Take back the last rewind, as long as nothing else ran since. `confirm` and `report` as in `rewind()`."""
-        _approved("redo calls of a session")
+        approved("redo calls of a session")
         report = report or RewindReport()
         group = self._undone[-1] if self._undone else []
         while group:
@@ -1545,11 +1524,10 @@ class Checkpoints:
         # what a rewind left half done goes back to what it was before the call
         half = {e.path for e in point.rest[2] if e.kind not in ("lost", "moved")}
         back.files.entries = [e for e in back.files.entries if e.path not in half] + point.rest[2]
-        for kind, good, bad in (("object", done, failed), ("file", restored, lost)):
-            for item, how in good.items():
-                report.add(f"{kind} {_shown(item) if kind == 'file' else item}", how)
-            for item, why in bad.items():
-                report.add(f"{kind} {_shown(item) if kind == 'file' else item}", why=why)
+        for about, objects, files in (("how", done, restored), ("why", failed, lost)):
+            items = [(f"object {name}", said) for name, said in objects.items()]
+            for item, said in [*items, *((f"file {_shown(path)}", said) for path, said in files.items())]:
+                report.add(item, **{about: said})
         return back
 
     def _drop(self, points: builtins.list[_Checkpoint]) -> None:
@@ -1617,8 +1595,8 @@ def _limits() -> dict[str, int]:
     return {name: _config.get(f"undo.{name}") for name in ("capture_max", "memory", "turns")}
 
 
-def _approved(what: str) -> None:
-    """Model code may undo the calls of a session only when a person says yes."""
+def approved(what: str) -> None:
+    """Model code may change what a session did or remembers only when a person says yes."""
     if _lane.in_agent():
         from ._tools import gated
 
