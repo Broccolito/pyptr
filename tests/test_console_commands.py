@@ -384,6 +384,14 @@ def test_the_persons_code_before_a_fork_is_replayed_with_the_fork(chat, prompts,
     assert (ns["extra"], ns["total"]) == (41, 42)
 
 
+def test_a_stop_at_the_request_limit_says_what_to_type(chat, monkeypatch):
+    monkeypatch.setitem(_config.DEFAULTS, "max_turns_console", 1)
+    c = chat([python("x = 1"), "Done."])
+    shown = " ".join(c.type("go").split())
+    assert "To go on: type Go on. To allow more: max_turns=" in shown and "pyptr.last()" not in shown
+    assert "Done." in c.type("Go on")
+
+
 @pytest.mark.parametrize("typed", [["!d = ic50 * 2", "add"], ["add", "!d = ic50 * 2"], ["!d = ic50 * 2"]])
 def test_the_persons_code_after_a_fork_is_replayed_after_the_first_session(chat, typed):
     c = chat([python("ic50 = 4.33"), "Fitted.", "Added."])

@@ -3180,6 +3180,7 @@ def test_a_command_names_the_folder_it_runs_in_and_not_that_of_python(raw, monke
     commands += ["sh -c 'cd ../other; rm $PWD/data.csv'", "(cd ../other; rm $PWD/data.csv)", "rm `ls`", 'rm "`ls`"']
     commands += [f"cd ../other; cd {raw}; (cd data; ls); {x}" for x in ("rm $OLDPWD/data.csv", "cd -; rm data.csv")]
     commands += ["cd -; rm ../data.csv", "cd ../other; sh -c 'cd ..; cd -; rm data.csv'"]
+    commands += [f'cd ../other; ls "$(cd {raw}; rm ~-/data.csv)"', "cd data; OLDPWD=../../other; rm ~-/data.csv"]
     assert {command: check_command(command, guard()).action for command in commands} == dict.fromkeys(commands, "ask")
     for name in HERE:
         assert check_command(f"rm {name}/data.csv", guard(), cwd="../other").action == "ask", name

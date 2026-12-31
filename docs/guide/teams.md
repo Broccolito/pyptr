@@ -432,11 +432,13 @@ len(clean), len(other.objects["clean"]), line.turns, other.turns
 ```
 
 The agent of the fork made its own `clean`, and yours is still the first one. `fork(at=1)` starts from the end
-of turn 1, and `share=True` lets the fork assign your names.
+of turn 1, and `share=True` lets the fork assign your names. A fork that agent code makes is a sub-agent of the session
+that runs the code, so it counts for the limits and the usage of that session.
 
 To go back instead of sideways, use `rewind(-1)`. It restores the objects and files that the last turn changed and
 takes the turn out of the conversation; `rewind()` without a number undoes only the last call that changed something.
-A rewind also restores the objects that sub-agents changed in place during the call.
+A rewind also restores the objects that sub-agents changed in place during the call. For a team that you started, rewind
+its members, as in `team.members["a"].rewind(-1)`.
 `preview=True` just tells what would happen, and `redo()` takes the rewind back.
 
 ```python

@@ -331,7 +331,8 @@ Ctrl-C stops the model or the code, whichever is running. The stop button of a n
 first](jupyter.md#pause-steer-or-stop) and lets you continue, steer or stop. A stop waits until a hook or the
 display has finished with a piece of output; a second Ctrl-C does not wait. After a stop the session is `aborted`
 and `KeyboardInterrupt` reaches your code. Names that were already assigned stay, the call can be undone, and
-`pyptr.last()` returns the session, which you can call again to go on.
+`pyptr.last()` returns the session, which you can call again to go on. Shown or printed, it begins with a line that says
+how the turn ended; an answer below that line is from an earlier turn.
 
 `timeout=60` limits each piece of agent code to 60 seconds. Without it there is no limit while you are there
 to press Ctrl-C, and one hour when nobody is. Code that takes longer belongs in a program of its own, which

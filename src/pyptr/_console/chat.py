@@ -320,7 +320,8 @@ class Chat:
                 return f"/{call[1]} {call[2] or ''}".rstrip()
             return ("!" if "pyptr" in self.session.ns else "!import pyptr; ") + call[0]
 
-        return text.removesuffix(hint) + re.sub(r'\bpyptr\.(\w+)\((?:(?:"([^"]*)")?(\)))?', typed, hint)
+        text, hint = text.removesuffix(hint), hint.replace('pyptr.last()("Go on")', "type Go on")
+        return text + re.sub(r'\bpyptr\.(\w+)\((?:(?:"([^"]*)")?(\)))?', typed, hint)
 
     def take(self, text: str) -> None:
         """Do what one input says."""

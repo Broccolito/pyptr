@@ -140,7 +140,8 @@ own settings is refused in every mode. The check is advisory and is not a sandbo
 [Security and privacy](https://broccolito.github.io/pyptr/guide/security/).
 
 `session.rewind(-1)` takes the last turn back, with the objects and files that it changed, and names what it could not
-restore. A run stops after 50 model requests, 200 in the chat. Its cost has no limit unless you set one, in US dollars:
+restore. A run stops after 50 model requests, 200 in the terminal chat. Its cost has no limit unless you set one, in
+US dollars:
 `peter("...", budget={"cost": 2})`.
 
 ## Record and replay an analysis

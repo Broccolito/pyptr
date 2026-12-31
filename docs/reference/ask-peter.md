@@ -98,7 +98,8 @@ empty, and what had arrived is in `session.messages`.
       heading_level: 3
       members: [text, objects, plan, turns, mode, cost, file, notebook, __call__]
 
-`repr(session)` is one line with the status, turns, tokens, cost and model, and `str(session)` is the answer.
+`repr(session)` is one line with the status, turns, tokens, cost and model, and `str(session)` is the answer. When the
+last turn did not end well, `str(session)` begins with that line, and an answer below it is from an earlier turn.
 `session | "next prompt"` is `session("next prompt")`. A session has no truth value, so `if session:` raises
 `TypeError`: ask a System 1 question when code has to decide. The methods that steer, fork and undo are under
 [Sessions](sessions.md).

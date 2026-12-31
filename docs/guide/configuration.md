@@ -181,7 +181,7 @@ Names with a dot belong to a group: `pyptr.config(undo={"turns": 50})`.
 | `interactive` | none | Whether somebody can answer. Unset, pyptr finds out from the terminal or the notebook. |
 | `budget` | `{}` | Limits per call for `cost`, `tokens`, `turns` and `runs`, the rounds of `until=`. |
 | `max_turns` | `50` | Model requests per call. |
-| `max_turns_console` | `200` | The same for a prompt in the chat. |
+| `max_turns_console` | `200` | The same for a prompt in the terminal chat. |
 | `max_nested_calls` | `20` | `peter()` calls to an agent that one piece of agent code may make. Typed decisions do not count. |
 | `subagents.max_depth` | `1` | How deep agents may start agents: 0, 1 or 2. |
 | `subagents.max_active` | `8` | Sub-agents at work at one time. |

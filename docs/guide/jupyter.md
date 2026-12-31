@@ -201,7 +201,8 @@ print(session.turns, list(session.objects))
 
 - A session as the last line of a cell shows its answer as formatted text. In the cell that has just streamed the answer, it
   is not shown a second time.
-- `print(session)` prints the answer as text.
+- `print(session)` prints the answer as text. After a turn that did not end well, both forms begin with a line that says
+  how it ended, and an answer below that line is from an earlier turn.
 - `peter("...", quiet=True)` shows nothing while it works, for a call inside a loop or a function.
 - `peter("...", background=True)` returns at once, and the kernel is free for your next cells. `session.wait()` waits for the
   answer. See [Background work](teams.md#background-work).

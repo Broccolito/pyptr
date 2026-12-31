@@ -574,8 +574,11 @@ def _without_text(here: re.Match[str]) -> str:
     return " ; ".join([here[1] + here[4], *([] if here[2] else _SUBSTITUTED.findall(here[5]))])
 
 
-def simple_commands(command: str | Sequence[str], cwd: str) -> Generator[_Simple, None, str]:
-    """The programs a command starts, those behind `sudo` and `sh -c` too. Returns the folder where it ends."""
+def simple_commands(command: str | Sequence[str], cwd: str, before: str = "$") -> Generator[_Simple, None, str]:
+    """The programs a command starts, those behind `sudo` and `sh -c` too. Returns the folder where it ends.
+
+    `before`: the folder of `cd -`. `$` is one that only the shell knows.
+    """
     if not isinstance(command, str):
         yield from _opened([str(word) for word in command], cwd, [])
         return cwd
@@ -594,7 +597,7 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Generator[_Simple
         tokens = re.sub(r"([;&|<>()`]+)", r" \1 ", command).split()
     words: list[str] = []
     writes: list[str] = []
-    ahead, before, outer, said = "", "$", [], ""  # `$`: a folder that only the shell knows
+    ahead, outer, said = "", [], ""
     assigned: set[str] = set()  # the shell gives these variables another value than this process has
     for token in [*tokens, ";"]:
         if token and not set(token) - set("();<>|&`"):
@@ -621,7 +624,7 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Generator[_Simple
         if found := re.match(r"(\w+)=", token):
             assigned.add(found[1])
         for inner in _SUBSTITUTED.findall(token):  # it may move, so its $OLDPWD is its own
-            yield from simple_commands(inner, cwd)
+            yield from simple_commands(inner, cwd, before)
         token = re.sub(r"\$(OLDPWD\b|\{OLDPWD\})", lambda _: before, token)  # noqa: B023
         said = token if ahead == "<<<" else said
         if ahead:

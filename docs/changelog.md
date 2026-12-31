@@ -18,8 +18,8 @@ Python 3.12 or later and has no compiled code. It contains:
   the session, or `session | "..."`, adds a turn; `fork()`, `rewind()`, `steer()` and `cancel()` control it.
 - Calls can stream events, run in the background or be awaited, and `returns=` checks the type of the result.
 - Long conversations are summarized before the model's window is full, and the recording keeps all of them.
-  A run stops after 50 model requests, 200 in the chat, unless `max_turns=` says otherwise, and `budget=` limits its
-  cost or tokens. There is no cost limit by default.
+  A run stops after 50 model requests, 200 in the terminal chat, unless `max_turns=` says otherwise, and `budget=` limits
+  its cost or tokens. There is no cost limit by default.
 - Sub-agents share your objects: teams of named agents, one agent per element with `parallel=`, and
   different tasks at once with `pyptr.parallel()`.
 - Inside its code the agent has helpers for files, search, shell commands, background programs, SQL on data
@@ -68,8 +68,8 @@ Python 3.12 or later and has no compiled code. It contains:
 ### Where you work
 
 - A chat in the terminal, with `peter()` or the `pyptr` command, and `%peter` and `%%peter` in Jupyter.
-- In a script whose output goes to a file or a pipe, the lines of a run go to standard error and questions go to the
-  terminal, so the file holds only what the script prints.
+- In a script that you start in a terminal and whose output goes to a file or a pipe, the lines of a run go to standard
+  error and questions go to the terminal, so the file holds only what the script prints.
 - MCP in both directions: Peter calls the tools of MCP servers as Python functions, and `pyptr.serve()` lets
   Claude Code, Codex, Biorouter and other agents work on your live objects through `pyptr mcp`. There is a plugin for
   Claude Code and Codex, and an extension for Biorouter.
