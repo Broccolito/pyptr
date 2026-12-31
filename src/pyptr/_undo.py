@@ -780,13 +780,15 @@ class Journal:
                 name, found = os.path.expanduser(os.path.expandvars(word)), []
                 with suppress(ValueError):  # no path
                     found = list(itertools.islice(iglob(name, root_dir=folder), NAMED_MAX))
+                if len(found) == NAMED_MAX:
+                    self.partly.append(real_path(os.path.join(folder, name)))
                 for path in (os.path.join(folder, x) for x in found or [name]):
                     if os.path.lexists(real_path(path, link=True)):  # also "a.txt/": a folder may take its place
                         there += [real_path(path, link=True), real_path(path)]
                         continue
                     with suppress(OSError, ValueError):
                         for new in _missing(real_path(path)):
-                            if new not in self.seen:
+                            if new not in self.seen and new not in self.scan:
                                 self.seen[new] = Entry(new, "absent")
                                 self.entries.append(self.seen[new])
                                 self.named.add(new)
@@ -800,15 +802,14 @@ class Journal:
             # folders last, because they can use up what may be copied
             for top in sorted(dict.fromkeys(there), key=lambda path: _is_folder(_signature(path))):
                 above = is_inside(here, [top])
-                # the home folder, a temporary one or one of the system holds too much that is not meant
-                near = () if places.of(top) in ("critical", "library") else _walk(top)
-                inside = list(itertools.islice(self.scan if above else near, left + 1))
+                shut = places.of(top) == "critical"  # the home folder or a temporary one: more than is meant
+                inside = list(itertools.islice(self.scan if above else () if shut else _walk(top), left + 1))
                 for path in [*inside[:left], top]:
                     mode, _, changed = _signature(path) or (0, 0, 0)
                     old = not self.started <= changed <= time.time_ns()  # else an earlier command of the call was there
                     if old and stat.S_IFMT(mode) in _KEPT and not path.startswith(mine):
                         self.save(path, stay=WIDE_TEXT * above)
-                if above or len(inside) > left:
+                if shut or above or len(inside) > left:
                     self.partly.append(top)
                 left = max(0, left - len(inside))
 
@@ -878,7 +879,9 @@ class Journal:
     def _compare(self, before: dict[str, Sig], now: dict[str, Sig]) -> None:
         """Add the changes that nobody announced. Who made them is not known."""
         known = {p for e in self.entries for p in (e.path, e.kind == "moved" and e.keep) if p}
-        folders = tuple(p + os.sep for p in known - {e.path for e in self.entries if e.kind == "dir"})
+        # a new folder explains the new files in it, but not that older ones are gone: they moved before it was named
+        new = tuple(e.path + os.sep for e in self.entries if e.kind == "absent")
+        folders = tuple(p + os.sep for p in known - {e.path for e in self.entries if e.kind in ("dir", "absent")})
         cased = {path.casefold() for path in before.keys() - now.keys() if os.path.lexists(path)}
         for path in sorted(before.keys() | now.keys()):
             if path not in before and path.casefold() in cased:
@@ -886,7 +889,7 @@ class Journal:
             elif before.get(path) != now.get(path) and path not in known and not path.startswith(folders):
                 if old := before.get(path):
                     self.entries.append(Entry(path, "lost", "it was changed by a command or compiled code", old))
-                elif self.whole or ((found := now[path]) and found[2] >= self.started):
+                elif not path.startswith(new) and (self.whole or ((sig := now[path]) and sig[2] >= self.started)):
                     self.entries.append(Entry(path, "lost", APPEARED_TEXT))
 
     def _later(self, way: _Way) -> set[str]:

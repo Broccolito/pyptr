@@ -378,12 +378,23 @@ not cover the following, and the report or the approval question names the ones 
   a file that was read stays moved on, and the report may not name it;
 - new files that appeared in the project while a command or compiled code ran, unless the command names them or they are
   in a folder that the call made: they are named and not removed, because another program may have made them;
-- rows changed in an existing database, files that may hold secrets, and files changed by a command in a project of
-  more than 5,000 files;
+- rows changed in an existing database, and files that may hold secrets;
+- files that a command changes without naming them or their folder (the home folder and the temporary folder do not
+  count), and what comes after the first 1,000 files of the folders that it names; in a project of more than 5,000 files
+  the report may not name them;
 - files that compiled code (Polars, PyArrow, DuckDB, HDF5) or another program writes outside the project, unless their path
   stands in the code of the call; the report does not name them;
 - environment variables, package options and the random state;
 - what happened outside: a request that was sent, a commit that was pushed, a program that runs.
+
+A rewind does not delete what may be the only copy of a file. When a call lost a file that undo cannot put back, the
+files that this call and earlier ones made stay, also with `force=True`, and so do those they wrote over with what may be
+its content. A new file that is older than the call stays too, because it came from elsewhere. The report says `kept` for
+each of them: look into it, then move or delete it yourself.
+
+A folder that a command names is put back as it was, also where another program changed a file in it during the call. A
+command that only names the whole project, such as `ruff format .`, is different: the files that it changed stay, and
+`session.redo()` and then `session.rewind(force=True)` puts them back.
 
 Undo holds a reference to the arrays that a call may change, so NumPy refuses `a.resize(n)` in agent code.
 `a.resize(n, refcheck=False)` and `np.resize(a, n)` work.

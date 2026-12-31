@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import gc
+import glob
 import inspect
 import io
 import json
@@ -1387,6 +1388,31 @@ os.rename('results', 'moved')
 subprocess.run('mv moved old; mv a.csv b.csv', shell=True, check=True)""")
     calls.rewind()
     assert before.items() <= tree_of(box).items()
+
+
+@posix
+@pytest.mark.parametrize("later", ["results", "results/fit.csv", "r2.csv"])
+@pytest.mark.parametrize("where", [".", "../away"])
+def test_what_a_command_moved_beyond_the_limit_is_not_forgotten(box, tmp_path, monkeypatch, where, later):
+    """Also when the next command of the call names it: it was there before."""
+    monkeypatch.setattr(U, "NAMED_MAX", 1)
+    monkeypatch.setattr(U, "iglob", lambda *args, **more: iter(sorted(glob.iglob(*args, **more))))
+    (box / where).mkdir(exist_ok=True)
+    (box / where / "r1.csv").write_text("the first")
+    if later == "r2.csv":
+        (box / where / later).write_text("mine")
+    else:
+        results(box / where / "results")
+    before, calls = held(tmp_path), Shell()
+    Calls.__call__(
+        calls,
+        f"""import subprocess
+subprocess.run('mkdir {box}/t && mv r* {box}/t/', shell=True, cwd='{where}')
+subprocess.run('mv {later} old', shell=True, capture_output=True, cwd='{where}')""",
+    )
+    assert not (box / where / later).exists()
+    report = calls.rewind(confirm=lambda path: True)
+    assert before <= held(tmp_path) and U.KEPT_TEXT in report.not_restored.values(), report
 
 
 @posix
