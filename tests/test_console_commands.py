@@ -32,6 +32,8 @@ PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 )
 
+PLAN = "<proposed_plan>\n1. Fit it.\n</proposed_plan>"
+
 
 def python(code: str) -> dict:
     return {"name": "python", "args": {"code": code}}
@@ -195,7 +197,7 @@ def test_tools_and_plugins(chat):
 
 
 def test_mode_and_plan(chat):
-    c = chat(["No plan yet.", "<proposed_plan>\n1. Fit it.\n</proposed_plan>"])
+    c = chat(["No plan yet.", PLAN])
     assert c.type("/mode") == "  Mode: auto\n"
     assert c.type("/mode x") == "  Unknown mode 'x': use plan, manual, edits, auto or yolo.\n"
     assert "Mode: edits" in c.type("/mode edits") and c.session.mode == "edits"
@@ -217,7 +219,7 @@ def test_mode_and_plan(chat):
 )
 @pytest.mark.parametrize("answer", ["y", "Yes "])
 def test_yes_carries_a_plan_out_in_the_mode_before_it(chat, opened, typed, mode, answer):
-    c = chat(["<proposed_plan>\n1. Fit it.\n</proposed_plan>", "It is fitted."], mode=opened)
+    c = chat([PLAN, "It is fitted."], mode=opened)
     for text in typed:
         c.type(text)
     shown = c.type("/plan fit it", answer)
@@ -225,9 +227,32 @@ def test_yes_carries_a_plan_out_in_the_mode_before_it(chat, opened, typed, mode,
     assert c.session.mode == mode and c.model_.requests[1].messages[-1].text.endswith("Go ahead.")
 
 
+def test_yes_means_the_mode_that_was_chosen_for_the_plan_before(chat):
+    c = chat([PLAN, python("import pyptr\npyptr.last().mode = 'plan'"), PLAN, "It is fitted."], mode="yolo")
+    shown = c.type("/plan fit it", "m", "y", "y")
+    assert shown.count("Carry out") == 2 and "[y]es, in manual ·" in shown and c.session.mode == "manual"
+
+
+@pytest.mark.parametrize(
+    "answer, mode",
+    [("1", "yolo"), ("2", "auto"), ("3", "edits"), ("4", "manual"), ("5", "plan"), ("n", "plan"), ("No", "plan")],
+)
+def test_a_plan_is_answered_by_number_or_no(chat, answer, mode):
+    c = chat([PLAN, "It is fitted."], mode="yolo")
+    c.type("/plan fit it", answer)
+    assert c.session.mode == mode and len(c.model_.requests) == (1 if mode == "plan" else 2)
+
+
+def test_a_command_or_code_at_the_question_about_a_plan_is_done(chat):
+    c = chat(PLAN)
+    c.type("/plan fit it", "/mode manual")
+    c.type("/plan fit it", "!z = 1")
+    assert c.session.mode == "plan" and c.usual == "manual" and c.session.ns["z"] == 1
+    assert len(c.model_.requests) == 2
+
+
 def test_yes_to_a_plan_of_a_resumed_session_asks_about_each_change(chat):
-    plan = "<proposed_plan>\n1. Fit it.\n</proposed_plan>"
-    c = chat([plan, plan, "It is fitted."])
+    c = chat([PLAN, PLAN, "It is fitted."])
     c.type("/plan fit it", "keep")
     id = c.session.id
     c.type("/clear")
@@ -346,6 +371,29 @@ def test_the_persons_code_after_the_first_turn_was_undone_is_recorded(chat):
     c.type("/redo")
     replay(c.session.notebook, ns := {})
     assert (ns["extra"], ns["ic50"]) == (41, 4.33)
+
+
+@pytest.mark.parametrize("typed", [["/undo", "!extra = 41"], ["!extra = 41", "/undo"]])
+@pytest.mark.parametrize("prompts", [["fit"], ["fit", "two"]])
+def test_the_persons_code_before_a_fork_is_replayed_with_the_fork(chat, prompts, typed):
+    c = chat([*("Fine." for _ in prompts), python("total = extra + 1"), "Added."])
+    for text in [*prompts, *typed, "/fork", "add"]:
+        c.type(text)
+    rows = replay(c.session.notebook, ns := {}).rows
+    assert [row["action"] for row in rows] == ["replayed", "skipped", "replayed"][-len(prompts) - 1 :]
+    assert (ns["extra"], ns["total"]) == (41, 42)
+
+
+@pytest.mark.parametrize("name", ["a.ipynb", "a.py", "a.qmd"])
+def test_what_finished_of_the_persons_code_before_a_stop_is_recorded(chat, name):
+    record(name)
+    c = chat(["Fitted.", python("total = part + 1"), "Added."])
+    for typed in ("fit", "!part = 7; raise KeyboardInterrupt", "add"):
+        c.type(typed)
+    record(False)
+    for file in (name, c.session.notebook):
+        replay(file, ns := {})
+        assert (ns["part"], ns["total"]) == (7, 8)
 
 
 @pytest.mark.parametrize("name", ["a.ipynb", "a.py", "a.qmd"])

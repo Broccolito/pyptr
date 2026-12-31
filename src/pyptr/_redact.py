@@ -57,8 +57,8 @@ _BASE64 = r"(?:[A-Za-z0-9+/]|\\++/)"  # some JSON has a backslash before a slash
 _PEM_GAP = r"(?:\s|\\++[nr])"
 _PEM_HEADERS = rf"(?:{_PEM_GAP}|[A-Z][A-Za-z-]{{1,40}}: [^\n\\\"]*)*+"
 _PEM_LINES = rf"{_BASE64}{{24,}}+={{0,2}}+(?:{_PEM_GAP}++{_BASE64}{{24,}}+={{0,2}}+)*+"  # hardly a word is as long
-# one of them that stands among words, without the n of a \n before it
-_PEM_LINE = rf"(?<!\\(?=[nrt]))(?=(?:{_BASE64}|=){{40}}){_BASE64}{{38,}}+={{0,2}}+"
+# one of them that stands among words, without the n of a \n before it, and not from the middle of many backslashes
+_PEM_LINE = rf"(?<!\\(?=[nrt\\]))(?=(?:{_BASE64}|=){{40}}){_BASE64}{{38,}}+={{0,2}}+"
 _PEM_WORDS = r"(?:[^-]|-(?!----(?:BEGIN|END)))"  # up to the next mark
 _PEM_NEXT = rf"(?:{_PEM_WORDS}{{0,400}}?{_PEM_LINE})*+"
 _AUTH = "(?:" + _after(_WORD, "[Bb]") + r"(?:earer|(?<=B)(?:EARER|asic|ASIC)))"
@@ -316,7 +316,7 @@ def _each(x: Any, around: tuple[int, ...] = ()) -> Any:
 # Before a value, the words that make it a secret: "Bearer ", "API_KEY = ".
 _LEAD = re.compile(rf"(?:{_AUTH}|{_after(_WORD, '[A-Z]')}[A-Z0-9_]{{0,150}}[ \t]*[=:]?)[ \t]+\Z")
 _OPEN_PEM = re.compile(
-    rf"-----BEGIN[ A-Z0-9_-]{{0,100}}\Z|{_PEM_HEAD}(?! [a-z]+ [a-z]+ ){_PEM_NEXT}{_PEM_WORDS}{{0,400}}+"
+    rf"-----BEGIN[ A-Z0-9_-]{{0,100}}\Z|{_PEM_HEAD}(?! (?:[a-z]+ ){{4}}){_PEM_NEXT}{_PEM_WORDS}{{0,400}}+"
     r"(?:-----END[ A-Z0-9_-]{0,100})?\Z"
 )
 _PEM_END = re.compile(_PEM_TAIL)

@@ -18,6 +18,7 @@ import socket
 import subprocess
 import sys
 import tarfile
+import time
 import tracemalloc
 import types
 import weakref
@@ -1369,6 +1370,27 @@ def test_a_new_case_of_a_name_is_taken_back_or_named(box):
 
 
 @posix
+@pytest.mark.parametrize(
+    "code",
+    [
+        "os.remove('Data.csv'); open('data.csv', 'w').write('new')",
+        "os.rename('Data.csv', 'old.csv'); open('data.csv', 'w').write('new')",
+        "os.system('rm Data.csv'); os.system('echo new > data.csv')",
+        "os.system('mv Data.csv old.csv'); os.system('mkdir data.csv; mv old.csv data.csv/')",
+    ],
+)
+def test_a_new_file_whose_name_differs_only_in_case_does_not_take_the_old_one_with_it(box, code):
+    """Where the system ignores case, both names are one place: the new file goes before the old one comes back."""
+    (box / "Data.csv").write_text("mine")
+    before, calls = tree_of(box), Calls(os=os)
+    calls(code)
+    after = tree_of(box)
+    for _ in range(2):
+        assert not calls.rewind().not_restored and tree_of(box) == before
+        assert not calls.redo().not_restored and tree_of(box) == after
+
+
+@posix
 def test_what_several_commands_of_one_call_did_is_put_back(box):
     results(box / "results")
     (box / "a.csv").write_text("a")
@@ -1441,10 +1463,12 @@ subprocess.run(['mv', 'results', 'old'])""")
         "cd results/deep && cp b.csv ../..",
         "rm results/last",
         "rm results/last && ln -s deep results/last",
+        "cp results/fit.csv new.csv && touch -t 202001010000 new.csv",  # rsync and tar also keep whole seconds only
     ],
 )
 def test_nothing_else_keeps_what_a_command_made(box, command, monkeypatch):
     results(box / "results")
+    os.utime(box / "results/fit.csv", (time.mktime((2020, 1, 1, 0, 0, 0, 0, 0, -1)) + 0.5,) * 2)
     before, calls = tree_of(box), Shell()
     calls(command)
     assert calls.notes == [] and not calls.rewind().not_restored and tree_of(box) == before

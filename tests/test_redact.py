@@ -311,6 +311,7 @@ def test_a_cut_private_key_is_still_hidden():
 FORMS = (
     *("  3 | {}", "(3, '{}')", "['{}']", "3,{}", "web-1  | {}", "{{'{}'}}", "3. {}", "{} 64"),  # print() and logs
     *(" * {}", "% {}", "-- {}", "-{}", "!! {}"),  # comments, and a line that a commit removed
+    *("{} read from id.pem", "read {} from file"),
     *("line: {}", "2026-12-31 10:00:00,123 INFO root: {}", "line = '{}'", '{{"line": "{}", "n": 3}}'),
     *("| {} |", "  3 | {}    +", "3 & {} \\\\", "│ 3   ┆ {} │", "3  {}...", "<th>3</th>\n <td>{}</td>"),  # tables
 )
@@ -402,6 +403,7 @@ def test_hostile_text_takes_linear_time():
         head + "Abc: " * 5000,
         head + "Abc: x\n" * 9000,
         head + "\\" * 60000,
+        head + "\\" * 250000 + "-----END PRIVATE KEY-----",
         head + "\n" * 60000,
         head + ("a" * 20 + "\n") * 5000,
         head + ("a" * 9 + " ") * 9000,

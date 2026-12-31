@@ -849,9 +849,11 @@ class Journal:
                     os.unlink(e.keep)
         whole = self.whole and all(is_inside(top, [self.root or ""]) for top in self.partly)
         # what is older than the call, and was not in the project, came from elsewhere, and undo does not know from where
-        known = {*(self.scan or {}).values(), *(e.before for e in self.entries), *(e.after for e in moves)}
+        sigs = [*(self.scan or {}).values(), *(e.before for e in self.entries), *(e.after for e in moves)]
+        known = {(size, made // 10**9) for _, size, made in filter(None, sigs)}  # rsync and tar keep whole seconds
         for e in self.entries:
-            old = self.scan is not None and e.after and 0 < e.after[2] < self.started - 10**9 and e.after not in known
+            _, size, made = e.after or (0, 0, 0)
+            old = self.scan is not None and 0 < made < self.started - 10**9 and (size, made // 10**9) not in known
             e.stay = KEPT_TEXT if old or (e.kind == "absent" and not whole) else e.stay * bool(e.after)
         self.entries = [e for e in self.entries if e.after != e.before or (moves and e.kind != "lost")]
         return rows
@@ -884,7 +886,7 @@ class Journal:
         folders = tuple(p + os.sep for p in known - {e.path for e in self.entries if e.kind in ("dir", "absent")})
         cased = {path.casefold() for path in before.keys() - now.keys() if os.path.lexists(path)}
         for path in sorted(before.keys() | now.keys()):
-            if path not in before and path.casefold() in cased:
+            if path not in before and path.casefold() in cased and not (path + os.sep).startswith(new):
                 self.entries.append(Entry(path, "lost", "only the case of its name changed"))
             elif before.get(path) != now.get(path) and path not in known and not path.startswith(folders):
                 if old := before.get(path):
@@ -925,12 +927,15 @@ class Journal:
             going = {e.path for e in self.entries if e.gone() or (e.kind == "absent" and id(e) not in held)} - out
             full = [e for e in other if any(x not in going and way.now(x) for x in _walk(e.path))]
             held |= {id(e): e for e in [*self.only(held.values()), *full]}
-        inside = tuple(e.path + os.sep for e in other)
+        # what goes first: it is in the place of an old file, also when the system ignores that the case differs
+        new = {e.path.casefold() for e in self.entries if e.kind == "absent"}
+        cased = (e for e in self.entries if e.before and e.path.casefold() in new and way.now(e.path))
+        inside = tuple(e.path.casefold() + os.sep for e in (*other, *cased))
 
         def rank(x: tuple[int, Entry]) -> tuple[int, int, int]:
             """Deleted files first, then changed ones, then new ones from the inside out: each may be a copy."""
             turn, e = x  # a move is undone in its turn
-            within = e.path.startswith(inside)
+            within = (e.path.casefold() + os.sep).startswith(inside)
             if e.kind == "absent":
                 return turn, -1 if within else 2, -len(e.path)
             return turn, -2 if e.kind == "moved" else int(within or e.after is not None), len(e.path)

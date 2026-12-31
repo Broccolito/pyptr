@@ -3174,7 +3174,7 @@ def test_a_command_names_the_folder_it_runs_in_and_not_that_of_python(raw, monke
         assert check_command(f"rm {name}/data.csv", guard(), cwd="../other").action == "ask", name
         assert check_command(f"cd data; rm {name}/raw/p.csv", guard()).action == "allow", name
     commands = ["cd data; rm ~-/a.txt", "cd ../other; cd $OLDPWD; rm a.txt", "(cd ../other); rm $PWD/a.txt"]
-    for command in (*commands, "cd ../other; cd -; rm a.txt", "sh -c 'cd data; cd -; rm a.txt'"):
+    for command in (*commands, "cd ../other; eval 'cd -'; rm a.txt", "sh -c 'cd data; cd -; rm a.txt'"):
         assert check_command(command, guard()).action == "allow", command
     code = "import subprocess; subprocess.run('rm $PWD/data.csv', shell=True, cwd='../other')"
     assert outcome(run(code)) == "ask" and Path("../other/data.csv").exists()

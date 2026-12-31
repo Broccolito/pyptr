@@ -389,8 +389,10 @@ not cover the following, and the report or the approval question names the ones 
 
 A rewind does not delete what may be the only copy of a file. When a call lost a file that undo cannot put back, the
 files that this call and earlier ones made stay, also with `force=True`, and so do those they wrote over with what may be
-its content. A new file that is older than the call stays too, because it came from elsewhere. The report says `kept` for
-each of them: look into it, then move or delete it yourself.
+its content. The new files of a call also stay when undo cannot tell whether one was lost: after a command in a project
+of more than 5,000 files, or one that names the home folder, the temporary folder or a folder above the project. A new
+file that is older than the call stays too, because it came from elsewhere. The report says `kept` for each of them: look
+into it, then move or delete it yourself.
 
 A folder that a command names is put back as it was, also where another program changed a file in it during the call. A
 command that only names the whole project, such as `ruff format .`, is different: the files that it changed stay, and

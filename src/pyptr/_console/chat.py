@@ -437,12 +437,12 @@ class Chat:
         keys = f"[y]es, in {self.usual} · [a]uto · [e]dits · [m]anual · [k]eep planning, or say what to change"
         self.renderer.kind = "question"
         text = self.term.ask("\n" + question + render(Text(keys), width, 4))
-        choice = self.usual if text.strip().lower() in ("y", "yes") else choices(text, [*_MODES, "keep planning"])
-        if choice in (self.usual, *_MODES):
-            self.session.mode = choice
+        choice = choices("yes" if text.strip().lower() == "y" else text, ["yes", *_MODES, "keep planning"])
+        if choice in ("yes", self.usual, *_MODES):
+            self.session.mode = self.usual = self.usual if choice == "yes" else choice
             self.prompt(GO_TEXT)
-        elif choice and choice != "keep planning":
-            self.prompt(choice)
+        elif choice.lower() not in ("", "n", "no", "keep planning"):
+            self.take(choice)
 
     def _attach(self, text: str) -> None:
         """Say what each `@name` and `$name` stands for, and hand over the objects."""
@@ -498,9 +498,9 @@ class Chat:
             "by": "user",
             "code": code,
             "status": result.status,
+            "done": result.n_done,
             "output": result.output,
             "outputs": result.outputs,
-            "images": len(result.images),
             "changes": to_json(result.changes),
             "elapsed": round(result.elapsed, 3),
             "record": True,

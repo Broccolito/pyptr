@@ -651,7 +651,7 @@ def _opened(words: list[str], cwd: str, writes: list[str], said: str = "") -> Ge
     if name == "eval":
         yield _Simple(words, cwd, writes)
         to = yield from simple_commands(" ".join(words[1:]), cwd)
-        return words if to == cwd else ["cd", to]  # it moves the shell itself
+        return words if to == cwd else ["cd", "-" if to == "$" else to]  # it moves the shell itself
     if name == "trap":
         yield from simple_commands(next((word for word in words[1:] if not word.startswith("-")), ""), cwd)
     if name in known["wrappers"]:
