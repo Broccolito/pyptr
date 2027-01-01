@@ -847,7 +847,19 @@ def resumed(session):
     return pyptr.resume(session.id, ns={})
 
 
-@pytest.mark.parametrize("steps", ["fork", "-1 -1 redo", "-1 fork", "0 redo fork", "-1 resume", "compact fork fork"])
+@pytest.mark.parametrize(
+    "steps",
+    [
+        "fork",
+        "-1 -1 redo",
+        "-1 fork",
+        "0 redo fork",
+        "-1 resume",
+        "compact fork fork",
+        "refused fork",
+        "refused resume",
+    ],
+)
 def test_the_notebook_of_a_fork_begins_with_all_that_was_done_before(steps):
     """Whatever comes before the first prompt of the fork, and also when it was forked again."""
     first = ask(py("xs.append(1)"), "One.", ns=(made := {"xs": []}))
@@ -864,6 +876,11 @@ def test_the_notebook_of_a_fork_begins_with_all_that_was_done_before(steps):
         elif step == "compact":
             fork.use(fake(["The sum."]))
             fork.compact()
+        elif step == "refused":
+            off = fork.on("input", lambda event: {"decision": "deny"})
+            with pytest.raises(PermissionDenied):
+                fork("3", model=fake("This must not be asked."))
+            off()
         else:
             fork.rewind(int(step))
     fork("3", model=fake([py("xs.append(3)"), "Three."]))
@@ -891,6 +908,9 @@ def test_a_turn_from_before_a_resume_is_undone_in_the_notebook(name):
     session = resumed(session)
     session("3", model=fake([py("d = 5"), "Three."]))
     assert runnable(session.notebook) == ["a = 1", "b = 3", "c = 4", "d = 5"]
+    session = resumed(session)
+    session.rewind(-1)
+    assert runnable(record()) == runnable(session.notebook) == ["a = 1", "b = 3", "c = 4"]  # only its prompt was undone
     session.rewind(0)
     assert runnable(record()) == runnable(session.notebook) == []
 

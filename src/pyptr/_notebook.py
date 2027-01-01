@@ -619,11 +619,12 @@ class _Recorder:
         self.id, self.book = session.id, _Notebook(session.file.with_suffix(".ipynb"), info, private=True)
         self.count = len(session.messages)  # of the conversation: a rewind says how many stay
         self.turn = session.turns
-        self.places = [  # that count when a cell was written, and the cell. Before a resume: when its turn began
-            (session._starts[min(noted["turn"], session.turns) - 1] + 1, cell["id"])
-            for cell in (read(self.book.path) if self.book.ids and session.turns else ())
-            if (noted := about(cell)).get("turn") and not noted.keys() & {"undone", "parent"}
-        ]
+        self.places: list[tuple[int, str]] = []  # that count when a cell was written, and the cell
+        began, last = [0, *(start + 1 for start in session._starts)], session.turns
+        for cell in reversed(read(self.book.path) if self.book.ids else ()):  # before a resume: when its turn began
+            if "turn" in (noted := about(cell)) and not noted.keys() & {"undone", "parent"}:
+                self.places.append((began[min(noted["turn"], last)], cell["id"]))
+                last = min(last, noted["turn"] - (noted.get("kind") == "prompt"))  # what is before a prompt is older
         self.after: list[tuple[dict[str, Any], Cell | None]] = []  # what recorded code did besides, until it is written
         self.gone: list[list[tuple[int, str]]] = []  # the places before each undo since the last prompt, for a redo
         self.old: list[Recording] = []  # turns in the file of `record()` that this one is to replace
@@ -662,7 +663,8 @@ class _Recorder:
         elif kind == "header":
             self.count, self.above = 0, entry.get("parent_session")
         else:
-            cells = self._cells(entry)
+            note = [] if entry.get("copied") else self._origin()
+            cells = [*note, *self._cells(entry)]
             after = [cell or self._changed(entry, kind == "code") for entry, cell in self.after]
             self.after = []
             self._write([*cells, *after] if kind == "code" else [*after, *cells])
@@ -729,14 +731,13 @@ class _Recorder:
                     else:
                         self.turn = entry["turn"]
                     return []
-                self.gone, self.recorded, note, self.turn = [], {}, self._origin(), entry["turn"]
-                return [*note, *self._message(entry)]
+                self.gone, self.recorded, self.turn = [], {}, entry["turn"]
+                return self._message(entry)
             case "compact":
                 self.count += 1
-                text = defang(f"## Compaction · {_time(entry)}\n\n{entry['summary']}")
-                return [*self._origin(), self._cell("compaction", text)]
+                return [self._cell("compaction", defang(f"## Compaction · {_time(entry)}\n\n{entry['summary']}"))]
             case "code":
-                return [*self._origin(), *self._ran(entry)]
+                return self._ran(entry)
             case "verdict":
                 more = {"verdict": entry["verdict"], "reason": entry["reason"]}
                 return [self._cell("verdict", defang(f"**{entry['text']}**"), **more)]

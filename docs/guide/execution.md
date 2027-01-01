@@ -358,13 +358,13 @@ object done: would be removed
 [21.0, 22.8, 18.7, 14.3, 13.3] False
 ```
 
-`session.redo()` takes the rewind back. A change you made after the call is a conflict: the report names it
-and your version stays, unless you pass `force=True`. This holds for objects that the call made, too. A change deep
-inside such a new object, such as in a dict within a dict, is not noticed. Of a large one, such as a column above 1 MB or
-a list of more than 1,000 items, only a sample is compared, so one changed value can be missed: the report says so, and
-`session.redo()` brings that version back. After a rewind that left something, call `session.redo()` first and then
-`session.rewind(force=True)`. When Python was killed during a call, the resumed session still has the old content of its
-files: `session.rewind(-1, force=True)` puts it back.
+`session.redo()` takes the rewind back. A change you made after the call is a conflict: the report names it and your
+version stays, unless you pass `force=True`. This holds for objects that the call made, too. A change deep inside such a
+new object, such as in a dict within a dict, is not noticed. Of a large one, such as a column above 1 MB or a list of
+more than 1,000 items, only a sample is compared, so one changed value can be missed: the report says so, and
+`session.redo()` brings that version back. Of a file, only the size, the time and the mode are compared. After a rewind
+that left something, call `session.redo()` first and then `session.rewind(force=True)`. When Python was killed during a
+call, the resumed session still has the old content of its files: `session.rewind(-1, force=True)` puts it back.
 
 In a function, `rewind()` and `redo()` also change the function's variables when that function calls them. A variable
 that the agent gave its first value cannot be removed, and the report says so.
@@ -386,8 +386,8 @@ not cover the following, and the report or the approval question names the ones 
 - the other names of a file that has several (hard links): when the code writes through one name, the old content does
   not come back under the others, and the report may not name them;
 - files that a command changes without naming them or their folder (the home folder and the temporary folder do not
-  count), and what comes after the first 1,000 files of the folders that it names; in a project of more than 5,000 files
-  the report may not name them;
+  count), and what comes after the first 1,000 files of the folders that it names; the report may not name them in a
+  project of more than 5,000 files, nor, as with a database, when the new content has the size and the time of the old;
 - files that compiled code (Polars, PyArrow, DuckDB, HDF5) or another program writes outside the project, unless their path
   stands in the code of the call; the report does not name them;
 - environment variables, package options and the random state;
@@ -395,14 +395,14 @@ not cover the following, and the report or the approval question names the ones 
 
 A rewind does not delete what may be the only copy of a file. When a call lost a file that undo cannot put back, the
 files that this call and earlier ones made stay, also with `force=True`, and so do those they wrote over with what may
-be its content. When a file stays because you changed it after the call, a new file of the call that has its old size
-stays too; an archive of it, or a copy that an earlier call made, is not recognized then. The new files of a call and of
-earlier calls also stay when undo cannot tell whether a file was lost: after a command that names the home folder, the
-temporary folder, a folder above the project (as `cd .. && make` does) or more than 1,000 files outside it, and after
-any command or compiled code in a project of more than 5,000 files or in a session without a project, such as one
-started in the home folder. A command that only looks, such as `ls .. > files.txt`, takes nothing away and does not
-count. A new file that is older than the call stays too, because it came from elsewhere. The report says `kept` for each
-of them: look into it, then move or delete it yourself.
+be its content. When a file stays because you changed it after the call, a file that the call made or wrote over, and
+that now has its old size, stays too; an archive of it, or a copy that an earlier call made, is not recognized then. The
+new files of a call and of earlier calls also stay when undo cannot tell whether a file was lost: after a command that
+names the home folder, the temporary folder, a folder above the project (as `cd .. && make` does) or more than 1,000
+files outside it, and after any command or compiled code in a project of more than 5,000 files or in a session without a
+project, such as one started in the home folder. A command that only looks, such as `ls .. > files.txt`, takes nothing
+away and does not count. A new file that is older than the call stays too, because it came from elsewhere. The report
+says `kept` for each of them: look into it, then move or delete it yourself.
 
 A folder that a command names is put back as it was, also where another program changed a file in it during the call. A
 command that only names the whole project, such as `ruff format .`, is different: the files that it changed stay, and

@@ -52,6 +52,7 @@ UNSEEN_TEXT = "undo did not foresee the change"
 APPEARED_TEXT = "it appeared while a command or compiled code ran, which may not have made it"
 INSIDE_TEXT = "Python's working folder is in it"
 WIDE_TEXT = "a command that only names a folder with the whole project ran, and somebody else may have changed it"
+SINCE_TEXT = "back under its old name, but with a change made since that undo has no copy for"
 KEPT_TEXT = "kept: it may hold files that are gone and that undo cannot put back; look into it before you delete it"
 
 # ---------------------------------------------------------------- objects
@@ -543,7 +544,7 @@ class Entry:
     after: Sig = None
     owner: tuple[int, int] | None = None  # its user and group before
     stay: str = ""  # why it stays as it is now: a changed file unless a rewind is forced, a new one always
-    mark: tuple[int, ...] = ()  # once it was kept
+    mark: tuple[int, ...] = ()  # inode and time of any change once it was kept; of a move, mode, size and time
 
     def places(self) -> tuple[str, ...]:
         """The files that change when this is undone."""
@@ -560,13 +561,18 @@ class Entry:
 
 
 def _look(path: str) -> tuple[int, ...]:
-    """Mode, size and time of a path; of a file also its inode and the time of any change to it."""
+    """Mode, size, time, inode and the time of any change to it; of a folder the mode alone."""
     try:
         st = os.lstat(path)
     except (OSError, ValueError):
         return ()
     file = st.st_size, st.st_mtime_ns, st.st_ino, st.st_ctime_ns
-    return st.st_mode, *((0, 0) if stat.S_ISDIR(st.st_mode) else file)
+    return st.st_mode, *((0, 0, 0, 0) if stat.S_ISDIR(st.st_mode) else file)
+
+
+def _other(old: tuple[int, ...], now: tuple[int, ...]) -> bool:
+    """Whether that is another file now, as far as it shows without a copy: a chmod or a link moves one mark alone."""
+    return old[:3] != now[:3] or all(map(ne, old[3:], now[3:]))
 
 
 def _signature(path: str) -> Sig:
@@ -679,7 +685,7 @@ class Journal:
                     old.kind, old.keep = self._keep(path, going)
                     self._log(old)
                 return
-            entry = Entry(path, "absent", before=_signature(path), stay=stay)
+            entry = Entry(path, "absent", before=(look := _look(path))[:3] or None, stay=stay)
             if not (entry.before or os.path.lexists(above := os.path.dirname(path))):
                 self.save(above)  # the write tool is about to make it
             if entry.before:
@@ -699,9 +705,11 @@ class Journal:
                 else:
                     entry.kind, entry.keep = self._keep(path, going)
                 entry.mark = _look(path)[3:]
+                if entry.kind == "file" and entry.mark[1:] > (time.time_ns() - 10**7,):
+                    entry.mark = ()  # the clock of a file system has steps: the next change may not show
             if self.scan is not None:
                 sig, folder = self.scan.get(path, ()), entry.kind == "dir"
-                if sig[1:] and sig[:3] != entry.before:  # an earlier command of the call had changed it
+                if sig[1:] and _other(sig, look):  # an earlier command of the call had changed it
                     self.entries.append(_unseen(path, sig))
                 if sig or folder or not (entry.before and self.whole):  # else one may have made it
                     self.scan[path] = (folder,)
@@ -724,10 +732,12 @@ class Journal:
         if not os.path.lexists(old):
             return  # it will fail
         with self.lock:
-            self.save(new, going=True)
+            self.save(new, going=_look(old) != _look(new))  # the file stays when only the case of its name changes
             made_here = old in self.seen and self.seen[old].kind == "absent" and os.path.isfile(old)
             if not made_here:  # else a temporary file is put in place, and only `new` changes
-                self.pending[threading.get_ident()] = entry = Entry(new, "moved", old)
+                was = (self.scan or {}).get(old, ())  # a script of the call may have changed it already
+                mark = (was if was[1:] else _look(old))[:3]
+                self.pending[threading.get_ident()] = entry = Entry(new, "moved", old, mark=mark)
                 self._log(entry)  # already now, or a forced rewind after a kill would remove `new` as a new file
 
     def _settle(self, thread: int) -> None:
@@ -832,7 +842,7 @@ class Journal:
             e.after = sig
             if e.path in self.partly and _is_folder(e.before) and not _is_folder(sig):
                 e.kind, e.keep = "lost", f"undo keeps at most {NAMED_MAX:,} files of the folders that a command names"
-        # what is older than the call, and was not in the project, came from elsewhere, and undo does not know from where
+        # what is new, but older than the call, came from elsewhere, and undo does not know from where
         sigs = [*(sig[:3] for sig in (self.scan or {}).values() if sig[1:]), *(e.before for e in self.entries)]
         sigs += [e.after for e in self.entries if e.kind in ("moved", "lost")]
         known = {(size, made // 10**9) for _, size, made in filter(None, sigs)}  # rsync and tar keep whole seconds
@@ -842,7 +852,7 @@ class Journal:
         for e, same in zip(entries, sames, strict=True):
             _, size, made = e.after or (0, 0, 0)
             old = self.scan is not None and 0 < made < self.started - 10**9 and (size, made // 10**9) not in known
-            e.stay = KEPT_TEXT if old or (e.kind == "absent" and self.blind) else e.stay * (bool(e.after) and not same)
+            e.stay = KEPT_TEXT if e.kind == "absent" and (old or self.blind) else e.stay * (bool(e.after) and not same)
             # what is as before counts only where a move, or a second entry, makes it something else in between
             between = e.path in changed or not moved.isdisjoint(_gate._upwards(e.path))
             if not same or (between and e.kind != "lost"):
@@ -856,11 +866,10 @@ class Journal:
     def _same(self, e: Entry, now: Sig) -> bool:
         """Whether that is as it was before. Another file can have the same size and time: then the kept copy tells."""
         mark = _look(e.path)[3:]
-        # Windows does not tell the time of a change
-        if not now or now != e.before or (mark == e.mark and os.name != "nt"):
+        if not now or now != e.before:
             return now == e.before
-        if e.kind != "file":
-            return mark[1:] == e.mark[1:]  # some systems make up the inode
+        if e.kind != "file" or (mark == e.mark and os.name != "nt"):  # Windows does not tell the time of a change
+            return not _other((*now, *e.mark), (*now, *mark))
         with suppress(OSError):
             if now[1] <= self.left:
                 self.left -= now[1]
@@ -903,8 +912,7 @@ class Journal:
                 continue
             if not old and path.casefold() in cased:
                 self.entries.append(Entry(path, "lost", "only the case of its name changed"))
-            # inode or time alone moves also by a chmod
-            elif old[:3] != sig[:3] or all(map(ne, old[3:], sig[3:])) if old else self.whole or sig[2] >= self.started:
+            elif _other(old, sig) if old else self.whole or sig[2] >= self.started:
                 found.append(_unseen(path, old))
         self.entries = found + self.entries
 
@@ -964,14 +972,16 @@ class Journal:
             if not why and e.path in later:
                 why = KEPT_TEXT if e.stay == KEPT_TEXT else way.conflict.replace(CONFLICT_TEXT, e.stay or CONFLICT_TEXT)
             why = why or e.keep * (e.kind == "lost") or OUTSIDE_TEXT * (not refused.isdisjoint(e.places()))
-            # the same file is at both places when only the case of its name changed
-            why = why or (f"{e.keep} exists" if moved and way.now(e.keep) not in (None, now) else "")
-            if (same := not (why or moved) and self._same(e, now)) and not way.preview:
+            # the same file is at both places when only the case of its name changed, and an empty folder gives way
+            alike = now if _is_folder(now) or e.keep.casefold() == e.path.casefold() else None
+            why = why or (f"{e.keep} exists" if moved and way.now(e.keep) not in (None, alike) else "")
+            if (same := not (why or moved) and self._same(e, now)) and not (way.preview and now):
                 continue
             if not (why or moved or same or now is None or (e.kind == "dir" and _is_folder(now))):
                 here = e.kind == "absent" and _is_folder(now) and is_inside(way.here, [e.path])
                 why = KEPT_TEXT if gone or id(e) in held else INSIDE_TEXT * here
-            again = "would be removed" if e.kind == "absent" else "would be restored"
+            back = f"moved back to {e.keep}" if moved else "restored"
+            again = f"would be {'removed' if e.kind == 'absent' else back}"
             try:
                 done[e.path] = why or (again if way.preview else self._restore(e, redo))
             except Exception as error:  # one file that fails never stops the rest
@@ -984,12 +994,15 @@ class Journal:
             elif way.preview:
                 way.left |= {e.keep: now} if moved else {}
                 way.left[e.path] = e.before
+            if moved and not why and now not in (None, e.mark):  # a preview does not see into a folder that moves
+                failed[e.keep] = SINCE_TEXT
         redo.finish()
         return {path: how for path, how in done.items() if path not in failed}, failed, redo
 
     def _restore(self, e: Entry, redo: Journal) -> str:
         if e.kind == "moved":
             redo.move(e.path, e.keep)
+            os.makedirs(os.path.dirname(e.keep), exist_ok=True)
             os.rename(e.path, e.keep)
             return f"moved back to {e.keep}"
         now = _signature(e.path)
