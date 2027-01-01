@@ -154,7 +154,7 @@ cat(t.test(counts$control, counts$treated, paired = TRUE)$p.value)
 float(peter.sh(["Rscript", "--vanilla", "test.R"]).stdout)
 ```
 
-To work on live R objects instead, use [gptr](https://broccolito.github.io/gptr/), the R package that pyptr follows.
+To work on live R objects instead, use [gptr](https://team-peter.github.io/gptr/), the R package that pyptr follows.
 
 ## Add a tool of your own
 

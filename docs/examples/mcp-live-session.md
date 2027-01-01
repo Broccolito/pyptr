@@ -43,7 +43,7 @@ Install pyptr's plugin once, and start the agent in the same project folder. For
 [uv](https://docs.astral.sh/uv/) installed:
 
 ```bash
-claude plugin marketplace add Broccolito/pyptr
+claude plugin marketplace add team-peter/pyptr
 claude plugin install pyptr@pyptr
 ```
 

@@ -5,7 +5,7 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 ## What the maintainer asked for (2026-12-28)
 
 1. `pyptr` ("py peter", lower case): gptr rebuilt natively in Python, in `~/Desktop/pyptr`, public repository
-   `Broccolito/pyptr`, Apache 2.0, a Python library. Same ideas: in-memory sessions, System 1 and System 2,
+   `team-peter/pyptr`, Apache 2.0, a Python library. Same ideas: in-memory sessions, System 1 and System 2,
    recursive self-improvement, replayable sessions with Jupyter notebooks as the default record. Stateful,
    Python-native, with Python-native optimizations.
 2. Every detailed aspect of gptr replicated, including MCP client support and `serve` (pyptr as an MCP server,
@@ -83,7 +83,9 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
   models made up the content of a returned dict, list, table or text in their answer (27 of 60 answers of gpt-5.6-luna; 0 of 156 since the note of `peter.ret()` says
   that it was not seen; `session.value` was always right).
 - Known and not fixed: `dev/reports/ledger.json`, 103 entries, all rated nice. It is the work list for after the release.
-- The documentation site, https://broccolito.github.io/pyptr/, follows `main`.
+- The documentation site, https://team-peter.github.io/pyptr/, follows `main`.
+- On 1 January 2027 pyptr and gptr moved from the maintainer's own account to the organization `team-peter` (Team Peter). GitHub redirects the old
+  repository addresses; small pages in the maintainer's site repository redirect each old documentation page. Reports in `dev/` keep the old addresses.
 
 Next: the maintainer publishes 0.1.0 (a protected `pypi` environment, a pending trusted publisher on PyPI, a rule for `v*` tags, then the tag and
 `release.yml`), before any announcement. The release commit empties the status section of `README.md`; `release.yml` refuses a tag before that.

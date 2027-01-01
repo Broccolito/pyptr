@@ -43,4 +43,4 @@ A function defined in this session cannot be sent to other processes: use thread
 
 Set up a provider: `peter.setup("openai")`, with only the name; the user answers its questions. Never ask for or print a key. You cannot change settings, consent or trust. When a call is refused, do not work around it: say what you need.
 
-More: `peter.search("words")`, `peter.help("sql")`, topics "security", "data", "settings", https://broccolito.github.io/pyptr/
+More: `peter.search("words")`, `peter.help("sql")`, topics "security", "data", "settings", https://team-peter.github.io/pyptr/

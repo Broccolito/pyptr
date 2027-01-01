@@ -8,7 +8,7 @@ you report it.
 ## Report a vulnerability
 
 Report it privately through GitHub: open the
-[Security tab](https://github.com/Broccolito/pyptr/security) of this repository and choose
+[Security tab](https://github.com/team-peter/pyptr/security) of this repository and choose
 **Report a vulnerability**. Please do not open a public issue, and leave real keys and data out of the report.
 
 Or write to the maintainer, Wanjun Gu, at <wanjun.gu@ucsf.edu>.
@@ -20,7 +20,7 @@ without a key.
 ## What counts
 
 pyptr runs code that a model writes, in your Python process. Its permission check prevents accidents and is not
-a sandbox. [Security and privacy](https://broccolito.github.io/pyptr/guide/security/) gives the exact rules and
+a sandbox. [Security and privacy](https://team-peter.github.io/pyptr/guide/security/) gives the exact rules and
 lists what the check cannot see.
 
 Please report:

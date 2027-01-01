@@ -10,8 +10,9 @@
 # order and before the first tag:
 # 1. on GitHub, Settings, Environments: an environment `pypi` with a required reviewer, for tags `v*` and main only. A
 #    run that names an environment that does not exist makes one without a reviewer;
-# 2. Settings, Rules: a tag ruleset for `v*` that lets only the maintainer create, move or delete them;
-# 3. on pypi.org, a trusted publisher for the project pyptr: owner Broccolito, repository pyptr, workflow release.yml,
+# 2. Settings, Rules: a tag ruleset for `v*` that lets only the repository's administrators create, move or delete
+#    them. In the organization these are its owners;
+# 3. on pypi.org, a trusted publisher for the project pyptr: owner team-peter, repository pyptr, workflow release.yml,
 #    environment pypi. No token is stored anywhere.
 name: release
 on:

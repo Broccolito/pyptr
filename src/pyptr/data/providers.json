@@ -90,7 +90,7 @@
     "api": "openai-chat",
     "base_url": "https://openrouter.ai/api/v1",
     "env": ["OPENROUTER_API_KEY"],
-    "headers": {"HTTP-Referer": "https://github.com/Broccolito/pyptr", "X-OpenRouter-Title": "pyptr"},
+    "headers": {"HTTP-Referer": "https://github.com/team-peter/pyptr", "X-OpenRouter-Title": "pyptr"},
     "thinking_format": "openrouter",
     "cache_control_format": "anthropic",
     "session_affinity": "openrouter",

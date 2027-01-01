@@ -8,7 +8,7 @@ description: "What changed in each release of pyptr."
 ## 0.1.0
 
 The first version. pyptr is the Python counterpart of the R package
-[gptr](https://github.com/Broccolito/gptr): the same ideas, built from Python's own means. It needs
+[gptr](https://github.com/team-peter/gptr): the same ideas, built from Python's own means. It needs
 Python 3.12 or later and has no compiled code. It contains:
 
 ### The agent and your objects

@@ -1,5 +1,5 @@
-# pyptr <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Broccolito/pyptr/main/docs/assets/logo-dark.svg"/><img src="https://raw.githubusercontent.com/Broccolito/pyptr/main/docs/assets/logo.svg" align="right" width="120" height="89" alt="pyptr logo"/></picture>
-<!-- mcp-name: io.github.Broccolito/pyptr -->
+# pyptr <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/team-peter/pyptr/main/docs/assets/logo-dark.svg"/><img src="https://raw.githubusercontent.com/team-peter/pyptr/main/docs/assets/logo.svg" align="right" width="120" height="89" alt="pyptr logo"/></picture>
+<!-- mcp-name: io.github.team-peter/pyptr -->
 
 <!-- --8<-- [start:intro] -->
 pyptr is a coding agent, like Claude Code or Codex, that lives inside your Python session. It works
@@ -20,7 +20,7 @@ can inspect, reuse or modify.
   task; pyptr keeps only revisions that pass its checks and any of yours, round after round.
 <!-- --8<-- [end:points] -->
 
-The documentation is at <https://broccolito.github.io/pyptr/>.
+The documentation is at <https://team-peter.github.io/pyptr/>.
 
 <!-- --8<-- [start:body] -->
 ## Installation
@@ -33,8 +33,8 @@ pyptr 0.1.0 is not on PyPI yet. Until its first release, install it from the rep
 square brackets if you want one:
 
 ```bash
-pip install "pyptr @ git+https://github.com/Broccolito/pyptr"
-pip install "pyptr[jupyter] @ git+https://github.com/Broccolito/pyptr"
+pip install "pyptr @ git+https://github.com/team-peter/pyptr"
+pip install "pyptr[jupyter] @ git+https://github.com/team-peter/pyptr"
 ```
 
 The plugins for Claude Code and Codex and the Biorouter extension come with the release. Until then,
@@ -54,7 +54,7 @@ The examples use pandas, which pyptr does not install: `pip install pandas`.
 ## Connect a model
 
 Choose one of the following routes before running the examples. No key yet? The first example of
-[Getting started](https://broccolito.github.io/pyptr/guide/getting-started/) runs offline.
+[Getting started](https://team-peter.github.io/pyptr/guide/getting-started/) runs offline.
 
 **API key.** Name a provider. pyptr asks for your consent and for the key, hidden while you type, has the
 provider check the key, and saves it with the default model. If the provider cannot be reached, the key
@@ -96,8 +96,8 @@ give consent beforehand from the shell:
 pyptr setup anthropic --key ~/keys/anthropic.txt --ack
 ```
 
-See [Models](https://broccolito.github.io/pyptr/guide/models/) for every route and
-[Security and privacy](https://broccolito.github.io/pyptr/guide/security/) for what each provider
+See [Models](https://team-peter.github.io/pyptr/guide/models/) for every route and
+[Security and privacy](https://team-peter.github.io/pyptr/guide/security/) for what each provider
 receives.
 
 ## Run an analysis
@@ -137,7 +137,7 @@ outside the project or reading a secret, which ask for your approval. `manual` a
 more than read the project and assign new names, and `yolo` asks least; choose one with
 `pyptr.config(mode="manual", scope="user")` or `/mode` in the chat. Agent code that tries to change pyptr's
 own settings is refused in every mode. The check is advisory and is not a sandbox; see
-[Security and privacy](https://broccolito.github.io/pyptr/guide/security/).
+[Security and privacy](https://team-peter.github.io/pyptr/guide/security/).
 
 `session.rewind(-1)` takes the last turn back, with the objects and files that it changed, and names what it could not
 restore. A run stops after 50 model requests, 200 in the terminal chat. Its cost has no limit unless you set one, in
@@ -167,7 +167,7 @@ pyptr.replay("analysis.ipynb")
 Replay makes no model call. It executes the recorded Python code, including its side effects, and
 requires that code's input files and packages, and the objects that you made yourself, such as `cars`.
 `live=True` asks the model again, and `pyptr.export("analysis.ipynb", "analysis.py")` writes a plain
-script. See [Record, replay and export](https://broccolito.github.io/pyptr/guide/replay/).
+script. See [Record, replay and export](https://team-peter.github.io/pyptr/guide/replay/).
 
 ## Return typed decisions
 
@@ -189,7 +189,7 @@ probability that a classification is correct.
 
 Local Clef models provide typed decisions through Ollama. pyptr calls typed decision models **System 1**
 and conversational agents **System 2**. See
-[Typed decisions](https://broccolito.github.io/pyptr/guide/system-one/) for scores, uncertainty and
+[Typed decisions](https://team-peter.github.io/pyptr/guide/system-one/) for scores, uncertainty and
 calibration.
 
 ## A peter of your own
@@ -217,7 +217,7 @@ survey_peter("Store the mean age as mean_age.", new_survey)
 
 The result is a harness too, so `pyptr.coach(..., harness=survey_peter)` coaches it again on your next
 task: recursive self-improvement, limited to the coaching. `survey_peter.save("survey.yaml")` writes the
-harness to one readable file. See [Harnesses and coaching](https://broccolito.github.io/pyptr/guide/harnesses/).
+harness to one readable file. See [Harnesses and coaching](https://team-peter.github.io/pyptr/guide/harnesses/).
 
 ## Work from Claude Code, Codex or Biorouter
 
@@ -229,11 +229,11 @@ pyptr.serve()
 ```
 
 Then install pyptr's plugin in Claude Code or Codex, or its extension in Biorouter, `pyptr.brxt` from the
-[latest release](https://github.com/Broccolito/pyptr/releases/latest). They need [uv](https://docs.astral.sh/uv/).
+[latest release](https://github.com/team-peter/pyptr/releases/latest). They need [uv](https://docs.astral.sh/uv/).
 
 ```bash
-claude plugin marketplace add Broccolito/pyptr && claude plugin install pyptr@pyptr
-codex plugin marketplace add Broccolito/pyptr && codex plugin add pyptr@pyptr
+claude plugin marketplace add team-peter/pyptr && claude plugin install pyptr@pyptr
+codex plugin marketplace add team-peter/pyptr && codex plugin add pyptr@pyptr
 biorouter extension install pyptr.brxt
 ```
 
@@ -241,22 +241,22 @@ Start the agent in the folder of your project and ask it, for example, what is i
 
 Every call passes your permission settings, and pyptr records the code that runs. What would need your
 approval is refused, so with `pyptr.serve(mode="manual")` the other agent can read your objects and add
-new ones, but not change them. See [MCP](https://broccolito.github.io/pyptr/guide/mcp/).
+new ones, but not change them. See [MCP](https://team-peter.github.io/pyptr/guide/mcp/).
 
 ## Learn more
 
-Start with [Getting started](https://broccolito.github.io/pyptr/guide/getting-started/); its examples
+Start with [Getting started](https://team-peter.github.io/pyptr/guide/getting-started/); its examples
 run offline with a scripted model.
 
 | To | Read |
 |---|---|
-| Build your own peter and improve it on your task | [Harnesses and coaching](https://broccolito.github.io/pyptr/guide/harnesses/) |
-| Chat, use commands and steer a running agent | [Console](https://broccolito.github.io/pyptr/guide/console/) |
-| Work in notebooks | [Jupyter](https://broccolito.github.io/pyptr/guide/jupyter/) |
-| Set defaults, scopes and permissions | [Configuration](https://broccolito.github.io/pyptr/guide/configuration/) |
-| Call MCP servers, or serve your Python session | [MCP](https://broccolito.github.io/pyptr/guide/mcp/) |
-| Look up a function | [Reference](https://broccolito.github.io/pyptr/reference/ask-peter/) and [cheat sheet](https://broccolito.github.io/pyptr/cheatsheet.html) |
-| Give an agent the essentials | [Cheat sheet for agents](https://broccolito.github.io/pyptr/agent-sheet/) and [llms.txt](https://broccolito.github.io/pyptr/llms.txt) |
+| Build your own peter and improve it on your task | [Harnesses and coaching](https://team-peter.github.io/pyptr/guide/harnesses/) |
+| Chat, use commands and steer a running agent | [Console](https://team-peter.github.io/pyptr/guide/console/) |
+| Work in notebooks | [Jupyter](https://team-peter.github.io/pyptr/guide/jupyter/) |
+| Set defaults, scopes and permissions | [Configuration](https://team-peter.github.io/pyptr/guide/configuration/) |
+| Call MCP servers, or serve your Python session | [MCP](https://team-peter.github.io/pyptr/guide/mcp/) |
+| Look up a function | [Reference](https://team-peter.github.io/pyptr/reference/ask-peter/) and [cheat sheet](https://team-peter.github.io/pyptr/cheatsheet.html) |
+| Give an agent the essentials | [Cheat sheet for agents](https://team-peter.github.io/pyptr/agent-sheet/) and [llms.txt](https://team-peter.github.io/pyptr/llms.txt) |
 
 ## Why Peter?
 
@@ -265,14 +265,14 @@ Naur edited the ALGOL 60 report, which defined the language's syntax in a readab
 called Backus-Naur Form; in that spirit, pyptr records sessions as runnable documents. Peter Cathcart
 Wason studied human reasoning, and his dual-process account with Jonathan Evans inspires pyptr's
 System 1 and System 2, names for software roles that imply nothing about human cognition. See
-[Why Peter?](https://broccolito.github.io/pyptr/guide/why-peter/) for the history and sources.
+[Why Peter?](https://team-peter.github.io/pyptr/guide/why-peter/) for the history and sources.
 
 ## License and acknowledgments
 
 pyptr is licensed under the Apache License 2.0. Third-party notices are in
-[NOTICE](https://github.com/Broccolito/pyptr/blob/main/NOTICE) and
-[COPYRIGHTS](https://github.com/Broccolito/pyptr/blob/main/src/pyptr/data/COPYRIGHTS). pyptr is the Python
-counterpart of the R package [gptr](https://github.com/Broccolito/gptr).
+[NOTICE](https://github.com/team-peter/pyptr/blob/main/NOTICE) and
+[COPYRIGHTS](https://github.com/team-peter/pyptr/blob/main/src/pyptr/data/COPYRIGHTS). pyptr is the Python
+counterpart of the R package [gptr](https://github.com/team-peter/gptr).
 
 pyptr was inspired by Mario Zechner's 'pi' coding agent. The tool descriptions, edit guidelines and
 prompt-template grammar are derived from 'pi', the model catalog from models.dev and the secret patterns

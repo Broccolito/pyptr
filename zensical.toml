@@ -1,9 +1,9 @@
 [project]
 site_name = "pyptr"
-site_url = "https://broccolito.github.io/pyptr/"
+site_url = "https://team-peter.github.io/pyptr/"
 site_description = "A coding agent inside your Python session, with Claude, OpenAI, Gemini, Ollama and your MCP servers. It works on objects in memory and records the Python code it runs."
 site_author = "Wanjun Gu"
-repo_url = "https://github.com/Broccolito/pyptr"
+repo_url = "https://github.com/team-peter/pyptr"
 copyright = "Apache License 2.0"
 exclude_docs = "/assets/figures/README.md"
 extra_css = ["assets/brand.css"]

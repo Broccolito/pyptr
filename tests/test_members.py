@@ -798,7 +798,7 @@ def test_every_member_has_a_docstring():
 def test_the_cheat_sheet_names_only_what_exists():
     import re
 
-    names = set(re.findall(r"peter\.([a-z]+)\b", peter.help()))
+    names = set(re.findall(r"(?<!-)\bpeter\.([a-z]+)\b", peter.help()))
     assert names - {"stream", "a"} <= set(dir(peter)), names - set(dir(peter))
 
 

@@ -42,9 +42,9 @@ keyring = ["keyring>=24"]
 images = ["pillow>=11"]
 
 [project.urls]
-Homepage = "https://broccolito.github.io/pyptr/"
-Repository = "https://github.com/Broccolito/pyptr"
-Issues = "https://github.com/Broccolito/pyptr/issues"
+Homepage = "https://team-peter.github.io/pyptr/"
+Repository = "https://github.com/team-peter/pyptr"
+Issues = "https://github.com/team-peter/pyptr/issues"
 
 [project.scripts]
 pyptr = "pyptr.cli:main"

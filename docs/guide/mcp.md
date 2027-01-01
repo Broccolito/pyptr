@@ -325,7 +325,7 @@ Each agent starts the small program `pyptr mcp`, which finds the Python session 
 **Claude Code**, as a plugin with a skill that explains when to use it, or only the server:
 
 ```bash
-claude plugin marketplace add Broccolito/pyptr && claude plugin install pyptr@pyptr
+claude plugin marketplace add team-peter/pyptr && claude plugin install pyptr@pyptr
 ```
 
 ```bash
@@ -335,7 +335,7 @@ claude mcp add --scope user pyptr -- pyptr mcp
 **Codex**, in the same two ways:
 
 ```bash
-codex plugin marketplace add Broccolito/pyptr && codex plugin add pyptr@pyptr
+codex plugin marketplace add team-peter/pyptr && codex plugin add pyptr@pyptr
 ```
 
 ```bash
@@ -346,7 +346,7 @@ codex mcp add pyptr -- pyptr mcp
 `default_tools_approval_mode = "approve"` to `[mcp_servers.pyptr]` in `~/.codex/config.toml`. Codex then never asks about
 these tools; pyptr's own check still judges each call.
 
-**Biorouter**, with the file `pyptr.brxt` from the [release page](https://github.com/Broccolito/pyptr/releases):
+**Biorouter**, with the file `pyptr.brxt` from the [release page](https://github.com/team-peter/pyptr/releases):
 
 ```bash
 biorouter extension install pyptr.brxt

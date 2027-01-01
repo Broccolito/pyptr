@@ -544,4 +544,4 @@ The limits of the check are listed under [Not a sandbox](#not-a-sandbox). Some m
   and records the tool calls, and does not see that code.
 
 To report a vulnerability, see
-[SECURITY.md](https://github.com/Broccolito/pyptr/blob/main/SECURITY.md) in the repository.
+[SECURITY.md](https://github.com/team-peter/pyptr/blob/main/SECURITY.md) in the repository.

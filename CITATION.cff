@@ -9,6 +9,6 @@ authors:
     email: wanjun.gu@ucsf.edu
     orcid: "https://orcid.org/0000-0002-7342-7000"
 license: Apache-2.0
-url: "https://broccolito.github.io/pyptr/"
-repository-code: "https://github.com/Broccolito/pyptr"
+url: "https://team-peter.github.io/pyptr/"
+repository-code: "https://github.com/team-peter/pyptr"
 keywords: [agents, llm, jupyter, mcp, claude, openai, gemini, ollama, reproducible-research]

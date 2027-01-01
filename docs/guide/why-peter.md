@@ -8,7 +8,7 @@ description: "The name pyptr, Peter Naur and Peter Wason, and System 1 and Syste
 **pyptr is the Python library; Peter is your agent inside Python.** Ask Peter with `peter()` to work
 with your live objects. A conversational model returns a session; a typed decision model returns
 values that ordinary Python code can use. Read pyptr as "py peter": a grammar for Peter in Python, the
-counterpart of [gptr](https://broccolito.github.io/gptr/) in R, which took the g from ggplot2's grammar
+counterpart of [gptr](https://team-peter.github.io/gptr/) in R, which took the g from ggplot2's grammar
 of graphics. The name honors two Peters, Peter Naur for readable programs and Peter Cathcart Wason for
 the study of reasoning.
 

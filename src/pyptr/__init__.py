@@ -4,7 +4,7 @@
 - `pyptr.peter("Fit a curve to df")` gives Peter a task, and `pyptr.peter()` opens the chat.
 - `pyptr.config()` shows the settings.
 
-The guide: https://broccolito.github.io/pyptr/
+The guide: https://team-peter.github.io/pyptr/
 """
 
 from importlib import import_module
