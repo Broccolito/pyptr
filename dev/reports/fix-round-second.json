@@ -15373,6 +15373,138 @@
    "docs_requests": [],
    "contract_changes": [],
    "notes": "I changed two files: src/pyptr/_gate.py and tests/test_gate.py. docs/guide/security.md is unchanged, because what it says still holds.\n\n**Size:** _gate.py went from 2,135 to 2,137 lines by the count.py of G5, which also counts docstrings; one of the two added lines is a docstring.\n\n**Checks beyond the tests**\n- The 403 ordinary commands in five modes give the same answers as before.\n- The G5 engineer's 110 cases are all right.\n- The time per ordinary command is unchanged, about 0.85 ms.\n- In a real session with five of the commands, the old source deleted the file outside the project (or in the home folder) in four of them. Now all four are refused.\n\n**Still allowed, as before this change**\n- In the last 41,000 random scripts run against stub programs, 3 deletes outside the project got through. The old source allowed all 3.\n- `echo \"Fix #12\" && bash \\` followed by `<<E` on the next line.\n- `source <(echo 'rm ...')` and `. /dev/stdin <<< '...'`.\n- A program name that comes from a variable, as in `RM=rm; $RM ../k.csv`.\n\n**Slow case, there before:** a single quoted text of 1 MB takes about 8 s to read, with the old source too. I did not look into the cause.\n\ntests/test_undo.py and src/pyptr/_undo.py were being edited by somebody else while I worked. My last runs used their state at that time."
+  },
+  "recheck:gate5": {
+   "items": [
+    {
+     "id": "COMMENT-1",
+     "verdict": "ok",
+     "how": "Every command of the point asks or is refused again (main: ask/deny, the source before this repair: allow, now: ask/deny). In a real session peter.sh('echo \"Fix #12\" && \\\\<newline>rm ../other/keep.csv') deleted the file with the source before this repair. Now it is refused and the file stays. I also tried '#' after a quote, '\\\\\\<newline>', 'a\\ #b', '(#3)', tabs, ';#' and 'r\\<newline>m'."
+    },
+    {
+     "id": "COMMENT",
+     "verdict": "ok",
+     "how": "All five commands ask, also '# python x.py \\ / #   --a 10 \\ / rm ../k.csv', which main allowed. A comment that ends in a backslash in the first line of a single-quoted bash -c text is seen. In a double-quoted text it stays one comment line, as bash does it (checked with the stub rm)."
+    },
+    {
+     "id": "COMMENT-2",
+     "verdict": "ok",
+     "how": "tests/test_undo.py::test_a_comment_in_the_text_of_a_shell_hides_nothing_from_undo is there. In my own real sessions a rewind after bash -c '<newline># clean up<newline>rm -r results<newline>' restores results/. With main it did not, and the report named nothing as missing."
+    },
+    {
+     "id": "BRACES-1",
+     "verdict": "ok",
+     "how": "env, nice, timeout 9 rm -f, nice mv -t data and sudo behind xargs ask (main and the source before this repair: allow). Also right: nohup, env A=1, -P4 -n1 env timeout -k, -I % env rm %, sh -c 'rm \"$@\"' _. 'xargs docker rm', 'xargs git rm', 'xargs grep -l rm' and 'xargs echo rm' ask nothing new in auto."
+    },
+    {
+     "id": "BRACES",
+     "verdict": "ok",
+     "how": "Same change. The engineer's reason for not taking the proposed rule holds: 'echo LAB_API_KEY | xargs printenv' is still refused, 'echo ../k.csv data | xargs mv a.txt' still asks, and the rule that 'always' saves stays sh(black), sh(git rm*) and sh(git mv*), as in main."
+    },
+    {
+     "id": "parallel with its command in quotes",
+     "verdict": "ok",
+     "how": "parallel 'rm {}', parallel 'rm {}' ::: ../k.csv, parallel 'mv {} data/' and parallel -j4 'rm -f' ask. Judged only: GNU parallel is not installed here. Side effect: parallel 'wc -l {}' and parallel \"echo {}; sleep 1\" now run in plan and manual, as parallel wc -l already did."
+    },
+    {
+     "id": "DOLLAR-QUOTE-1",
+     "verdict": "ok",
+     "how": "The indented rm in $'if true; then\\n\\trm ...\\nfi' asks in both spellings. In a real session the file outside stays; main deleted it."
+    },
+    {
+     "id": "DOLLAR-QUOTE",
+     "verdict": "partly",
+     "how": "\\n, \\t, \\' and \\\\ are decoded, and $'...' is seen after a quoted ' #'. But \\\" was not decoded: bash -c $'rm \\\"../other/keep.csv\\\"' deleted the file outside in a real session (main too), and the same form in the project was not brought back by undo. I added the quote to the same expression (one character, no line) with a row in the table.",
+     "fixed_by_me": true
+    },
+    {
+     "id": "POPD-1",
+     "verdict": "ok",
+     "how": "pushd data; pushd +1 (also with > /dev/null), pushd -0 and popd +1 make the folder an unknown one, so the delete asks. Ordinary pushd data && ls && popd && rm a.txt asks nothing."
+    },
+    {
+     "id": "CD-LINK",
+     "verdict": "ok",
+     "how": "With lo -> ../other/data: 'cd -P lo; cd ..; rm k.csv' asks (source before this repair: allow). Also right: cd -P ./lo/, cd -P -- lo, cd lo && cd -P .., cd lo && cd -P . && cd .., and cd -P lo; cd - (allow)."
+    },
+    {
+     "id": "open quote keeps quotes",
+     "verdict": "partly",
+     "how": "The commands of the point ask. Two neighbours were still allowed: 'echo \"$(grep \"don't\" a.txt)\"; bash -c \"rm ../k.csv\"', and 'n=\"$(grep -c \" #\" a.txt)\"; rm ../k.csv', where ' #' in inner quotes was taken for a comment and hid the rest of the line. In real sessions the second form deleted the file outside. In the project a rewind did not restore results/ and the report named nothing. Fixed: a \"$(a \"b\")\" is now read as one text. Two rows of the table hold it.",
+     "fixed_by_me": true
+    },
+    {
+     "id": "Windows path that ends in a backslash",
+     "verdict": "left_is_right",
+     "how": "True for _WINDOWS only. The README says that Windows is not tested, and a second set of spellings would cost more than it gives now."
+    },
+    {
+     "id": "HEREDOC-CD",
+     "verdict": "regression",
+     "how": "The two commands of the point ask nothing now, and 'bash <<E / cd sub / E / rm ../k.csv' still asks. But the new rule split the line at separators inside quotes. So these, which main asked about, ran without a question: bash -s \"a;b\" <<E with rm ../k.csv in the text (deleted in a real session), bash -c 'sh; ls' <<E, and if true; then bash; fi <<E. Fixed: a separator in a closed quote no longer counts. The ordinary false question bash a.sh && git commit -m \"$(cat <<'EOF' ... rm -rf ~ ...)\" is gone too. Rows added for both.",
+     "fixed_by_me": true
+    },
+    {
+     "id": "here-document with an apostrophe after bash -c '...'",
+     "verdict": "partly",
+     "how": "The command of the point asks. The neighbours bash -c 'rm ../k.csv'; x=$(cat <<'E' / it's / E / ) and ... && git commit -m \"$(cat <<'EOF' / Don't use 5\" disks ...)\" were still allowed. Both ask with the same change as for HEREDOC-CD; the first has a row.",
+     "fixed_by_me": true
+    },
+    {
+     "id": "\\\"\\$HOME/...\\\" in a text for a shell",
+     "verdict": "partly",
+     "how": "The commands of the point ask, also with ${HOME}, with cd \\\"\\$HOME\\\" and one bash -c inside another. In a real session the home data stays; main deleted it. The sibling \\\"\\$(command)\\\" was still unread: bash -c \"K=\\\"\\$(cat .env)\\\"; echo \\$K\" printed the secret without a question in a real session (main too), and bash -c \"echo \\\"\\$(rm ../k.csv)\\\"\" deleted the file. Fixed with one character in the same expression, plus a row. The cost: a literal \"\\$(rm -rf ~/x)\" in a commit message now asks, and grep \"\\$(CC)\" Makefile asks in manual, both as the single-quoted forms already do.",
+     "fixed_by_me": true
+    }
+   ],
+   "open": [
+    {
+     "id": "HEREDOC-CD",
+     "wrong": "Nice. Four rare forms that main asked about are still allowed: the shell that reads the here-document is hidden in a function, a case, a process substitution, or on the line before after a quoted ' #'.",
+     "how_to_see": "check_command(cmd, Guard('auto', P, Rules(), None)) is allow for 'f() { bash; }; f <<E\\nrm ../k.csv\\nE', 'case a in a) bash;; esac <<E\\nrm ../k.csv\\nE', 'bash <(echo ls; cat <<E\\nrm ../k.csv\\nE\\n)' and 'echo \"Fix #12\" && bash \\\\\\n<<E\\nrm ../k.csv\\nE'.",
+     "proposal": "Leave them. Each would need a special case of its own."
+    },
+    {
+     "id": "CD-LINK",
+     "wrong": "Nice. 'cd -LP lo' (options in one word) and 'set -P' are not followed. Main asked about both.",
+     "how_to_see": "With lo -> ../other/data: 'cd -LP lo; cd ..; rm k.csv' and 'set -P; cd lo; cd ..; rm k.csv' are allowed, and the shell removes other/k.csv.",
+     "proposal": "Leave it, or name 'set -P' in the page's item 'Wrappers, links and folders'."
+    },
+    {
+     "id": "POPD-1",
+     "wrong": "Nice, there before. The stack of folders is not exact for 'pushd -n' and for a popd after 'popd +1'.",
+     "how_to_see": "'pushd data; pushd raw; popd +1; popd; rm ../k.csv' and 'pushd -n ..; popd; rm k.csv' are allowed, and the stub rm gets the file beside the project.",
+     "proposal": "Leave it."
+    }
+   ],
+   "new_defects": [
+    {
+     "title": "After \"$(... \" #\" ...)\" the rest of the line was hidden from the gate and from undo; fixed by me",
+     "where": "src/pyptr/_gate.py, _STREAM and _read: the inner quotes of \"$(grep \" #\" a.txt)\" ended the text, so ' #' counted as a comment",
+     "how_to_see": "On main and before my fix, peter.sh('n=\"$(grep -c \" #\" a.txt)\"; rm ../other/keep.csv') deletes the file without a question. With 'rm -r results' instead, session.rewind() brings nothing back and its not_restored is empty. Now the first is refused and the second comes back.",
+     "severity": "should"
+    },
+    {
+     "title": "A quoted text of 1 MB in one command takes 7 to 8 s to judge",
+     "where": "src/pyptr/_gate.py, simple_commands(): the time grows faster than the length; I did not trace the cause",
+     "how_to_see": "check_command(\"echo '\" + 'a b c ' * 170000 + \"'\", guard) takes 7.5 s on main and now; 100 KB takes 0.15 s, and a 1 MB here-document 0.06 s (main: 3 s). There before.",
+     "severity": "nice"
+    }
+   ],
+   "own_fixes": [
+    "_gate.py _STREAM, _read and the new _INNER: a \"$(a \"b c\")\" is read as one text, with its inner quotes kept for the shell inside. This covers ' #', an apostrophe or ')' in inner quotes.",
+    "_gate.py _without_text: separators inside closed quotes no longer split the line, and only the command that the here-document belongs to decides. This brings back the questions for bash -s \"a;b\" <<E and if ...; then bash; fi <<E, catches bash -c 'rm ...'; x=$(cat <<'E' with an apostrophe in the text, and drops the false question for bash a.sh && git commit -m \"$(cat <<'EOF' ...)\".",
+    "_gate.py _SPELLINGS: \\$( is unescaped like \\$X, so \\\"\\$(cat .env)\\\" in a double-quoted bash -c text is judged.",
+    "_gate.py _read: \\\" inside $'...' is decoded.",
+    "Size: _gate.py goes from 2,137 to 2,139 lines by G5/count.py.",
+    "tests/test_gate.py: nine rows in test_a_delete_is_seen_behind_wrappers_options_and_variables and one in test_what_looks_like_a_delete_outside_asks_nothing. Seven of the ten fail on the source I was given; the other three guard my own expressions."
+   ],
+   "tests_run": {
+    "py313": "On the final state: tests/test_gate.py, test_undo.py, test_tools_proc.py, test_docs.py and also test_coach.py: 2481 passed, 13 skipped",
+    "py312": "The same files on the final state: 2481 passed, 13 skipped",
+    "ruff": "ruff check and ruff format --check clean on src/pyptr/_gate.py and the four test files named in the task; mypy on _gate.py: no issues"
+   },
+   "notes": "**_gate.py was not untouched while I worked.** At 19:50 somebody changed one line in `_keep` (`path in self.guard._made if to else not going`), which looks like the undo work. I kept that line and did not judge it. My edits touch only the part from `_INNER` to `simple_commands`. src/pyptr/_undo.py and tests/test_undo.py also changed during my run, last at 20:07:56; both final test runs used that state. docs/guide/security.md needs no change for this repair.\n\n**Evidence beyond the tests**\n- **Real sessions:** I ran 15 commands that would harm something outside the project or print `.env`, with peter.sh. All 15 are refused now and everything stays. The source I was given let 5 of them through: four deletes and one printed secret. Of 6 commands inside the project, a rewind now brings all 6 back; before my fixes it was 4.\n- **Random scripts against stub rm and mv:** on the same seeds, the source I was given let 41 deletes outside the project through in about 15,800 scripts, and my first corrected version 11 in about 40,300. The final version let 30 through in about 80,000, and all but 2 of those were already allowed by the source I was given. Mine caught 199 that it had allowed.\n- **Ordinary commands:** about 1,780 commands in five modes give the same verdicts as the source I was given, so my fixes added no false question there. The exceptions I know of are the literal `\\$(` cases named under the `$HOME` item.\n- **Speed:** an ordinary command takes about 0.2 to 0.35 ms, the same before and after my fixes. 6,000 random strings of shell signs raised no error, and the slowest took 0.5 s.\n\n**Not run:** GNU parallel and sudo were only judged, and nothing was tested on Windows."
   }
  }
 }

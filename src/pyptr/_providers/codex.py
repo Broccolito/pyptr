@@ -295,6 +295,7 @@ class ToolServer:
                 pass
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server.socket.listen(128)  # of many calls at the same time, Python's 5 places can lose some
         # a caller that hangs up; the default prints a traceback
         self._server.handle_error = lambda *args: None  # type: ignore[method-assign]
         host = f"127.0.0.1:{self._server.server_address[1]}"

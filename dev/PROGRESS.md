@@ -69,22 +69,19 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | ONE fix round | done (`3babf58`), with the repairs that followed it on 30 and 31 Dec |
 | CI (GitHub Actions: test matrix, lint, docs deploy), release notes | `ci.yml` green on Ubuntu 3.12 to 3.15 and macOS 3.13 (`10ec353`); docs deploy done; release notes ready |
 
-## Where it stands and next steps (written 16:45 PST, 30 Dec; replace this section at each milestone)
+## Where it stands and next steps (written 20:48 PST, 31 Dec; replace this section at each milestone)
 
-- The one fix round is finished and on `main` (`3babf58`, `e9e31f0`): two passes over about 900 findings, then documents, contract, one
-  integrator and independent verifiers. Whole suite: 6,593 passed on Python 3.13 and 3.12; CI is green on Linux (3.12 to 3.15) and macOS. Reports:
-  `dev/reports/fix-round.json` and `dev/reports/fix-round-second.json`. Source: 29,880 code lines.
-- The documentation site is online, https://broccolito.github.io/pyptr/, and follows `main`.
-- OPEN, in work on the branch `fix-round`, not all tested: three small repairs of what the verifiers found. The first is a blocker: `rewind()` can delete
-  files after agent code moved or packed a folder with a shell command. No release before it and SEC1-0 (below) are repaired. The other two: rewind and values of teams; `improve()`,
-  the chat with redirected output, and two rules of the redaction that remove too much.
+- Everything for 0.1.0 is on `main`. After the one fix round (`3babf58`) came repairs of what its verifiers found, each tested by somebody
+  else than its engineer (the testers made the last small corrections themselves), a second sweep of the last nine blockers, hands-on checks of the terminal and of JupyterLab, and five independent looks
+  at the result: guides against code (two), all repairs together (about 8,000 random sessions), a clean install from the wheel, and speed against
+  the code before. What those found was repaired and checked again, with several ten thousand random commands and sessions. Reports: `dev/reports/fix-round-second.json`.
+- Whole suite in a clean copy: 7,033 passed on Python 3.13 and 3.12, also with the test files in reverse order, and on Linux
+  (3.12, container); ruff, mypy, docs check and build are clean. Source: 30,080 code lines, 80 over the guide of 30,000.
+- Known and not fixed: `dev/reports/ledger.json`, 87 entries, all rated nice. It is the work list for after the release.
+- The documentation site, https://broccolito.github.io/pyptr/, follows `main`.
 
-- The last nine blockers were reproduced again: seven are gone, SEC1-0 and SEC1-1 only partly. A word before `cd` (`command cd ../other && rm keep.csv`) still deletes
-  outside the project without a question; a `write()` rule misses `cp -t`, and refuses `gunzip -c`, which only reads. This is a fourth small repair, not started.
-
-Next, in order: finish and test the three repairs; make the fourth; what is
-not a blocker goes to `dev/reports/ledger.json`; whole suite in a clean copy, push, CI green; battery on every live route; a short check by hand of terminal and
-JupyterLab; release notes, README status note, repository topics. Publishing 0.1.0 to PyPI is the maintainer's step, before any announcement.
+Next: the maintainer publishes 0.1.0 (a protected `pypi` environment, a pending trusted publisher on PyPI, a rule for `v*` tags, then the tag and
+`release.yml`), before any announcement. The release commit empties the status section of `README.md`; `release.yml` refuses a tag before that.
 
 ## How each build unit is run
 
