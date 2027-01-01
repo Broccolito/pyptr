@@ -841,6 +841,60 @@ def test_a_replayed_turn_is_in_the_notebook_once_after_a_redo(resumed, how):
     assert ns["xs"] == session.ns["xs"] == ([1, 2] if resumed else [1])
 
 
+def resumed(session):
+    """The session as another process finds it, which has none of its objects."""
+    del _store.live[session.id]
+    return pyptr.resume(session.id, ns={})
+
+
+@pytest.mark.parametrize("steps", ["fork", "-1 -1 redo", "-1 fork", "0 redo fork", "-1 resume", "compact fork fork"])
+def test_the_notebook_of_a_fork_begins_with_all_that_was_done_before(steps):
+    """Whatever comes before the first prompt of the fork, and also when it was forked again."""
+    first = ask(py("xs.append(1)"), "One.", ns=(made := {"xs": []}))
+    first("2", model=fake([py("xs.append(2)"), "Two."]))
+    fork = first.fork(share=True)
+    for step in steps.split():
+        if step == "fork":
+            fork = fork.fork(share=True)
+        elif step == "redo":
+            fork.redo()
+        elif step == "resume":
+            fork = resumed(fork)
+            fork.ns = made
+        elif step == "compact":
+            fork.use(fake(["The sum."]))
+            fork.compact()
+        else:
+            fork.rewind(int(step))
+    fork("3", model=fake([py("xs.append(3)"), "Three."]))
+    for done in ([1, 2, 3], [1, 2]):
+        pyptr.replay(fork.notebook, ns=(ns := {"xs": []}))
+        assert ns["xs"] == made["xs"] == done
+        fork.rewind(-1)
+    note = read(fork.notebook)[0]
+    assert "goes on from session" in note["source"] and "ndone" not in str(note)  # what was done before stays done
+
+
+@pytest.mark.parametrize("name", ["a.ipynb", "a.py"])
+def test_a_turn_from_before_a_resume_is_undone_in_the_notebook(name):
+    record(name)
+    session = ask(py("a = 1"), "One.")
+    session("2", model=fake([py("b = 2"), py("b += 1"), "Two."]))
+    session.rewind(-1)
+    session("2", model=fake([py("b = 3"), py("c = 4"), "Two."]))
+    session = resumed(session)
+    session.rewind(-1)
+    assert runnable(record()) == runnable(session.notebook) == ["a = 1"]
+    session.redo()
+    assert runnable(record()) == runnable(session.notebook) == ["a = 1", "b = 3", "c = 4"]
+    session.rewind(1, workspace=False)
+    session = resumed(session)
+    session("3", model=fake([py("d = 5"), "Three."]))
+    assert runnable(session.notebook) == ["a = 1", "b = 3", "c = 4", "d = 5"]
+    session.rewind(0)
+    assert runnable(record()) == runnable(session.notebook) == []
+
+
 # ---------------------------------------------------------------- what is noted, and other processes
 
 

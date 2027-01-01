@@ -3200,6 +3200,8 @@ def test_a_machine_without_a_temporary_folder(monkeypatch):
         "pushd data; pushd raw; popd; popd; rm ../other/data.csv",
         "pushd data; cd raw; popd; rm ../other/data.csv",
         "pushd data; pushd; rm ../other/data.csv",
+        "bash <<E\ncd data\nE\nrm ../other/data.csv",
+        "cat <<'E' | sh\ncd data\n# done\nE\nrm ../other/data.csv",
         "pushd ../other; (popd); rm data.csv",
         "popd; rm a.txt",
         "bash -c $'rm ../other/data.csv'",

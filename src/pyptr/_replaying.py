@@ -520,7 +520,7 @@ def _step(session: Session, ui: UI, step: dict[str, Any], recording: Recording) 
     _show(session, ui, "tool_end", id=call.id, name="python", result=now, elapsed=result.elapsed, refused=False)
     session._names.update(result.changes.added, result.changes.modified)
     said = session.messages.pop().content if session.messages[-1].role == "assistant" else []
-    output = [Text(step["output"] or "[no output]")]
+    output = [Text((step["output"] or "[no output]") + "\n[Error; side effects may have occurred.]" * step["failed"])]
     session.messages += [
         Message("assistant", [*said, call], stop_reason="tool_use"),
         Message("tool", [*output], tool_call_id=call.id, tool_name="python", is_error=step["failed"]),

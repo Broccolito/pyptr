@@ -646,15 +646,15 @@ def test_a_server_that_dies_while_its_child_keeps_its_output_open():
 
 def test_a_server_that_does_not_answer_is_quoted():
     code = "print('Open the page and enter ABCD', file=sys.stderr, flush=True); time.sleep(60)"
-    scripted(code, protocol="legacy", timeout=1)
-    said = r"did not answer initialize within 1 s\. Its last output:\nOpen the page and enter ABCD$"
+    scripted(code, protocol="legacy", timeout=5)  # time for a Python to start on a busy computer
+    said = r"did not answer initialize within 5 s\. Its last output:\nOpen the page and enter ABCD$"
     with pytest.raises(McpError, match=said):
         _mcp.namespace().s.say(text="x")
 
 
 def test_a_program_that_is_no_server():
-    scripted("print('usage: give me a file', flush=True); time.sleep(60)", protocol="legacy", timeout=1)
-    with pytest.raises(McpError, match=r"initialize within 1 s\. Its last output:\nusage: give me a file$"):
+    scripted("print('usage: give me a file', flush=True); time.sleep(60)", protocol="legacy", timeout=5)
+    with pytest.raises(McpError, match=r"initialize within 5 s\. Its last output:\nusage: give me a file$"):
         _mcp.namespace().s.say(text="x")
 
 

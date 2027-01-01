@@ -1723,6 +1723,15 @@ def test_nothing_else_keeps_what_a_command_made(box, command, monkeypatch):
 
 
 @posix
+def test_a_comment_in_the_text_of_a_shell_hides_nothing_from_undo(box):
+    results(box / "results")
+    before, calls = tree_of(box), Shell()
+    calls("bash -c '\n# clean up\nrm -r results\n'")
+    assert not (box / "results").exists()
+    assert not calls.rewind().not_restored and tree_of(box) == before
+
+
+@posix
 def test_a_program_of_the_project_with_the_name_of_a_reading_one_is_watched(box):
     """As with any script, what it changed is named. It is not taken for one that only looks."""
     (box / "date").write_text("#!/bin/sh\necho gone > keep.csv\n")

@@ -542,5 +542,13 @@
   "evidence": "Only a script can do this; the chat undoes by turns. The table of docs/guide/replay.md says so.",
   "fix": "The notebook knows the number of the last call for each cell.",
   "source": "session repair, 31 Dec 2026"
+ },
+ {
+  "title": "When a member and its shared fork run at the same time, the end of one takes the caller's names away from the other",
+  "where": "src/pyptr/_loop.py, Run._settle()",
+  "severity": "nice",
+  "evidence": "Both work in the same namespace, and the layer of the caller's names is trimmed when the first one ends. share13.py of the tester shows it.",
+  "fix": "Trim the layer only when no other running session has it.",
+  "source": "session repair, 31 Dec 2026"
  }
 ]

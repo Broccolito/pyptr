@@ -580,7 +580,7 @@ class Session:
         fork._names, fork._model, fork.home = set(self._names), self.model, self.home
         if self._valued is not None and self._valued <= cut:
             fork.value, fork._valued = self.value, self._valued
-        fork.begun, fork._source = "fork", self.id
+        fork.begun, fork._source = "fork", self.id if self.file else self._source
         fork.settings = dict(self.settings)
         if system := self.state.get("prompt", {}).get("system"):
             fork.state["prompt"] = {"system": system}

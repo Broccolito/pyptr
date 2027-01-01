@@ -500,8 +500,8 @@ class Call:
             if session is not None:
                 played = session.follow(played)
             else:
-                model, value = played.model, (played.value, played._valued)
-                played.configure({"mode": _config.get("mode"), **options})
+                model, value, played._mode = played.model, (played.value, played._valued), kept["mode"]
+                played.configure(options)
                 played._model, played.home, (played.value, played._valued) = model, home, value
         go_on_with(played)
         return played

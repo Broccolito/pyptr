@@ -237,6 +237,31 @@ def test_a_sub_agent_of_a_sub_agent(never):
     assert ns["a"] == 5
 
 
+def test_a_sub_agent_has_the_mode_of_the_call(never):
+    """The code that is replayed may not ask for one that is less strict."""
+    record("a.py")
+    ns = {}
+    ask(py("kid = peter('Sub')"), "Sub.", "Ok.", ns=ns, mode="yolo")
+    ask(py("kid = peter('Sub', mode='auto')"), "Sub.", "Ok.", prompt="Two", ns={}, mode="auto")
+    again("a.py")
+    peter("Go", ns=(replayed := {}), model=never, mode="yolo")
+    assert replayed["kid"].mode == ns["kid"].mode == "yolo"
+    path = record()
+    path.write_text(path.read_text().replace("mode='auto')", "mode='yolo')"))
+    again("a.py")
+    with pytest.raises(ReplayError, match="cannot change to the mode yolo"):
+        peter("Two", ns={}, model=never, mode="auto")
+
+
+@pytest.mark.parametrize("code", ["x = 1", "x = 1\n1/0"])
+def test_a_rewind_says_that_a_replayed_call_stays_done(code, never):
+    record("a.ipynb")
+    ask(py(code), "Ok.")
+    again("a.ipynb")
+    session = peter("Go", ns={}, model=never)
+    assert session.ns["x"] == 1 and session.rewind(-1).not_restored.keys() == {"objects and files of earlier calls"}
+
+
 def test_sub_agents_in_threads(never):
     code = (
         "from concurrent.futures import ThreadPoolExecutor\nwith ThreadPoolExecutor(4) as pool:\n"

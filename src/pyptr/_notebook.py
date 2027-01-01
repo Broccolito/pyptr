@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from . import _config, _lane, _text, _workspace
 from ._errors import ConfigError, PermissionDenied
 from ._redact import redact
+from ._store import live
 from ._types import Message, Text, message_from_json
 from ._undo import whole
 
@@ -618,7 +619,11 @@ class _Recorder:
         self.id, self.book = session.id, _Notebook(session.file.with_suffix(".ipynb"), info, private=True)
         self.count = len(session.messages)  # of the conversation: a rewind says how many stay
         self.turn = session.turns
-        self.places: list[tuple[int, str]] = []  # that count when a cell was written, and the cell
+        self.places = [  # that count when a cell was written, and the cell. Before a resume: when its turn began
+            (session._starts[min(noted["turn"], session.turns) - 1] + 1, cell["id"])
+            for cell in (read(self.book.path) if self.book.ids and session.turns else ())
+            if (noted := about(cell)).get("turn") and not noted.keys() & {"undone", "parent"}
+        ]
         self.after: list[tuple[dict[str, Any], Cell | None]] = []  # what recorded code did besides, until it is written
         self.gone: list[list[tuple[int, str]]] = []  # the places before each undo since the last prompt, for a redo
         self.old: list[Recording] = []  # turns in the file of `record()` that this one is to replace
@@ -638,8 +643,6 @@ class _Recorder:
             self._take(entry)
             self.done = entry["id"]
         if self.lost:
-            from ._store import live
-
             text, self.lost = self.lost, ""
             if (session := live.get(self.id)) is not None:
                 session._notice(text)
@@ -726,13 +729,12 @@ class _Recorder:
                     else:
                         self.turn = entry["turn"]
                     return []
-                self.gone, self.recorded = [], {}
-                note = self._origin()
-                self.turn = entry["turn"]
+                self.gone, self.recorded, note, self.turn = [], {}, self._origin(), entry["turn"]
                 return [*note, *self._message(entry)]
             case "compact":
                 self.count += 1
-                return [self._cell("compaction", defang(f"## Compaction · {_time(entry)}\n\n{entry['summary']}"))]
+                text = defang(f"## Compaction · {_time(entry)}\n\n{entry['summary']}")
+                return [*self._origin(), self._cell("compaction", text)]
             case "code":
                 return [*self._origin(), *self._ran(entry)]
             case "verdict":
@@ -762,7 +764,6 @@ class _Recorder:
         if message.role != "user" or kind in ("operator", "context", "summary"):
             return []
         from . import _loop, _replaying
-        from ._store import live
 
         text, session = _said(message), live.get(self.id)
         settings = {} if session is None else session.settings
@@ -786,8 +787,6 @@ class _Recorder:
 
     def _spent(self, message: Message, id: str) -> None:
         """Add the cost of a message to the turn. A route that runs the tools itself may tell it only with the answer."""
-        from ._store import live
-
         usage, run = message.usage, getattr(live.get(id), "_run", None)
         later = message.stop_reason == "tool_use" and getattr(run and run.provider, "runs_tools", False)
         if usage and not (usage.cost is None and later):
@@ -824,7 +823,6 @@ class _Recorder:
         """An entry of a sub-agent. Its code is kept in the metadata of one cell: as a cell it would run twice."""
         from . import _replaying
         from ._session import is_answer
-        from ._store import live
 
         id, kind = entry["session"], entry["type"]
         work = self.agents.setdefault(id, {"prompt": "", "text": None, "code": []})
@@ -861,12 +859,13 @@ class _Recorder:
 
     def _write(self, cells: list[Cell]) -> None:
         if cells:
-            self.places += [(self.count, cell["id"]) for cell in cells]
+            self.places += [(self.count, cell["id"]) for cell in cells if "parent" not in about(cell)]  # that stays
             before = self.old[0].cells[0] if self.old else None
             self._each(lambda book: book.add([dict(cell) for cell in cells], None if book is self.book else before))
 
     def _rewind(self, kept: int, code_from: int | None) -> None:
         """`kept` messages stay, and the code that ran before the message `code_from`: all of it when that is None."""
+        self._write(self._origin())
         off = [] if code_from is None else [place for place in self.places if place[0] > code_from]
         self.gone.append(self.places)
         self.places = [(min(count, kept), id) for count, id in self.places if (count, id) not in off]

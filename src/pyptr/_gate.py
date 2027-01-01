@@ -573,7 +573,7 @@ class _Simple(NamedTuple):
 def _without_text(here: re.Match[str]) -> str:
     """A command without the text that follows it, unless a shell reads that. The commands inside the text stay."""
     if _program_in(f"{here[1]} {here[4].partition('|')[2]}", table()["shells"]):  # sh <<E, or cat <<E | sh
-        return here[0]
+        return f"{here[1]}{here[4]}\n({here[5]})"  # a shell of its own
     return " ; ".join([here[1] + here[4], *([] if here[2] else _SUBSTITUTED.findall(here[5]))])
 
 
@@ -671,7 +671,7 @@ def _opened(words: list[str], cwd: str, writes: list[str], said: str = "") -> Ge
             at = (named or rest)[0]
             inner = words[at:]
             if name in ("xargs", "parallel"):  # `${}`: a path nobody knows yet, in the place of a sign or as a word
-                sign = (re.findall(r"-\w*[IJ] ?(\S+)", " ".join(words[:at])) or ["{}"])[0]
+                sign = (re.findall(r"(?:-\w*[IJ] ?|--replace=)(\S+)", " ".join(words[:at])) or ["{}"])[0]
                 inner[1:] = [word.replace(sign, "${}") for word in inner[1:]]
                 if program_of(inner) in (*known["delete"], *known["move"]) and "${}" not in inner:
                     inner.insert(1, "${}")
