@@ -15,7 +15,10 @@ import pytest
 from pyptr import _config, _lane, _store
 from pyptr._errors import ConfigError
 from pyptr._gateway import peter
+from pyptr._providers import providers
 from pyptr._providers.fake import fake
+from pyptr._replaying import turns
+from pyptr._team import agents
 from pyptr._types import Message, Text, Usage, message_from_json
 
 KEY = "sk-ant-api03-" + "a1b2c3d4" * 5  # not a real one
@@ -269,8 +272,14 @@ def test_a_session_file_that_was_deleted_is_not_started_again():
 
 
 def test_listings_print_as_a_table():
+    forget(peter("Look at the plate and tell me whether anything is odd with the wells", ns={}, model=fake("ok")))
     s = peter("Look", ns={}, model=fake("ok"))
-    assert repr(_store.sessions()).splitlines()[0].split()[:3] == ["id", "file", "created"]
+    lines = repr(_store.sessions()).splitlines()  # a session of this process, and one that is only in its file
+    assert lines[0].split() == ["id", "updated", "title", "turns", "model", "status", "live"]
+    assert [line.split()[-3:] for line in lines[1:]] == [["fake/scripted", "done", x] for x in ("yes", "no")]
+    assert all(row["file"].is_file() and row["created"] for row in _store.sessions())
+    for rows in (_store.sessions(), providers(), agents(), turns(s.notebook)):
+        assert all(len(line) <= 95 for line in repr(rows).splitlines())
     s("More", model=fake("ok"), background=True)
     assert repr(_store.jobs()).splitlines()[0].split() == ["kind", "id", "name", "status"]
     s.wait()

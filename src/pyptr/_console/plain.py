@@ -6,12 +6,13 @@ import os
 import re
 import select
 import shutil
+import stat
 import sys
 import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import Context
 from typing import Any
 
@@ -50,8 +51,12 @@ class Plain(_Lines):
     more: Callable[[], str]
 
     def __init__(self) -> None:
-        # Its own descriptors: the chat points 0, 1 and 2 elsewhere.
-        self._in, self._out = open(os.dup(0), errors="replace"), open(os.dup(1), "w", errors="replace")  # noqa: SIM115
+        from .._setup import screen
+
+        # Its own descriptors: the chat points 0, 1 and 2 elsewhere. Behind a pipe, as in `| tee`, somebody may read.
+        self._screen = nullcontext() if stat.S_ISFIFO(os.fstat(1).st_mode) else screen()
+        self._in = open(os.dup(0), errors="replace")  # noqa: SIM115
+        self._out = self._screen.__enter__() or open(os.dup(1), "w", errors="replace")  # noqa: SIM115
         self.person = self._in.isatty()  # else the lines come from a program
         self._next: deque[str] = deque()
         self._labeled = False  # a label waits for its line: what else is shown starts a new row

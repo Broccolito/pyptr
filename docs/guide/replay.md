@@ -128,18 +128,23 @@ Mice on the rich diet gained 0.75 g a week more.
 ```
 
 The file is written while the session runs, one cell at a time. Open it in Jupyter or VS Code and run
-all its cells: the code is plain Python and does not need pyptr, unless the agent's own code called
-`peter`.
+all its cells: the code is plain Python and does not need pyptr, unless the agent's code or your own called
+`peter`. Jupyter hides folders whose name begins with a dot, so start it on the file itself, as in
+`jupyter lab .pyptr/sessions/<name>.ipynb`, or record into a file of your own with
+`pyptr.record("name.ipynb")`. Both editors look for a relative path such as `growth.csv` beside the
+notebook: when the code reads one, first copy the notebook to the folder where Python ran.
 
 | What happened | In the notebook |
 |---|---|
 | Code ran | A code cell with its output, tables and figures. Texts keep at most 200 lines (`record_outputs`). Plain HTML tables stay; scripts, SVG and other HTML of an output are left out, and its text stays. |
 | Code failed | A code cell tagged `raises-exception`, so that running all cells goes on, as the session did. |
 | Code was refused, stopped or not valid Python | Text. It never runs again; the statements that finished before a stop do. |
+| Code ran or was refused in plan mode, or the agent marked it as a throwaway look and it changed no object | Nothing. It is only in the `.jsonl` file of the session. |
 | You steered the agent or queued a follow-up | Text, at the point where the agent read it. |
 | A file tool wrote or edited a file | A note with its path from the project folder and, for an edit, the difference. A replay does not repeat it. |
 | A sub-agent worked | One text cell with its prompt and answer. Its code is kept in the cell's metadata. |
-| You undid a turn | Its cells become text marked "Undone" and no longer run. A redo brings them back. |
+| You undid a turn | Its cells become text marked "Undone" and no longer run. A redo brings them back. After a `pyptr.resume()`, a `session.rewind()` of only some calls of an earlier turn leaves their cells as they are: a replay runs those calls again. Your own `!` code stays a code cell, tagged `raises-exception`, because it may need what is gone. |
+| You undid only the conversation | Its cells stay, because the code stays done. An undo by turns still finds them, as `session.rewind(0)` does. A `session.rewind()` of a single such call, also with `to=`, does not: a replay runs that call again. |
 | You ran code with `!` in the chat | A code cell. |
 | The conversation was compacted | The summary. The cells above it stay: a recording is never shortened. |
 
@@ -152,7 +157,8 @@ A recording names your model, the times, the calling script and the prompts of s
 whatever the code printed. Read it before you share it, and share the `.ipynb`, not the `.jsonl` of a
 session, which holds the full path of your folder and facts about your computer.
 
-`peter(..., name="growth")` names a session, which makes it easy to find in `pyptr.sessions()`.
+`pyptr.sessions()` lists the sessions with the start of their first prompt. The name that `peter(..., name="growth")`
+gives a session is in `repr(session)` and, while it runs in the background, in `pyptr.jobs()`, not in that list.
 `pyptr.recordings()` lists the notebooks of the project, newest first. The agent can search them too:
 it knows where its own notebook is, so it finds details that a [compaction](tokens.md) left out.
 
@@ -300,6 +306,9 @@ session = pyptr.resume()  # the newest; or an id from the list
 pyptr.replay(session.notebook)  # make its objects again
 session("Now add the confidence interval.")
 ```
+
+The list prints as a table that shortens long values and leaves out `file` and `created`. Each row is a dictionary with
+all of them in full: `pyptr.sessions()[0]["file"]`.
 
 `pyptr.resume()` restores what the model remembers, not the objects: `session.objects` is empty until the code has run
 again. Load the data that you made yourself before the replay. Peter is told which objects are there now, and the next
@@ -606,6 +615,8 @@ It is model text, so check it against the notebook. The mode stays for the next 
   diff first.
 - **`peter.stream()` and `run=False`** are never answered from a recording. With `replay="replay"` they raise
   `ReplayError`; otherwise they ask the model.
+- **`peter()` in your own `!` code.** `pyptr.replay()` of the recording stops at that cell with a `ReplayError`: the call
+  was recorded as a session of its own. Delete the cell to replay the rest.
 - **Not in a recording:** objects you made yourself, files written with the file tools, package
   versions, environment variables and external data. A replay checks none of them.
 - **Same code is not same bits.** Unseeded random numbers, clocks, thread scheduling and new package

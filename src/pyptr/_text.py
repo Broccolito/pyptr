@@ -122,20 +122,25 @@ def _printable(text: str) -> str:
 
 
 class Listing(list[dict[str, Any]]):
-    """Rows as dicts. Prints as a table."""
+    """Rows as dicts. Prints as a table that aims at 95 characters a row; the dicts hold all in full."""
 
     footer = ""
 
     def __repr__(self) -> str:
-        if not self:
-            return "\n".join(filter(None, ["(none)", self.footer]))
-        cells = [list(self[0]), *([self._cell(value) for value in row.values()] for row in self)]
-        widths = [max(map(len, column)) for column in zip(*cells, strict=True)]
-        lines = ["  ".join(map(str.ljust, row, widths)).rstrip() for row in cells]
-        return "\n".join(filter(None, [*lines, self.footer]))
+        # The id or name of a row leads to its file, and the file of a session tells when it was made: no room for these.
+        names = [x for row in self[:1] for x in row if x not in ("file", "path", "created")] or ["(none)"]
+        columns = [[x, *(self._cell(row[x]) for row in self)] for x in names]
+        widths = [max(map(len, column)) + 2 for column in columns]  # with the gap
+        for i in sorted(range(len(widths)), key=widths.__getitem__, reverse=True):  # the widest column is cut first
+            # JupyterLab in a window of 1200 pixels has room for 95. A time keeps its 17, and a name to type up to 40.
+            n = widths[i] = min(widths[i], max(42 if names[i] == "name" else 19, widths[i] + 97 - sum(widths)))
+            columns[i] = [(x if len(x) < n - 1 else x[: n - 3] + "…").ljust(n) for x in columns[i]]
+        return "\n".join(filter(None, [*("".join(row).rstrip() for row in zip(*columns, strict=True)), self.footer]))
 
     @staticmethod
     def _cell(value: Any) -> str:
+        """A value in short: a time to the minute, a cost with four digits."""
+        value = f"{value:.4g}" if isinstance(value, float) else value
         text = "" if value is None else {True: "yes", False: "no"}[value] if isinstance(value, bool) else str(value)
-        text = _printable(text).replace("\n", " ")
-        return text if len(text) <= 100 else text[:97] + "..."
+        text = re.sub(r"(?<=^....-..-..T..:..):[\d.]+Z$", "Z", text)
+        return _printable(text).replace("\n", " ")

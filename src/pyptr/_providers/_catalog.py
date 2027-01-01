@@ -185,7 +185,7 @@ def norm(id: str) -> str:
 
 
 def aliases() -> dict[str, str]:
-    """Short names to refs: `sonnet` is `anthropic/claude-sonnet-5-5`."""
+    """Short names to refs: `sonnet` is `anthropic/claude-sonnet-5-6`."""
     return _data()["aliases"]
 
 

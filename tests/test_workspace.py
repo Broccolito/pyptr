@@ -323,6 +323,27 @@ def test_edits_of_arrays_and_frames_between_prompts():
     assert edited(pd.DataFrame(np.zeros((3, 20_000))), lambda x: x.iloc.__setitem__((slice(None), slice(None)), 1))
 
 
+def test_a_signature_tells_whether_it_was_made_of_some_values_only():
+    np, pd, pl = (pytest.importorskip(name) for name in ("numpy", "pandas", "polars"))
+    many = np.zeros(200_000)
+
+    class Fields:
+        def __init__(self, n):
+            vars(self).update({f"f{i}": i for i in range(n)})
+
+    large = [[0] * 1001, dict.fromkeys(range(1001)), set(range(1001)), many, pd.Series(many), pd.DataFrame({"a": many})]
+    large += [
+        pd.DataFrame(np.zeros((2, 200))),
+        pl.DataFrame({"a": many}),
+        pl.DataFrame(np.zeros((2, 200))),
+        Fields(200),
+    ]
+    small = [[0] * 1000, {"a": many}, many[:1000], pd.DataFrame({"a": many[:5000]}), pl.Series(many[:5000]), Fields(9)]
+    small += [1, "x" * 20_000, None]
+    assert [_workspace.sampled(_workspace._signature(x)) for x in large] == [True] * len(large)
+    assert [_workspace.sampled(_workspace._signature(x)) for x in small] == [False] * len(small)
+
+
 def test_a_series_is_read_once():
     np, pd = pytest.importorskip("numpy"), pytest.importorskip("pandas")
     text = [f"row {i}" for i in range(10_000)]
@@ -507,6 +528,26 @@ def test_user_ran_at_the_python_prompt(monkeypatch):
     assert _workspace.mark() == 0  # a script
     monkeypatch.setattr(sys, "ps1", ">>> ", raising=False)
     assert _workspace.mark() == 6 and user_ran(1) == ["y = [1, 2]", "y.append(4)"]
+
+
+def test_a_prompt_that_cannot_tell_its_history_has_no_cells(monkeypatch):
+    def broken():
+        raise RuntimeError("terminal doesn't have the required clear capability")
+
+    history = types.SimpleNamespace(get_current_history_length=broken)
+    monkeypatch.setattr(sys, "ps1", ">>> ", raising=False)
+    monkeypatch.setitem(sys.modules, "_pyrepl.readline", history)
+    monkeypatch.setitem(sys.modules, "readline", None)
+    assert _workspace.mark() == 0 and user_ran(0) == []
+
+
+def test_a_match_on_a_long_text_does_not_change_by_itself():
+    found = re.search(r"age (\d+)", "Patient 17, age 45. " * 20)
+    held, seen = [], set()
+    for i in range(50):
+        seen.add(_workspace._signature(found))
+        held.append([1000 + i])  # a number at an address that is free now
+    assert len(seen) == 1
 
 
 def test_user_ran(monkeypatch):

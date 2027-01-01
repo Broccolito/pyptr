@@ -49,6 +49,7 @@ pip install pyptr
 
 Optional extras: `pyptr[jupyter]` for work in notebooks, `pyptr[app]` for apps on your live objects,
 `pyptr[images]` for large images, and `pyptr[keyring]` to keep keys in the system's credential store.
+The examples use pandas, which pyptr does not install: `pip install pandas`.
 
 ## Connect a model
 
@@ -138,6 +139,11 @@ more than read the project and assign new names, and `yolo` asks least; choose o
 own settings is refused in every mode. The check is advisory and is not a sandbox; see
 [Security and privacy](https://broccolito.github.io/pyptr/guide/security/).
 
+`session.rewind(-1)` takes the last turn back, with the objects and files that it changed, and names what it could not
+restore. A run stops after 50 model requests, 200 in the terminal chat. Its cost has no limit unless you set one, in
+US dollars:
+`peter("...", budget={"cost": 2})`.
+
 ## Record and replay an analysis
 
 pyptr records every session as a notebook in `.pyptr/sessions/`: your prompts, the answers, and the code
@@ -195,19 +201,22 @@ and your `check`. When a harness without coaching already passes a yes-or-no che
 improve, and it stays as it is. Rules and coaching never loosen permission checks. A `pyptr.coach()` call
 runs your task several times and takes minutes.
 
+Use data whose answer you know. Here -9 stands for a missing age, which the prompt does not say:
+
 ```python no-run
-auto_peter = pyptr.tailor(peter, mode="auto")
-slope_peter = pyptr.coach(
-    "Regress mpg on wt in cars; store the slope as b.",
-    cars,
-    harness=auto_peter,
-    check=lambda run: isinstance(run.objects.get("b"), float),
+survey = pd.DataFrame({"age": [34, 51, -9, 28, 45, -9, 62, 39]})
+survey_peter = pyptr.coach(
+    "Store the mean age as mean_age.",
+    survey,
+    harness=pyptr.tailor(peter, mode="auto"),
+    check=lambda run: abs(run.objects["mean_age"] - 43.17) < 0.01,
 )
-slope_peter("Regress mpg on hp in cars; store the slope as b.", cars)
+new_survey = pd.DataFrame({"age": [40, -9, 50]})
+survey_peter("Store the mean age as mean_age.", new_survey)
 ```
 
-The result is a harness too, so `pyptr.coach(..., harness=slope_peter)` coaches it again on your next
-task: recursive self-improvement, limited to the coaching. `slope_peter.save("slope.yaml")` writes the
+The result is a harness too, so `pyptr.coach(..., harness=survey_peter)` coaches it again on your next
+task: recursive self-improvement, limited to the coaching. `survey_peter.save("survey.yaml")` writes the
 harness to one readable file. See [Harnesses and coaching](https://broccolito.github.io/pyptr/guide/harnesses/).
 
 ## Work from Claude Code, Codex or Biorouter
@@ -220,14 +229,15 @@ pyptr.serve()
 ```
 
 Then install pyptr's plugin in Claude Code or Codex, or its extension in Biorouter, `pyptr.brxt` from the
-[latest release](https://github.com/Broccolito/pyptr/releases/latest). They come with a release; before the first
-one, use the command under [Installation](#installation).
+[latest release](https://github.com/Broccolito/pyptr/releases/latest). They need [uv](https://docs.astral.sh/uv/).
 
 ```bash
 claude plugin marketplace add Broccolito/pyptr && claude plugin install pyptr@pyptr
 codex plugin marketplace add Broccolito/pyptr && codex plugin add pyptr@pyptr
 biorouter extension install pyptr.brxt
 ```
+
+Start the agent in the folder of your project and ask it, for example, what is in your Python session.
 
 Every call passes your permission settings, and pyptr records the code that runs. What would need your
 approval is refused, so with `pyptr.serve(mode="manual")` the other agent can read your objects and add

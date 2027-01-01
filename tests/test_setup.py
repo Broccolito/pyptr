@@ -761,7 +761,8 @@ def test_a_provider_is_chosen_by_its_id_too(monkeypatch):
 def test_a_question_is_on_the_terminal_when_the_output_goes_to_a_file(tmp_path):
     from ptyterm import ENTER, Term
 
-    code = "from pyptr._setup import Terminal as T; print(T().choose('Which?', ['one', 'two']), T().confirm('Go?'))"
+    code = "import ipykernel; from pyptr._setup import Terminal as T; "  # the module alone is no notebook
+    code += "print(T().choose('Which?', ['one', 'two']), T().confirm('Go?'))"
     out = tmp_path / "out.txt"
     with Term(
         ["/bin/sh", "-c", f"{shlex.quote(sys.executable)} -c {shlex.quote(code)} > {shlex.quote(str(out))}"]
@@ -1029,3 +1030,10 @@ def test_a_key_of_this_process_reaches_a_child(web):
         assert _auth.child_keys("openai") == {"OPENAI_API_KEY": OLD}
     finally:
         del os.environ["OPENAI_API_KEY"]
+
+
+@pytest.mark.parametrize("path", [".env", "~nosuchuser/lab.env"])
+def test_load_env_of_a_link_to_itself_or_a_home_that_is_not_there(isolated, path):
+    (isolated / ".env").symlink_to(".env")
+    with pytest.raises(ConfigError, match="There is no file"):
+        _setup.load_env(path)

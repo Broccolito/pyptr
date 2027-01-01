@@ -184,7 +184,8 @@ elements that wait are not started.
 - **Its own assignments.** A name that a member assigns stays with it, in `member.objects`. Bring results back with
   `peter.ret()`, which fills `value`. In a team of two or more, code that would change a shared object in place is
   refused, in every mode, and the member is told to work on a copy. Only its own `item` of `parallel=` may be changed.
-  A single sub-agent, a team of one and a fork are not refused: what they change in place changes for you too.
+  A single sub-agent, also one that a member starts, a team of one and a fork are not refused: what they change in
+  place changes for you too.
 - **One call at a time.** Members wait for their models side by side, but only one piece of agent code runs
   at a moment, so two of them never touch an object together. A fan-out saves the time of the models, not that of
   long computations. For those, let the agent start programs with
@@ -333,7 +334,7 @@ The events of a tool call come together when the call has ended. To hear them at
 `run=False` and listen with `session.on("tool_start", fn)` and `session.on("tool_output", fn)`.
 
 While an answer streams, a stretch of more than 4,096 letters, digits and ASCII signs without a space or line break is
-shown as `[...]`, because a key could be in it. `session.text` has the whole answer, with secrets replaced.
+shown as `[...]`, because a key could be in it. `session.text` has the whole answer as the model wrote it.
 
 ## Background work
 
@@ -431,11 +432,13 @@ len(clean), len(other.objects["clean"]), line.turns, other.turns
 ```
 
 The agent of the fork made its own `clean`, and yours is still the first one. `fork(at=1)` starts from the end
-of turn 1, and `share=True` lets the fork assign your names.
+of turn 1, and `share=True` lets the fork assign your names. A fork that agent code makes is a sub-agent of the session
+that runs the code, so it counts for the limits and the usage of that session.
 
 To go back instead of sideways, use `rewind(-1)`. It restores the objects and files that the last turn changed and
 takes the turn out of the conversation; `rewind()` without a number undoes only the last call that changed something.
-A rewind also restores the objects that sub-agents changed in place during the call.
+A rewind also restores the objects that sub-agents changed in place during the call. For a team that you started, rewind
+its members, as in `team.members["a"].rewind(-1)`.
 `preview=True` just tells what would happen, and `redo()` takes the rewind back.
 
 ```python

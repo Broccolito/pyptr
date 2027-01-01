@@ -74,6 +74,32 @@ def test_going_on():
         s | 3
 
 
+@pytest.mark.parametrize("answered", [False, True])
+def test_an_older_answer_is_not_shown_as_that_of_a_turn_that_was_stopped(monkeypatch, answered):
+    def stop(request):
+        raise KeyboardInterrupt
+
+    s = new_session(ns={}, model=fake("The mean is 4."))
+    if answered:
+        s("What is the mean?")
+    with pytest.raises(KeyboardInterrupt):
+        s("And the median?", model=fake(stop))
+    shown, line = [], repr(s)
+    assert "| aborted (interrupted) |" in line and s.text == ("The mean is 4." if answered else "")
+    assert str(s) == (f"{line}\n\nThe mean is 4." if answered else line)
+    display = SimpleNamespace(display=lambda x, raw=False: shown.append(x))
+    kernel = SimpleNamespace(get_parent=lambda: None)
+    monkeypatch.setitem(sys.modules, "IPython", SimpleNamespace(get_ipython=lambda: SimpleNamespace(kernel=kernel)))
+    monkeypatch.setitem(sys.modules, "IPython.display", display)
+    s._ipython_display_()
+    assert shown[0]["text/plain"] == str(s) and ("text/markdown" in shown[0]) is answered
+    if answered:
+        first, _, last = shown[0]["text/markdown"].partition("\n\n")
+        assert first.startswith("&lt;Session ") and last == "The mean is 4."
+    s.rewind(-1)
+    assert str(s) == s.text
+
+
 def test_repr_has_no_secret_and_one_line():
     s = ask([code("x = 1"), "ok"], name="first")
     assert repr(s).startswith(f"<Session {s.id} first | done | 1 turn | ") and repr(s).endswith("| fake/scripted>")
@@ -659,6 +685,46 @@ def test_fork_at_a_turn():
         s.fork(3)
 
 
+@pytest.mark.parametrize("which", ["last()", "other"])
+def test_a_fork_that_agent_code_makes_is_a_sub_agent(which):
+    """It counts for the limits and the usage of the session whose code made it."""
+
+    def script(request):
+        return "ok" if request.messages[-1].role == "tool" else code(f"f = {which}.fork()\nf('go', model=m)")
+
+    ns = {"last": pyptr.last, "m": fake(script)}
+    ns["other"] = other = ask("before", ns=ns)
+    s = peter("go", ns=ns, model=ns["m"])
+    fork = s.children[0]
+    assert fork.parent is s and s.parent is None and pyptr.last() is s and fork.file == s.file
+    assert "cannot start another one" in fork.messages[-2].text and not fork.children and not other.children
+    assert len(s.usage.rows) == 4 and len(fork.usage.rows) == 2 and len(other.usage.rows) == 1
+    assert other.fork().parent is None  # that of a person
+
+
+def test_a_fork_of_a_sub_agent_reads_the_names_of_the_caller():
+    ns = {"xs": [1, 2, 3], "n": 1}
+    member = pyptr.parallel(["a", "b"], ns=ns, model=fake(lambda request: "ok"))[0]
+    member("name it", model=fake([code("mine = xs[:1]"), "ok"]))
+    fork, ns["n"] = member.fork(), 2
+    fork("again", model=fake([code("mine.append(n)\nother = len(xs)\nn = 5"), "ok"]))
+    assert (fork.ns["mine"], fork.ns["other"], fork.ns["n"]) == ([1, 2], 3, 5), fork.messages[-2].text
+    assert fork.objects.keys() == {"mine", "other", "n"} and "xs" not in fork.ns
+    assert member.objects.keys() == {"mine"} and "other" not in ns and ns["n"] == 2
+    member("again", model=fake([code("mine.append(n)"), "ok"]))
+    assert member.ns["mine"] == [1, 2, 2] and "n" not in member.ns
+
+
+def test_a_fork_that_shares_the_names_of_a_sub_agent_reads_those_of_the_caller():
+    ns = {"xs": [1, 2, 3]}
+    member = pyptr.parallel(["a", "b"], ns=ns, model=fake(lambda request: "ok"))[0]
+    fork = member.fork(share=True)
+    fork("again", model=fake([code("mine = len(xs)"), "ok"]))
+    assert fork.ns is member.ns and member.ns.get("mine") == 3 and "mine" not in ns, fork.messages[-2].text
+    member("and again", model=fake([code("mine += len(xs)"), "ok"]))
+    assert fork.ns["mine"] == 6 and "xs" not in fork.ns
+
+
 def test_fork_while_a_call_runs(gate):
     s = ask([{"name": "gate"}, "ok"], tools=[gate.tool], background=True)
     assert gate.started.wait(LONG)
@@ -713,6 +779,46 @@ def test_rewind_restores_what_a_sub_agent_changed_in_place():
     assert not report.not_restored
     s.redo()
     assert xs == [1, 5, 6] and d == {"a": 1, "b": 2, "c": 3}
+
+
+def test_rewind_restores_what_a_member_of_a_team_changed_in_place(monkeypatch):
+    """Nobody but the member changes `xs`; the team above it runs no code of its own."""
+    monkeypatch.setitem(_config.DEFAULTS, "subagents.max_depth", 2)
+    xs, d = [1], {"a": 1}
+    work = {
+        "go": "peter('agent')\nd['c'] = 3",
+        "agent": "d['a'] = 0\npyptr.parallel(['member'])",
+        "member": "xs.append(6)\nd['b'] = 2",
+    }
+
+    def script(request):
+        asked = [m for m in request.messages if m.role == "user"][-1].content[-1].text
+        return "ok" if request.messages[-1].role == "tool" else code(work[asked])
+
+    s = peter("go", ns={"xs": xs, "d": d, "pyptr": pyptr}, model=fake(script))
+    assert xs == [1, 6] and d == {"a": 0, "b": 2, "c": 3}
+    report = s.rewind(-1)
+    assert xs == [1] and d == {"a": 1} and report.restored.keys() == {"object xs", "object d"}
+    assert not report.not_restored
+    s.redo()
+    assert xs == [1, 6] and d == {"a": 0, "b": 2, "c": 3}
+
+
+@pytest.mark.parametrize("ask", ["peter('sub')", "pyptr.parallel(['sub'])"])
+def test_what_the_parent_kept_is_not_named_because_the_sub_agent_could_not_foresee_it(ask):
+    """A function of the person changes `d`, which the code of the sub-agent does not name."""
+    ns = {"d": (d := {"n": 0}), "pyptr": pyptr}
+    exec("def hidden(name): d[name] = 1", ns)
+
+    def script(request):
+        done = request.messages[-1].role == "tool"
+        sub = request.messages[0].content[-1].text == "sub"
+        return "ok" if done else code("hidden('hidden')" if sub else f"d['before'] = 1\n{ask}\nd['after'] = 1")
+
+    s = peter("go", ns=ns, model=fake(script), mode="yolo")
+    assert d == {"n": 0, "before": 1, "hidden": 1, "after": 1}
+    report = s.rewind(-1)
+    assert d == {"n": 0} and not report.not_restored and "object d" in report.restored
 
 
 def test_the_parent_restores_what_it_had_before_the_sub_agent():
@@ -905,6 +1011,41 @@ def test_a_rewind_says_that_the_calls_of_an_earlier_process_stay_done():
     report = again.rewind(0)
     assert report.restored.keys() == {"object c"} and s.ns["a"] == 1
     assert report.not_restored.keys() == {"objects and files of earlier calls"}
+
+
+MOVE = "import os, time\nos.replace('a.txt', 'b.txt')\n"
+
+
+@pytest.mark.parametrize(
+    ("mode", "call", "ran"),
+    [
+        ("auto", code(MOVE + "1/0"), True),
+        ("auto", code(MOVE + "raise KeyboardInterrupt"), True),
+        ("auto", {"name": "python", "args": {"code": MOVE + "time.sleep(9)", "timeout": 0.3}}, True),
+        ("auto", code(MOVE + "os.remove(os.path.dirname(os.getcwd()) + '/mine.txt')"), True),  # refused while it runs
+        ("auto", {"name": "write", "args": {"path": "stop.txt", "content": "b"}}, True),
+        ("auto", code(MOVE + "x = ("), False),
+        ("manual", code(MOVE), False),
+        ("auto", {"name": "python", "args": {"cod": MOVE}}, False),
+        ("auto", {"name": "edit", "args": {"path": "a.txt", "edits": [{"oldText": "no", "newText": "b"}]}}, False),
+    ],
+)
+def test_a_fork_says_that_a_call_that_raised_or_was_stopped_stays_done(isolated, monkeypatch, mode, call, ran):
+    def stopped(path, data):
+        path.write_bytes(data)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("pyptr._tools.files._store", stopped)
+    monkeypatch.setattr("tempfile.tempdir", str(isolated.parent / "tmp"))  # files there may be written
+    (isolated / "a.txt").write_text("a")
+    (mine := isolated.parent / "mine.txt").write_text("mine")
+    with suppress(KeyboardInterrupt):
+        ask([call, "ok"], mode=mode)
+    s = pyptr.last()
+    assert next(m for m in s.messages if m.role == "tool").is_error and mine.read_text() == "mine"
+    assert ran == ((isolated / "b.txt").exists() or (isolated / "stop.txt").exists())
+    report = s.fork().rewind(-1)
+    assert report.not_restored.keys() == ({"objects and files of earlier calls"} if ran else set())
 
 
 def test_a_rewind_knows_the_calls_of_plan_mode(replayed_between):

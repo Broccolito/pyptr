@@ -77,7 +77,7 @@ peter> Fit viability on log10 dose in @cells and store the IC50.
   Viability falls by 36 points per tenfold dose. The IC50, read from the
   straight line, is in ic50.
 
-  done · fake/scripted · 2 requests · 5.1k tokens · 98% context left
+  done · fake/scripted · 2 requests · 2.7k tokens · 99% context left
 
 peter> !round(ic50, 1)
 
@@ -87,7 +87,7 @@ peter> What did I just run?
 
   You rounded ic50; it is 4.3.
 
-  done · fake/scripted · 1 request · 2.6k tokens · 98% context left
+  done · fake/scripted · 1 request · 1.4k tokens · 99% context left
 
 peter> /exit
 
@@ -210,8 +210,9 @@ An agent whose work you cannot follow is hard to trust, and one that prints ever
 call therefore takes one row: the tool, the first line of the code, how many more lines there are, what changed
 and how long it took. `+` marks new names, `~` changed ones and `-` removed ones. Below it are up to five rows of
 output, up to twelve of a change to a file, or the error. A figure is saved beside the recording, and its path
-is shown. The rows of a [team](teams.md) that you start yourself begin with the name of the member, whose answer
-follows in one piece. For a team that Peter's code starts, the rows below the running call say which members have
+is shown. Before your first prompt, and in a chat that is not recorded, it goes to a temporary folder that is deleted
+when Python ends. The rows of a [team](teams.md) that you start yourself begin with the name of the member, whose
+answer follows in one piece. For a team that Peter's code starts, the rows below the running call say which members have
 started and ended.
 
 Ctrl-O or `/calls` shows the last call in full, all its code and output, and `/calls 3` the last three:
@@ -318,16 +319,18 @@ peter> /plan How should I estimate the IC50 of @cells?
   The plan is kept in
   .pyptr/plans/2026-12-29-1-fit-a-two-parameter-logistic-curve-to.md.
 
-  done · fake/scripted · 2 requests · 5.2k tokens · 98% context left
+  done · fake/scripted · 2 requests · 2.9k tokens · 99% context left
 
   ? Carry out the plan?
-    [a]uto · [e]dits · [m]anual · [k]eep planning, or say what to change
+    [y]es, in auto · [a]uto · [e]dits · [m]anual · [k]eep planning, or say what
+    to change
   ›
 ```
 
-`a`, `e` and `m` carry it out in that mode, which then stays. `k` keeps plan mode, and a sentence sends the agent
-back to the plan. The plan is also kept as a file, for your notes or a colleague. Editing that file does not change
-what the agent does.
+`a`, `e` and `m` carry it out in that mode, which then stays. `y` or `yes` does so in the mode that the chat had before
+plan mode, or in `manual` when it was opened or resumed in plan mode; the question names it. `k` or `n` keeps plan mode,
+and a sentence sends the agent back to the plan. A command or one line of `!` code does what it does at the prompt. The
+plan is also kept as a file, for your notes or a colleague. Editing that file does not change what the agent does.
 
 ### Questions from Peter
 
@@ -360,7 +363,7 @@ peter> Bootstrap the IC50 of @cells.
   @ cells (DataFrame, 6 x 2)
 
   ▎ python  ic50s = []  (+4 more lines)
-▌ python 2s · 2.5k tokens   enter steer · tab follow-up · ctrl-c stop
+▌ python 2s · 1.4k tokens   enter steer · tab follow-up · ctrl-c stop
 peter> Report the median, not the mean.
 ```
 
@@ -377,7 +380,7 @@ next> Write a caption for it.
 
   The median IC50 of the resamples is 4.5.
 
-  done · fake/scripted · 2 requests · 5.1k tokens · 98% context left
+  done · fake/scripted · 2 requests · 2.7k tokens · 99% context left
 
 peter> Write a caption for it.
 ```
@@ -410,7 +413,8 @@ peter> /redo
 `/undo` again goes one turn further, and `/redo` comes back the same way until you send a prompt. `/rewind` goes
 back several turns at once, and can take back only the code or only the conversation. When something cannot be
 restored, the chat names it and asks before it undoes the rest; it also asks before it puts back a file outside the
-project. Your own `!` code is not undone. [What can be undone](execution.md#what-can-be-undone) has the details.
+project. Your own `!` code is not undone and stays in the [recording](replay.md); a replay goes on when it fails without
+what was undone. [What can be undone](execution.md#what-can-be-undone) has the details.
 
 ## Stop and leave
 
@@ -426,7 +430,8 @@ After a stop, the next prompt goes on from what was done:
 ```text
   ▎ python  import time; time.sleep(60) · stopped · 1.9 s
 
-  stopped · the session is kept · fake/scripted · 1 request · 2.6k tokens
+  stopped · the session is kept · fake/scripted · 1 request · 1.3k tokens · 99%
+  context left
 
 peter> a draft that stays
 ```

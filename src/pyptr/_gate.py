@@ -23,7 +23,7 @@ import threading
 import time
 import types
 import warnings
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field, replace
 from functools import cached_property, lru_cache, wraps
@@ -441,12 +441,9 @@ def real_path(path: str, *, link: bool = False) -> str:
     """The real path. `link`: the last part keeps its name, as when it is deleted. No path at all stays as it is."""
     try:
         path = os.path.expanduser(path)
-        if link:
-            if os.pardir in path:  # above a link is above the folder it leads to
-                folder, name = os.path.split(path)
-                path = os.path.join(os.path.realpath(folder), name)
-            folder, name = os.path.split(os.path.abspath(path))
-            path = os.path.join(os.path.realpath(folder), name)
+        if link:  # what is above a link, and the folder `link/`, are where it leads to
+            folder, name = os.path.split(path)
+            path = os.path.abspath(os.path.join(os.path.realpath(folder), name))
         else:
             path = os.path.realpath(path)
         size = len(_DATA_VOLUME)
@@ -545,14 +542,23 @@ class Folders:
 
 _SHELL_VARIABLE = re.compile(r"\$\{?(\w+)")
 _VARIABLE = re.compile(r"\$(\w+)|\$\{(\w+)[^}]*\}")
-_STREAM = re.compile(  # the 2 of 2>, and comments
-    r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<![^\s;&|(])(?<!\\\s)(?:\d+(?=[<>])|\#[^\n]*)""", re.DOTALL
+_INNER = r"""\$\((?:'[^']*'|"[^"]*"|[^()'"])*\)"""  # the $(grep "a b" c) of "$(grep "a b" c)"
+_STREAM = re.compile(  # texts, the end of a line, also of one that goes on, $'a\nb', the 2 of 2>, and comments
+    rf"""(?s)('[^']*'|\\[^\n])|("(?>\\.|{_INNER}|[^"\\])*")|\\?\n|\$('(?:\\.|[^'\\])*'|(?="))"""
+    r"""|(?<![^\s;&|(])(?<!\\ )(?:\d+(?=[<>])|\#[^\n]*)"""
 )
 _QUOTED_SIGNS = re.compile(r"""^(?:\\|(['"]))([();<>|&`]+)(?(1)\1)$""")
-_SUBSTITUTED = re.compile(r"(?<!\\)\$\((?!\()((?:[^()]|\([^()]*\))*)(?:\)|$)|(?<!\\)`([^`]*)`")  # $(command)
+_SUBSTITUTED = re.compile(r"(?<!\\)\$\((?!\()((?:[^()]|\([^()]*\))*)(?:\)|$)")  # $(command)
+_SPELLINGS = {  # and the usual one: `command`, the folder, and the folder before it
+    r"((?<![^\s;&|('])#.*)|(?<!\\)\\\n": r"\1",  # a line written on two; a comment never goes on in the next line
+    r"\\(?=\$[\w{'(])": "",  # the shell of `sh -c "rm \"\$X\""` reads the variable
+    r"(?<!\\)`([^`]*)`": r"$(\1)",
+    r"\$\(pwd\)|(?<=[\s=<>])~\+(?![^/\s;&|)'\"])": "$PWD",
+    r"(?<=[\s=<>])~-(?![^/\s;&|)'\"])": "$OLDPWD",
+}
 _INTERPRETER = re.compile(r"python[\d.]*|uvx?|rscript|julia|node|ruby|(ba|z)?sh")
 _HERE_TEXT = re.compile(
-    r"^([^\n]*?)<<-?\s*(['\"]?)(\w+)\2([^\n]*)\n((?:.*?\n)??)[ \t]*\3[ \t]*$", re.DOTALL | re.MULTILINE
+    r"^([^\n]*?)<<-?\s*(['\"]?)(\w+)\2([^\n]*)\n((?:.*?\n)??)[ \t]*\3(?=[ \t]*$|\\?['\"])", re.DOTALL | re.MULTILINE
 )
 
 
@@ -566,69 +572,73 @@ class _Simple(NamedTuple):
 
 def _without_text(here: re.Match[str]) -> str:
     """A command without the text that follows it, unless a shell reads that. The commands inside the text stay."""
-    if _program_in(f"{here[1]} {here[4].partition('|')[2]}", table()["shells"]):  # sh <<E, or cat <<E | sh
-        return here[0]
-    return " ; ".join([here[1] + here[4], *([] if here[2] else _substituted(here[5]))])
+    # the command that it is for, as in `sh -c 'ls; cat <<E`; a shell may run what `"$(cat <<E)"` gives
+    begun = re.sub(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|['"].*\$\(.*""", lambda text: re.sub(r"\W", " ", text[0]), here[1])
+    begun = re.split(r"""[;|](?!\s*(?:}|done\b|fi\b))|&&|\s['"]""", begun)[-1]
+    if _program_in(f"{begun} {here[4].partition('|')[2]}", table()["shells"]):  # sh <<E, or cat <<E | sh
+        return f"{here[1]}{here[4]}\n({here[5]})"  # a shell of its own
+    return " ; ".join([here[1] + here[4], *([] if here[2] else _SUBSTITUTED.findall(here[5]))])
 
 
-def _substituted(text: str) -> list[str]:
-    return [a or b for a, b in _SUBSTITUTED.findall(text)]
+def _read(part: re.Match[str]) -> str:
+    """What `_STREAM` finds, for the lexer: a quoted operator such as the `\\(` of `find` is marked as a word."""
+    double = re.sub(_INNER, lambda inner: re.sub(r'["\\]', r"\\\g<0>", inner[0]), part[2] or "")  # it is one text
+    plain = re.sub(r"\\([nt'\"\\])", lambda x: {"n": "\n", "t": "\t", "'": "'\\''"}.get(x[1], x[1]), part[3] or "")
+    return " ; " if part[0] == "\n" else _QUOTED_SIGNS.sub("'\0\\2'", part[1] or double or plain)
 
 
-def simple_commands(command: str | Sequence[str], cwd: str) -> Iterator[_Simple]:
-    """The programs a command starts: a shell line is split, wrappers such as `sudo` and `sh -c` are opened."""
+def simple_commands(command: str | Sequence[str], cwd: str, before: str = "$") -> Generator[_Simple, None, str]:
+    """The programs a command starts, those behind `sudo` and `sh -c` too. Returns the folder where it ends.
+
+    `before`: the folder of `cd -`. `$` is one that only the shell knows.
+    """
     if not isinstance(command, str):
         yield from _opened([str(word) for word in command], cwd, [])
-        return
-    command = re.sub(r"(?<=\s)\\\n", " ", command)  # one line, written on two
-    command = _HERE_TEXT.sub(_without_text, command)
-    # a quoted operator such as the `\(` of `find` is a word: the mark keeps it from the operators below
-    command = _STREAM.sub(lambda m: _QUOTED_SIGNS.sub("'\0\\2'", m[1] or ""), command).replace("\n", " ; ")
+        return cwd
+    for other, usual in _SPELLINGS.items():
+        command = re.sub(other, usual, command)
+    command = _STREAM.sub(_read, _HERE_TEXT.sub(_without_text, command))
     lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&`")
-    lexer.whitespace_split, lexer.commenters = True, ""
-    if _WINDOWS:
-        lexer.escape = ""  # a backslash is a part of a path there
+    # on Windows a backslash is a part of a path
+    lexer.whitespace_split, lexer.commenters, lexer.escape = True, "", "" if _WINDOWS else "\\"
     try:
         tokens = list(lexer)
     except ValueError:  # an open quote: read it roughly
-        tokens = re.sub(r"([;&|<>()`]+)", r" \1 ", command).split()
+        tokens = re.sub(r"([;&|<>()`]+)", r" \1 ", re.sub("[\"']", "", command).replace("\n", ";")).split()
     words: list[str] = []
     writes: list[str] = []
-    ahead, before, outer, said = "", cwd, [], ""
+    pushed: list[str] = []  # the folders that `popd` goes back to
+    ahead, outer, said = "", [], ""
     assigned: set[str] = set()  # the shell gives these variables another value than this process has
     for token in [*tokens, ";"]:
         if token and not set(token) - set("();<>|&`"):
             ahead = token if set(token) & set("<>") and "(" not in token else ""  # <(command) is no redirect
             if not ahead and (words or writes):
-                words = _bare(words)
-                opened = list(_opened(words, cwd, writes))
-                yield from opened
-                if said and opened and program_of(opened[0].words) in table()["shells"]:  # echo 'rm x' | sh
-                    yield from simple_commands(said, cwd)
+                words = yield from _opened(_bare(words), cwd, writes, said)
                 if token[0] == "|" and program_of(words) in ("echo", "printf"):
                     said = " ".join(dropwhile(lambda word: word.startswith("-"), words[1:]))
                     said = said.replace("\\n", "\n").replace("\\t", "\t")
                 elif token[0] != "|" or program_of(words) not in ("cat", "tee"):  # those pass it on
                     said = ""
                 if program_of(words) in ("cd", "pushd", "popd"):
-                    to = words[-1] if len(words) > 1 else "~" if words[0] == "cd" else "-"
-                    cwd, before = before if to == "-" else real_path(_joined(cwd, to)), cwd
-                    assigned |= {"PWD", "OLDPWD"}
+                    to = words[-1] if len(words) > 1 else "~" if words[0] == "cd" else (pushed or ["$"])[0]
+                    pushed = [cwd] * (words[0] == "pushd") + pushed[words in (["pushd"], ["popd"]) :]
+                    to = before if to == "-" else "$" if re.match(r"[+-]\d", to) else _joined(cwd, to)
+                    # `$/..` may be anywhere; after `cd -P link`, `..` is the folder above its target
+                    cwd, before = to if "$" in to else (real_path if "-P" in words else os.path.abspath)(to), cwd
                 words, writes = [], []
             for sign in token:  # what a subshell does to the folder ends with it
                 if sign == "(":
-                    outer.append(cwd)
+                    outer.append((cwd, before, pushed))
                 elif sign == ")" and outer:
-                    cwd = outer.pop()
+                    cwd, before, pushed = outer.pop()
             continue
-        token = token.replace("\0", "")
-        token = _VARIABLE.sub(lambda m: "$" if (m[1] or m[2]) in assigned else m[0], token)  # noqa: B023
-        if found := re.match(r"(\w+)=", token):
-            assigned.add(found[1])
-        for inner in _substituted(token):
-            yield from simple_commands(inner, cwd)
-        if ahead == "<<<" and program_of(words) in table()["shells"]:
-            yield from simple_commands(token, cwd)
+        token = _VARIABLE.sub(lambda m: "$" if (m[1] or m[2]) in assigned else m[0], token.replace("\0", ""))
+        assigned.update(re.findall(r"^(\w+)=", token))
+        for inner in _SUBSTITUTED.findall(token):  # it may move, so its $OLDPWD is its own
+            yield from simple_commands(inner, cwd, before)
+        token = re.sub(r"\$(OLDPWD\b|\{OLDPWD\})", lambda _: before, token)  # noqa: B023
+        said = token if ahead == "<<<" else said
         if ahead:
             if ahead in ("<", "<>"):
                 yield _Simple(["<", token], cwd, [])
@@ -637,6 +647,7 @@ def simple_commands(command: str | Sequence[str], cwd: str) -> Iterator[_Simple]
             ahead = ""
         else:
             words.append(token)
+    return cwd
 
 
 def _bare(words: list[str]) -> list[str]:
@@ -646,11 +657,14 @@ def _bare(words: list[str]) -> list[str]:
     return words
 
 
-def _opened(words: list[str], cwd: str, writes: list[str]) -> Iterator[_Simple]:
+def _opened(words: list[str], cwd: str, writes: list[str], said: str = "") -> Generator[_Simple, None, list[str]]:
+    """The programs that words start, with `said` as their input. Returns the words that the shell itself runs."""
     known = table()
     name = program_of(words)
     if name == "eval":
-        yield from simple_commands(" ".join(words[1:]), cwd)
+        yield _Simple(words, cwd, writes)
+        to = yield from simple_commands(" ".join(words[1:]), cwd)
+        return words if to == cwd else ["cd", "-" if to == "$" else to]  # it moves the shell itself
     if name == "trap":
         yield from simple_commands(next((word for word in words[1:] if not word.startswith("-")), ""), cwd)
     if name in known["wrappers"]:
@@ -661,13 +675,18 @@ def _opened(words: list[str], cwd: str, writes: list[str]) -> Iterator[_Simple]:
         ]
         named = [i for i in rest if program_of(words[i:]) in known["programs"]]
         if rest:
-            inner = words[(named or rest)[0] :]
-            if name == "xargs" and program_of(inner) in known["delete"]:
-                inner = [*inner, "$"]  # paths nobody knows yet
-            yield from _opened(inner, cwd, writes)
+            at = (named or rest)[0]
+            inner = words[at:]
+            if name in ("xargs", "parallel"):  # paths nobody knows yet, in the place of a sign or as the last words
+                sign = (re.findall(r"(?:-\w*[IJ] ?|--replace=)(\S+)", " ".join(words[:at])) or ["{}"])[0]
+                inner = [word.replace(sign, "${}") for word in inner]
+                if "${}" not in " ".join(inner) and _program_in(" ".join(inner), (*known["delete"], *known["move"])):
+                    inner.append("$@")
+                inner = ["sh", "-c", " ".join(inner)] if name == "parallel" else inner  # a shell reads its words again
+            inner = yield from _opened(inner, cwd, writes, said)
             if name in ("sudo", "su", "doas"):
                 yield _Simple(words[:1], cwd, [])
-            return
+            return inner if name in ("builtin", "command", "time") else words  # the others start a process
     if name in known["shells"]:
         flag = next((i for i, word in enumerate(words) if re.fullmatch(r"-\w*c|-c\w*|/[cC]|-[cC]ommand", word)), None)
         if flag is not None and len(words) > flag + 1:
@@ -675,25 +694,22 @@ def _opened(words: list[str], cwd: str, writes: list[str]) -> Iterator[_Simple]:
             yield from simple_commands(text, cwd)
             if writes:
                 yield _Simple([], cwd, writes)
-            return
+            return words
+        yield from simple_commands(said, cwd)  # echo 'rm x' | sh
     if name == "find":
         for i, word in enumerate(words):
             if word in ("-exec", "-execdir", "-ok", "-okdir"):
-                inside = _found(words)
-                if program_of(words[i + 1 :]) not in known["delete"]:  # `$`: somewhere
-                    inside = [os.path.join(top, "_") for top in _find_tops(words)]
-                    looked = [
-                        re.sub(r"^\*", "_", word).rstrip("*")
-                        for option, word in pairwise(words)
-                        if option in ("-name", "-iname")
-                    ]
+                sub = list(takewhile(lambda part: part not in (";", "+"), words[i + 1 :]))
+                deletes = _program_in(" ".join(sub), known["delete"])  # also in the text of `sh -c`
+                inside = _found(words) if deletes else [os.path.join(top, "_") for top in _find_tops(words)]
+                if program_of(sub) not in known["delete"]:  # `$`: somewhere
+                    looked = [re.sub(r"^\*", "_", b).rstrip("*") for a, b in pairwise(words) if a.endswith("name")]
                     inside += [f"$/{file}" for file in looked if secret_file(file)]
-                sub = [
-                    w for part in words[i + 1 :] for w in (inside if part == "{}" else [part]) if w not in (";", "+")
-                ]
-                yield from _opened(sub, cwd, [])
+                for path in inside:
+                    yield from _opened([part.replace("{}", path) for part in sub], cwd, [])
     if words or writes:
         yield _Simple(words, cwd, writes)
+    return words
 
 
 _WITH_VALUE = ("-u", "-C", "-g", "-I", "-s")  # options of wrappers whose next word is no program
@@ -721,9 +737,14 @@ def program_of(words: Sequence[str]) -> str:
     return os.path.basename(words[0].replace("\\", "/")).lower().removesuffix(".exe") if words else ""
 
 
+def expanded(cwd: str, word: str) -> str:
+    """A word with the values of its variables. The `$PWD` of a shell is the folder it runs in, not Python's."""
+    return os.path.expandvars(os.path.expanduser(re.sub(r"\$(PWD\b|\{PWD\})", lambda _: cwd, word)))
+
+
 def _joined(cwd: str, word: str) -> str:
     """The path a word of a command names. A final `*` stands for the folder's content, so for the folder."""
-    path = os.path.expandvars(os.path.expanduser(word.removeprefix("file://")))
+    path = expanded(cwd, word.removeprefix("file://"))
     whole = path.rpartition("/")[2] in ("*", "**")
     return os.path.join(cwd, path.rstrip("*") if whole else path)
 
@@ -747,11 +768,14 @@ def _command_rows(command: str | Sequence[str], cwd: str, guard: Guard, *, holds
                 option = rest[0].partition("=")[0]
                 configured |= option in ("-c", "--config-env", "--exec-path")  # it may start any program
                 if option == "-C" and len(rest) > 1:
-                    folder = real_path(_joined(folder, rest[1]))
+                    folder = _joined(folder, rest[1])
                 rest = rest[2 if rest[0] in ("-C", "-c", "--config-env") else 1 :]
         commands = tuple(dict.fromkeys((shlex.join([name, *rest]), line)))
         plain = [word for word in rest if not word.startswith("-")]
-        level = max(_program_level(name, rest, plain), 2 * configured)
+        into = _into(name, rest)
+        if words and re.search(r"[/\\]", words[0]):  # ./date is not the one of the system
+            configured |= guard.places.of(real_path(_joined(cwd, words[0]))) != "library"
+        level = max(_program_level(name, rest, plain), 2 * (configured or bool(into)))
         ops: list[Op] = []
         named: list[Row] = []
         if name in known["dumps"] and (
@@ -764,21 +788,23 @@ def _command_rows(command: str | Sequence[str], cwd: str, guard: Guard, *, holds
             ops += _deletes(folder, _found(words))
         if name in known["delete"]:
             ops += _deletes(folder, plain)
-        elif name in known["move"] and len(plain) > 1:
-            ops += _deletes(folder, plain[:-1]) + _writes(folder, plain[-1:], guard)
-        elif name in known["copy"] and plain:
-            ops += _writes(folder, plain[-1:], guard)
+        elif name in (*known["move"], *known["copy"]) and plain:
+            moves = name in known["move"] or ("--remove-source-files" in rest and not _is_dry(rest))
+            into = into or [word for word in plain[-1:] if word != "$@"]  # what `xargs mv` moves is among these
+            ops += _deletes(folder, [word for word in plain if moves and word not in into])
             if name == "rsync" and any(re.match("--del(ete|$)", word) for word in rest) and not _is_dry(rest):
-                ops += _deletes(folder, plain[-1:])
-        elif name in known["change"]:
-            ops += _writes(folder, dict.fromkeys(x for word in plain for x in (word, word.rpartition("=")[2])), guard)
+                ops += _deletes(folder, [f"{to}/" for to in into])  # what is in it, also behind a link
+        elif name in known["change"] and level:
+            into = into or plain
         elif name == "git" and plain[:1] == ["clean"] and not _is_dry(rest):
-            kept = [word for option, word in pairwise(rest) if _is_option(option, "-e") or option == "--exclude"]
+            kept = [word for option, word in pairwise(rest) if _option(option, "-e") or option == "--exclude"]
             ops += _deletes(folder, [word for word in plain[1:] if word not in kept] or ["."])
         elif name == "git" and plain[:1] == ["config"] and _sets_config(rest, plain):
             file = {"--global": "~/.gitconfig", "--system": "/etc/gitconfig"}
-            ops += _writes(folder, [next((file[word] for word in rest if word in file), ".git/config")], guard)
-        changes = name != "find" and _has_writing_option(name, rest, plain)  # what `find` starts has rows of its own
+            into = [next((file[word] for word in rest if word in file), ".git/config")]
+        folder = real_path(folder)  # for the rest `$/..` is the folder above, which it mostly is
+        ops += _writes(folder, into, guard)
+        changes = name != "find" and _has_option("writing", name, rest, plain)  # what `find` starts has its own rows
         script = _script(name, rest, plain)
         for option, word in zip(["", *rest], rest, strict=False):  # any word may name a file that configures something
             if option == "-i" and name in known["network"]:  # ssh reads the key for itself
@@ -799,7 +825,7 @@ def _command_rows(command: str | Sequence[str], cwd: str, guard: Guard, *, holds
                     op.kind = "write" if level and not runs else "read"  # `python .pyptr/skills/x/run.py`
                     secret = op.kind == "read" and guard.places.secret(op.target)  # that is judged below
                     if (
-                        (changes and not urls and word != script and not re.fullmatch(r"-\w*e", option))
+                        (changes and word != script and not re.fullmatch(r"-\w*e", option))
                         or _refusal(op, guard.places)
                         or (guard.places.of(op.target) == "control" and not secret)
                     ):
@@ -836,8 +862,7 @@ def _secrets_read(name: str, rest: list[str], folder: str, guard: Guard) -> Iter
     if name in known["delete"] or not {name, f"{name} {plain[0] if plain else ''}"}.isdisjoint(known["names_only"]):
         return
     given = list(rest)
-    has = lambda option: any(re.match(option, word) for word in rest)  # noqa: E731
-    if name in (*known["copy"], *known["move"]) and len(plain) > 1 and not has("-t|--t"):
+    if name in (*known["copy"], *known["move"]) and len(plain) > 1 and not _into(name, rest):
         given.remove(plain[-1])  # the copy
     if script := _script(name, rest, plain):
         given.remove(script)
@@ -845,8 +870,7 @@ def _secrets_read(name: str, rest: list[str], folder: str, guard: Guard) -> Iter
         if (option == "-i" and name in known["network"]) or option == "--exclude" or word.startswith("--exclude"):
             continue  # ssh reads it for itself, and the others pass over it
         for part in {x for whole in islice(_braces(word), 100) for x in (whole, *re.split(r"^-\w|[=:@]", whole))}:
-            part = re.sub(r"\$(PWD\b|\{PWD\})", lambda _: folder, part).removesuffix("/_")  # `/_`: what `find` finds
-            part = os.path.expandvars(os.path.expanduser(part))
+            part = expanded(folder, part.removesuffix("/_"))  # `/_`: what `find` finds
             matches = glob.iglob(os.path.join(glob.escape(folder), part)) if re.search(r"[*?[]", part) else ()
             with suppress(ValueError):  # it is no path
                 for file in (os.path.join(folder, part), *islice(matches, 1000)):
@@ -886,8 +910,7 @@ def _targets(folder: str, words: Iterable[str]) -> Iterator[str]:
 
 def _deletes(folder: str, words: Iterable[str]) -> list[Op]:
     """A path that the shell computes has no target."""
-    paths = _targets(folder, words)
-    return [Op("delete", "" if "$" in path else real_path(path, link=True)) for path in paths]
+    return [Op("delete", "" if "$" in path else real_path(path, link=True)) for path in _targets(folder, words)]
 
 
 def _writes(folder: str, words: Iterable[str], guard: Guard) -> list[Op]:
@@ -898,33 +921,38 @@ def _program_level(name: str, rest: list[str], plain: list[str]) -> int:
     known = table()
     key = f"{name} {plain[0]}" if plain and f"{name} {plain[0]}" in known["levels"] else name
     level = known["levels"].get(key, 2)
-    if name in known["delete"]:
+    if name in known["delete"] or (name in known["managers"] and plain and plain[0] in known["install_words"]):
         return 3
-    if name in known["managers"] and plain and plain[0] in known["install_words"]:
-        return 3
-    if rest in (["--version"], ["--help"], ["-V"], ["-h"]):
+    given = [re.split("[A-Z]", word)[0] for word in rest]  # a capital may take the rest as its value: -Ccrc32
+    if rest in (["--version"], ["--help"], ["-V"], ["-h"]) or _has_option("reading", name, given, plain):
         return 0
     lists = key not in known["only_lists"] or len(plain) <= key.count(" ")
-    return level if lists and not _has_writing_option(name, rest, plain) else max(level, 2)
+    return level if lists and not _has_option("writing", name, rest, plain) else max(level, 2)
 
 
-def _has_writing_option(name: str, rest: list[str], plain: list[str]) -> bool:
-    """Whether the program has an option with which it writes a file or starts another program."""
-    options = table()["writing_options"]
+def _has_option(kind: str, name: str, rest: list[str], plain: list[str]) -> bool:
+    """Whether an option makes it write no file (`reading`), or change what it names or start a program (`writing`)."""
+    options = table()[f"{kind}_options"]
     given = (*options.get(name, ()), *(options.get(f"{name} {plain[0]}", ()) if plain else ()))
-    return any(_is_option(word, option) for option in given for word in rest)
+    return any(_option(word, option) for option in given for word in rest)
 
 
-def _is_option(word: str, option: str) -> bool:
-    """Whether a word gives the option: --output=x, -i.bak and -ni count for --output and -i."""
-    if option.startswith("--"):
-        return word.partition("=")[0] == option
-    return word == option or (len(option) == 2 and bool(re.match(rf"-\w*{option[1]}", word)))
+def _into(name: str, rest: list[str]) -> list[str]:
+    """The files or folders that options name as the place where the program writes. `-` is no file."""
+    options = table()["into_options"].get(name, ())
+    found = [(x, after) for word, after in pairwise([*rest, ""]) for option in options if (x := _option(word, option))]
+    return [to for given, after in found if (to := given[1] or after) not in ("", "-")]
+
+
+def _option(word: str, option: str) -> re.Match[str] | None:
+    """The option, which may be a pattern, in a word, with what the word gives it: --output=x, of=x, -ox and -sox."""
+    short = re.fullmatch("-.", option)
+    return re.fullmatch(rf"-\w*?{option[1]}(.*)" if short else rf"{option}(?:=(.*))?", word, re.DOTALL)
 
 
 def _is_dry(words: list[str]) -> bool:
     """Whether `rsync` or `git clean` only says what it would do."""
-    return any(_is_option(word, option) for word in words for option in ("-n", "--dry-run"))
+    return any(_option(word, option) for word in words for option in ("-n", "--dry-run"))
 
 
 # ---------------------------------------------------------------- one run
@@ -2178,7 +2206,7 @@ class _Call:
 
     def _keep(self, path: str, *, going: bool, to: str | None = None) -> None:
         """The operation goes ahead: note new files, and let undo keep the old one first."""
-        for made in (to or path,) if to or not going else ():
+        for made in (to or path,) if (path in self.guard._made if to else not going) else ():
             if not os.path.lexists(made):
                 self.guard._made.add(made)
         if self.guard.on_write and os.getpid() == self.guard._pid:

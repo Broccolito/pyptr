@@ -54,14 +54,14 @@ session with `session.mode = "manual"`, and for good with `pyptr.config(mode="ma
 | What the agent does | `plan` | `manual` | `edits` | `auto` | `yolo` |
 |---|---|---|---|---|---|
 | Run code that only reads, or that assigns a new name | runs | runs | runs | runs | runs |
-| Read a file outside the project | refused | asks | asks | runs | runs |
+| Read a file outside the project, other than with a [shell command that only reads](#not-a-sandbox) | refused | asks | asks | runs | runs |
 | Use the `write` or `edit` tool inside the project | refused | asks | runs | runs | runs |
 | Change an object, write a file, delete a file of the project, start a program or connect | refused | asks | asks | runs | runs |
 | Read a secret | refused | asks | asks | asks | runs |
 | Change a [file that configures](#protected-places-and-secret-files) Python, git, the shell, ssh or pyptr | refused | asks | asks | asks | runs |
 | Change `HOME`, or a variable that holds a provider's key, address or folder | refused | asks | asks | asks | runs |
 | Delete the project, the home folder, a top-level folder, a protected file, or a file outside the project | refused | asks | asks | asks | asks |
-| Delete a path that the shell computes, as in `rm "$OUT"` | refused | asks | asks | asks | asks |
+| Delete a path that the shell computes, as in `rm "$OUT"`, after `cd "$OUT"`, or with `xargs rm` and `xargs mv` | refused | asks | asks | asks | asks |
 | Leave the project folder, clear the namespace, or run a disk or power command | refused | asks | asks | asks | asks |
 | Connect after using a secret | refused | asks | asks | asks | asks |
 | Print a secret environment variable directly, show the whole environment, end Python, read the keyboard, or change pyptr's own settings | refused | refused | refused | refused | refused |
@@ -271,10 +271,11 @@ change the mode, rules, settings, consent, trust or stored keys, or to add tools
 mode, `yolo` included: for an approved piece of code, for the threads it starts with `threading`, for a function of it
 that pyptr calls back, and for a function of it that runs later, also when you call it yourself. So a helper that the
 agent wrote for you cannot change these either; type such a call yourself. A second Python or the `pyptr` command that
-agent code starts is refused too when it tries to change what pyptr stores. Two cases are not refused: a file that the
-agent wrote or changed and that you import, run or replay, and a function of pyptr that it hands to something that calls
-it later, as in `atexit.register(pyptr.config, mode="yolo")`. Like the rest of the check, this stops accidents and not
-code written to get around it: see [Not a sandbox](#not-a-sandbox).
+agent code starts is refused too when it tries to change what pyptr stores. Two cases are not refused: code that no
+longer carries the agent's name (a file that it wrote or changed and that is imported, run or replayed, or code that it
+compiled itself), and a function of pyptr that it hands to something that calls it later, as in
+`atexit.register(pyptr.config, mode="yolo")`. Like the rest of the check, this stops accidents and not code written to
+get around it: see [Not a sandbox](#not-a-sandbox).
 
 ```python
 code = "import pyptr\npyptr.config(mode='yolo')"
@@ -369,13 +370,20 @@ What the check cannot see:
   `multiprocessing` worker that was not forked. `grep -r KEY .` and `tar` read `.env` without a question. A second
   Python cannot change what pyptr stores as long as it keeps the variable `PYPTR_AGENT` that pyptr gives it.
 - **The lists of `plan` and `manual`.** They run without a question the commands and calls on a list of those that
-  usually only read. A variable or a script that makes a reading program write or run another
-  (`GIT_EXTERNAL_DIFF=... git diff`, sed's `w` command), a call that writes into an object passed by position
-  (`np.sqrt(d, d)`), or a listed name on an object of another kind (`.filter`, `pandas.read_sql` with a statement that
-  changes) can change something. A change of one of your objects is reported after the call. A rule for a git command
-  also covers it with git's own options before the command.
-- **Wrappers and folders.** `env -C` and `env -S` are not opened. A rule for a file does not reach a program that takes
-  a folder above it (`grep -r x data`, `cp -r data bak`, `chmod -R 700 data`), nor a file that was moved first.
+  usually only read. A program given by its path counts as the one on the list only in a folder of the system or of this
+  Python, so `./test` of your project is refused or asked about. Such a command also reads files outside the project:
+  `cat ../notes.txt`. A variable or a script that makes a reading program write or run another (`GIT_EXTERNAL_DIFF=...
+  git diff`, sed's `w` command), a call that writes into an object passed by position (`np.sqrt(d, d)`), or a listed
+  name on an object of another kind (`.filter`, `pandas.read_sql` with a statement that changes) can change something.
+  A change of one of your objects is reported after the call. A rule for a git command also covers it with git's own
+  options before the command.
+- **Wrappers, links and folders.** `env -C`, `env -S` and `fd -x` are not opened. A command is read before it starts, so
+  a link that it makes itself is not followed: `ln -s /data l; rm l/old.csv` deletes in `/data` without a question. A
+  `cd` that fails is taken as done, so `cd absent; rm ../x.csv` deletes a file beside the project without a question. A
+  loop is read once, so `cd data/raw; for i in 1 2 3; do cd ..; done; rm x.csv` does the same. In a text for `sh -c`
+  that uses `cd` itself, `$PWD` and `$OLDPWD` may be taken for another folder. A rule for a file does not reach a
+  program that takes a folder above it (`grep -r x data`, `cp -r data bak`, `chmod -R 700 data`), nor a file that was
+  moved first.
 - **Hosts of git.** In a command, a `net()` rule sees the host of an address with `://` and the hosts given to a network
   program such as `curl` or `ssh`. It does not see `git clone git@example.org:x.git`, or a remote given by its name, as
   in `git push origin`.
@@ -396,8 +404,8 @@ What the check cannot see:
   yourself, a `__del__`, an exit or signal handler, a hook in `sys`, a logging handler, a module file that it wrote, and
   an object that pyptr looks at between two calls. Its file, program and network work is not checked. A change of
   pyptr's settings is still refused there, with two exceptions: code that no longer carries the agent's name (a file
-  that it wrote or changed and that you import, run or replay, or code that it compiled under another name), and a
-  function of pyptr that was handed over directly, as in `atexit.register(pyptr.config, mode="yolo")`.
+  that it wrote or changed and that is imported, run or replayed, or code that it compiled itself), and a function of
+  pyptr that was handed over directly, as in `atexit.register(pyptr.config, mode="yolo")`.
 - **Bare threads.** Threads from the `_thread` module and worker threads that already ran before the call are not
   followed: the file, program and network work that the agent's code does there is not checked. A change of pyptr's
   settings is still refused there, with the two exceptions of the item above.
@@ -475,11 +483,13 @@ secret environment variable directly is refused, `peter.sh()` does not pass them
 a session file is searched for known values, which become `[secret:NAME]`. The known values are those of environment
 variables with a secret-looking name and of keys you stored with pyptr, together with their URL, JSON and one-line base64
 forms. A key in the system's keyring becomes known when it is first used. Texts in the format of a key are replaced too,
-whatever their value: private key blocks; keys that start with `sk-`, as those of Anthropic and OpenAI do; keys of
-Google, GitHub, Slack, Hugging Face, Groq, xAI, Cerebras, Fireworks, Together and the Vercel gateway; AWS access key ids;
-web tokens (JWT); `Bearer` and `Basic` headers; passwords in addresses; and values after an upper-case name such as
-`API_KEY=`. A key of another service is known only by its value, so keep it in the environment or store it with pyptr.
-Of a known value longer than 4,000 characters, the start and the end can be seen in the description of an object.
+whatever their value: private key blocks, also with other text around each line (a last line under 40 characters then
+stays, and a hash or a long path soon after the first line is replaced as well); keys that start with `sk-`, as those of
+Anthropic and OpenAI do; keys of Google, GitHub, Slack, Hugging Face, Groq, xAI, Cerebras, Fireworks, Together and the
+Vercel gateway; AWS access key ids; web tokens (JWT); `Bearer` and `Basic` headers; passwords in addresses; and values
+after an upper-case name such as `API_KEY=`. A key of another service is known only by its value, so keep it in the
+environment or store it with pyptr. Of a known value longer than 4,000 characters, the start and the end can be seen in
+the description of an object.
 
 ```python
 pyptr.redact("Authorization: Bearer abcdef0123456789abcdef")
@@ -490,7 +500,8 @@ pyptr.redact("Authorization: Bearer abcdef0123456789abcdef")
 ```
 
 While an answer streams, a stretch of more than 4,096 letters, digits and ASCII signs without a space or line break is
-shown as `[...]`, because a key could be in it. `session.text` has the whole answer, with secrets replaced.
+shown as `[...]`, because a key could be in it. `session.text` has the whole answer as the model wrote it. In the files of
+the session its secrets are replaced; in the conversation they are not, and a later request sends the answer again.
 
 A secret in your own prompt is replaced too. With `pyptr.config(prompt_secrets="ask")` pyptr asks before it sends such
 a prompt, and sends nothing when nobody can answer. A key that was written to a file before pyptr knew it can be found

@@ -53,7 +53,14 @@ _SLUG = "A-Za-z0-9_-"
 
 _PEM_HEAD = r"-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----"
 _PEM_TAIL = r"-----END[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----"
-_PEM_BODY = r"[^-]*(?:-(?!-)[^-]*)*"
+_BASE64 = r"(?:[A-Za-z0-9+/]|\\++/)"  # some JSON has a backslash before a slash
+_PEM_GAP = r"(?:\s|\\++[nr])"
+_PEM_HEADERS = rf"(?:{_PEM_GAP}|[A-Z][A-Za-z-]{{1,40}}: [^\n\\\"]*)*+"
+_PEM_LINES = rf"{_BASE64}{{24,}}+={{0,2}}+(?:{_PEM_GAP}++{_BASE64}{{24,}}+={{0,2}}+)*+"  # hardly a word is as long
+# one of them that stands among words, without the n of a \n before it, and not from the middle of many backslashes
+_PEM_LINE = rf"(?<!\\(?=[nrt\\]))(?=(?:{_BASE64}|=){{40}}){_BASE64}{{38,}}+={{0,2}}+"
+_PEM_WORDS = r"(?:[^-]|-(?!----(?:BEGIN|END)))"  # up to the next mark
+_PEM_NEXT = rf"(?:{_PEM_WORDS}{{0,400}}?{_PEM_LINE})*+"
 _AUTH = "(?:" + _after(_WORD, "[Bb]") + r"(?:earer|(?<=B)(?:EARER|asic|ASIC)))"
 _KEY_WORD = r"(?:API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|SECRET|TOKEN|PASS(?:WORD|WD|PHRASE)|CREDENTIAL)"
 _KEY_NAME = (
@@ -71,14 +78,24 @@ def _named(match: re.Match[str]) -> str:
     return f"{name}{separator}{quoted}[secret:{name}]" if is_secret_name(name) else match.group()
 
 
+def _private_key(match: re.Match[str]) -> str:
+    """The marks and the lines of a key are replaced, words among them stay. Marks without a line are no key."""
+    plain, rest = match.groups()
+    if rest is None or re.search(_PEM_LINE, rest):
+        return re.sub(f"{_PEM_LINE}|{_PEM_TAIL}", "[secret:private-key]", f"[secret:private-key]{rest or ''}")
+    return f"[secret:private-key]{rest}" if plain else match.group()
+
+
 _RULES: tuple[tuple[str, re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = tuple(
     (name, re.compile(pattern), replacement or f"[secret:{name}]")
     for name, pattern, replacement in (
         (
             "private-key",
-            _PEM_HEAD  # to its end, or as far as it goes when the text was cut
-            + rf"(?:{_PEM_BODY}{_PEM_TAIL}|(?:\s|\\[nr]|[A-Z][A-Za-z-]+: [^\n\\]*(?:\\r)?(?:\n|\\n))*[A-Za-z0-9+/=]{{40,}}(?:[A-Za-z0-9+/=\s]|\\[nr])*)",
-            None,
+            rf"{_PEM_HEAD}(?:{_PEM_HEADERS}{_PEM_LINES}(?:{_PEM_GAP}++(?:{_BASE64}|=)++){{0,2}}{_PEM_GAP}*+{_PEM_TAIL}"
+            # or as far as it goes when the text was cut, and each line that stands among words
+            rf"|((?:{_PEM_HEADERS}(?={_PEM_LINE}){_PEM_LINES}(?:{_PEM_GAP}++{_BASE64}++(?![ \t]*+[\w=(:]))?+)?+)"
+            rf"({_PEM_WORDS}*+{_PEM_TAIL}|{_PEM_NEXT}))",
+            _private_key,
         ),
         ("anthropic-key", _after(_SLUG, "sk-ant-") + r"[a-z]{2,8}[0-9]{2}-[A-Za-z0-9_-]{16,}", None),
         (
@@ -108,7 +125,8 @@ _RULES: tuple[tuple[str, re.Pattern[str], str | Callable[[re.Match[str]], str]],
         ),
         (
             "url-password",
-            r"(://(?<=[A-Za-z0-9+.-]://)[^/\s:@\[]*:)[^/\s@\[]{3,}(@)",
+            # digits before one of these marks are a port, or a time
+            r"""(://(?<=[A-Za-z0-9+.-]://)[^/\s:@\["']*:)(?!\d{1,5}["',;:|?])[^/\s@\["']{3,}(@)""",
             r"\1[secret:url-password]\2",
         ),
         (
@@ -297,10 +315,13 @@ def _each(x: Any, around: tuple[int, ...] = ()) -> Any:
 
 # Before a value, the words that make it a secret: "Bearer ", "API_KEY = ".
 _LEAD = re.compile(rf"(?:{_AUTH}|{_after(_WORD, '[A-Z]')}[A-Z0-9_]{{0,150}}[ \t]*[=:]?)[ \t]+\Z")
-_OPEN_PEM = re.compile(rf"-----BEGIN[ A-Z0-9_-]{{0,100}}\Z|{_PEM_HEAD}{_PEM_BODY}(?:--[ A-Z0-9_-]{{0,120}})?\Z")
+_OPEN_PEM = re.compile(
+    rf"-----BEGIN[ A-Z0-9_-]{{0,100}}\Z|{_PEM_HEAD}(?! (?:[a-z]+ ){{4}}){_PEM_NEXT}{_PEM_WORDS}{{0,400}}+"
+    r"(?:-----END[ A-Z0-9_-]{0,100})?\Z"
+)
 _PEM_END = re.compile(_PEM_TAIL)
 # An address whose password may not be complete. The limit is for text without spaces, which would never be shown.
-_OPEN_URL = re.compile(r"://[^/\s@\[]{0,200}\Z")
+_OPEN_URL = re.compile(r"""://[^/\s@\["']{0,200}\Z""")
 
 
 class Redactor:
@@ -328,7 +349,7 @@ class Redactor:
         cut = self._cut()
         ready, self._held = _replace(self._held[:cut]), self._held[cut:]
         if len(self._held) > HOLD_MAX:
-            self._skip_to = _PEM_END if self._held.startswith("-----BEGIN") else _NOT_TOKEN
+            self._skip_to = _PEM_END if _OPEN_PEM.search(self._held) else _NOT_TOKEN
             self._held = ""
             ready += "[...]"
         return ready

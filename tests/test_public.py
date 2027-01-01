@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -109,3 +110,25 @@ def test_pypi_gets_no_file_without_an_attestation():
     setup, publish = job["steps"]
     assert "--preview-features pypi-attestations --attestations always" in publish["run"]
     assert setup["with"]["version"] and job["permissions"]["id-token"] == "write"  # another uv may drop the preview
+
+
+@pytest.mark.parametrize("there", [False, True])
+def test_a_release_has_the_files_and_the_text_of_its_version(tmp_path, there):
+    """Also when its tag was deleted and pushed again: GitHub had made it a draft."""
+    step = yaml.safe_load((WORKFLOWS / "release.yml").read_text())["jobs"]["github"]["steps"][-1]
+    sections = "# Changelog\n\n## 0.2.0\n\nLater.\n\n## 0.1.0\n\nThe first.\n\n### Limits\n\nSome.\n\n## 0.1.0rc1\n\nEarlier.\n"
+    (tmp_path / "all.md").write_text(sections)
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist/a.whl").touch()
+    gh = f'echo "$*" >> calls\ncase "$1 $2" in api*) cat all.md;; "release view") exit {int(not there)};; esac'
+    for name, code in {"gh": gh, "curl": "printf 404"}.items():
+        (tmp_path / name).write_text(f"#!/bin/sh\n{code}\n")
+        (tmp_path / name).chmod(0o755)
+    env = {"PATH": f"{tmp_path}:{os.environ['PATH']}", "GITHUB_REF_NAME": "v0.1.0", "GH_REPO": "o/r"}
+    subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path, env=env, check=True)
+    asked, _, *made, upload, edit = (tmp_path / "calls").read_text().splitlines()
+    assert "repos/o/r/contents/docs/changelog.md?ref=v0.1.0" in asked
+    assert made == ["release create v0.1.0 --verify-tag --draft"] * (not there)
+    assert upload == "release upload v0.1.0 dist/a.whl --clobber"
+    assert edit == "release edit v0.1.0 --draft=false --title pyptr 0.1.0 --notes-file notes.md"
+    assert (tmp_path / "notes.md").read_text().strip() == "The first.\n\n### Limits\n\nSome."

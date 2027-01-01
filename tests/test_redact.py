@@ -212,7 +212,18 @@ def test_header_url_and_assignment():
     assert redact("lab_db://u:hunter2x@db") == "lab_db://u:[secret:url-password]@db"
     assert redact("LAB_TOKEN = 'abc123def456ghi'") == "LAB_TOKEN = '[secret:LAB_TOKEN]'"
     assert redact("TOKEN=abc123def456ghi") == "TOKEN=[secret:TOKEN]"
+    assert redact("http://me:pa,55@db http://me:12345678,9@db") == (
+        "http://me:[secret:url-password]@db http://me:[secret:url-password]@db"
+    )
     for text in (
+        '{"url":"http://host:8080","mail":"ann@lab.org"}',
+        "http://host:8080,ann@lab.org,5",
+        "url='http://localhost:8888';owner='ann@lab.org'",
+        "http://localhost:8888;ann@lab.org",
+        '{url:"http://host",mail:ann@lab.org}',
+        "http://a.org,2026-12-31T19:00:05,ann@lab.org",
+        "|http://host:8080|ann@lab.org|",
+        "http://localhost:8080?email=ann@lab.org",
         "Bearer token",
         "KEY_PATH=/home/me/keys/id1",
         "https://a.b/c:d@e",
@@ -286,8 +297,105 @@ def test_a_cut_private_key_is_still_hidden():
     for text in (PEM[:120], json.dumps(PEM[:140])):
         clean = redact("k " + text)
         assert "[secret:private-key]" in clean and PEM[60:80] not in clean
+    text = f"{PEM[:140]}\nimportant = 40\nprint('-----END PRIVATE KEY-----')"
+    assert redact(text) == "[secret:private-key]\nimportant = 40\nprint('-----END PRIVATE KEY-----')"
+    key = PEM.split("\n")[3]
+    cut = f"-----BEGIN PRIVATE KEY-----\n{key}\n{key}"
+    for text in (json.dumps({"key": cut, "mail": "ann@lab.org", "n": 3}), f"k = {cut!r}\nload('results.csv')\n"):
+        assert redact(text) == text.replace(repr(cut)[1:-1], "[secret:private-key]")
+    assert redact(f"{cut}\nmail: ann") == "[secret:private-key]\nmail: ann"
     prose = "Files that start with -----BEGIN PRIVATE KEY----- hold a key. Keep them safe."
     assert redact(prose) == prose
+
+
+FORMS = (
+    *("  3 | {}", "(3, '{}')", "['{}']", "3,{}", "web-1  | {}", "{{'{}'}}", "3. {}", "{} 64"),  # print() and logs
+    *(" * {}", "% {}", "-- {}", "-{}", "!! {}"),  # comments, and a line that a commit removed
+    *("{} read from id.pem", "read {} from file"),
+    *("line: {}", "2026-12-31 10:00:00,123 INFO root: {}", "line = '{}'", '{{"line": "{}", "n": 3}}'),
+    *("| {} |", "  3 | {}    +", "3 & {} \\\\", "│ 3   ┆ {} │", "3  {}...", "<th>3</th>\n <td>{}</td>"),  # tables
+)
+
+
+def test_a_private_key_is_hidden_with_what_stands_around_its_lines():
+    lines = PEM.split("\n")
+    calls = [f"f.write({line + chr(10)!r})" for line in lines]
+    for text in (
+        "key = (" + "\n    ".join(json.dumps(line + "\n") for line in lines) + ")",
+        "key = [" + ", ".join(map(repr, lines)) + "]",
+        "\n".join(f"b{line!r} + \\" for line in lines),
+        "\n".join(f"#> {line}" for line in lines),
+        "\n".join(f"    // {line}" for line in lines),
+        "\r\n".join(lines),
+        " ".join(lines[:1] + lines[3:]),
+        json.dumps(json.dumps(PEM)),
+        json.dumps("\n".join([lines[0], *["Ab1/cDef2/" * 6] * 3, lines[-1]])).replace("/", "\\/"),  # as pandas does
+        "; ".join(calls),
+        "\n".join(calls),
+        "\n".join(f"{n:6}\t{line}" for n, line in enumerate(lines[3:-1], 2)).join([lines[0] + "\n", "\n" + lines[-1]]),
+        "\n".join(f"a-1/key.py-{n}- {line}" for n, line in enumerate([lines[0], *lines[3:]])),
+        "<span>&quot;" + '<span class="se">\\n</span>'.join(lines) + "&quot;</span>",
+        PEM.replace("RSA PRIVATE KEY", "PGP PRIVATE KEY BLOCK").replace("\n-----END", "\nab12==\n=Ab1c\n-----END"),
+        "\n".join(f"{n} {line}" for n, line in enumerate(lines[3:-1], 2)).join([lines[0] + "\n", "\n9 " + lines[-1]]),
+        *("\n".join(form.format(line) for line in [lines[0], *lines[3:]]) for form in FORMS),
+        str(dict(enumerate([lines[0], *lines[3:]]))),
+        json.dumps(dict(enumerate([lines[0], *lines[3:]]))),
+        str(list(enumerate([lines[0], *lines[3:]]))),
+        str(dict.fromkeys([lines[0], *lines[3:]], 64)),
+    ):
+        text = f"x\n{text}\nz = 1"
+        clean = redact(text)
+        assert "[secret:private-key]" in clean and not any(line in clean for line in lines[3:]), text
+        assert clean.startswith("x\n") and clean.endswith("\nz = 1")
+        assert through(text, iter(lambda: 1, 0)) == clean
+
+
+@pytest.mark.parametrize(
+    "between",
+    [
+        "important = 40 + 2",
+        "characteristically = 40 + 2 + 3",
+        "confirmedInfections = 1200",
+        f"md5 = '{made(39)}'",
+        "Note: the value\nimportant = 40",
+        "",
+    ],
+)
+def test_what_is_no_key_stays_between_the_marks_of_one(isolated, between):
+    begin, end = "print('-----BEGIN PRIVATE KEY-----')", "print('-----END PRIVATE KEY-----')"
+    code = f"x = '-----BEGIN PRIVATE KEY-----'\n{between}\ny = '-----END PRIVATE KEY-----'"
+    text = f"# %%\n{begin}\n\n# %%\n{between}\n\n# %%\n{end}\n\n{begin}\n{between}\n{end}\n\n{code}\n{PEM}\n"
+    clean = text.replace(PEM, "[secret:private-key]")
+    (isolated / "a.py").write_text(text)
+    scrub(isolated / "a.py", write=True)
+    assert (isolated / "a.py").read_text() == clean == redact(text) == through(text, iter(lambda: 3, 0))
+
+
+def test_a_long_run_between_the_marks_of_a_key_is_hidden_and_the_words_stay():
+    begin, end, mark = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----", "[secret:private-key]"
+    far = "word " * 100
+    for run in (made(40), made(64), made(38) + "=="):
+        for text in (
+            f"print('{begin}')\nsha = '{run}'\nn = 40\nprint('{end}')",
+            f"line: {begin}\nline: {run}\nline: {run}\nn = 40",  # cut
+            f"{begin}\n{run}\n{run}\n[INFO] still there\n{run}\n{end}",
+        ):
+            hidden = text.replace(f"{begin}\n{run}\n{run}", begin)
+            for part in (begin, run, end):
+                hidden = hidden.replace(part, mark)
+            assert redact(text) == through(text, iter(lambda: 1, 0)) == hidden
+        assert redact(f"{begin}\n{far}{run}\n{end}") == f"{mark}\n{far}{mark}\n{mark}"
+        text = f"the mark '{begin}' starts one\n{far}{run}"
+        assert redact(text) == through(text, iter(lambda: 1, 0)) == text
+    path = "/home/ann/Documents/projects/analysis/keys/server"  # as long as a line of a key, and of the same signs
+    assert redact(f"{begin!r}; open('{path}.pem')") == f"'{mark}'; open('{mark}.pem')"
+    text = json.dumps({"log": f"line: {begin}\nline: {made(64)}\nline: {end}"})
+    assert json.loads(redact(text)) == {"log": f"line: {mark}\nline: {mark}\nline: {mark}"}
+
+
+def test_stream_goes_on_after_the_first_line_of_a_key():
+    stream = Redactor()
+    assert stream.feed("-----BEGIN PRIVATE KEY----- is how a key starts. ").endswith("starts. ")
 
 
 def test_hostile_text_takes_linear_time():
@@ -295,6 +403,16 @@ def test_hostile_text_takes_linear_time():
     for text in (
         head * 1000,
         head + "Abc: " * 5000,
+        head + "Abc: x\n" * 9000,
+        head + "\\" * 60000,
+        head + "\\" * 250000 + "-----END PRIVATE KEY-----",
+        head + "\n" * 60000,
+        head + ("a" * 20 + "\n") * 5000,
+        head + ("a" * 9 + " ") * 9000,
+        head + "<a " * 9000,
+        head + "Ab-" * 30000,
+        (head + ("a" * 39 + " ") * 10) * 500,
+        head + "-" * 60000,
         "KEY" * 15000,
         "a." * 25000,
         "Bearer " * 7000,
@@ -407,15 +525,16 @@ def test_stream_leaves_out_what_it_cannot_decide():
     stream = Redactor()
     shown = "".join(stream.feed("x" * 1000) for _ in range(9)) + stream.feed("yz done ") + stream.flush()
     assert shown == "[...] done "
-    stream = Redactor()
-    parts = [
-        "see -----BEGIN PRIVATE KEY-----\n",
-        *[made(70) + "\n" for _ in range(100)],
-        "-----END PRI",
-        "VATE KEY-----",
-        " ok ",
-    ]
-    assert "".join(map(stream.feed, parts)) + stream.flush() == "see [...] ok "
+    for mark in ("", "'"):
+        stream = Redactor()
+        parts = [
+            f"see {mark}-----BEGIN PRIVATE KEY-----\n",
+            *[made(70) + "\n" for _ in range(100)],
+            "-----END PRI",
+            "VATE KEY-----",
+            " ok ",
+        ]
+        assert "".join(map(stream.feed, parts)) + stream.flush() == "see [...] ok "
 
 
 # ---------------------------------------------------------------- names, files, children

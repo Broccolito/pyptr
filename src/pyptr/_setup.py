@@ -157,12 +157,13 @@ def _named(answer: str, options: Sequence[str]) -> int | None:
 def screen() -> Iterator[TextIO | None]:
     """The terminal where a person types, when standard output goes elsewhere: nobody sees a question in a file. Also
     when standard error does, where Python's `input()` can write the question."""
+    from . import _workspace
     from ._evaluate import real_stdout
 
     out = None
     with contextlib.suppress(Exception):  # no terminal, or Windows
         shown = real_stdout().isatty() and os.isatty(2)
-        if sys.stdin.isatty() and not shown and "ipykernel" not in sys.modules:
+        if sys.stdin.isatty() and not shown and not hasattr(_workspace.shell(), "kernel"):
             out = open(os.ttyname(sys.stdin.fileno()), "w", errors="replace")  # noqa: SIM115
     with out or contextlib.nullcontext():
         yield out
@@ -887,7 +888,7 @@ def load_env(
         Loaded 1 variable from /home/ada/keys/lab.env: OPENAI_API_KEY #3f9a1c.
     """
     _auth.refuse_agent("pyptr.load_env()", stored=False)
-    file = Path(path).expanduser().resolve()
+    file = Path(os.path.realpath(os.path.expanduser(path)))
     root = _config.project_root()
     if not os.path.isfile(file):  # also False in a closed folder
         raise ConfigError(f"There is no file {file}.")

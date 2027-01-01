@@ -308,7 +308,7 @@ def sessions(*, project: bool = True) -> list[dict[str, Any]]:
 
     Returns:
         One dict for each session: `id`, `file`, `created`, `updated`, `turns`, `model`, `status`, `title` (the start
-        of the first prompt) and `live` (it exists in this process).
+        of the first prompt) and `live` (it exists in this process). It prints as a table without `file` and `created`.
 
     Examples:
         >>> [row["title"] for row in pyptr.sessions()]

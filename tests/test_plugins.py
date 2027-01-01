@@ -259,6 +259,13 @@ def test_a_plugin_that_fails_half_way_leaves_nothing(isolated, person, error):
     assert row("lab")["state"] == "loaded" and "count_mice" in _registry.tools()
 
 
+def test_a_plugin_that_fails_is_a_warning_in_a_script(isolated):
+    """Nobody watches it, and the plugin may have held a guard."""
+    plugin(user(isolated) / "lab", extensions__a_py=BROKEN.format(error="ValueError('no scale')"))
+    with pytest.warns(UserWarning, match='The plugin "lab" is not used: .*no scale'):
+        peter("Go", ns={}, model=fake(["ok"]))
+
+
 @pytest.mark.parametrize(
     ("manifest", "problem"),
     [

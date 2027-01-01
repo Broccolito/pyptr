@@ -185,7 +185,7 @@ figure svg { display: block; width: 100%; max-width: 360px; height: auto; }
         <h2>Set up</h2>
         <p><a href="#offline">Try it offline</a> needs no key and defines <code>cars</code>, <code>fake</code> and <code>s</code> for both pages.</p>
         <dl>
-          <dt data-kind="shell">pip install pyptr</dt><dd>Python 3.12 or later. Extras: <code>"pyptr[jupyter]"</code>, <code>"pyptr[app]"</code>, <code>"pyptr[images]"</code>, <code>"pyptr[keyring]"</code>. The home page says how to install an unreleased version.</dd>
+          <dt data-kind="shell">pip install pyptr</dt><dd>Python 3.12 or later. Extras: <code>"pyptr[jupyter]"</code>, <code>"pyptr[app]"</code>, <code>"pyptr[images]"</code>, <code>"pyptr[keyring]"</code>.</dd>
           <dt data-kind="person">pyptr.setup()</dt><dd>Choose a provider, allow sending it prompts and session context, enter its key (hidden).</dd>
           <dt data-kind="service">pyptr.setup("openai", ack=True,
   key="~/keys/openai.txt")</dt><dd>The same with nobody to ask: a key file, and <code>ack</code> for your consent.</dd>
@@ -293,7 +293,7 @@ b("Try a log model.")</dt><dd>Branch: its own new names, the same objects.</dd>
         </table>
         <h3>While an answer runs</h3>
         <p>Enter steers: Peter reads your text before its next step. Tab queues a follow-up. Ctrl-C stops the run and keeps your draft; twice when empty, it leaves. Completion opens after <code>/</code> <code>@</code> <code>$</code> (skills) and <code>peter.</code></p>
-        <p>Approvals: <b>[y]</b>es, <b>[a]</b>lways (session), <b>[p]</b> always (project), <b>[n]</b>o; <code>n &lt;text&gt;</code> says what to do instead. After <code>/plan</code>: <b>[a]</b>uto, <b>[e]</b>dits, <b>[m]</b>anual, <b>[k]</b>eep planning.</p>
+        <p>Approvals: <b>[y]</b>es, <b>[a]</b>lways (session), <b>[p]</b> always (project), <b>[n]</b>o; <code>n &lt;text&gt;</code> says what to do instead. After <code>/plan</code>: <b>[y]</b>es (the mode before), <b>[a]</b>uto, <b>[e]</b>dits, <b>[m]</b>anual, <b>[k]</b>eep planning.</p>
       </section>
     </div>
 

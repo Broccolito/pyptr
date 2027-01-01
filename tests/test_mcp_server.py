@@ -216,6 +216,15 @@ def test_unusual_code(serve, code, said):
     assert tool(handle, "python", code="1 + 1") == ("2", False)
 
 
+def test_many_clients_can_wait_at_the_same_time():
+    """With the 5 places that Python gives a server, Linux loses calls on a busy computer."""
+    door = server._Server(0, None)  # it does not run, so that nobody takes them
+    callers = [socket.create_connection(door.server_address, 3) for _ in range(40)]
+    for caller in callers:
+        caller.close()
+    door.server_close()
+
+
 def test_calls_of_many_clients_run_one_after_another(serve, monkeypatch):
     monkeypatch.setattr(server, "BUSY", 90)
     ns = {"inside": 0, "most": 0, "ran": []}

@@ -26,6 +26,7 @@ from pyptr._gateway import OPTIONS, Peter, peter, typed
 from pyptr._harness import tailor
 from pyptr._providers.fake import fake
 from pyptr._session import Session, new_session
+from pyptr._team import parallel
 from pyptr._types import Event, Image, Message, Text, Tool, ToolCall, Usage, message_from_json, to_json
 
 PNG = bytes.fromhex(
@@ -870,6 +871,36 @@ def test_sub_agents_have_limits():
     while at.children:
         depth, at = depth + 1, at.children[0]
     assert depth == min(2, _config.get("subagents.max_depth")) and s.status == "done"
+
+
+@pytest.mark.parametrize("depth", [1, 2])
+@pytest.mark.parametrize("start", ["peter('sub')", "parallel(['sub'])"])
+def test_a_team_that_an_agent_starts_is_no_level_of_its_own(start, depth):
+    """`subagents.max_depth` counts agents. One is told that it may start others only where it may."""
+    model = by_prompt({"go": ("parallel(['sub'])", "ok"), "sub": (start, "ok")})
+    call = {"ns": {"parallel": parallel}, "model": model}
+    with _config.override(**{"subagents.max_depth": depth}):
+        peter("go", **call)
+        first, last = model.requests[: depth + 1], model.requests[depth + 1 :]
+        assert ["starts a sub-agent" in request.system for request in first] == [True] * depth + [False]
+        refused = ["cannot start another one" in request.messages[-1].text for request in last]
+        assert refused == [True] + [False] * depth  # the deepest one ends first
+        parallel(["sub"], **call)
+    assert len(model.requests) == 2 * (depth + 1) + 2 * depth  # the person's own team stands where "go" stood
+
+
+def test_a_team_that_goes_on_is_a_level():
+    """`team("...")` makes an agent of the team, and what its code starts is a level below it."""
+    model = by_prompt({
+        "go": ("parallel(['sub'])('a')", "ok"),
+        "a": ("parallel(['sub'])('b')", "ok"),
+        "b": ("peter('sub')", "ok"),
+        "sub": (None, "ok"),
+    })  # fmt: skip
+    with _config.override(**{"subagents.max_depth": 2}):
+        peter("go", ns={"parallel": parallel}, model=model)
+    told, refused = model.requests[4:6]  # after those of "go", "sub", "a" and "sub"
+    assert "starts a sub-agent" not in told.system and "cannot start another one" in refused.messages[-1].text
 
 
 def test_only_so_many_sub_agents_at_once():

@@ -26,7 +26,7 @@ from . import _config, _gate, _lane, _registry, _store, _text
 from ._errors import Cancelled, ConfigError, PermissionDenied, PyptrError, warn
 from ._redact import redact
 from ._types import EVENTS, Answer, Approval, Event, Image, Message, Provider, Question, to_json
-from ._undo import Checkpoints, RewindReport
+from ._undo import Checkpoints, RewindReport, approved
 from ._usage import Ledger
 from ._workspace import Layer, caller_frame, shell, write_back
 
@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 ONE_CALL = ("budget", "max_turns", "timeout", "returns", "quiet", "replay")
 _ACTING = ("python", "edit", "write")  # the tools whose calls can be undone
 _COPIED = {"copied": True}  # an entry that was written before: a message costs nothing again, an end is no news
+_RAN = re.compile("statements completed|side effects may have occurred")  # in the result of a call that broke off
 _PLAN = re.compile(r"<proposed_plan>((?:(?!</?proposed_plan>).)*)</proposed_plan>", re.DOTALL)
 _TREE_TEXT = "Model code cannot send steering messages to its own session tree."
 _INSIDE = {  # names for pyptr itself, which `dir()` leaves out
@@ -102,7 +103,7 @@ class Input:
 class Places(Checkpoints):
     """The checkpoints of a session. What a sub-agent changes counts for the running call of its parent too."""
 
-    def __init__(self, parent: Checkpoints | None) -> None:
+    def __init__(self, parent: Places | None) -> None:
         super().__init__()
         self.parent = parent
 
@@ -117,7 +118,10 @@ class Places(Checkpoints):
             self.parent.save_command(*args)
 
     def after(self, *args: Any, **kwargs: Any) -> list[str]:
-        point, above = self._open, self.parent and self.parent._open
+        point, parent = self._open, self.parent
+        while parent and not parent._open:  # a team runs no code of its own while its members do
+            parent = parent.parent
+        above = parent and parent._open
         mine = {} if point is None else point.before or {}
         notes = super().after(*args, **kwargs)
         if point and above:
@@ -134,7 +138,8 @@ class Places(Checkpoints):
                 if id(image.x) not in held:
                     image.label = named(image.label)
                     above.images.append(image)
-            above.missed = {named(name): why for name, why in point.missed.items()} | above.missed
+            missed = {name: why for name, why in point.missed.items() if id(mine.get(name)) not in held}
+            above.missed = {named(name): why for name, why in missed.items()} | above.missed
             above.surely = above.surely | {named(name) for name in point.surely}
         return notes
 
@@ -154,6 +159,7 @@ class Session:
         messages: The conversation.
         value: What the model passed to `peter.ret()`: the object itself.
         objects: The objects the model made or changed, by name.
+        ns: The namespace its code runs in.
         usage: The model requests, one row each: iterate it, or call `.totals()`.
         checkpoints: What `rewind()` can go back to; `.list()` shows it.
         parent: The session that started it, or None.
@@ -184,7 +190,7 @@ class Session:
         self.reason: str | None = None
         self.messages: list[Message] = []
         self.value: Any = None
-        self._valued: int | None = None  # how many messages there were when the value was given
+        self._valued: int | None = None  # how many messages there were when the value was given, or asked for
         self.children: list[Session] = []
         self.settings: dict[str, Any] = {}
         self.state: dict[str, Any] = {}
@@ -341,7 +347,9 @@ class Session:
         return f"<Session {' '.join(' | '.join(parts).split())}>"  # one line, whatever the reason is
 
     def __str__(self) -> str:
-        return self.text
+        """The last answer, after a line on the last turn where that did not end well: the answer may be an older one."""
+        well = self.status in ("idle", "running", "waiting", "done")
+        return self.text if well else f"{self!r}\n\n{self.text}".rstrip()
 
     def __bool__(self) -> bool:
         raise TypeError(
@@ -364,9 +372,9 @@ class Session:
             return
         from IPython.display import display
 
-        answer = redact(self.text)
+        answer = redact(str(self))
         data = {"text/plain": answer or repr(self)}
-        if safe := answer and attempt("_notebook", "defang", answer):
+        if safe := self.text and attempt("_notebook", "defang", answer):
             data["text/markdown"] = attempt("_jupyter", "priced", safe) or safe
         display(data, raw=True)
 
@@ -546,28 +554,33 @@ class Session:
     def fork(self, at: int | None = None, *, share: bool = False) -> Session:
         """A new session with a copy of this conversation. A value given by a turn that is cut goes with it.
 
+        One that agent code makes is a sub-agent of the session that runs the code.
+
         Args:
             at: Keep only the first `at` turns; 0 keeps none.
             share: Work in the same namespace. Otherwise names the fork assigns stay in the fork, but an object
                 changed in place changes for both.
         """
+        from ._gateway import count_call
+        from ._loop import current_run
+
         if at is not None and not 0 <= at <= self.turns:
             raise ConfigError(f"There is no turn {at} to fork at.", hint=f"Give a number from 0 to {self.turns}.")
         cut = _closed(self.messages) if at is None or at == self.turns else self._starts[at]
-        fork = Session(
-            self.ns if share else dict(self.ns),
-            model=self.route,
-            mode=self.mode,
-            parent=self.parent,
-            kind=self.kind,
-            name=self.name,
-        )
+        parent, run = self.parent, current_run() if _lane.in_agent() else None
+        if run:
+            count_call(run, new=True)
+            parent = run.session if parent is None else parent
+        ns, layer = (self.ns, self.layer) if share else (dict(self.ns), copy.copy(self.layer))
+        if layer:
+            layer.ns = ns
+        fork = Session(ns, model=self.route, mode=self.mode, parent=parent, kind=self.kind, name=self.name, layer=layer)
         fork.messages = self.messages[:cut]
         fork._starts = [start for start in self._starts if start < cut]
         fork._names, fork._model, fork.home = set(self._names), self.model, self.home
         if self._valued is not None and self._valued <= cut:
             fork.value, fork._valued = self.value, self._valued
-        fork.begun, fork._source = "fork", self.id
+        fork.begun, fork._source = "fork", self.id if self.file else self._source
         fork.settings = dict(self.settings)
         if system := self.state.get("prompt", {}).get("system"):
             fork.state["prompt"] = {"system": system}
@@ -625,7 +638,7 @@ class Session:
             if cut < size and self.messages[cut].role == "assistant":
                 to = min(id for id, place in places.items() if place == cut)
             start = max((start for start in starts if start < cut), default=0)
-            if all(message.role == "user" for message in self.messages[start:cut]):
+            if to is not None and all(message.role == "user" for message in self.messages[start:cut]):
                 cut = start  # nothing is left of the turn but its prompt
         report, stopped = RewindReport(), None
         if workspace and (to is not None or turn is None):
@@ -649,7 +662,8 @@ class Session:
         if preview or not (talk or report.checkpoints):
             return report
         if to is None or not workspace:  # else `Checkpoints` asked
-            _approved("undo turns of a session")
+            approved("undo turns of a session")
+        self.open()  # with turns that were replayed, before they are cut
         first = to if workspace else None
         gone = _Undone(first, bool(report.checkpoints), dict(places), self.status, self.reason)
         told = {"to": to, "restored": report.restored, "not_restored": report.not_restored}
@@ -695,13 +709,12 @@ class Session:
                     gone.first = report.checkpoints[-1] + 1
                 raise
         else:
-            _approved("bring back turns of a session")
+            approved("bring back turns of a session")
         self._undone.pop()
         self.checkpoints.put(gone.places)
-        if not gone.messages:
-            self.append({"type": "redo"})
+        self.append({"type": "redo"})
         self._starts += gone.starts
-        self._take_over(gone.messages)
+        self._take_over(gone.messages, "redo")
         if gone.valued is not None:
             self.value, self._valued = gone.value, gone.valued
         self.status, self.reason = gone.status, gone.reason
@@ -712,9 +725,10 @@ class Session:
         """Whether a call from this message on is not of this process, so that nothing here can undo it."""
         places, reply = set(self.checkpoints.places.values()), cut  # also of what an earlier process did to files
         for n, message in enumerate(self.messages[cut:], cut):
+            ran = not message.is_error or _RAN.search(message.text)  # else it was refused, or changed no file
             if message.role == "assistant":
                 reply = n
-            elif message.tool_name in _ACTING and not (message.is_error or n in self._own or reply in places):
+            elif message.tool_name in _ACTING and ran and not (n in self._own or reply in places):
                 return True
         return False
 
@@ -1001,7 +1015,7 @@ class Session:
             self.use(model)
             self.settings.pop("thinking", None)  # it was for the model before
         if "returns" in options:
-            self.value = self._valued = None  # what this call finds there is its own
+            self.value, self._valued = None, len(self.messages) + 1  # what this call finds there is its own
         self.name = options.pop("name", self.name)
         self.settings.update(options)
         return back
@@ -1065,7 +1079,7 @@ class Session:
             self.value, self._valued = turn.value, len(self.messages) + turn._valued
         self._starts += [len(self.messages) + start for start in turn._starts]
         self._names |= turn._names
-        self._take_over(turn.messages, record=self._opened)
+        self._take_over(turn.messages, self._opened)
         self.status, self.reason, self.error = turn.status, turn.reason, None
         if self._opened:
             self._settled()
@@ -1073,14 +1087,14 @@ class Session:
             self.state["jupyter"] = turn.state["jupyter"][0], self.turns
         return self
 
-    def _take_over(self, messages: list[Message], *, record: bool = True) -> None:
-        """Add messages that a model wrote before, also to the file."""
+    def _take_over(self, messages: list[Message], copied: bool | str) -> None:
+        """Add messages that a model wrote before. The file gets them if `copied`; after a "redo" the notebook has them."""
         self.state.get("prompt", {}).pop("known", None)  # they are cleaned before the next request
         for message in messages:
             self.messages.append(message)
-            if record:
+            if copied:
                 turn = self._turn_of(len(self.messages) - 1)
-                self.append({"type": "message", "turn": turn, "message": message} | _COPIED)
+                self.append({"type": "message", "turn": turn, "message": message, "copied": copied})
 
     def events(self) -> Iterator[Event]:
         """Run what is queued and give the events."""
@@ -1186,13 +1200,6 @@ def working_for(frame: FrameType, ns: dict[str, Any]) -> Iterator[None]:
         yield
     finally:
         write_back(frame, before, ns)
-
-
-def _approved(what: str) -> None:
-    """Model code may change what a session remembers only when a person says yes."""
-    from ._tools import gated
-
-    gated("rewind", {}, lambda: None, level=4, summary=what)
 
 
 def _looser(mode: str, than: str) -> bool:

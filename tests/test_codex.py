@@ -214,6 +214,16 @@ def test_calls_at_the_same_time_get_their_own_answers():
     assert answers == {number: {"id": number, "n": number} for number in range(20)}
 
 
+def test_many_callers_can_wait_at_the_same_time():
+    """With the 5 places that Python gives a server, Linux loses calls on a busy computer."""
+    server = ToolServer([], queue.SimpleQueue())
+    server._server.shutdown()  # nobody takes them now
+    with contextlib.ExitStack() as waiting:
+        for _ in range(40):
+            waiting.enter_context(socket.create_connection(server._server.server_address, 3))
+    server.close()
+
+
 def test_a_codex_that_cannot_start_leaves_no_server(codex, tmp_path):
     broken = tmp_path / "codex"
     broken.write_text("")

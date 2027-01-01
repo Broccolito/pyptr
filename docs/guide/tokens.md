@@ -232,8 +232,8 @@ with `input`: in a long session most tokens should be cache reads.
 ## Budgets
 
 A run has no token or cost limit unless you set one, because a limit you did not choose would stop long work without a
-reason. It stops after 50 model requests (`max_turns`, 200 in the chat). Set a budget for unattended work, and before
-a task whose size you cannot judge:
+reason. It stops after 50 model requests (`max_turns`, 200 in the terminal chat). Set a budget for unattended work, and
+before a task whose size you cannot judge:
 
 ```python
 try:

@@ -447,8 +447,8 @@ that must give the same result tomorrow, [replay the recorded code](replay.md) a
   work only for Anthropic's models.
 - Ollama may run a model with a smaller context than the model was trained for, and then cuts long
   prompts without an error. Set `num_ctx` in the model's Modelfile if answers ignore the start of a session.
-- A turn of Claude Code or Codex that you stop, or that fails, counts as unknown usage in the totals of the
-  session.
+- A turn of Claude Code or Codex that you stop while it answers counts as unknown usage in the totals of the
+  session. Of one that fails, only what the command had told counts, which can be nothing even if it is billed.
 - pyptr's tests use simulated servers. With real chat models, only Claude Code, Codex, and OpenAI and Bedrock
   models behind a gateway have been tried so far. Run a short call with your own account before you rely on a
   route.

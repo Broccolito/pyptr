@@ -316,7 +316,7 @@ def test_long_code_is_not_highlighted_again_and_again(monkeypatch):
     assert len(highlighted) == 300 and max(highlighted) <= 61  # one line, and those that its colours depend on
 
 
-@pytest.mark.parametrize(("term", "blue"), [("xterm-256color", "a"), ("xterm", "b"), ("screen", "c")])
+@pytest.mark.parametrize(("term", "blue"), [("xterm-256color", "b"), ("xterm", "c"), ("screen", "9")])
 def test_colours_are_the_same_in_a_terminal_that_does_not_name_its_256(monkeypatch, term, blue):
     monkeypatch.delenv("COLORTERM", raising=False)
     monkeypatch.delenv("NO_COLOR", raising=False)
@@ -588,6 +588,17 @@ def test_steering_is_handed_over_and_its_receipt_not_repeated(show):
     show(model, term=term)
     assert any("use the median" in m.text for m in model.requests[1].messages)
     assert "use the median" not in term.text  # the input line has shown it
+
+
+def test_a_blank_row_between_two_answers(show):
+    """A steer that came while the first one was written gets the second."""
+    term = Terminal()
+
+    def first(request):
+        term.sent.append("use the median")
+        return "The mean is 2."
+
+    assert "  The mean is 2.\n\n  The median is 3.\n" in show([first, "The median is 3."], term=term).text
 
 
 def test_a_stop_that_the_code_caught(show):

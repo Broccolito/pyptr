@@ -146,6 +146,29 @@ def test_coverage_of_harmless_operations(what, mode, hidden, server):
 
 
 @pytest.mark.parametrize("mode", MODES)
+@pytest.mark.skipif(sys.platform == "win32", reason="programs without an ending")
+def test_a_program_of_the_project_is_not_the_one_of_the_system_with_its_name(mode):
+    """`./test` and `bin/date` may do anything, also when asked for their version."""
+    g = guard(mode)
+    expected = {"plan": "deny", "manual": "ask", "edits": "ask"}.get(mode, "allow")
+    Path("bin").mkdir()
+    for name in ("test", "bin/date", "bin/git"):
+        Path(name).touch(0o755)
+    mine = [
+        "./test",
+        "./test --version",
+        "bin/date",
+        "$PWD/bin/date",
+        "ls | ./test",
+        "bin/git status",
+        "cd bin; ./date",
+    ]
+    assert {command: check_command(command, g).action for command in mine} == dict.fromkeys(mine, expected)
+    for command in ("/bin/date", "/bin/ls -l", f"{sys.executable} --version", "date", "git status"):
+        assert check_command(command, g).action == "allow", command
+
+
+@pytest.mark.parametrize("mode", MODES)
 def test_tools_and_commands_by_mode(mode):
     g = guard(mode)
 
@@ -894,7 +917,7 @@ def test_a_glob_of_the_tools_shows_no_secret(more_keys):
 READING = """
 cat ./.env | cat .//.env | cat .ENV | cat .e"n"v | cat "$PWD/.env" | cat ${PWD}/.env | cat absent/../.env
 head -n1 .env | tail -n +1 .env | less .env | od -c .env | xxd .env | strings .env | sort .env | cut -d= -f2 .env
-cp -p .env x | cp -t deploy .env | mv .env x | ln .env x | ln -s .env x | rsync .env x | tar czf x .env | zip x .env
+cp -p .env x | cp -t deploy .env | cp -vt deploy .env | install -Dt deploy .env | mv .env x | ln .env x | ln -s .env x | rsync .env x | tar czf x .env | zip x .env
 tar -C ~/.ssh -cf - id_rsa | base64 .env | base64 -i .env | base64 -i.env | openssl enc -base64 -in .env
 sed -n p .env | sed -nep .env | awk 1 .env | awk -F= '{print $2}' .env | grep API .env | grep -he. .env
 grep -r API .env | grep -rn API ~/.ssh | grep -A 3 API .env | cat <> .env | cat 0<.env | cat<.env | exec 3<.env
@@ -916,6 +939,7 @@ READING += [
     "# don't\ncat .env # it's",
 ]
 READING += ["cat a.txt | tee x\ncat .env", "cat .env | wc -c", "false || cat .env"]
+READING += ["cp --target deploy .env", "mv --target-dir deploy .env", "install --target=deploy a.txt .env"]
 NAMING = """
 ls -a | grep .env | find . -name .env | find . -name .env -exec ls -l {} ; | find . -name .env -exec rm {} ;
 find . -name '*.py' -exec cat {} + | cat .{a,b} | echo {a,b} | cat a.txt # .env | echo $((1+2)) | chmod 600 .env
@@ -952,6 +976,39 @@ def test_the_folder_and_the_lines_of_a_command(keys):
     ):
         assert check_command(command, guard()).action == "ask", command
     assert check_command("echo a\\ #b; rm ../other/data.csv", guard()).action == "ask", "this is no comment"
+
+
+@posix
+def test_the_folder_is_followed_only_where_the_shell_itself_moves(box):
+    """`command cd` and `eval cd` move the shell as `cd` does, `env cd` and `sh -c` move only themselves."""
+    own = ["builtin", "command", "time"]
+    before = [*own, "eval", "command -p", "X=1 builtin", "time command", "command eval"]
+    commands = [f"{word} cd ../other && rm data.csv" for word in before]
+    before = [*(word for word in G.table()["wrappers"] if word not in own), "env command", "command env"]
+    commands += [f"{word} cd sub && rm ../other/data.csv" for word in before]
+    commands += ["builtin pushd ../other; rm data.csv", "cd ../other; command cd ..; builtin cd -; rm data.csv"]
+    commands += ["eval 'cd .. && cd other'; rm data.csv", "cd ..; eval 'cd other; ls'; rm data.csv"]
+    commands += ["sh -c 'cd sub'; rm ../other/data.csv", "eval 'cd ../other'; ls; rm data.csv"]
+    assert {command: check_command(command, guard()).action for command in commands} == dict.fromkeys(commands, "ask")
+    for command in (
+        "sh -c 'cd ../other'; rm a.txt",
+        "eval '(cd ../other)'; rm a.txt",
+        "command cd sub; eval cd -; rm a.txt",
+    ):
+        assert check_command(command, guard()).action == "allow", command
+
+
+@posix
+def test_a_shell_reads_what_it_is_given_behind_a_wrapper():
+    given = "rm ../other/data.csv"
+    for command in (
+        f"command echo '{given}' | env sh",
+        f"env bash <<< '{given}'",
+        f"cat <<< '{given}' | command cat | sh",
+    ):
+        assert check_command(command, guard()).action == "ask", command
+    for command in (f"echo '{given}' | cat", f"cat <<< '{given}'; sh", f"grep x <<< '{given}' | sh"):
+        assert check_command(command, guard()).action == "allow", command
 
 
 @posix
@@ -1348,6 +1405,17 @@ def test_a_link_counts_as_its_target(box):
 
 
 @posix
+def test_what_is_in_a_folder_behind_a_link_is_deleted_where_it_is(box):
+    (box / "theirs").symlink_to("../other")
+    (box / "own").symlink_to("sub")
+    commands = ["rm -rf {}/*", "rm -rf {}/", "find {}/ -delete", "git -C {} clean -fd", "rsync -a --delete x/ {}"]
+    for command in commands:
+        assert check_command(command.format("theirs"), guard()).action == "ask", command
+        assert check_command(command.format("own"), guard()).action == "allow", command
+    assert check_command("rm theirs", guard()).action == "allow", "only the link"
+
+
+@posix
 def test_a_folder_given_by_its_descriptor(box, monkeypatch):
     monkeypatch.chdir(".")
     (box / "sub").mkdir()
@@ -1606,7 +1674,7 @@ def test_command_rules_deny(rule, commands):
     for command in commands:
         verdict = check_command(command, guard("yolo", rules=[(rule, "deny")]))
         assert verdict.action == "deny" and rule in verdict.reason, command
-    assert check_command("dd if=x", guard("yolo", rules=[(rule, "deny")])).action == (
+    assert check_command("dd if=x of=y", guard("yolo", rules=[(rule, "deny")])).action == (
         "deny" if "category" in rule else "allow"
     )
 
@@ -2593,6 +2661,34 @@ WRITES_RAW = [
     "rm -rf data",
     "mv data d2",
     "if true; then rm -rf data/raw; fi",
+    "command cd data/raw && rm p.csv",
+    "eval cd data/raw; gzip p.csv",
+    "curl -sodata/raw/p.csv https://example.org/p.csv",
+    "wget -qOdata/raw/p.csv https://example.org/p.csv",
+    "sort -odata/raw/p.csv a.txt",
+    "cp -t data/raw a.txt",
+    "cp -vtdata/raw a.txt",
+    "cp --target-directory=data/raw a.txt",
+    "cp --target-directory data/raw/ a.txt",
+    "mv -t data/raw a.txt",
+    "mv -t . data/raw/p.csv",
+    "install -m 644 a.txt data/raw/p.csv",
+    "install -t data/raw a.txt",
+    "install -gstaff a.txt data/raw/p.csv",
+    "install -Doroot -m644 a.txt data/raw/p.csv",
+    "install -gstaff -vtdata/raw a.txt",
+    "cp --target data/raw a.txt",
+    "ln --target-dir=data/raw a.txt",
+    "gunzip -f data/raw/p.csv.gz",
+    "bunzip2 -f data/raw/p.csv.bz2",
+    "unxz data/raw/p.csv.xz",
+    "zstd --rm data/raw/p.csv -o p.zst",
+    "gunzip -c p.csv.gz > data/raw/p.csv",
+    "xz -Ccrc32 data/raw/p.csv",
+    "gzip -Sbzc data/raw/p.csv",
+    "install -d data/raw/new x",
+    "wget -P data/raw https://example.org/p.csv",
+    "curl -O --output-dir data/raw https://example.org/p.csv",
 ]
 READS_RAW = [
     "cp data/raw/p.csv x",
@@ -2606,6 +2702,29 @@ READS_RAW = [
     "curl -s https://example.org/data/raw/p.csv -o x.csv",
     "git clean -ndx data",
     "git clean -fd --dry-run",
+    "dd if=data/raw/p.csv of=out.csv",
+    "sort data/raw/p.csv -o out.csv",
+    "sort -oout.csv data/raw/p.csv",
+    "tree data/raw -o out.txt",
+    "curl -T data/raw/p.csv -o out.txt https://example.org",
+    "cp -t . data/raw/p.csv",
+    "install data/raw/p.csv x",
+    "zstd -d data/raw/p.csv.zst -o p.csv",
+    "gzip -c data/raw/p.csv > p.csv.gz",
+]
+READS_ONLY = [
+    "gunzip -c data/raw/p.csv.gz | head",
+    "gzip -dc data/raw/p.csv.gz",
+    "gzip -l data/raw/p.csv.gz",
+    "gzip --test data/raw/p.csv.gz",
+    "bzip2 -dkc data/raw/p.csv.bz2",
+    "bunzip2 -c data/raw/p.csv.bz2",
+    "unxz --list data/raw/p.csv.xz",
+    "xz --decompress --stdout data/raw/p.csv.xz",
+    "zstd -dcT0 data/raw/p.csv.zst",
+    "zcat data/raw/p.csv.gz",
+    "dd if=data/raw/p.csv bs=1 count=9",
+    "sort data/raw/p.csv -o -",
 ]
 
 
@@ -2615,6 +2734,13 @@ def test_a_write_rule_holds_for_the_commands_that_change_the_file_they_name(acti
     g = guard("yolo", rules=[("write(data/raw/**)", action)])
     assert {command: check_command(command, g).action for command in WRITES_RAW} == dict.fromkeys(WRITES_RAW, action)
     assert {command: check_command(command, g).action for command in READS_RAW} == dict.fromkeys(READS_RAW, "allow")
+
+
+@posix
+def test_a_command_that_only_reads_meets_no_write_rule_and_runs_in_plan_mode(raw):
+    allowed = dict.fromkeys(READS_ONLY, "allow")
+    for g in (guard("yolo", rules=[("write(**)", "deny")]), guard("plan")):
+        assert {command: check_command(command, g).action for command in READS_ONLY} == allowed
 
 
 @posix
@@ -3053,12 +3179,133 @@ def test_a_machine_without_a_temporary_folder(monkeypatch):
         "git clean -fdx",
         "git clean -fd",
         'pwsh -NoProfile -ExecutionPolicy Bypass -Command "Remove-Item ../other"',
+        "bash -lc '\nset -e\ncd ../other  # the old results\nrm -f data.csv\n'",
+        "trap '# tidy\nrm ../other/data.csv' EXIT",
+        "# no comment goes on \\\nrm ../other/data.csv",
+        "# python x.py \\\n#   --a 10 \\\nrm ../other/data.csv",
+        'git commit -m "Fix #12" && \\\nrm ../other/data.csv',
+        "sed 's/ #.*//' a.txt > b.txt && \\\n  rm ../other/data.csv",
+        "sed 's/ #.*//' a.txt | \\\nxargs rm",
+        "rm -f\\\n ../other/data.csv",
+        'x="$(echo "it\'s")"\nrm ../other/data.csv\necho \'done\'',
+        'x="$(echo "it\'s")"; rm "../other/data.csv"',
+        'n="$(grep -c " #" a.txt)"; rm ../other/data.csv',
+        'n="$(grep -c ")" a.txt)"\nrm ../other/data.csv\necho "$n"',
+        'echo "$(grep "don\'t" a.txt)"; bash -c "rm ../other/data.csv"',
+        'bash -c "rm -rf \\"\\$HOME/data\\""',
+        'bash -c "echo \\"\\$(rm ../other/data.csv)\\""',
+        r'''bash -c "sh -c \$'rm ../other/data.csv'"''',
+        "bash -c 'rm ../other/data.csv'; cat <<E\nit's\nE",
+        "bash -c 'rm ../other/data.csv'; x=$(cat <<'E'\nit's\nE\n)",
+        'while read -r x; do bash -c "$x"; done <<E\nrm ../other/data.csv\nE',
+        "bash -c \"$(cat <<'E'\nrm ../other/data.csv\nE\n)\"",
+        "bash -c \"set -e; $(cat <<'E'\nrm ../other/data.csv\nE\n)\"",
+        'bash -s "a;b" <<E\nrm ../other/data.csv\nE',
+        'sh -c "bash -s \\"a b\\" <<E\nrm ../other/data.csv\nE"',
+        "bash -c 'cat > a <<E\nx\nE'\nrm ../other/data.csv\ncat > b <<E\ny\nE",
+        r"find ../other -name '*.csv' -exec sh -c 'rm {}' \;",
+        r"""find . ../other -name '*.csv' -exec sh -c 'rm "{}"' \;""",
+        r"find . -type f -exec sh -c 'rm {}' \;",
+        "ls ../other/*.csv | xargs -I{} sh -c 'echo {}; rm {}'",
+        """ls ../other/*.csv | xargs -0 -I % bash -c 'rm "my %" "x"'""",
+        "ls ../other/*.csv | xargs -I{} mv {} data/",
+        "ls ../other/*.csv | xargs -J % mv % data/",
+        "find ../other -name data.csv | xargs mv -t data/",
+        "echo ../other/data.csv new.csv | xargs mv",
+        "echo ../other/data.csv data | xargs mv a.txt",
+        "ls ../other/*.csv | xargs nice rm",
+        "ls ../other/*.csv | xargs -n1 timeout 9 mv -t data",
+        "ls ../other/*.csv | parallel rm {}",
+        "ls ../other/*.csv | parallel 'mv {} data/'",
+        "parallel -j4 'rm -f' ::: ../other/data.csv",
+        "cd link && ls && cd .. && rm ../other/data.csv",
+        "cd link && cd ../.. && rm other/data.csv",
+        "cd link; rm ../../../other/data.csv",
+        "pushd data; pushd raw; popd; popd; rm ../other/data.csv",
+        "pushd data; cd raw; popd; rm ../other/data.csv",
+        "pushd data; pushd; rm ../other/data.csv",
+        "pushd data; pushd +1; rm ../other/data.csv",
+        "bash <<E\ncd data\nE\nrm ../other/data.csv",
+        "cat <<'E' | sh\ncd data\n# done\nE\nrm ../other/data.csv",
+        "pushd ../other; (popd); rm data.csv",
+        "popd; rm a.txt",
+        "bash -c $'rm ../other/data.csv'",
+        'bash -c $"rm ../other/data.csv"',
+        r"bash -c $'# tidy\nrm \'../other/data.csv\''",
+        r"""bash -c $'rm \"../other/data.csv\"'""",
+        r"""echo "file # 1"; bash -c $'if true; then\n\trm ../other/data.csv\nfi'""",
+        "rsync -a --remove-source-files ../other/ data/new/",
+        "rsync -a --delete --remove-source-files data/ ../other/",
     ],
 )
 def test_a_delete_is_seen_behind_wrappers_options_and_variables(command, box, monkeypatch):
+    (box / "data/raw").mkdir(parents=True)
+    (box / "link").symlink_to("data/raw")
     monkeypatch.setenv("TMPDIR", str(box.parent / "tmp"))
     monkeypatch.setenv("PWD", str(box))
     assert check_command(command, guard()).action == "ask"
+
+
+HERE = ("$PWD", "${PWD}", '"$PWD"', "~+", "$(pwd)", '"$(pwd)"', "`pwd`")  # the folder of a shell
+BEFORE = ("$OLDPWD", "${OLDPWD}", "~-")
+
+
+@posix
+def test_a_command_names_the_folder_it_runs_in_and_not_that_of_python(raw, monkeypatch):
+    """The two differ after os.chdir(), with cwd=, and in a kernel from its start. Some shells start without OLDPWD."""
+    monkeypatch.setenv("PWD", str(raw))
+    monkeypatch.setenv("OLDPWD", str(raw / "data"))
+    commands = [f"cd ../other && rm {name}/data.csv" for name in HERE]
+    commands += [f"rm {name}/data.csv" for name in BEFORE] + ["rm -r ~-", "mv ~-/data.csv .", "cd ~-; rm data.csv"]
+    commands += ["cd - && rm data.csv", "cd ../other; cd ..; rm $OLDPWD/data.csv", "cd data; rm ${OLDPWD%/*}/other/a"]
+    commands += ["X=../other; rm $X/data.csv", "X=$PWD/..; rm $X/other/data.csv", "PWD=../other; rm $PWD/data.csv"]
+    commands += ["sh -c 'cd ../other; rm $PWD/data.csv'", "(cd ../other; rm $PWD/data.csv)", "rm `ls`", 'rm "`ls`"']
+    commands += [f"cd ../other; cd {raw}; (cd data; ls); {x}" for x in ("rm $OLDPWD/data.csv", "cd -; rm data.csv")]
+    commands += ["cd -; rm ../data.csv", "cd ../other; sh -c 'cd ..; cd -; rm data.csv'"]
+    commands += [f'cd ../other; ls "$(cd {raw}; rm ~-/data.csv)"', "cd data; OLDPWD=../../other; rm ~-/data.csv"]
+    assert {command: check_command(command, guard()).action for command in commands} == dict.fromkeys(commands, "ask")
+    for name in HERE:
+        assert check_command(f"rm {name}/data.csv", guard(), cwd="../other").action == "ask", name
+        assert check_command(f"cd data; rm {name}/raw/p.csv", guard()).action == "allow", name
+    commands = ["cd data; rm ~-/a.txt", "cd ../other; cd $OLDPWD; rm a.txt", "(cd ../other); rm $PWD/a.txt"]
+    for command in (*commands, "cd ../other; eval 'cd -'; rm a.txt", "sh -c 'cd data; cd -; rm a.txt'"):
+        assert check_command(command, guard()).action == "allow", command
+    code = "import subprocess; subprocess.run('rm $PWD/data.csv', shell=True, cwd='../other')"
+    assert outcome(run(code)) == "ask" and Path("../other/data.csv").exists()
+
+
+@posix
+def test_above_a_folder_that_only_the_shell_knows_is_no_known_folder(raw, tmp_path, monkeypatch):
+    """`cd $X; cd ..` leads to where it began only when X is a plain name, and that is not known before."""
+    monkeypatch.delenv("X", raising=False)
+    (tmp_path / "data.csv").write_text("theirs")
+    commands = ["X=../other; cd $X && ls; cd .. && rm data.csv", 'X=../other/sub; cd "$X/.." && rm data.csv']
+    commands += [
+        "X=../other; cd $X; cd sub; cd ../..; mv data.csv x",
+        "X=../other/sub; git -C $X/.. clean -fd sub",
+        "cd -; cd ..; rm x",
+    ]
+    commands += ["for d in ../other; do cd $d; ls; cd ..; rm data.csv; done", "X=..; cd $X; eval 'cd ..'; rm data.csv"]
+    assert {command: check_command(command, guard()).action for command in commands} == dict.fromkeys(commands, "ask")
+    assert outcome(run(f"import os; os.system({commands[0]!r})")) == "ask" and (tmp_path / "data.csv").exists()
+    for command in (f"cd $X; cd ..; cd {raw}; rm a.txt", "cd $X; cd ..; cd -; cd -; ls", "(cd $X; cd ..); rm a.txt"):
+        assert check_command(command, guard()).action == "allow", command
+    (raw / ".env").write_text(DUMMY)
+    g = guard("yolo", rules=[("read(data/raw/**)", "deny"), ("write(data/raw/**)", "deny")])
+    for command in ("cat data/raw/p.csv", "cat data/raw/*", "sort a.txt -o data/raw/p.csv", "echo 1 > data/raw/p.csv"):
+        assert check_command(f"for d in data; do cd $d; ls; cd ..; done; {command}", g).action == "deny", command
+    assert check_command("for d in data; do cd $d; ls; cd ..; done; cat .e*", guard()).action == "ask"
+
+
+@posix
+def test_a_write_rule_knows_the_folder_of_the_shell(raw, monkeypatch):
+    monkeypatch.setenv("PWD", os.path.abspath("../other"))
+    monkeypatch.delenv("OLDPWD", raising=False)
+    g = guard("yolo", rules=[("write(data/raw/**)", "deny")])
+    commands = [f"echo 9 > {name}/data/raw/p.csv" for name in HERE]
+    commands += [f"cd data && sed -i '' s/1/9/ {name}/raw/p.csv" for name in HERE]
+    commands += [f"cd data; dd if=a.txt of={name}/data/raw/p.csv" for name in BEFORE]
+    assert {command: check_command(command, g).action for command in commands} == dict.fromkeys(commands, "deny")
 
 
 @posix
@@ -3078,9 +3325,29 @@ def test_a_delete_is_seen_behind_wrappers_options_and_variables(command, box, mo
         ("git clean -fd build", 3),
         ("X=1; echo $X", 0),
         ("cd sub; ls $PWD", 0),
+        ("# it's old\nls  # look first\nrm -r sub\n", 3),
+        ("bash -c '\n# clean up\nrm -r sub\n'", 3),
+        ("bash -lc 'cat > notes.md <<E\nrm -rf ~\nE'", 2),
+        ("bash -c 'cat > notes.md <<E\nrm -rf ~\nE\nls'", 2),
+        ("bash -c \"cat > run.sh <<'E'\nrm ../x\nE\nchmod +x run.sh\"", 2),
+        ("bash a.sh && git commit -m \"$(cat <<'E'\nNot needed:\nrm -rf ~\nE\n)\"", 3),
+        (r"find . -name '*.pyc' -exec sh -c 'echo {}; rm {}' \;", 3),
+        (r"find . -type f -exec sh -c 'wc -l {}' \;", 2),
+        ("find data -name '*.csv' | xargs -I{} cp {} old/", 2),
+        ("ls | xargs -n1 basename", 0),
+        ("cd link && ls", 0),
+        ("cd -P link; cd ..; rm ../a.txt", 3),
+        ("cd link && rm ../raw/a.csv && cd .. && rm a.txt", 3),
+        ("pushd data && ls && popd && rm a.txt", 3),
+        ("pushd data; pushd raw; popd; popd; rm a.txt", 3),
+        ("grep -v '^$' a.txt | grep 'rm ../a'", 0),
+        ("rsync -an --remove-source-files ../other/ data/", 2),
+        ("rsync -a --remove-source-files data/ old/", 3),
     ],
 )
-def test_what_looks_like_a_delete_outside_asks_nothing(command, level):
+def test_what_looks_like_a_delete_outside_asks_nothing(command, level, box):
+    (box / "data/raw").mkdir(parents=True)
+    (box / "link").symlink_to("data/raw")
     verdict = check_command(command, guard())
     assert (verdict.action, verdict.level) == ("allow", level)
 
@@ -3096,6 +3363,10 @@ def test_what_looks_like_a_delete_outside_asks_nothing(command, level):
         "printf '{}\\n' | bash",
         "echo '{}' | tee log | bash",
         "echo -e 'ls\\n{}' | cat | sudo sh",
+        "bash -c '\n# clean up\n{}\n'",
+        "timeout 9 sh -c 'ls  # look first\n{}'",
+        "echo '# first\n{}' | bash",
+        "bash <<< '# first\n{}'",
     ],
 )
 def test_text_that_reaches_a_shell_through_pipes_is_a_command(line, text, box):

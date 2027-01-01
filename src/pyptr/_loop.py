@@ -252,7 +252,7 @@ class Run:
             emit=session.emit,
         )
         with self.active():
-            self._notices += _plugins.prepare(session)
+            self._warnings += _plugins.prepare(session)
             self.tools = _tools.for_run(self)
         self._check_input()
 

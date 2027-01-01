@@ -349,6 +349,7 @@ class Renderer:
         stream, self._stream = self._stream, None
         if stream:
             self._put("text", stream.finish() + render(Text("…", DIM)) * cut)
+            self.kind = "answer"  # so that a blank row comes before the next one
 
     # ---- tool calls
 

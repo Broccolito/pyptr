@@ -41,7 +41,7 @@ YOLO_TEXT = (
 )
 _AT_WORK = "running", "waiting"
 _HIDDEN = (type, type(lambda: 0), type(len))  # classes and functions are not listed as objects
-_MODES = {"a": "auto", "e": "edits", "m": "manual"}
+_MODES = "auto", "edits", "manual"
 
 
 # ---------------------------------------------------------------- output
@@ -229,6 +229,7 @@ class Chat:
         _registry.prompt_block("user_ran", _ran, when="turn")
         _registry.prompt_block("user_skills", _wanted, when="turn")
         self.left = False  # /quit
+        self.usual = "manual"  # the mode before the mode plan: a yes to a plan means it
         self._off: Callable[[], None] = lambda: None
         self.unrecorded: list[dict[str, Any]] = []  # code of the person, until the session has a file
         self.session = session
@@ -239,6 +240,8 @@ class Chat:
     def begin(self, session: Session) -> None:
         """Start with a session, or change to another one."""
         self._off()
+        # The mode of /clear and /fork is that of the chat. A session that is resumed may have had a stricter one.
+        self.usual = self.usual if session.begun in ("new", "fork") else "manual"
         if ran := self.session.state.pop("ran", None):  # the next prompt tells of it, whichever session gets it
             session.state["ran"] = [*session.state.get("ran", []), *ran]
         self.session = session
@@ -317,13 +320,16 @@ class Chat:
                 return f"/{call[1]} {call[2] or ''}".rstrip()
             return ("!" if "pyptr" in self.session.ns else "!import pyptr; ") + call[0]
 
-        return text.removesuffix(hint) + re.sub(r'\bpyptr\.(\w+)\((?:(?:"([^"]*)")?(\)))?', typed, hint)
+        text, hint = text.removesuffix(hint), hint.replace('pyptr.last()("Go on")', "type Go on")
+        return text + re.sub(r'\bpyptr\.(\w+)\((?:(?:"([^"]*)")?(\)))?', typed, hint)
 
     def take(self, text: str) -> None:
         """Do what one input says."""
         from .commands import command
 
         entry = parse(text)
+        if self.session.mode != "plan":
+            self.usual = self.session.mode
         if entry.kind == "command":
             command(self, entry.text, entry.args)
         elif not entry.text.strip():
@@ -429,15 +435,15 @@ class Chat:
     def _after_plan(self) -> None:
         width = self.term.width()
         question = render(Text("? Carry out the plan?", "bold"), width)
-        keys = "[a]uto · [e]dits · [m]anual · [k]eep planning, or say what to change"
+        keys = f"[y]es, in {self.usual} · [a]uto · [e]dits · [m]anual · [k]eep planning, or say what to change"
         self.renderer.kind = "question"
         text = self.term.ask("\n" + question + render(Text(keys), width, 4))
-        choice = choices(text, [*_MODES.values(), "keep planning"])
-        if choice in _MODES.values():
-            self.session.mode = choice
+        choice = choices("yes" if text.strip().lower() == "y" else text, ["yes", *_MODES, "keep planning"])
+        if choice in ("yes", self.usual, *_MODES):
+            self.session.mode = self.usual = self.usual if choice == "yes" else choice
             self.prompt(GO_TEXT)
-        elif choice and choice != "keep planning":
-            self.prompt(choice)
+        elif choice.lower() not in ("", "n", "no", "keep planning"):
+            self.take(choice)
 
     def _attach(self, text: str) -> None:
         """Say what each `@name` and `$name` stands for, and hand over the objects."""
@@ -493,15 +499,15 @@ class Chat:
             "by": "user",
             "code": code,
             "status": result.status,
+            "done": result.n_done,
             "output": result.output,
             "outputs": result.outputs,
-            "images": len(result.images),
             "changes": to_json(result.changes),
             "elapsed": round(result.elapsed, 3),
             "record": True,
         }
         self.unrecorded.append(entry)
-        if session.messages:  # else the first prompt makes the file
+        if session.messages or session.file:  # else the first prompt makes the file
             self._record()
         if interrupt:
             raise interrupt

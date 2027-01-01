@@ -11,6 +11,7 @@ import builtins
 import collections
 import collections.abc
 import errno
+import filecmp
 import itertools
 import json
 import os
@@ -29,11 +30,11 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import astuple, dataclass, field
 from glob import iglob
-from operator import is_
+from operator import is_, ne
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import _config, _lane, _workspace
+from . import _config, _gate, _lane, _workspace
 from ._describe import nbytes
 from ._errors import PyptrError
 from ._gate import MISSING, Folders, Guard, Reading, Rules, is_inside, parse, read_code, real_path, secret_file, trusted
@@ -45,10 +46,14 @@ CONFLICT_TEXT = "conflict: changed after the checkpoint (kept current)"
 FORCE_TEXT = "rewind(force=True) puts it back too"
 OUTSIDE_TEXT = "outside the project, and nobody confirmed it"
 UNLESS_TEXT = ", unless it was changed between the calls"
+SAMPLED_TEXT = "too large to compare in full: a change made to it in place after the call may not be noticed"
 EARLIER_TEXT = "an earlier Python process held it"
 UNSEEN_TEXT = "undo did not foresee the change"
 APPEARED_TEXT = "it appeared while a command or compiled code ran, which may not have made it"
 INSIDE_TEXT = "Python's working folder is in it"
+WIDE_TEXT = "a command that only names a folder with the whole project ran, and somebody else may have changed it"
+SINCE_TEXT = "back under its old name, but with a change made since that undo has no copy for"
+KEPT_TEXT = "kept: it may hold files that are gone and that undo cannot put back; look into it before you delete it"
 
 # ---------------------------------------------------------------- objects
 
@@ -155,16 +160,12 @@ def _array(x: Any) -> How | None:
             a.resize(old.shape, refcheck=False)
         numpy.asarray(a)[...] = old  # not the mask, which has its own copy
 
+    def same(a: Any, old: Any) -> bool:
+        return bool(mark(a) == mark(old))
+
     if not x.flags.writeable:
         return None
-    return How(
-        lambda a: a.copy(order="K"),
-        put,
-        lambda a, old: mark(a) == mark(old),
-        size=lambda a: a.nbytes,
-        mark=mark,
-        cells=_cells,
-    )
+    return How(lambda a: a.copy(order="K"), put, same, size=lambda a: a.nbytes, mark=mark, cells=_cells)
 
 
 def _pandas(x: Any) -> How:
@@ -275,16 +276,8 @@ _segments _sizes _vzs _z_markers_idx
 _ARTIST_3D = frozenset(_ARTIST_3D_NAMES.split())
 _JOINED = "the plots it shares an axis with"
 # small, and changed in place
-_IN_PLACE = {
-    "_major_tick_kw",
-    "_minor_tick_kw",
-    "_minpos",
-    "_mtx",
-    "_points",
-    "_stale_viewlims",
-    "majorTicks",
-    "minorTicks",
-}
+_IN_PLACE = {"_major_tick_kw", "_minor_tick_kw", "_minpos", "_mtx", "_points", "_stale_viewlims"}
+_IN_PLACE |= {"majorTicks", "minorTicks"}
 
 
 def _is_a(x: Any, module: str, name: str) -> bool:
@@ -419,13 +412,7 @@ def _how(x: Any, /) -> How | str | None:
         return None  # a function
     if compiled or isinstance(x, collections.abc.Iterator) or not (hasattr(x, "__dict__") or slots):
         return "its content cannot be copied"
-    return How(
-        _fields,
-        _put_fields,
-        lambda x, old: _same_dict(_fields(x), old),
-        dict.values,
-        lambda x: 4000 + 64 * len(_fields(x)),
-    )
+    return _ATTRIBUTES._replace(size=lambda x: 4000 + 64 * len(_fields(x)))
 
 
 _how.register("pyptr.Session")(lambda x: "a session is taken back with its own rewind()")
@@ -442,17 +429,14 @@ _how.register(*_FIXED, *_FIXED_NAMES.split(), *_FUNCTIONS)(_never)
 _ATTRIBUTES = How(_fields, _put_fields, lambda x, old: _same_dict(_fields(x), old), dict.values, lambda x: 4000)
 _how.register(types.SimpleNamespace)(_always(_ATTRIBUTES))
 _how.register(types.ModuleType)(_always(_ATTRIBUTES._replace(parts=lambda content: (), size=lambda x: 0)))
-_how.register(type)(
-    _always(
-        How(
-            _own,
-            _put_class,
-            lambda x, old: _same_dict(_own(x), old),
-            lambda content: [value for value in content.values() if type(value) in (list, dict, set)],
-            lambda x: 0,
-        )
-    )
-)
+
+
+@_how.register(type)
+def _class(x: type) -> How:
+    parts = [value for value in _own(x).values() if type(value) in (list, dict, set)]
+    return How(_own, _put_class, lambda x, old: _same_dict(_own(x), old), lambda content: parts, lambda x: 0)
+
+
 _how.register(tuple)(_always(How(tuple, lambda x, old: None, lambda x, old: True, iter)))
 _how.register(list, collections.deque)(_always(How(list, _put_list, _same_items, iter)))
 _how.register(dict)(_always(How(_plain, _put_dict, _same_dict, dict.values)))
@@ -491,11 +475,8 @@ class _Image:
             self.after = (self.way.mark or self.way.copy)(self.x)
 
     def current(self) -> bool:
-        return bool(
-            self.way.mark(self.x) == self.after
-            if self.way.mark
-            else (self.way.kept or self.way.same)(self.x, self.after)
-        )
+        mark, same = self.way.mark, self.way.kept or self.way.same
+        return bool(mark(self.x) == self.after if mark else same(self.x, self.after))
 
 
 @typed
@@ -541,14 +522,15 @@ def _megabytes(n: float) -> str:
 
 # ---------------------------------------------------------------- files
 
-SCAN_MAX = 5_000  # files in one inventory
+SCAN_MAX = 5_000  # files and folders in one inventory
 NOTES_MAX = 10  # files that the notes on one call name
 NAMED_MAX = 1_000  # files that one word of a command names
 _SKIP = {".git", ".hg", ".pyptr", ".venv", "venv", "node_modules", "__pycache__", ".ipynb_checkpoints"}
 KEEP_DAYS = 30  # how long the kept files of a session stay
+_KEPT = {stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK}  # not /dev/null
 _DATABASES = (".db", ".sqlite", ".sqlite3", ".duckdb")  # a copy of an open database is not a database
 
-Sig = tuple[int, int, int] | None  # mode, size, time; None: no such file
+Sig = tuple[int, ...] | None  # mode, size, time; None: no such file
 
 
 @dataclass(slots=True)
@@ -561,18 +543,40 @@ class Entry:
     before: Sig = None
     after: Sig = None
     owner: tuple[int, int] | None = None  # its user and group before
+    stay: str = ""  # why it stays as it is now: a changed file unless a rewind is forced, a new one always
+    mark: tuple[int, ...] = ()  # inode and time of any change once it was kept; of a move, mode, size and time
 
     def places(self) -> tuple[str, ...]:
         """The files that change when this is undone."""
         return () if self.kind == "lost" else (self.path, self.keep) if self.kind == "moved" else (self.path,)
 
+    def stays(self) -> bool:
+        """Whether a rewind leaves it as it is, forced or not."""
+        return self.kind == "lost" or self.stay == KEPT_TEXT
 
-def _signature(path: str) -> Sig:
+    def gone(self) -> bool:
+        """Whether something was there and nothing of its kind is there now, not even changed."""
+        old, new = self.before, self.after
+        return bool(old and not (new and stat.S_IFMT(old[0]) == stat.S_IFMT(new[0])))
+
+
+def _look(path: str) -> tuple[int, ...]:
+    """Mode, size, time, inode and the time of any change to it; of a folder the mode alone."""
     try:
         st = os.lstat(path)
     except (OSError, ValueError):
-        return None
-    return (st.st_mode, 0, 0) if stat.S_ISDIR(st.st_mode) else (st.st_mode, st.st_size, st.st_mtime_ns)
+        return ()
+    file = st.st_size, st.st_mtime_ns, st.st_ino, st.st_ctime_ns
+    return st.st_mode, *((0, 0, 0, 0) if stat.S_ISDIR(st.st_mode) else file)
+
+
+def _other(old: tuple[int, ...], now: tuple[int, ...]) -> bool:
+    """Whether that is another file now, as far as it shows without a copy: a chmod or a link moves one mark alone."""
+    return old[:3] != now[:3] or all(map(ne, old[3:], now[3:]))
+
+
+def _signature(path: str) -> Sig:
+    return _look(path)[:3] or None
 
 
 def _is_folder(sig: Sig) -> bool:
@@ -603,22 +607,35 @@ def _clone(src: str, dst: str) -> bool:
     return False
 
 
-def _inventory(root: str | None) -> dict[str, Sig]:
-    """The signatures of the project's files, breadth first, at most about SCAN_MAX."""
-    found: dict[str, Sig] = {}
+def _walk(path: str) -> Iterator[str]:
+    """A path by itself, but of a folder all that is in it first."""
+    if _is_folder(_signature(path)):
+        with suppress(OSError), os.scandir(path) as entries:
+            for e in entries:
+                yield from _walk(e.path)
+    yield path
+
+
+def _inventory(root: str | None) -> tuple[dict[str, tuple[int, ...]], bool]:
+    """What `_look()` sees of the project's files, breadth first, until SCAN_MAX, and whether these are all."""
+    found: dict[str, tuple[int, ...]] = {}
     folders = [root] if root else []
     for folder in folders:
         with suppress(OSError), os.scandir(folder) as entries:
-            for e in itertools.islice(entries, SCAN_MAX + 1 - len(found)):
+            for e in entries:
+                if len(found) + len(folders) > SCAN_MAX:
+                    return found, False
                 if e.is_dir(follow_symlinks=False):
                     if e.name not in _SKIP:
                         folders.append(e.path)
-                elif e.is_file(follow_symlinks=False):
-                    st = e.stat(follow_symlinks=False)
-                    found[e.path] = (st.st_mode, st.st_size, st.st_mtime_ns)
-        if len(found) >= SCAN_MAX or len(folders) > SCAN_MAX:
-            break
-    return found
+                elif e.is_file(follow_symlinks=False) or e.is_symlink():
+                    found[e.path] = _look(e.path)
+    return found, bool(root)
+
+
+def _unseen(path: str, old: tuple[int, ...]) -> Entry:
+    why = "it was changed by a command or compiled code" if old else APPEARED_TEXT
+    return Entry(path, "lost", why, old[:3] or None, mark=old[3:])
 
 
 @dataclass
@@ -630,6 +647,7 @@ class _Way:
     confirm: Callable[[str], bool] | None = None  # asks about a file outside the project
     here: str = field(default_factory=lambda: _here())  # the working folder, in a preview as it would be
     left: dict[Any, Any] = field(default_factory=dict)  # in a preview, what undoing the later calls would leave
+    sampled: set[str] = field(default_factory=set)  # names whose objects were compared by some of their values
     conflict: str = CONFLICT_TEXT
 
     def now(self, path: str) -> Sig:
@@ -644,27 +662,32 @@ class Journal:
         self.left = copy_max  # bytes that may still be copied where the system cannot share them
         self.entries: list[Entry] = []
         self.seen: dict[str, Entry] = {}
-        self.named: set[str] = set()  # what a command or compiled code may make, by the names it is given
         self.head: dict[str, Any] | None = None  # of the call; with it, each entry is also written down at once
-        self.linked: set[str] = set()  # kept by a link: safe only while the file itself is gone
         self.pending: dict[int, Entry] = {}  # announced renames by thread; see _settle
         self.earlier = False  # an earlier process wrote it, and such a file can be forged
-        self.scan: dict[str, Sig] | None = None  # the project before a command or a compiled writer ran
+        # the project before a command or a compiled writer ran, by the names of now; (False,) and, for a folder, (True,)
+        # stand for what undo knows
+        self.scan: dict[str, tuple[int, ...]] | None = None
+        self.whole = True  # the list has all its files
+        self.partly: list[str] = []  # folders that a command names and that hold more than is kept or listed
+        self.blind = False  # something ran that may have taken away what is not seen
         self.started = time.time_ns()
         self.lock = threading.RLock()
 
-    def save(self, path: str, *, going: bool = False) -> None:
+    def save(self, path: str, *, going: bool = False, stay: str = "") -> None:
         """Keep a file as it is now. `going`: it is about to be deleted or replaced, not changed in place."""
         with self.lock:
             self._settle(threading.get_ident())
             if old := self.seen.get(path):
-                if path in self.linked and not going and os.path.lexists(path) and os.path.samefile(path, old.keep):
-                    # the delete did not happen, and now the file is edited
-                    self.linked.discard(path)
+                old.stay = old.stay and stay
+                if old.kind == "file" and not going and _look(path) == _look(old.keep):
+                    # its copy is a link to it: the delete did not happen, and now the file is edited
                     old.kind, old.keep = self._keep(path, going)
                     self._log(old)
                 return
-            entry = Entry(path, "absent", before=_signature(path))
+            entry = Entry(path, "absent", before=(look := _look(path))[:3] or None, stay=stay)
+            if not (entry.before or os.path.lexists(above := os.path.dirname(path))):
+                self.save(above)  # the write tool is about to make it
             if entry.before:
                 mode = entry.before[0]
                 with suppress(OSError):
@@ -681,6 +704,15 @@ class Journal:
                     entry.kind, entry.keep = "lost", "it is a database"
                 else:
                     entry.kind, entry.keep = self._keep(path, going)
+                entry.mark = _look(path)[3:]
+                if entry.kind == "file" and entry.mark[1:] > (time.time_ns() - 10**7,):
+                    entry.mark = ()  # the clock of a file system has steps: the next change may not show
+            if self.scan is not None:
+                sig, folder = self.scan.get(path, ()), entry.kind == "dir"
+                if sig[1:] and _other(sig, look):  # an earlier command of the call had changed it
+                    self.entries.append(_unseen(path, sig))
+                if sig or folder or not (entry.before and self.whole):  # else one may have made it
+                    self.scan[path] = (folder,)
             self.seen[path] = entry
             self.entries.append(entry)
             self._log(entry)
@@ -700,18 +732,25 @@ class Journal:
         if not os.path.lexists(old):
             return  # it will fail
         with self.lock:
-            self.save(new, going=True)
+            self.save(new, going=_look(old) != _look(new))  # the file stays when only the case of its name changes
             made_here = old in self.seen and self.seen[old].kind == "absent" and os.path.isfile(old)
             if not made_here:  # else a temporary file is put in place, and only `new` changes
-                self.pending[threading.get_ident()] = entry = Entry(new, "moved", old)
+                was = (self.scan or {}).get(old, ())  # a script of the call may have changed it already
+                mark = (was if was[1:] else _look(old))[:3]
+                self.pending[threading.get_ident()] = entry = Entry(new, "moved", old, mark=mark)
                 self._log(entry)  # already now, or a forced rewind after a kill would remove `new` as a new file
 
     def _settle(self, thread: int) -> None:
         """The hook runs before the rename; whether it happened is known at the thread's next step."""
         entry = self.pending.pop(thread, None)
-        if entry and not os.path.lexists(entry.keep):
+        if entry and (not os.path.lexists(entry.keep) or entry.keep.casefold() == entry.path.casefold()):
             self.entries.append(entry)
             self.seen.clear()  # both names mean something else now; later changes are kept afresh
+            if self.scan is not None:  # and the list follows
+                old = entry.keep
+                inside = [p for p in self.scan if p.startswith(old + os.sep)] if os.path.isdir(entry.path) else []
+                for path in [old, *inside]:
+                    self.scan[entry.path + path[len(old) :]] = self.scan.pop(path, (bool(inside),))
 
     def _keep(self, path: str, going: bool) -> tuple[str, str]:
         try:
@@ -721,7 +760,6 @@ class Journal:
             if going and st.st_nlink == 1:
                 with suppress(OSError):  # another file system
                     os.link(path, blob)
-                    self.linked.add(path)
                     return "file", blob
             if not _clone(path, blob):
                 if st.st_size > self.left:
@@ -732,86 +770,156 @@ class Journal:
         except (OSError, PyptrError) as error:  # an operation goes on also when its undo copy fails
             return "lost", getattr(error, "strerror", None) or type(error).__name__
 
-    def watch(self, words: Iterable[str], folder: str) -> None:
-        """Something runs that announces no changes: list the project once, and keep the files that the words name.
+    def watch(self, words: Iterable[tuple[str, str]], *, looks: bool = False) -> None:
+        """Something runs that announces no changes: list the project once, and keep what the words name.
 
-        A new file is removed by an undo only when they name it: anybody may make files meanwhile.
+        Each word comes with the folder it is looked up in. It names a file, or all that is in a folder. A new file is
+        removed by an undo only when they name it: anybody may make files meanwhile. `looks`: it takes nothing away.
         """
         with self.lock:
+            self._settle(threading.get_ident())
             if self.scan is None:
-                self.scan = _inventory(self.root)
-            ends = []
-            for word in words:
-                found: list[str] = []
+                self.scan, self.whole = _inventory(self.root)
+                kinds = {e.path: e.kind for e in self.entries}  # what was moved is as the list has it
+                self.scan |= {path: (kind == "dir",) for path, kind in kinds.items() if kind != "moved"}
+            there: list[str] = []
+            ends: tuple[str, ...] = ()
+            known = len(self.partly)
+            for word, folder in dict.fromkeys(words):
+                name, found = _gate.expanded(folder, word), []
                 with suppress(ValueError):  # no path
-                    found = list(itertools.islice(iglob(os.path.expanduser(word), root_dir=folder), NAMED_MAX))
-                for path in (os.path.join(folder, name) for name in found or [os.path.expanduser(word)]):
-                    if os.path.isfile(path):
-                        self.save(os.path.realpath(path))
+                    found = list(itertools.islice(iglob(name, root_dir=folder), NAMED_MAX))
+                if len(found) == NAMED_MAX:
+                    self.partly.append(real_path(os.path.join(folder, name)))
+                for path in (os.path.join(folder, x) for x in found or [name]):
+                    if os.path.lexists(real_path(path, link=True)):  # also "a.txt/": a folder may take its place
+                        there += [real_path(path, link=True), real_path(path)]
                         continue
-                    if not os.path.lexists(path):
-                        with suppress(OSError, ValueError):
-                            if (path := os.path.realpath(path)) not in self.seen:
-                                self.seen[path] = Entry(path, "absent")
-                                self.entries.append(self.seen[path])
-                                self.named.add(path)
+                    with suppress(OSError, ValueError):
+                        for new in _gate._upwards(real_path(path)):
+                            if not (new in self.seen or self.scan.get(new, ())[1:] or os.path.lexists(new)):
+                                self.seen[new] = Entry(new, "absent")
+                                self.entries.append(self.seen[new])
+                                self.scan[new] = (False,)
                     if len(word) > 2 and ("." in word or "/" in word):
-                        ends.append(word.removeprefix("."))  # "out/x.h5", ".h5": the end of a computed path
-            for path in self.scan if ends else ():
-                if path.endswith(tuple(ends)):
-                    self.save(path)
+                        ends += (word.removeprefix("."),)  # "out/x.h5", ".h5": the end of a computed path
+            there += [path for path in self.scan if path.endswith(ends)]
+            here, left = self.root or _here(), NAMED_MAX
+            places = Folders(_config.project_root())
+            made = (path for path, e in self.seen.items() if e.kind == "absent")
+            mine = tuple(path + os.sep for path in (*made, os.path.join(here, ".pyptr", "sessions")))
+            # folders last, because they can use up what may be copied
+            for top in sorted(dict.fromkeys(there), key=lambda path: _is_folder(_signature(path))):
+                above = is_inside(here, [top])
+                shut = places.of(top) == "critical"  # the home folder or a temporary one: more than is meant
+                inside = list(itertools.islice(self.scan if above else () if shut else _walk(top), left + 1))
+                for path in [*inside[:left], top]:
+                    mode, _, changed = _signature(path) or (0, 0, 0)
+                    old = not self.started <= changed <= time.time_ns()  # else an earlier command of the call was there
+                    if old and stat.S_IFMT(mode) in _KEPT and not path.startswith(mine):
+                        self.save(path, stay=WIDE_TEXT * above)
+                if shut or above or len(inside) > left:
+                    self.partly.append(top)
+                left = max(0, left - len(inside))
+            self.blind |= not (looks or (self.whole and all(is_inside(top, [here]) for top in self.partly[known:])))
 
-    def finish(self) -> list[tuple[str, str, str]]:
-        """Close the journal. The net changes as (created, changed, deleted or moved; path; why it cannot be undone)."""
+    def finish(self) -> list[Entry]:
+        """Close the journal. Returns the changes that have no undo copy, one for each file."""
         with self.lock:
             for thread in list(self.pending):
                 self._settle(thread)
             if self.scan is not None:
-                self._compare(self.scan, _inventory(self.root))
-        moves = [e for e in self.entries if e.kind == "moved"]
-        unmade = {path for path in self.named - {e.keep for e in moves} if not os.path.lexists(path)}
-        self.entries = [e for e in self.entries if e.path not in unmade or e.kind != "absent"]
-        new = [e.path for e in self.entries if e.kind == "absent" and not moves and _is_folder(_signature(e.path))]
-        for folder in new:  # what compiled code put into a new folder
-            inside = (os.path.join(top, name) for top, dirs, files in os.walk(folder) for name in dirs + files)
-            found = list(itertools.islice(inside, SCAN_MAX + 1))
-            for path in found if len(found) <= SCAN_MAX else ():
+                self._compare(self.scan, _inventory(self.root)[0])
+        moved = {path for e in self.entries if e.kind == "moved" for path in e.places()}
+        new = [e.path for e in self.entries if not (moved or _is_folder(e.before)) and _is_folder(_signature(e.path))]
+        for folder in new:  # what compiled code put into a new folder, also in the place of a file
+            found = list(itertools.islice(_walk(folder), SCAN_MAX + 1))
+            for path in reversed(found) if len(found) <= SCAN_MAX else ():
                 if path not in self.seen:
                     self.seen[path] = Entry(path, "absent")
                     self.entries.append(self.seen[path])
-        moved = {e.path for e in moves}
-        rows = [("moved", f"{e.keep} -> {e.path}", "") for e in moves]
-        first: dict[str, Entry] = {}
-        for e in self.entries:
-            e.after = _signature(e.path)
-            if e.kind != "moved" and e.path not in moved:
-                first.setdefault(e.path, e)
-        for e in first.values():
-            if e.after != e.before:
-                what = "created" if not e.before else "deleted" if not e.after else "changed"
-                rows.append((what, e.path, e.keep if e.kind == "lost" else ""))
-        for e in self.entries:
-            if e.after == e.before and e.kind == "file" and not moves:
+        for e, sig in zip(self.entries, self._now(_signature), strict=True):
+            e.after = sig
+            if e.path in self.partly and _is_folder(e.before) and not _is_folder(sig):
+                e.kind, e.keep = "lost", f"undo keeps at most {NAMED_MAX:,} files of the folders that a command names"
+        # what is new, but older than the call, came from elsewhere, and undo does not know from where
+        sigs = [*(sig[:3] for sig in (self.scan or {}).values() if sig[1:]), *(e.before for e in self.entries)]
+        sigs += [e.after for e in self.entries if e.kind in ("moved", "lost")]
+        known = {(size, made // 10**9) for _, size, made in filter(None, sigs)}  # rsync and tar keep whole seconds
+        entries, self.entries, self.left = self.entries, [], self.copy_max
+        sames = [self._same(e, e.after) for e in entries]
+        changed = {e.path for e, same in zip(entries, sames, strict=True) if not same}
+        for e, same in zip(entries, sames, strict=True):
+            _, size, made = e.after or (0, 0, 0)
+            old = self.scan is not None and 0 < made < self.started - 10**9 and (size, made // 10**9) not in known
+            e.stay = KEPT_TEXT if e.kind == "absent" and (old or self.blind) else e.stay * (bool(e.after) and not same)
+            # what is as before counts only where a move, or a second entry, makes it something else in between
+            between = e.path in changed or not moved.isdisjoint(_gate._upwards(e.path))
+            if not same or (between and e.kind != "lost"):
+                self.entries.append(e)
+            elif e.kind == "file":
                 with suppress(OSError):
                     os.unlink(e.keep)
-        self.entries = [e for e in self.entries if e.after != e.before or (moves and e.kind != "lost")]
-        return rows
+        first = {e.path: e for e in reversed(self.entries)}
+        return [e for e in self.entries if e.kind == "lost" and first[e.path] is e]
 
-    def _compare(self, before: dict[str, Sig], now: dict[str, Sig]) -> None:
+    def _same(self, e: Entry, now: Sig) -> bool:
+        """Whether that is as it was before. Another file can have the same size and time: then the kept copy tells."""
+        mark = _look(e.path)[3:]
+        if not now or now != e.before:
+            return now == e.before
+        if e.kind != "file" or (mark == e.mark and os.name != "nt"):  # Windows does not tell the time of a change
+            return not _other((*now, *e.mark), (*now, *mark))
+        with suppress(OSError):
+            if now[1] <= self.left:
+                self.left -= now[1]
+                filecmp.clear_cache()  # it knows files by their size and time
+                return filecmp.cmp(e.path, e.keep, shallow=False)
+        return False  # to put back what is the same does no harm
+
+    def only(self, lost: Iterable[Entry]) -> Iterator[Entry]:
+        """What the call made or wrote over, and what may be the only copy of files that do not come back.
+
+        That is one of them under a new name, and what now has the size of one and had another. When one has no undo
+        copy or is gone, it is any new file and any of its size, and when one is gone, any file at all.
+        """
+        old = {e.before for e in lost if e.before}  # also of a file that stays as the person changed it
+        moved, copied = {sig for sig in old if sig[2]}, {size for _, size, _ in old} - {0}
+        lost = [e for e in lost if e.before and (e.kind == "lost" or e.gone())]
+        gone, sizes = any(e.gone() for e in lost), {e.before[1] for e in lost if e.before} - {0}
+        for e in self.entries:
+            mode, size, _ = e.after or (stat.S_IFREG, 0, 0)  # it was deleted, or the process was killed
+            any_file = lost if e.kind == "absent" else gone and stat.S_ISREG(mode)
+            like = sizes if e.before and e.before[1] == size else copied
+            if e.kind != "moved" and (any_file or size in like or e.after in moved):
+                yield e
+
+    def _now(self, sign: Callable[[str], Sig]) -> list[Sig]:
+        """The signatures of the entries. What is seen through a link that replaced a folder is somewhere else."""
+        links = tuple(e.path + os.sep for e in self.entries if _is_folder(e.before) and os.path.islink(e.path))
+        return [None if e.path.startswith(links) else sign(e.path) for e in self.entries]
+
+    def _compare(self, there: dict[str, tuple[int, ...]], now: dict[str, tuple[int, ...]]) -> None:
         """Add the changes that nobody announced. Who made them is not known."""
-        complete = len(before) < SCAN_MAX
-        known = {p for e in self.entries for p in (e.path, e.kind == "moved" and e.keep) if p}
-        folders = tuple(p + os.sep for p in known)
-        for path in sorted(before.keys() | now.keys()):
-            if before.get(path) != now.get(path) and path not in known and not path.startswith(folders):
-                if old := before.get(path):
-                    self.entries.append(Entry(path, "lost", "it was changed by a command or compiled code", old))
-                elif complete or ((found := now[path]) and found[2] >= self.started):
-                    self.entries.append(Entry(path, "lost", APPEARED_TEXT))
+        # a new folder explains the new files in it, but not that older ones are gone: they moved before it was named
+        new = tuple(path + os.sep for path, old in there.items() if old == (False,))
+        cased = {p.casefold() for p in there.keys() - now.keys() if there[p] != (True,) and os.path.lexists(p)}
+        found: list[Entry] = []
+        for path in sorted(there.keys() | now.keys()):
+            # a move may have put it outside
+            old, sig = there.get(path, ()), now.get(path) or _look(path) or (0, 0, 0)
+            if len(old) == 1 or (not old and path.startswith(new)):
+                continue
+            if not old and path.casefold() in cased:
+                self.entries.append(Entry(path, "lost", "only the case of its name changed"))
+            elif _other(old, sig) if old else self.whole or sig[2] >= self.started:
+                found.append(_unseen(path, old))
+        self.entries = found + self.entries
 
     def _later(self, way: _Way) -> set[str]:
-        """The files that somebody changed since."""
-        return {e.path for e in self.entries if not way.force and way.now(e.path) != e.after}
+        """The files that somebody changed since, or perhaps during the call."""
+        now = zip(self.entries, self._now(way.now), strict=True)
+        return {e.path for e, sig in now if not way.force and (sig != e.after or e.stay == WIDE_TEXT)}
 
     def ask(self, way: _Way) -> set[str]:
         """The files that stay as they are because the person did not confirm them."""
@@ -832,33 +940,74 @@ class Journal:
         later = self._later(way)
         done: dict[str, str] = {}
         failed: dict[str, str] = {}
-        for e in reversed(self.entries):
-            why = way.conflict if e.path in later else e.keep if e.kind == "lost" else ""
-            why = why or OUTSIDE_TEXT * (not refused.isdisjoint(e.places()))
-            why = why or (f"{e.keep} exists" if e.kind == "moved" and way.now(e.keep) else "")
-            if not why and e.kind == "absent" and _is_folder(way.now(e.path)) and is_inside(way.here, [e.path]):
-                why = INSIDE_TEXT
-            again = "would be removed" if e.kind == "absent" else "would be restored"
+        other = [e for e in self.entries if e.after and e.gone()]  # a file is a folder now, or the reverse
+        # what does not come back, and then all that stays because it may be the only copy of that
+        out = later | refused
+        held = {id(e): e for e in self.entries if e.stays() or e.path in out}
+        size = -1
+        while size != (size := len(held)):
+            going = {e.path for e in self.entries if e.gone() or (e.kind == "absent" and id(e) not in held)} - out
+            full = [e for e in other if any(x not in going and way.now(x) for x in _walk(e.path))]
+            held |= {id(e): e for e in [*self.only(held.values()), *full]}
+        # what goes first: it is in the place of an old file, also when the system ignores that the case differs
+        new = {e.path.casefold() for e in self.entries if e.kind == "absent"}
+        cased = (e for e in self.entries if e.before and e.path.casefold() in new and way.now(e.path))
+        inside = tuple(e.path.casefold() + os.sep for e in (*other, *cased))
+
+        def rank(x: tuple[int, Entry]) -> tuple[int, int, int]:
+            """Deleted files first, then changed ones, then new ones from the inside out: each may be a copy."""
+            turn, e = x  # a move is undone in its turn
+            within = (e.path.casefold() + os.sep).startswith(inside)
+            if e.kind == "absent":
+                return turn, -1 if within else 2, -len(e.path)
+            return turn, -2 if e.kind == "moved" else int(within or e.after is not None), len(e.path)
+
+        order = self.entries[::-1]
+        turns = itertools.accumulate(e.kind == "moved" for e in order)
+        gone = False  # an old file did not come back
+        stuck: list[str] = []  # what still is something else: a move that was not undone, no folder
+        for _, e in sorted(zip(turns, order, strict=True), key=rank):
+            now, moved = way.now(e.path), e.kind == "moved"
+            why = next((failed[x] for x in stuck if is_inside(e.path, [x])), "")
+            if not why and e.path in later:
+                why = KEPT_TEXT if e.stay == KEPT_TEXT else way.conflict.replace(CONFLICT_TEXT, e.stay or CONFLICT_TEXT)
+            why = why or e.keep * (e.kind == "lost") or OUTSIDE_TEXT * (not refused.isdisjoint(e.places()))
+            # the same file is at both places when only the case of its name changed, and an empty folder gives way
+            if moved and way.now(e.keep) and _look(e.keep) != _look(e.path):
+                why = why or f"{e.keep} exists"
+            if (same := not (why or moved) and self._same(e, now)) and not (way.preview and now):
+                continue
+            if not (why or moved or same or now is None or (e.kind == "dir" and _is_folder(now))):
+                here = e.kind == "absent" and _is_folder(now) and is_inside(way.here, [e.path])
+                why = KEPT_TEXT if gone or id(e) in held else INSIDE_TEXT * here
+            back = f"moved back to {e.keep}" if moved else "restored"
+            again = f"would be {'removed' if e.kind == 'absent' else back}"
             try:
                 done[e.path] = why or (again if way.preview else self._restore(e, redo))
             except Exception as error:  # one file that fails never stops the rest
                 why = str(getattr(error, "strerror", None) or error)
             if why:
+                gone = gone or bool(e.before and id(e) not in held)
                 failed[e.path] = why
+                if now and (moved or (_is_folder(e.before) and not _is_folder(now))):
+                    stuck.append(e.path)
             elif way.preview:
-                way.left |= {e.keep: way.now(e.path)} if e.kind == "moved" else {}
+                way.left |= {e.keep: now} if moved else {}
                 way.left[e.path] = e.before
+            if moved and not why and now not in (None, e.mark):  # a preview does not see into a folder that moves
+                failed[e.keep] = SINCE_TEXT
+            elif not (moved or why) and failed.get(e.path) in (SINCE_TEXT, KEPT_TEXT):
+                del failed[e.path]  # an older copy has taken its place
         redo.finish()
         return {path: how for path, how in done.items() if path not in failed}, failed, redo
 
     def _restore(self, e: Entry, redo: Journal) -> str:
         if e.kind == "moved":
             redo.move(e.path, e.keep)
+            os.makedirs(os.path.dirname(e.keep), exist_ok=True)
             os.rename(e.path, e.keep)
             return f"moved back to {e.keep}"
         now = _signature(e.path)
-        if now == e.before:
-            return "restored"
         redo.save(e.path, going=True)
         if e.kind == "dir" and e.before and _is_folder(now):
             os.chmod(e.path, stat.S_IMODE(e.before[0]))
@@ -1012,7 +1161,7 @@ class Checkpoints:
         if code and (reading := read_code(code, Guard("auto", root, Rules(), None), ns)):
             self._save_objects(point, reading)
             if reading.writes_unseen:
-                files.watch(_named_in(code, ns), os.getcwd())
+                files.watch((word, os.getcwd()) for word in _named_in(code, ns))
         return id
 
     def save_file(self, path: Path, *, going: bool = False, to: Path | None = None) -> None:
@@ -1031,7 +1180,11 @@ class Checkpoints:
     def save_command(self, command: str, folder: str) -> None:
         """A process is about to start: keep the files its command names, and list the project to see what changes."""
         if self._open:
-            self._open.files.watch(_words_of(command), folder)
+            found = [(word, c.cwd) for c in _gate.simple_commands(command, folder) for word in (*c.words, *c.writes)]
+            rows = _gate._command_rows(command, folder, Guard("auto", None, Rules(), None))
+            # no program of it takes anything away, and it writes to no file whose name only the shell knows
+            looks = all(row.level < 2 if row.kind == "spawn" else "$" not in row.target for row in rows)
+            self._open.files.watch(found + [(word, folder) for word in _words_of(command)], looks=looks)
 
     def after(self, ns: dict[str, Any], *, changes: Changes | None = None, spawned: bool = False) -> list[str]:
         """End the checkpoint. Returns notes on what changed and cannot be undone.
@@ -1083,12 +1236,20 @@ class Checkpoints:
         point.surely = point.surely | (modified & point.missed.keys())
         for name in sorted(point.surely & point.missed.keys()):
             notes.append(f"{name} was modified without an undo copy ({point.missed[name]}).")
-        lost = [
-            f"{_shown(path)} was {what} without an undo copy ({why})" for what, path, why in point.files.finish() if why
-        ]
-        notes += [f"{text}." for text in lost[:NOTES_MAX]]
+        lost = point.files.finish()
+        for e in lost[:NOTES_MAX]:
+            what = "created" if not e.before else "deleted" if not e.after else "changed"
+            notes.append(f"{_shown(e.path)} was {what} without an undo copy ({e.keep}).")
         if len(lost) > NOTES_MAX:
             notes.append(f"{len(lost) - NOTES_MAX} more files were changed without an undo copy.")
+        gone = [e for e in point.files.entries if e.kind == "lost" and e.before]
+        # and perhaps a file that undo does not see
+        gone += [Entry("", "lost", before=(0, 0, 0), after=(0, 0, 0))] * point.files.blind
+        for earlier in self._done if gone else ():  # it may have made the only copy that is left
+            if copies := [e for e in earlier.files.only(gone) if not e.stay]:
+                for e in copies:
+                    e.stay = KEPT_TEXT
+                self._note(earlier)
         if spawned and point.files.scan is None:
             notes.append("Files that the command changed cannot be undone: the project was not listed before it ran.")
         if point.changed():
@@ -1133,18 +1294,19 @@ class Checkpoints:
         """A call of an earlier process, as `_note()` wrote it down, or `Journal` when the call did not end."""
         files = Journal(lambda: folder, None, most)
         files.earlier = True
-        if (folder / _NOTE).exists():
+        if ended := (folder / _NOTE).exists():
             row = json.loads((folder / _NOTE).read_text("utf-8"))
         else:
             row, *entries = map(json.loads, (folder / _LOG).read_text("utf-8").rpartition("\n")[0].splitlines())
             last = {(e[0], str(e[3])): e for e in entries}  # a file can be kept twice, and the second copy counts
-            left = [e for e in last.values() if e[1] == "moved" or _signature(e[0]) != (e[3] and tuple(e[3]))]
-            row |= {"objects": [], "files": left}
-        for path, kind, keep, before, after, owner, *_ in row["files"]:  # a later version may add to a row
+            row |= {"objects": [], "files": last.values()}
+        for path, kind, keep, *more in row["files"]:
             if kind == "file" and not stat.S_ISREG((_signature(keep := str(folder / Path(keep).name)) or (0,))[0]):
                 kind, keep = "lost", "its copy was larger than undo.capture_max"  # or a link that somebody planted
-            sigs = before and tuple(before), after and tuple(after)
-            files.entries.append(Entry(str(path), kind, str(keep), *sigs, owner and tuple(owner)))
+            more = [tuple(x) if isinstance(x, list) else x for x in more[:5]]  # a later version may add to a row
+            e = Entry(str(path), kind, str(keep), *more)
+            if ended or kind == "moved" or not files._same(e, _signature(e.path)):
+                files.entries.append(e)
         id, missed = int(folder.name), {str(name): EARLIER_TEXT for name in row["objects"]}
         self.places[id] = int(row["place"])
         return _Checkpoint(id, int(row["turn"]), str(row["label"]), files, time=float(row["time"]), missed=missed)
@@ -1202,7 +1364,7 @@ class Checkpoints:
             PermissionDenied: Model code called this, and the person did not approve it.
         """
         if not preview:
-            _approved("undo calls of a session")
+            approved("undo calls of a session")
         report, way = report or RewindReport(), _Way(force, preview, confirm)
         way.conflict = f"{CONFLICT_TEXT}; {'' if preview else 'redo() and then '}{FORCE_TEXT}"
         group: builtins.list[_Checkpoint] = []
@@ -1240,7 +1402,7 @@ class Checkpoints:
         report: RewindReport | None = None,
     ) -> RewindReport:
         """Take back the last rewind, as long as nothing else ran since. `confirm` and `report` as in `rewind()`."""
-        _approved("redo calls of a session")
+        approved("redo calls of a session")
         report = report or RewindReport()
         group = self._undone[-1] if self._undone else []
         while group:
@@ -1263,7 +1425,7 @@ class Checkpoints:
                 "time": c.time,
                 "objects": c.objects(),
                 "files": list(dict.fromkeys(_shown(e.path) for e in c.files.entries)),
-                "lost": sorted([*c.missed, *c.state, *(_shown(e.path) for e in c.files.entries if e.kind == "lost")]),
+                "lost": sorted([*c.missed, *c.state, *(_shown(e.path) for e in c.files.entries if e.stays())]),
             }
             for c in self._done
         ]
@@ -1317,11 +1479,8 @@ class Checkpoints:
                 todo += way.parts(image.content)
                 cells += [] if new_column else way.cells(image.content)
                 # what a subclass adds, such as the mask of an array; the file of a memory map is no content
-                fields = (
-                    None
-                    if way.put in (_put_fields, _put_drawn, _put_class, _CUSTOM.put)
-                    else getattr(x, "__dict__", None)
-                )
+                known = way.put in (_put_fields, _put_drawn, _put_class, _CUSTOM.put)
+                fields = None if known else getattr(x, "__dict__", None)
                 if fields is not None and fields is not x and "_mmap" not in fields:
                     images.append(_Image(x, _ATTRIBUTES, name))
                     todo += fields.values()
@@ -1353,7 +1512,7 @@ class Checkpoints:
             why = "" if way.here == home else "it does not exist" if going else way.conflict
             report.add("working directory", "would be restored" if way.preview else "restored", why=why)
         images, names, entries = back.rest
-        entries += [e for e in point.files.entries if e.path in lost]
+        entries += [e for e in point.files.entries if lost.get(e.path, SINCE_TEXT) != SINCE_TEXT]
         # everything is compared, and copied for a redo, before anything is put back: objects can share their content
         as_left = {
             n for n, (_, new, mark) in point.names.items() if (x := ns.get(n, MISSING)) is new() and _mark(x) == mark
@@ -1401,6 +1560,8 @@ class Checkpoints:
             if not (way.force or now is old or same):
                 failed[name], names[name] = way.conflict, (old, new, mark)
                 continue
+            if same and _workspace.sampled(mark):
+                way.sampled.add(name)
             if way.preview:
                 done[name], way.left[name] = "would be removed" if old is MISSING else "would be restored", old
                 failed.pop(name, None)
@@ -1412,14 +1573,17 @@ class Checkpoints:
             back.names[name] = now, _reference(old), _mark(old)
             done[name] = "removed (created by the call)" if old is MISSING else "restored"
             failed.pop(name, None)
+        for name in done.keys() & way.sampled:
+            done[name] = f"{done[name]} ({SAMPLED_TEXT})".replace(") (", "; ")
         back.images += point.rest[0]
         back.names |= point.rest[1]
-        back.files.entries += point.rest[2]
-        for kind, good, bad in (("object", done, failed), ("file", restored, lost)):
-            for item, how in good.items():
-                report.add(f"{kind} {_shown(item) if kind == 'file' else item}", how)
-            for item, why in bad.items():
-                report.add(f"{kind} {_shown(item) if kind == 'file' else item}", why=why)
+        # what a rewind left half done goes back to what it was before the call
+        half = {e.path for e in point.rest[2] if e.kind not in ("lost", "moved")}
+        back.files.entries = [e for e in back.files.entries if e.path not in half] + point.rest[2]
+        for about, objects, files in (("how", done, restored), ("why", failed, lost)):
+            items = [(f"object {name}", said) for name, said in objects.items()]
+            for item, said in [*items, *((f"file {_shown(path)}", said) for path, said in files.items())]:
+                report.add(item, **{about: said})
         return back
 
     def _drop(self, points: builtins.list[_Checkpoint]) -> None:
@@ -1487,8 +1651,8 @@ def _limits() -> dict[str, int]:
     return {name: _config.get(f"undo.{name}") for name in ("capture_max", "memory", "turns")}
 
 
-def _approved(what: str) -> None:
-    """Model code may undo the calls of a session only when a person says yes."""
+def approved(what: str) -> None:
+    """Model code may change what a session did or remembers only when a person says yes."""
     if _lane.in_agent():
         from ._tools import gated
 
@@ -1561,7 +1725,9 @@ def _shown(path: str) -> str:
 
 
 def _words_of(text: str) -> list[str]:
-    return re.findall(r"""[^\s'"`;|&<>()]+""", text)
+    """What may be a path in a text, also after `=`. A `/`, `~` or `..` alone names no file."""
+    words = re.findall(r"""[^\s'"`;|&<>()]+""", f"{text} {text.replace('=', ' ')}")
+    return [word for word in words if word.strip("./~")]
 
 
 def _named_in(code: str, ns: Mapping[str, Any]) -> list[str]:
@@ -1573,6 +1739,6 @@ def _named_in(code: str, ns: Mapping[str, Any]) -> list[str]:
             value = node.value
         elif isinstance(node, ast.Name):
             value = ns.get(node.id)
-        if isinstance(value, str | os.PathLike) and 0 < len(text := os.fspath(value)) < 1000:
+        if isinstance(value, str | os.PathLike) and 1 < len(text := os.fspath(value)) < 1000:
             words += [text, *_words_of(text)]
     return list(dict.fromkeys(words))

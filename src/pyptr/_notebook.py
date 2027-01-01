@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from . import _config, _lane, _text, _workspace
 from ._errors import ConfigError, PermissionDenied
 from ._redact import redact
+from ._store import live
 from ._types import Message, Text, message_from_json
 from ._undo import whole
 
@@ -194,6 +195,8 @@ def _uses_peter(code: str) -> bool:
 
 def _undone(cell: Cell, why: str) -> Cell:
     """A cell of a call that was taken back or replaced: it is shown and does not run."""
+    if why == UNDONE and "by" in about(cell):  # the person's own code stays done. It may need what is gone, and fail
+        return cell | {"metadata": cell["metadata"] | {"tags": ["raises-exception"]}}
     source = cell["source"]
     text = f"{why}:\n\n{fence(source, 'python')}" if cell["cell_type"] == "code" else f"{source}\n\n*{why}.*"
     metadata = {"pyptr": about(cell) | _OFF[why]}
@@ -408,13 +411,17 @@ class _Script(_Book):
 
         def off(mark: str, body: str) -> tuple[str, str]:
             noted = _noted(mark)
-            code = noted.get("kind") in ("code", "import")
-            cell = {"id": noted["id"], "metadata": {"pyptr": noted | _OFF[why]}}
-            mark = _mark(cell | {"cell_type": "code" if code else "markdown"}, kind)
+            code, stays = noted.get("kind") in ("code", "import"), why == UNDONE and "by" in noted  # as in `_undone()`
+            if not stays:
+                cell = {"id": noted["id"], "metadata": {"pyptr": noted | _OFF[why]}}
+                mark = _mark(cell | {"cell_type": "code" if code else "markdown"}, kind)
             if code and kind == ".qmd":  # the first chunk: others are the person's
-                body = re.sub(r"^(`{3,})\{python\}", r"\1python", body, count=1, flags=re.MULTILINE)
-            elif code:
+                chunk = r"\1{python}\n#| error: true" if stays else r"\1python"
+                body = re.sub(r"^(`{3,})\{python\}(\n#\| error: true)?", chunk, body, count=1, flags=re.MULTILINE)
+            elif code and not stays:
                 body = re.sub(r"^(?!#[>~])(?=.*\S)", "#~ ", body, flags=re.MULTILINE)
+            elif code and "failed" not in noted:
+                body = f"\n{plain(body[1:], True) or body[1:]}"
             return mark, body
 
         self._change(ids, off)
@@ -499,8 +506,8 @@ def _inert(text: str) -> str:
 def plain(code: str, fails: bool = False) -> str | None:
     """The code for a script, or None when plain Python cannot run it. Code that fails goes on, as it did."""
     try:
-        if fails:
-            strings = [node for node in ast.walk(ast.parse(code)) if isinstance(node, ast.Constant | ast.JoinedStr)]
+        if fails and (tree := ast.parse(code)).body:  # not for a comment alone
+            strings = [node for node in ast.walk(tree) if isinstance(node, ast.Constant | ast.JoinedStr)]
             inside = {n for node in strings for n in range(node.lineno + 1, (node.end_lineno or 0) + 1)}
             lines = enumerate(text_lines(code), 1)
             block = "\n".join(line if n in inside or not line.strip() else f"    {line}" for n, line in lines)
@@ -613,12 +620,16 @@ class _Recorder:
         self.count = len(session.messages)  # of the conversation: a rewind says how many stay
         self.turn = session.turns
         self.places: list[tuple[int, str]] = []  # that count when a cell was written, and the cell
+        began, last = [0, *(start + 1 for start in session._starts)], session.turns
+        for cell in reversed(read(self.book.path) if self.book.ids else ()):  # before a resume: when its turn began
+            if "turn" in (noted := about(cell)) and not noted.keys() & {"undone", "parent"}:
+                self.places.append((began[min(noted["turn"], last)], cell["id"]))
+                last = min(last, noted["turn"] - (noted.get("kind") == "prompt"))  # what is before a prompt is older
         self.after: list[tuple[dict[str, Any], Cell | None]] = []  # what recorded code did besides, until it is written
-        self.gone: list[list[tuple[int, str]]] = []  # the places that each undo since the last prompt took, for a redo
+        self.gone: list[list[tuple[int, str]]] = []  # the places before each undo since the last prompt, for a redo
         self.old: list[Recording] = []  # turns in the file of `record()` that this one is to replace
         self.above: str | None = None  # the session this one was forked from, until that is noted
         self.recorded: dict[str, dict[str, list[Cell]]] = {}  # by file: the turns that replayed ones are copied from
-        self.again: dict[str, str] = {}  # a turn that was replayed once more: its first cell, and the recorded one
         self.cost: float | None = 0.0  # of the turn
         self.agents: dict[str, dict[str, Any]] = {}  # sub-agents at work
         self.ran: set[tuple[str, str]] = set()  # their calls that a replay does again: the session and the call
@@ -633,8 +644,6 @@ class _Recorder:
             self._take(entry)
             self.done = entry["id"]
         if self.lost:
-            from ._store import live
-
             text, self.lost = self.lost, ""
             if (session := live.get(self.id)) is not None:
                 session._notice(text)
@@ -649,12 +658,13 @@ class _Recorder:
             self.value = {"name": entry["name"], "class": entry["class"]}
         elif kind == "rewind":
             self._rewind(entry["messages"], entry.get("code_from", entry["messages"]))
-        elif kind == "redo":  # of an undo that took only code
+        elif kind == "redo":
             self._redo(self.gone.pop() if self.gone else [])
         elif kind == "header":
             self.count, self.above = 0, entry.get("parent_session")
         else:
-            cells = self._cells(entry)
+            note = [] if entry.get("copied") else self._origin()
+            cells = [*note, *self._cells(entry)]
             after = [cell or self._changed(entry, kind == "code") for entry, cell in self.after]
             self.after = []
             self._write([*cells, *after] if kind == "code" else [*after, *cells])
@@ -695,7 +705,6 @@ class _Recorder:
         ]
         if id in self.book.ids:  # its cell ran again: a rewind is to take back only one of the two
             cells = [cell | {"id": _id()} for cell in cells]
-            self.again[cells[0]["id"]] = id
         self.places += [(self.count, cell["id"]) for cell in cells]
         with _alone(self.book.path):
             self.book.add(cells)
@@ -716,18 +725,14 @@ class _Recorder:
             case "message":
                 self.count += 1
                 if entry.get("copied"):  # by a fork or a redo, or a turn that was replayed
-                    undone = [place for gone in self.gone for place in gone if place[0] == self.count]
                     path, id = entry["message"].get("meta", {}).get("recorded", ("", ""))
-                    if id and id not in self._theirs and id not in {self.again.get(cell, cell) for _, cell in undone}:
+                    if id and entry["copied"] != "redo" and id not in self._theirs:
                         self._copy(path, id, entry["turn"])
                     else:
                         self.turn = entry["turn"]
-                        self._redo(undone)
                     return []
-                self.gone, self.recorded = [], {}
-                note = self._origin()
-                self.turn = entry["turn"]
-                return [*note, *self._message(entry)]
+                self.gone, self.recorded, self.turn = [], {}, entry["turn"]
+                return self._message(entry)
             case "compact":
                 self.count += 1
                 return [self._cell("compaction", defang(f"## Compaction · {_time(entry)}\n\n{entry['summary']}"))]
@@ -760,7 +765,6 @@ class _Recorder:
         if message.role != "user" or kind in ("operator", "context", "summary"):
             return []
         from . import _loop, _replaying
-        from ._store import live
 
         text, session = _said(message), live.get(self.id)
         settings = {} if session is None else session.settings
@@ -784,8 +788,6 @@ class _Recorder:
 
     def _spent(self, message: Message, id: str) -> None:
         """Add the cost of a message to the turn. A route that runs the tools itself may tell it only with the answer."""
-        from ._store import live
-
         usage, run = message.usage, getattr(live.get(id), "_run", None)
         later = message.stop_reason == "tool_use" and getattr(run and run.provider, "runs_tools", False)
         if usage and not (usage.cost is None and later):
@@ -822,7 +824,6 @@ class _Recorder:
         """An entry of a sub-agent. Its code is kept in the metadata of one cell: as a cell it would run twice."""
         from . import _replaying
         from ._session import is_answer
-        from ._store import live
 
         id, kind = entry["session"], entry["type"]
         work = self.agents.setdefault(id, {"prompt": "", "text": None, "code": []})
@@ -859,23 +860,25 @@ class _Recorder:
 
     def _write(self, cells: list[Cell]) -> None:
         if cells:
-            self.places += [(self.count, cell["id"]) for cell in cells]
+            self.places += [(self.count, cell["id"]) for cell in cells if "parent" not in about(cell)]  # that stays
             before = self.old[0].cells[0] if self.old else None
             self._each(lambda book: book.add([dict(cell) for cell in cells], None if book is self.book else before))
 
     def _rewind(self, kept: int, code_from: int | None) -> None:
         """`kept` messages stay, and the code that ran before the message `code_from`: all of it when that is None."""
+        self._write(self._origin())
         off = [] if code_from is None else [place for place in self.places if place[0] > code_from]
+        self.gone.append(self.places)
         self.places = [(min(count, kept), id) for count, id in self.places if (count, id) not in off]
-        self.gone.append(off)
         self.count = kept
         if ids := {id for _, id in off}:
             self._each(lambda book: book.undo(ids, UNDONE))
 
-    def _redo(self, back: list[tuple[int, str]]) -> None:
-        if ids := {id for _, id in back}:
-            self.places += back
-            self.gone = [[place for place in gone if place not in back] for gone in self.gone]
+    def _redo(self, before: list[tuple[int, str]]) -> None:
+        known = {id for _, id in before}
+        ids = known - {id for _, id in self.places}
+        self.places = before + [place for place in self.places if place[1] not in known]
+        if ids:
             self._each(lambda book: book.redo(ids))
 
     def _each(self, change: Callable[[_Book], Any]) -> None:

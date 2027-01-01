@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import gc
+import glob
 import inspect
 import io
 import json
@@ -11,13 +12,18 @@ import linecache
 import os
 import random
 import re
+import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tarfile
+import tempfile
+import time
 import tracemalloc
 import types
 import weakref
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -27,6 +33,7 @@ import pyptr._config as config
 from pyptr import _gate, _workspace
 from pyptr import _undo as U
 from pyptr._gate import Guard, Rules, armed, check_code
+from pyptr._types import Answer
 from pyptr._undo import CONFLICT_TEXT, Checkpoints, preimage
 
 np = pytest.importorskip("numpy")
@@ -63,6 +70,8 @@ count = iter(range(10**6))
 class Calls:
     """A session's python calls, as the tool makes them, in auto mode. `keep`: a folder for the files."""
 
+    ask = None
+
     def __init__(self, keep=None, **ns):
         self.ns, self.undo, self.turn = ns, Checkpoints(), 0
         if keep:
@@ -70,8 +79,8 @@ class Calls:
 
     def __call__(self, code, during=None, fails=None):
         self.turn += 1
-        g = Guard("auto", Path.cwd(), Rules(), None, self.undo.save_file, self.undo.save_command)
-        assert check_code(code, g, self.ns).action == "allow"
+        g = Guard("auto", Path.cwd(), Rules(), self.ask, self.undo.save_file, self.undo.save_command)
+        assert self.ask or check_code(code, g, self.ns).action == "allow"
         name = f"<peter-{next(count)}>"
         linecache.cache[name] = (len(code), None, code.splitlines(True), name)
         id = self.undo.before(self.ns, code, label=code.splitlines()[0][:30], turn=self.turn)
@@ -447,6 +456,35 @@ def test_what_the_person_changed_in_a_new_object_is_kept():
     assert not calls.rewind(force=True).not_restored and "rows" not in calls.ns and list(calls.ns["df"]) == ["a"]
     calls.ns["df"]["late"] = 1
     assert calls.redo().not_restored == {"object df": CONFLICT_TEXT}
+
+
+def test_a_rewind_says_which_new_objects_were_too_large_to_compare_in_full():
+    df = pd.DataFrame({"x": np.ones(200_000)})
+    calls = Calls(df=df, rows=[0], n=1)
+    first = calls("df = df + 1; rows = list(range(3000)); big = rows * 2; few = [1]; n = 2")
+    calls.ns["df"].loc[100_003, "x"] = -5
+    preview, report = calls.rewind(preview=True), calls.rewind()
+    assert not report.not_restored and calls.ns["df"] is df and calls.ns["rows"] == [0]
+    assert preview.restored == {
+        "object df": f"would be restored ({U.SAMPLED_TEXT})",
+        "object rows": f"would be restored ({U.SAMPLED_TEXT})",
+        "object big": f"would be removed ({U.SAMPLED_TEXT})",
+        "object few": "would be removed",
+        "object n": "would be restored",
+    }
+    assert report.restored == {
+        "object df": f"restored ({U.SAMPLED_TEXT})",
+        "object rows": f"restored ({U.SAMPLED_TEXT})",
+        "object big": f"removed (created by the call; {U.SAMPLED_TEXT})",
+        "object few": "removed (created by the call)",
+        "object n": "restored",
+    }
+    calls.redo()
+    assert calls.ns["df"].x[100_003] == -5  # the version of the person can be reached
+    calls("rows = [1]")
+    calls("rows = list(range(3000))")
+    for how in ({"preview": True}, {}):  # also when an earlier version was compared in full
+        assert calls.rewind(first, **how).restored["object rows"].endswith(f"({U.SAMPLED_TEXT})")
 
 
 def test_a_new_object_that_a_later_call_changed_is_no_conflict():
@@ -955,6 +993,1013 @@ def test_a_new_file_that_a_partial_list_sees_is_named(box, monkeypatch):
     assert calls.notes == [f"note: new.md was created without an undo copy ({U.APPEARED_TEXT})."]
 
 
+def results(folder):
+    """A folder as an analysis leaves it."""
+    (folder / "deep/none").mkdir(parents=True)
+    (folder / "fit.csv").write_text("fit")
+    (folder / "deep/b.csv").write_text("deep fit")
+    (folder / "last").symlink_to("fit.csv")
+
+
+class Shell(Calls):
+    """Calls that run one command each, to all of which the person says yes."""
+
+    def ask(self, approval):
+        return Answer(allow=True)
+
+    def __call__(self, command):
+        return super().__call__(f"import subprocess; subprocess.run({command!r}, shell=True, check=True)")
+
+
+def held(*folders):
+    """What the files hold, wherever they are, also inside archives."""
+    found = set()
+    for path in (p for folder in folders for p in Path(folder).rglob("*") if ".pyptr" not in p.parts and p.is_file()):
+        found.add(path.read_bytes())
+        if tarfile.is_tarfile(path):
+            with tarfile.open(path) as archive:
+                found |= {archive.extractfile(m).read() for m in archive if m.isfile()}
+    return found
+
+
+@posix
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mv results old",
+        "mkdir -p bak && mv results bak/",
+        "mkdir done && find results -name '*.csv' -exec mv {} done/ \\;",
+        "tar czf results.tgz results && rm -r results",
+        f"{sys.executable} -m zipfile -c r.zip results && rm -rf results",
+        "rm -r results",
+        "find results -type f -delete",
+        "find . -name 'fit.csv' -exec mv {} new.csv \\;",
+        "mv results old && ln -s old results",
+        "mv results old && mkdir results && echo 1 > results/fit.csv",
+        "tar cf r results && rm -r results && mv r results",
+        "cd results && mv deep ../old && rm fit.csv",
+        "mv 'my results' old; mv my\\ results/none old/x || true",
+        "F=results; mv $F old",
+        "mv $PWD/results old",
+        "sh -c 'mv res*s old' > log.txt 2> /dev/null",
+        "mv results/last old; rm -r results/deep",
+        "mkdir -p out/figures && echo 1 > out/figures/fit.txt",
+        # a folder in the place of a file, and the reverse
+        "mv notes.md notes.txt && mkdir notes.md && mv notes.txt notes.md/",
+        "mv notes.md t && mkdir notes.md && mv t notes.md/first.md",
+        "rm notes.md && mkdir notes.md && echo new > notes.md/a.md",
+        "rm notes.md && mkdir notes.md && cp results/*.csv notes.md/",
+        "mv notes.md x.md && cp -r results notes.md",
+        "mv results t && mkdir results && mv t results/readme.md",
+        "mv results t && mv notes.md results && mv t notes.md",
+    ],
+)
+def test_a_folder_that_a_command_names_is_put_back(box, monkeypatch, command):
+    monkeypatch.setenv("PWD", str(box))
+    results(box / "results")
+    results(box / "my results")
+    (box / "notes.md").write_text("mine")
+    before, calls = tree_of(box), Shell()
+    calls(command)
+    after = tree_of(box)
+    assert after != before and calls.notes == []
+    for _ in range(2):
+        assert not calls.rewind().not_restored and tree_of(box) == before
+        assert not calls.redo().not_restored and tree_of(box) == after
+
+
+@posix
+def test_the_pwd_of_a_command_is_the_folder_it_runs_in(box, monkeypatch):
+    monkeypatch.setenv("PWD", str(box.parent))
+    results(box / "results")
+    before, calls = tree_of(box), Calls()
+    calls("""import subprocess
+subprocess.run('rm $PWD/fit.csv; echo 1 > ${PWD}/new.csv; cd deep; mv $PWD/b.csv ..', shell=True, cwd='results')""")
+    assert not (box / "results/fit.csv").exists() and (box / "results/new.csv").exists() and calls.notes == []
+    assert not calls.rewind().not_restored and tree_of(box) == before
+
+
+@posix
+@pytest.mark.skipif(not shutil.which("git"), reason="needs git")
+def test_a_folder_that_git_moved_is_put_back(box):
+    results(box / "results")
+    git = ["git", "-c", "user.name=a", "-c", "user.email=a@example.com"]
+    for words in (["init", "-q"], ["add", "."], ["commit", "-qm", "x"]):
+        subprocess.run([*git, *words], check=True)
+    before, calls = {k: v for k, v in tree_of(box).items() if ".git" not in k}, Calls()
+    calls("import subprocess; subprocess.run(['git', 'mv', 'results', 'old'], check=True)")
+    assert (box / "old/fit.csv").exists() and not (box / "results/fit.csv").exists()
+    assert not calls.rewind().not_restored
+    assert {k: v for k, v in tree_of(box).items() if ".git" not in k} == before
+
+
+MOVES = [
+    "mv results old",
+    "mkdir -p bak && mv results bak/",
+    "mkdir done && find results -type f -exec mv {} done/ \\;",
+    "tar czf results.tgz results && rm -r results",
+    "mv results old && ln -s old results",
+    "F=results; tar czf x.tgz $F && rm -r $F",
+    "tar czf x.tgz `ls -d r*` && rm -r `ls -d r*`",
+]
+
+
+@posix
+@pytest.mark.parametrize("command", MOVES)
+@pytest.mark.parametrize("why", ["number", "size", "kind", "large project"])
+def test_no_file_of_the_person_is_gone_after_a_rewind(box, monkeypatch, command, why):
+    results(box / "results")
+    for n in range(12):
+        (box / f"results/deep/{n}.csv").write_text(f"{n}" * 90)
+    if why == "number":
+        monkeypatch.setattr(U, "NAMED_MAX", 5)
+    elif why == "size":
+        monkeypatch.setattr(U, "_clone", lambda src, dst: False)
+        setting("undo.capture_max", 500)
+    elif why == "kind":
+        (box / "results/x.sqlite").write_text("a database")
+        (box / "results/deep/.env").write_text("KEY=1")
+    else:
+        monkeypatch.setattr(U, "NAMED_MAX", 5)
+        monkeypatch.setattr(U, "SCAN_MAX", 9)
+    before, calls = held(box), Shell()
+    calls(command)
+    after = held(box)
+    assert before <= after
+    left = tree_of(box)
+    preview, report = calls.rewind(preview=True), calls.rewind()
+    assert before <= held(box), report
+    assert preview.not_restored == report.not_restored and U.KEPT_TEXT in report.not_restored.values()
+    calls.redo()
+    assert tree_of(box) == left
+    assert calls.rewind(force=True).not_restored == report.not_restored and before <= held(box)
+
+
+@posix
+@pytest.mark.parametrize(
+    "command", ["mv {} old", "tar czf old -C {} . && rm -r {}", "cd {}/.. && mv it ../project/old"]
+)
+@pytest.mark.parametrize("most", [1000, 3])
+def test_a_folder_outside_the_project_is_put_back_or_what_became_of_it_stays(box, tmp_path, monkeypatch, command, most):
+    away = tmp_path / "their data/it"
+    results(away)
+    before, calls = tree_of(away), Shell()
+    monkeypatch.setattr(U, "NAMED_MAX", most)
+    calls(command.replace("{}", str(away).replace(" ", "\\ ")))
+    assert not away.exists() and (box / "old").exists()
+    report = calls.rewind(confirm=lambda path: False)  # the person does not want it back there
+    assert {b"fit", b"deep fit"} <= held(tmp_path), report
+    calls.redo()
+    report = calls.rewind(confirm=lambda path: True)
+    assert {b"fit", b"deep fit"} <= held(tmp_path), report
+    if most == 1000:
+        assert not report.not_restored and tree_of(away) == before and not (box / "old").exists()
+    else:
+        assert "at most 3 files" in report.not_restored[f"file {away}"]
+
+
+@posix
+def test_a_copy_that_an_earlier_call_made_stays_when_its_original_is_gone(box, tmp_path, monkeypatch):
+    monkeypatch.setattr(U, "NAMED_MAX", 2)
+    keep = tmp_path / "undo/s1"
+    for later in (False, True):  # also in a later process
+        shutil.rmtree(box / "results", ignore_errors=True)
+        results(box / "results")
+        (box / "results/more.csv").write_text("more")
+        calls = Shell(keep)
+        first = calls("tar czf results.tgz results")
+        Calls.__call__(calls, "open('plot.png', 'w').close()")
+        calls("rm -r results")
+        calls = Shell(keep) if later else calls
+        assert calls.rewind().not_restored["file results"].startswith("undo keeps at most 2 files")
+        calls = Shell(keep) if later else calls
+        report = calls.rewind(first)
+        assert report.not_restored == {"file results.tgz": U.KEPT_TEXT, "file plot.png": U.KEPT_TEXT}
+        assert {b"fit", b"deep fit", b"more"} <= held(box)
+        for name in ("results.tgz", "plot.png"):
+            (box / name).unlink()
+
+
+@posix
+@pytest.mark.parametrize("how", ["the person made a new one", "the copy is gone", "no space"])
+def test_what_a_command_made_stays_when_the_old_file_does_not_come_back(box, monkeypatch, how):
+    (box / "a.csv").write_text("mine")
+    (box / "b.csv").write_text("mine too")
+    calls = Shell()
+    calls("mv a.csv new.csv && mkdir out && mv b.csv out/")
+    if how == "the person made a new one":
+        (box / "a.csv").write_text("newer")
+    elif how == "the copy is gone":
+        shutil.rmtree(calls.undo._folder())
+    else:
+
+        def full(*args):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(U, "_clone", lambda src, dst: False)
+        monkeypatch.setattr("shutil.copyfile", full)
+    report = calls.rewind()
+    assert report.not_restored["file new.csv"] == U.KEPT_TEXT and {b"mine", b"mine too"} <= held(box)
+
+
+def test_a_backup_of_a_file_without_an_undo_copy_stays(box):
+    (box / "data.sqlite").write_text("mine")
+    (box / "a.txt").write_text("old")
+    calls = Calls()
+    calls("""import shutil
+shutil.copy('data.sqlite', 'backup')
+open('data.sqlite', 'w').write('worse')
+open('a.txt', 'w').write('new')""")
+    report = calls.rewind()
+    assert report.not_restored == {"file data.sqlite": "it is a database", "file backup": U.KEPT_TEXT}
+    assert (box / "backup").read_text() == "mine" and (box / "a.txt").read_text() == "old"
+
+
+@posix
+def test_a_file_without_an_undo_copy_that_replaced_another_stays(box, monkeypatch):
+    monkeypatch.setattr(U, "_clone", lambda src, dst: False)
+    setting("undo.capture_max", 1000)
+    (box / "large.csv").write_text("x" * 5000)
+    (box / "data.csv").write_text("small")
+    calls = Shell()
+    calls("mv large.csv data.csv")
+    for force in (False, True):  # it is all that is left of the large file
+        report = calls.rewind(force=force)
+        assert report.not_restored["file data.csv"] == U.KEPT_TEXT and (box / "data.csv").stat().st_size == 5000
+        calls.redo()
+    (box / "data.csv").rename(box / "mine.csv")
+    calls.rewind(force=True)
+    assert (box / "data.csv").read_text() == "small" and (box / "mine.csv").exists()
+
+
+OVER = {  # what a call wrote over, and what does not come back because of it
+    "a database": "mv shop.db shop.db.bak && echo new > shop.db",
+    "a copy of a database": "cp shop.db shop.db.bak && echo new > shop.db",
+    "secrets": "mv .env env.old && cp notes.md .env",
+    "more than is kept": "tar czf backup.tgz results && rm -r results",
+    "outside": "mv ../away/notes.md notes.md",
+    "outside into the project": "mv ../away/notes.md .",
+}
+
+
+@posix
+@pytest.mark.parametrize("what", OVER)
+def test_an_older_file_does_not_come_back_over_the_only_copy(box, tmp_path, monkeypatch, what):
+    if what == "more than is kept":
+        monkeypatch.setattr(U, "NAMED_MAX", 3)
+    results(box / "results")
+    for name in ("shop.db", ".env", "../away/notes.md"):
+        (box / name).parent.mkdir(exist_ok=True)
+        (box / name).write_text(f"the only {name}")
+    for name in ("shop.db.bak", "env.old", "backup.tgz", "notes.md"):
+        (box / name).write_text(f"an older {name}")
+    before, calls = held(tmp_path), Shell()
+    calls(OVER[what])
+    only = {x for x in before if b"older" not in x}
+    for force in (False, True):
+        report = calls.rewind(force=force, confirm=lambda path: False)
+        assert only <= held(tmp_path), report
+        assert any(why.startswith(("kept: ", "a command that only")) for why in report.not_restored.values())
+        calls.redo()
+
+
+@posix
+@pytest.mark.parametrize("later", [False, True])
+@pytest.mark.parametrize(
+    ("backup", "change"),
+    [
+        ("cp shop.db shop.db.bak", "echo worse > shop.db"),
+        ("cp shop.db new.bak", "echo worse > shop.db"),
+        ("cp -r results backup", "sh ../worse.sh"),  # it does not say what it changes
+    ],
+)
+def test_a_backup_of_an_earlier_call_stays_when_a_later_one_changed_the_file(box, tmp_path, backup, change, later):
+    results(box / "results")
+    (box / "shop.db").write_text("the only copy")
+    (box / "shop.db.bak").write_text("an older copy")
+    (tmp_path / "worse.sh").write_text("for f in results/*.csv; do echo worse > $f; done")
+    calls = Shell(tmp_path / "undo/s1")
+    first = calls(backup)
+    calls(change)
+    calls = Shell(tmp_path / "undo/s1") if later else calls
+    report = calls.rewind(first)
+    assert U.KEPT_TEXT in report.not_restored.values() and {b"the only copy", b"fit"} <= held(box), report
+
+
+@pytest.mark.parametrize(
+    ("code", "again"),
+    [
+        ("import os; os.rename('data.csv', 'old.csv')", "data.csv"),
+        ("import os; os.replace('data.csv', 'notes.md')", "data.csv"),
+        ("import shutil; open('new.csv', 'w').close(); shutil.move('../away/x.csv', 'new.csv')", None),
+        ("import shutil; shutil.move('../away/x.csv', 'notes.md')", None),
+    ],
+)
+def test_a_moved_file_that_cannot_go_back_stays(box, tmp_path, code, again):
+    for name in ("data.csv", "notes.md", "../away/x.csv"):
+        (box / name).parent.mkdir(exist_ok=True)
+        (box / name).write_text(f"mine: {name}")
+    calls = Calls()
+    calls.ask = lambda approval: Answer(allow=True)
+    calls(code)
+    if again:
+        (box / again).write_text("a new one")
+    report = calls.rewind(confirm=lambda path: False)
+    assert {b"mine: data.csv", b"mine: ../away/x.csv"} <= held(tmp_path) and len(report.not_restored) == 1
+
+
+@pytest.mark.parametrize("new", ["best.npy", "runs/1.NPY"])
+@pytest.mark.parametrize("by", ["the person", "a script"])
+def test_a_moved_file_does_not_go_back_over_another_of_its_size_and_time(twins, by, new):
+    if (twins / "runs/1.NPY").exists():
+        new = "best.npy"  # this file system does not tell the names apart
+    (twins.parent / "x.py").write_text("import os; os.rename('runs/2.npy', 'runs/1.npy')")
+    calls = Calls(os=os, sys=sys)
+    calls.ask = lambda approval: Answer(allow=True)
+    script = "; os.system(sys.executable + ' ../x.py')" * (by == "a script")
+    calls(f"os.rename('runs/1.npy', '{new}'){script}")
+    if not script:
+        os.rename("runs/2.npy", "runs/1.npy")
+    for preview in (True, False):
+        assert calls.rewind(preview=preview).not_restored[f"file {new}"].endswith("1.npy exists")
+    assert (twins / new).read_text() == "one" and (twins / "runs/1.npy").read_text() == "two"
+
+
+def test_what_a_moved_file_replaced_comes_back_also_when_that_file_is_gone(box):
+    for name in ("a.csv", "c.csv"):
+        (box / name).write_text(f"mine: {name}")
+    calls = Calls(os=os)
+    calls("os.replace('a.csv', 'c.csv')")
+    os.remove("c.csv")
+    for _ in range(2):
+        assert calls.rewind(force=True).not_restored and (box / "c.csv").read_text() == "mine: c.csv"
+        calls.redo()
+        assert not (box / "c.csv").exists()
+
+
+@posix
+@pytest.mark.parametrize(
+    ("code", "named"),
+    [
+        ("f = open('a.csv', 'w'); f.write('new'); os.rename('a.csv', 'b.csv'); f.close()", set()),
+        ("os.remove('a.csv'); os.rename('c.csv', 'd.csv'); os.system('sh ../x.sh a.csv')", set()),
+        ("os.rename('a.csv', 't'); os.rename('c.csv', 'a.csv'); os.rename('t', 'c.csv')", {"file a.csv", "file t"}),
+    ],
+)
+def test_a_rewind_after_a_redo_does_the_same(box, code, named):
+    for name in ("a.csv", "c.csv"):
+        (box / name).write_text(f"mine: {name}")
+    (box.parent / "x.sh").write_text("printf old > $1; touch -t 202001010000 $1")
+    before, calls = tree_of(box), Calls(os=os)
+    calls.ask = lambda approval: Answer(allow=True)
+    calls(code)
+    if named:
+        (box / "c.csv").write_text("changed since")
+        before["a.csv"] = b"changed since"
+    after = tree_of(box)
+    for _ in range(3):
+        assert calls.rewind(force=True).not_restored.keys() <= named and tree_of(box) == before
+        calls.redo()
+        assert tree_of(box) == after
+
+
+@posix
+def test_a_moved_file_goes_back_also_when_its_folder_is_gone(box):
+    (box / "d/s").mkdir(parents=True)
+    (box / "d/s/c.csv").write_text("mine")
+    calls = Calls(os=os)
+    first = calls("os.system('cp -R d old')")
+    calls("os.rename('d/s/c.csv', 'old/s/c.csv')")
+    os.rename("d/s", "d9")
+    after = tree_of(box)
+    for _ in range(2):
+        assert not calls.rewind(first).not_restored
+        assert (box / "d/s/c.csv").read_text() == "mine" and not (box / "old").exists()
+        calls.redo()
+        assert tree_of(box) == after
+
+
+@pytest.mark.parametrize(
+    ("code", "apart"),
+    [
+        ("os.rename('a.csv', 'b.csv')", True),
+        ("os.rename('a.csv', 'b.csv')", False),
+        ("os.replace('a.csv', 'c.csv')", True),
+        ("os.replace('a.csv', 'c.csv')", False),
+    ],
+)
+@pytest.mark.parametrize("before", [True, False])
+def test_a_moved_file_that_a_command_changed_is_named_where_it_goes_back_to(box, code, apart, before):
+    for name in ("a.csv", "c.csv"):
+        (box / name).write_text("mine")
+    new = code[-7:-2]
+    (box.parent / "x.py").write_text(f"open('{'a.csv' if before else new}', 'w').write('worse')")
+    calls = Calls(os=os, sys=sys)
+    calls.ask = lambda approval: Answer(allow=True)
+    parts = [code, "os.system(sys.executable + ' ../x.py')"][:: -1 if before else 1]
+    first = min([calls(part) for part in (parts if apart else ["; ".join(parts)])])
+    for preview in (True, False):
+        assert "file a.csv" in calls.rewind(first, force=True, preview=preview).not_restored
+    assert (box / "a.csv").read_text() == "worse" and not (box / "b.csv").exists()
+    assert (box / "c.csv").read_text() == "mine"
+
+
+@posix
+@pytest.mark.parametrize(
+    "command",
+    ["mv results old; echo new > a.txt", "tar cf r results && rm -r results", "rm -r results; mv a.txt results"],
+)
+def test_a_full_disk_during_a_rewind_loses_nothing(box, monkeypatch, command):
+    results(box / "results")
+    (box / "a.txt").write_text("mine")
+    before, left = held(box), iter(())
+
+    def limited(real):
+        def write(*args, **more):
+            if next(left, None) is None:
+                raise OSError(28, "No space left on device")
+            return real(*args, **more)
+
+        return write
+
+    monkeypatch.setattr(U, "_clone", lambda src, dst: False)
+    monkeypatch.setattr("shutil.copyfile", limited(shutil.copyfile))
+    monkeypatch.setattr(os, "mkdir", limited(os.mkdir))
+    for writes in range(8):
+        calls, left = Shell(), iter(range(100))
+        calls(command)
+        mine, left = before & held(box), iter(range(writes))
+        report = calls.rewind()
+        assert mine <= held(box), report
+        left = iter(range(100))
+        calls.redo()
+        assert not calls.rewind().not_restored and held(box) == before
+
+
+@posix
+def test_a_file_that_was_there_before_the_call_and_came_from_elsewhere_stays(box, tmp_path):
+    (tmp_path / "mover.sh").write_text("mv ../theirs.csv $1; echo new > $2")
+    (tmp_path / "theirs.csv").write_text("mine")
+    os.utime(tmp_path / "theirs.csv", (1e9, 1e9))
+    calls = Shell()
+    calls("sh ../mover.sh a.csv b.csv")
+    assert calls.rewind().not_restored == {"file a.csv": U.KEPT_TEXT}
+    assert (box / "a.csv").read_text() == "mine" and not (box / "b.csv").exists()
+
+
+@posix
+def test_a_file_that_an_older_version_replaced_comes_back(box):
+    (box / "data.csv").write_text("a week of work")
+    before, calls = tree_of(box), Shell()
+    first = calls("cp data.csv data.bak")
+    calls("printf old > data.csv; touch -t 202001010000 data.csv")  # as `unzip -o` and `tar xf` do
+    after = tree_of(box)
+    for _ in range(2):
+        assert not calls.rewind(first).not_restored and tree_of(box) == before
+        calls.redo()
+        assert tree_of(box) == after
+
+
+@posix
+@pytest.mark.parametrize("command", ["ls . && sh ../other.sh", "sh ../other.sh $PWD $TMPDIR"])
+def test_what_another_program_saves_while_a_command_names_the_whole_project_stays(box, monkeypatch, command):
+    monkeypatch.setenv("PWD", str(box))
+    monkeypatch.setenv("TMPDIR", str(box.parent / "tmp"))
+    (box.parent / "other.sh").write_text("echo new > notes.md; echo new > ../tmp/theirs.txt; echo 1 > plot.txt")
+    for path in ("notes.md", "plot.txt", "../tmp/theirs.txt"):
+        (box / path).write_text("old")
+    calls = Shell()
+    calls(command + "; echo 2 > plot.txt")  # and this one is named
+    report = calls.rewind()
+    assert report.not_restored == {"file notes.md": KEPT.replace(CONFLICT_TEXT, U.WIDE_TEXT)}
+    assert (box / "notes.md").read_text() == "new\n" and (box / "plot.txt").read_text() == "old"
+    calls.redo()
+    assert not calls.rewind(force=True).not_restored and (box / "notes.md").read_text() == "old"
+    assert (box / "../tmp/theirs.txt").read_text() == "new\n"
+
+
+def test_a_new_case_of_a_name_is_taken_back_or_named(box):
+    (box / "Data.csv").write_text("mine")
+    if not (box / "data.csv").exists():
+        pytest.skip("this file system tells them apart")
+    calls = Shell()
+    Calls.__call__(calls, "import os; os.rename('Data.csv', 'data.csv')")
+    assert "data.csv" in os.listdir(box)
+    calls.rewind()
+    assert "Data.csv" in os.listdir(box) and (box / "Data.csv").read_text() == "mine"
+    calls("mv Data.csv data.csv")
+    assert calls.rewind().not_restored == {"file data.csv": "only the case of its name changed"}
+
+
+@pytest.mark.parametrize("apart", [False, True])
+@pytest.mark.parametrize("to", ["Data.csv", "data.csv"])
+def test_a_file_that_got_its_own_name_or_a_new_case_of_it_comes_back(box, to, apart):
+    (box / "Data.csv").write_text("mine, and long")
+    before, calls = tree_of(box), Calls(os=os)
+    if not (box / to).exists():
+        pytest.skip("this file system tells them apart")
+    code = [f"os.replace('Data.csv', './{to}')", f"open('{to}', 'w').write('new')"]
+    first = min([calls(part) for part in (code if apart else ["; ".join(code)])])
+    after = tree_of(box)
+    for _ in range(2):
+        assert not calls.rewind(first, preview=True).not_restored
+        assert not calls.rewind(first).not_restored and tree_of(box) == before
+        calls.redo()
+        assert tree_of(box) == after
+
+
+@posix
+@pytest.mark.parametrize(
+    "code",
+    [
+        "os.remove('Data.csv'); open('data.csv', 'w').write('new')",
+        "os.rename('Data.csv', 'old.csv'); open('data.csv', 'w').write('new')",
+        "os.system('rm Data.csv'); os.system('echo new > data.csv')",
+        "os.system('mv Data.csv old.csv'); os.system('mkdir data.csv; mv old.csv data.csv/')",
+    ],
+)
+def test_a_new_file_whose_name_differs_only_in_case_does_not_take_the_old_one_with_it(box, code):
+    """Where the system ignores case, both names are one place: the new file goes before the old one comes back."""
+    (box / "Data.csv").write_text("mine")
+    before, calls = tree_of(box), Calls(os=os)
+    calls(code)
+    after = tree_of(box)
+    for _ in range(2):
+        assert not calls.rewind().not_restored and tree_of(box) == before
+        assert not calls.redo().not_restored and tree_of(box) == after
+
+
+@posix
+def test_what_several_commands_of_one_call_did_is_put_back(box):
+    results(box / "results")
+    (box / "a.csv").write_text("a")
+    before, calls = tree_of(box), Calls()
+    calls("""import os, subprocess
+def sh(command): subprocess.run(command, shell=True, check=True)
+sh("mkdir out && mv results/*.csv out/")
+sh("mv out out2; tar czf out.tgz out2")
+sh("mv results rest")
+sh("mv rest/deep a.csv out2/")
+sh("rm -r out2 rest")""")
+    assert not calls.rewind().not_restored and tree_of(box) == before
+    calls.redo()
+    calls.rewind()
+    calls("""import os, subprocess
+os.rename('results', 'moved')
+subprocess.run('mv moved old; mv a.csv b.csv', shell=True, check=True)""")
+    calls.rewind()
+    assert before.items() <= tree_of(box).items()
+
+
+@pytest.fixture
+def twins(box):
+    """Files of one size and one time, as an archive unpacks them: only their content tells them apart."""
+    (box / "runs").mkdir()
+    for name, text in (("runs/1.npy", "one"), ("runs/2.npy", "two"), ("runs/3.npy", "six"), ("1.npy", "ten")):
+        (box / name).write_text(text)
+        os.utime(box / name, (1.6e9, 1.6e9))
+    with tarfile.open("new.tar", "w") as tar, zipfile.ZipFile("new.zip", "w") as archive:
+        tar.add("1.npy", "runs/1.npy")
+        archive.write("1.npy")
+    os.remove("1.npy")
+    return box
+
+
+REPLACED = [
+    "os.system('mv runs/2.npy runs/1.npy')",
+    "os.system('cp -p runs/2.npy runs/1.npy')",
+    "os.system('tar xf new.tar; ls runs')",
+    "os.system('mkdir t && cp -p runs/2.npy t/1.npy && rsync -ac t/ runs/')",
+    "os.system('cd runs && unzip -oq ../new.zip')",
+    "os.system('sed s/one/two/ runs/1.npy > t; touch -r runs/2.npy t; cat t > runs/1.npy; touch -r t runs/1.npy')",
+    "shutil.copy2('runs/2.npy', 'runs/1.npy')",
+    "os.replace('runs/2.npy', 'runs/1.npy')",
+    "open('runs/1.npy', 'w').write('two'); os.utime('runs/1.npy', (1.6e9, 1.6e9))",
+]
+
+
+@pytest.mark.parametrize("calls", [1, 2])
+@pytest.mark.parametrize("code", REPLACED)
+def test_a_file_that_another_of_its_size_and_time_replaced_comes_back(twins, code, calls):
+    commands = ("rsync", "unzip", "os.system") if os.name == "nt" else ("rsync", "unzip")
+    if any(program in code and not shutil.which(program) for program in commands):
+        pytest.skip("the program is not there")
+    run, before = Calls(os=os, shutil=shutil), tree_of(twins)
+    first = run("shutil.copy2('runs/3.npy', 'runs/1.npy')") if calls == 2 else 1
+    run(code)
+    changed = tree_of(twins)
+    assert changed != before and run.notes == []
+    for _ in range(2):
+        assert not run.rewind(first, preview=True).not_restored
+        assert not run.rewind(first).not_restored and tree_of(twins) == before
+        assert not run.redo().not_restored and tree_of(twins) == changed
+
+
+@posix
+@pytest.mark.parametrize(
+    "then",
+    [
+        "pass",
+        "open('runs/1.npy', 'a').write('more')",
+        "os.system('true runs; rm -f x')",
+    ],
+)
+def test_a_file_without_a_copy_that_another_of_its_size_and_time_replaced_is_named(twins, then):
+    for name in ("a.db", "b.db"):
+        (twins / name).write_text(name)
+        os.utime(name, (1.6e9, 1.6e9))
+    (twins.parent / "x.py").write_text("import os; os.replace('runs/2.npy', 'runs/1.npy')")
+    calls = Calls(os=os)
+    calls.ask = lambda approval: Answer(allow=True)
+    calls(f"os.system('mv b.db a.db; {sys.executable} ../x.py'); {then}")  # no word says what the script replaces
+    named = {"a.db", "b.db", "runs/1.npy", "runs/2.npy"}
+    assert {note.split()[1] for note in calls.notes} == named
+    assert {f"file {name}" for name in named} <= calls.rewind().not_restored.keys()
+
+
+@posix
+def test_what_leaves_a_file_without_a_copy_as_it_is_is_no_change(box):
+    for name in (".env", "app.sqlite"):
+        (box / name).write_text("KEY=1")
+        os.chmod(box / name, 0o600)
+    calls = Calls(os=os)
+    calls.ask = lambda approval: Answer(allow=True)
+    first = calls("open('out.csv', 'w').write('1')")
+    calls("os.system('chmod 600 .env; chmod -R u+w .; ln app.sqlite x; ln .env y; rm x y')")
+    assert calls.notes == [] and not calls.rewind(first).not_restored and not (box / "out.csv").exists()
+
+
+def test_a_change_at_once_shows_also_where_the_clock_has_steps(box, monkeypatch):
+    look, step = U._look, 5 * 10**6
+    monkeypatch.setattr(U, "_look", lambda path: (*(x := look(path))[:4], *(y // step * step for y in x[4:])))
+    for _ in range(20):
+        (box / "a.csv").write_text("old")
+        os.utime("a.csv", (1.6e9, 1.6e9))
+        journal = U.Journal(lambda: box / "kept", None, 10**6)
+        journal.save(str(box / "a.csv"))
+        with open("a.csv", "r+") as file:
+            file.write("new")
+        os.utime("a.csv", (1.6e9, 1.6e9))
+        journal.finish()
+        assert [e.kind for e in journal.entries] == ["file"]
+
+
+@posix
+def test_a_file_that_only_looks_changed_is_no_change(twins, monkeypatch):
+    """Time of change and inode also move with a link, and some systems make up a new inode each time."""
+    look, sizes, same = U._look, [], U.filecmp.cmp
+    monkeypatch.setattr(
+        U, "_look", lambda p: (*look(p)[:3], *(next(count) if i == 0 else x for i, x in enumerate(look(p)[3:])))
+    )
+    monkeypatch.setattr(U.filecmp, "cmp", lambda a, b, **how: sizes.append(os.path.getsize(a)) or same(a, b, **how))
+    (twins / ".env").write_text("KEY=1")
+    calls = Calls(os=os)
+    calls.ask = lambda approval: Answer(allow=True)
+    calls("os.system('ln runs/1.npy x; rm x; cat .env runs/2.npy new.tar; true')")
+    assert calls.notes == [] and calls.undo.list() == []
+    size = os.path.getsize("new.tar")
+    setting("undo.capture_max", size + 3)
+    monkeypatch.setattr(U, "_clone", lambda src, dst: bool(shutil.copyfile(src, dst)))
+    sizes.clear()
+    calls("os.system('rm -f x; true runs/1.npy new.tar runs/2.npy new.zip')")  # what is compared has a limit
+    before = tree_of(twins)
+    assert size in sizes and sum(sizes) <= size + 3
+    assert not calls.rewind().not_restored and tree_of(twins) == before
+
+
+@posix
+def test_a_move_is_undone_also_when_a_command_then_names_the_whole_project(box, tmp_path):
+    results(box / "results")
+    (tmp_path / "theirs.csv").write_text("theirs")
+    before, calls = tree_of(box), Calls(os=os)
+    calls.ask = lambda approval: Answer(allow=True)
+    calls(f"""os.system('rm -f x; true ../theirs.csv')
+os.rename('results/fit.csv', 'new.csv')
+os.system('cd {box} && ls')
+os.system('rm -f x; true ../theirs.csv')""")
+    assert calls.undo.list()[0]["files"] == ["new.csv"]
+    report = calls.rewind()
+    assert not report.not_restored and tree_of(box) == before
+    assert report.restored["file new.csv"].startswith("moved back to ") and len(report.restored) == 1
+
+
+@posix
+def test_what_a_command_made_in_a_folder_goes_after_the_folder_was_moved(box):
+    results(box / "results")
+    before, calls = tree_of(box), Calls(os=os)
+    calls(
+        "os.system('cp results/fit.csv results/new.csv; false && cp x results/other.csv')\nos.rename('results', 'old')"
+    )
+    report = calls.rewind()
+    assert not report.not_restored and tree_of(box) == before and "other.csv" not in str(report)
+
+
+def test_a_folder_that_the_write_tool_makes_goes_too(box):
+    results(box / "results")
+    before, calls = tree_of(box), Calls()
+    first = calls("import os; os.rename('results', 'old')")
+    calls.undo.before(calls.ns, None, label="write results/new/a.md", turn=2)
+    calls.undo.save_file(box / "results/new/a.md")
+    (box / "results/new").mkdir(parents=True)
+    (box / "results/new/a.md").write_text("new")
+    calls.undo.after(calls.ns)
+    after = tree_of(box)
+    assert not calls.rewind(first).not_restored and tree_of(box) == before
+    assert not calls.redo().not_restored and tree_of(box) == after
+
+
+@posix
+@pytest.mark.parametrize("later", ["results", "results/fit.csv", "r2.csv"])
+@pytest.mark.parametrize("where", [".", "../away"])
+def test_what_a_command_moved_beyond_the_limit_is_not_forgotten(box, tmp_path, monkeypatch, where, later):
+    """Also when the next command of the call names it: it was there before."""
+    monkeypatch.setattr(U, "NAMED_MAX", 1)
+    monkeypatch.setattr(U, "iglob", lambda *args, **more: iter(sorted(glob.iglob(*args, **more))))
+    (box / where).mkdir(exist_ok=True)
+    (box / where / "r1.csv").write_text("the first")
+    if later == "r2.csv":
+        (box / where / later).write_text("mine")
+    else:
+        results(box / where / "results")
+    before, calls = held(tmp_path), Shell()
+    Calls.__call__(
+        calls,
+        f"""import subprocess
+subprocess.run('mkdir {box}/t && mv r* {box}/t/', shell=True, cwd='{where}')
+subprocess.run('mv {later} old', shell=True, capture_output=True, cwd='{where}')""",
+    )
+    assert not (box / where / later).exists()
+    report = calls.rewind(confirm=lambda path: True)
+    assert before <= held(tmp_path) and U.KEPT_TEXT in report.not_restored.values(), report
+
+
+@posix
+def test_a_file_that_a_command_changed_unseen_is_not_taken_for_the_old_one_later(box):
+    results(box / "results")
+    (box.parent / "clean.py").write_text("open('results/fit.csv', 'w').write('worse')")
+    calls = Calls(sys=sys)
+    calls("""import subprocess
+subprocess.run([sys.executable, '../clean.py'])
+subprocess.run(['mv', 'results', 'old'])""")
+    report = calls.rewind()
+    assert report.not_restored["file results/fit.csv"] == "it was changed by a command or compiled code"
+    assert report.not_restored["file old/fit.csv"] == U.KEPT_TEXT and (box / "results/deep/b.csv").exists()
+
+
+@posix
+@pytest.mark.parametrize(
+    ("script", "then", "left"),
+    [
+        ("os.remove('a.csv')", "open('a.csv', 'w').write('new')", "new"),
+        ("open('a.csv', 'w').write('worse')", "open('a.csv', 'w').write('new')", "worse"),
+        ("open('b.csv', 'w').write('1')", "open('b.csv', 'w').write('2')", "1"),
+        # a new file with an old time
+        ("shutil.copy2('a.csv', 'b.csv')", "os.system('rm -f x; true b.csv')", "mine"),
+        ("shutil.copy2('a.csv', 'b.csv')", "os.rename('c.csv', 'd.csv'); os.system('echo worse > b.csv')", "mine"),
+    ],
+)
+def test_what_a_command_did_unseen_is_named_also_when_the_call_then_names_the_file(box, script, then, left):
+    for name in ("a.csv", "c.csv"):
+        (box / name).write_text("mine")
+        os.utime(box / name, (1e9, 1e9))
+    (box.parent / "script.py").write_text(f"import os, shutil; {script}")
+    calls = Calls(os=os, sys=sys)
+    calls.ask = lambda approval: Answer(allow=True)
+    calls(f"os.system(sys.executable + ' ../script.py'); {then}")
+    name = "b.csv" if "b.csv" in script else "a.csv"
+    why = U.APPEARED_TEXT if name == "b.csv" else "it was changed by a command or compiled code"
+    what = "created" if name == "b.csv" else "changed"
+    assert calls.notes[0] == f"note: {name} was {what} without an undo copy ({why})."
+    after = tree_of(box)
+    for _ in range(2):
+        report = calls.rewind()
+        assert report.not_restored == {f"file {name}": why} and (box / name).read_text() == left, report
+        calls.redo()
+        assert tree_of(box) == after
+
+
+@posix
+@pytest.mark.parametrize(
+    ("code", "named"),
+    [
+        ("run('d/a.csv'); os.replace('c.csv', 'd/a.csv')", ["d/a.csv"]),
+        ("run('d/a.csv'); os.rename('d', 'e')", ["e/a.csv"]),
+        ("run('d/new.csv'); os.rename('d', 'e')", ["e/new.csv"]),
+        ("os.rename('d', 'e'); run('e/a.csv')", ["e/a.csv"]),
+        ("os.rename('d/a.csv', 'b.csv'); run('b.csv')", ["b.csv", "d/a.csv"]),
+        ("os.rename('d/a.csv', 'b.csv'); run('b.csv'); open('b.csv', 'w').write('new')", ["b.csv", "d/a.csv"]),
+        ("run(); os.rename('d', 'e'); os.rename('e/a.csv', 'd'); run('d')", ["d", "e/a.csv"]),
+        ("run(); os.rename('d', '../elsewhere'); os.rename('../theirs', 'd')", []),
+        ("open('d/b.csv', 'w').write('new'); run(); os.rename('d', 'e'); os.rename('e/b.csv', 'b.csv')", []),
+    ],
+)
+def test_what_a_command_did_unseen_is_named_also_where_python_moves_files(box, code, named):
+    for name in ("project/d", "theirs"):
+        (box.parent / name).mkdir()
+        (box.parent / name / "a.csv").write_text("mine")
+    (box / "c.csv").write_text("also mine")
+    (box.parent / "script.py").write_text("import sys; [open(x[:-1], 'w').write('worse') for x in sys.argv[1:]]")
+    before, calls = tree_of(box.parent), Calls(os=os, sys=sys)
+    calls.ask = lambda approval: Answer(allow=True)
+    calls("run = lambda *names: os.system(' '.join([sys.executable, '../script.py', *(name + '_' for name in names)]))")
+    first = calls(code)
+    after = tree_of(box.parent)
+    for _ in range(2):
+        report = calls.rewind(first, confirm=lambda path: True)
+        assert sorted(report.not_restored) == [f"file {name}" for name in named]
+        left = {name for name, text in tree_of(box.parent).items() if before.get(name) != text}
+        assert len(left) == bool(named) and before.keys() <= tree_of(box.parent).keys()
+        calls.redo()
+        assert tree_of(box.parent) == after
+
+
+@posix
+def test_a_copy_stays_when_a_later_command_may_have_deleted_the_original(box, monkeypatch):
+    monkeypatch.setenv("TMPDIR", str(box.parent / "tmp"))
+    (box.parent / "tmp/x.log").write_text("theirs")
+    calls = Shell()
+    first = calls("cp $TMPDIR/x.log backup.csv")
+    calls("find $TMPDIR -name 'x*' -delete")
+    assert calls.rewind(first).not_restored == {"file backup.csv": U.KEPT_TEXT} and b"theirs" in held(box)
+
+
+@posix
+@pytest.mark.parametrize(
+    ("code", "copy"),
+    [
+        ("os.system('cp data/a.csv a.bak; echo new > data/a.csv')", "a.bak"),
+        ("os.system('cat data/a.csv > old.csv; sed s/the/my/ old.csv > data/a.csv')", "old.csv"),
+        ("os.system('cp -R data data.bak; echo new > data/a.csv')", "data.bak/a.csv"),
+        ("os.system('cp data/a.csv theirs.csv; echo new > data/a.csv')", "theirs.csv"),
+        ("shutil.copy('data/a.csv', 'a.bak'); open('data/a.csv', 'w').write('new')", "a.bak"),
+    ],
+)
+def test_a_copy_of_a_file_that_the_person_went_on_with_stays(box, code, copy):
+    (box / "data").mkdir()
+    for name, text in (("data/a.csv", "the old text"), ("data/b.csv", "other"), ("theirs.csv", "more")):
+        (box / name).write_text(text)
+    before, calls = tree_of(box), Calls(os=os, shutil=shutil)
+    calls(f"{code}; open('data/b.csv', 'w').write('new'); open('new.csv', 'w').write('new')")
+    with open("data/a.csv", "a") as file:
+        file.write("and mine")
+    for preview in (True, False):
+        report = calls.rewind(preview=preview)
+        kept = {name for name, why in report.not_restored.items() if why == U.KEPT_TEXT}
+        assert "file data/a.csv" in report.not_restored and f"file {copy}" in kept
+    assert (box / copy).read_text() == "the old text" and (box / "data/b.csv").read_text() == "other"
+    assert not (box / "new.csv").exists()
+    calls.redo()
+    assert not calls.rewind(force=True).not_restored and tree_of(box) == before
+
+
+@posix
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo 1 > new.csv 2> /dev/null",
+        "ls . > new.csv; cd results",
+        "echo '3 / 4' '~ x' > new.csv",
+        "cp -r results new.csv",
+        "cd results && echo 1 > new.csv",
+        "cd results && echo 1 > new.csv && cd ..",
+        "cd results/deep && cp b.csv ../..",
+        "rm results/last",
+        "rm results/last && ln -s deep results/last",
+        "cp results/fit.csv new.csv && touch -t 202001010000 new.csv",  # rsync and tar also keep whole seconds only
+        # it only looks at a folder above the project, or at the temporary one, and takes nothing away
+        "ls .. > new.csv",
+        "ls $TMPDIR; echo 1 > new.csv",
+        "cd $TMPDIR && echo 1 > $OLDPWD/new.csv",
+        "mkdir out && (ls ..; find $TMPDIR -name '*.log') | sort > out/list.txt",
+    ],
+)
+def test_nothing_else_keeps_what_a_command_made(box, command, monkeypatch):
+    monkeypatch.setenv("TMPDIR", str(box.parent / "tmp"))
+    monkeypatch.setattr(U, "NAMED_MAX", 6)
+    results(box / "results")
+    os.utime(box / "results/fit.csv", (time.mktime((2020, 1, 1, 0, 0, 0, 0, 0, -1)) + 0.5,) * 2)
+    before, calls = tree_of(box), Shell()
+    calls(command)
+    assert calls.notes == [] and not calls.rewind().not_restored and tree_of(box) == before
+
+
+@pytest.mark.parametrize("number", [1, 2])
+@pytest.mark.parametrize(
+    "code",
+    [
+        ["shutil.move('a.txt', tmp + '/p')", "shutil.move(tmp + '/p', 'c.txt')"],
+        ["shutil.move('a.txt', tmp + '/p')", "os.remove(tmp + '/p')"],
+        ["shutil.move('d', tmp + '/p')", "shutil.rmtree(tmp + '/p')"],
+        ["t = tempfile.TemporaryDirectory(); shutil.move('a.txt', t.name)", "t.cleanup()"],
+    ],
+)
+def test_a_file_of_the_person_stays_theirs_in_the_temporary_folder(box, tmp_path, code, number):
+    """What the call made there is nobody's business, but not what it moved there."""
+    (box / "d").mkdir()
+    for name in ("a.txt", "d/b.txt"):
+        (box / name).write_text("mine")
+    before, calls = tree_of(box), Calls(os=os, shutil=shutil, tempfile=tempfile, tmp=str(tmp_path / "tmp"))
+    first = min([calls(part) for part in (code if number == 2 else ["; ".join(code)])])
+    after = tree_of(box)
+    for _ in range(2):
+        report = calls.rewind(first)
+        assert not report.not_restored and tree_of(box) == before, report
+        calls.redo()
+        assert tree_of(box) == after
+
+
+@posix
+def test_a_comment_in_the_text_of_a_shell_hides_nothing_from_undo(box):
+    results(box / "results")
+    before, calls = tree_of(box), Shell()
+    calls("bash -c '\n# clean up\nrm -r results\n'")
+    assert not (box / "results").exists()
+    assert not calls.rewind().not_restored and tree_of(box) == before
+
+
+@posix
+def test_a_program_of_the_project_with_the_name_of_a_reading_one_is_watched(box):
+    """As with any script, what it changed is named. It is not taken for one that only looks."""
+    (box / "date").write_text("#!/bin/sh\necho gone > keep.csv\n")
+    (box / "date").chmod(0o755)
+    (box / "keep.csv").write_text("mine")
+    calls = Shell()
+    calls("./date")
+    assert "file keep.csv" in calls.rewind().not_restored
+
+
+@posix
+@pytest.mark.parametrize("delete", ["; find $TMPDIR -name 'x*' -delete", " && sort -o $TMPDIR/x.log /dev/null"])
+@pytest.mark.parametrize("calls", [1, 2])
+def test_what_a_command_made_of_a_folder_it_only_names_stays(box, monkeypatch, delete, calls):
+    """The first program only looks, and tells another one what to take."""
+    monkeypatch.setenv("TMPDIR", str(box.parent / "tmp"))
+    (box.parent / "tmp/x.log").write_text("theirs")
+    run, make = Shell(), "find $TMPDIR -name 'x*' | xargs tar czf logs.tgz"
+    first = run(make + delete * (calls == 1))
+    if calls == 2:
+        run(f"true{delete}")
+    assert b"theirs" not in held(box.parent / "tmp")
+    run.rewind(first)
+    assert b"theirs" in held(box)
+
+
+@posix
+@pytest.mark.parametrize(
+    ("change", "stays"),
+    [
+        ("sh ../clean.sh", True),
+        ("f=$(ls raw/de*/fit.csv); echo worse > $f", True),
+        ("echo worse > `ls raw/deep/*.csv`", True),
+        ("ls -l . > list.txt", False),
+        ("true", False),
+    ],
+)
+def test_a_backup_stays_when_a_change_of_the_file_could_not_be_seen(box, monkeypatch, change, stays):
+    monkeypatch.setattr(U, "SCAN_MAX", 10)
+    (box / "raw/deep").mkdir(parents=True)
+    for i in range(12):
+        (box / f"raw/{i}").touch()
+    (box / "raw/deep/fit.csv").write_text("the only copy")
+    (box.parent / "clean.sh").write_text("for f in raw/de*/fit.csv; do echo worse > $f; done")
+    calls = Shell()
+    first = Calls.__call__(calls, "import shutil; shutil.copy('raw/deep/fit.csv', 'backup.csv')")
+    calls(change)
+    for force in (False, True):
+        report = calls.rewind(first, force=force)
+        assert report.not_restored == ({"file backup.csv": U.KEPT_TEXT} if stays else {})
+        assert b"the only copy" in held(box) and (box / "backup.csv").exists() is stays
+        assert not (box / "list.txt").exists()
+        calls.redo()
+
+
+@posix
+def test_the_files_of_the_session_are_not_put_back(box):
+    folder = box / ".pyptr/sessions"
+    folder.mkdir(parents=True)
+    (folder / "s1.jsonl").write_text("one line\n")
+    calls = Shell()
+    calls("cp -r .pyptr copy; echo 'another line' >> .pyptr/sessions/s1.jsonl")
+    calls.rewind()
+    assert (folder / "s1.jsonl").read_text() == "one line\nanother line\n" and not (box / "copy").exists()
+
+
+def test_what_undo_keeps_of_a_folder_is_limited(box, monkeypatch):
+    monkeypatch.setattr(U, "NAMED_MAX", 20)
+    for n in range(30):
+        (box / f"many/{n}").mkdir(parents=True)
+        (box / f"many/{n}/f").touch()
+    (box / "one.txt").write_text("old")
+    read, scandir = [], os.scandir
+    files = U.Journal(lambda: box.parent / "kept", str(box), 1000)
+    files.scan = {}  # the list of the project has a limit of its own
+    monkeypatch.setattr(os, "scandir", lambda path: read.append(path) or scandir(path))
+    files.watch([("many", str(box)), ("many/*", str(box)), ("one.txt", str(box))])
+    read = [path for path in read if str(path).startswith(str(box))]  # not what cleans up after other tests
+    assert len(files.entries) <= 20 + 31 + 1 and len(read) < 60, "no more is read than is kept"
+    assert files.seen[str(box / "one.txt")].kind == "file"
+
+
 def test_undo_never_removes_a_file_somebody_else_made(box):
     def user_saves():
         with unseen():
@@ -968,7 +2013,7 @@ def test_undo_never_removes_a_file_somebody_else_made(box):
 
 def test_calls_that_start_nothing_never_list_the_project(monkeypatch):
     listed = []
-    monkeypatch.setattr(U, "_inventory", lambda root: listed.append(root) or {})
+    monkeypatch.setattr(U, "_inventory", lambda root: listed.append(root) or ({}, True))
     calls = Calls(sys=sys)
     calls("open('a', 'w').close(); x = 1")
     assert not listed
@@ -1392,7 +2437,8 @@ def test_a_list_of_the_project_is_limited_in_one_folder_too(box, monkeypatch):
     monkeypatch.setattr(U, "SCAN_MAX", 10)
     for i in range(40):
         (box / f"f{i}").touch()
-    assert len(U._inventory(box)) <= 11
+    found, whole = U._inventory(box)
+    assert len(found) <= 11 and not whole and U._inventory(None) == ({}, False)
 
 
 def test_a_file_is_changed_also_when_its_copy_cannot_be_stored(box, monkeypatch):
@@ -1433,10 +2479,11 @@ def test_force_puts_back_what_changed_since(box):
 
 def test_a_preview_tells_what_a_rewind_does(box):
     (box / "a.txt").write_text("old")
-    calls = Calls(x=1, y=[1])
+    (box / "c.txt").write_text("mine")
+    calls = Calls(x=1, y=[1], os=os)
     first = calls("x = 2\ny.append(2)\nz = 1\nopen('a.txt','w').write('new')\nopen('b.txt','w').close()")
     calls("x = 3\ny.append(3)\nopen('a.txt','w').write('newer')")
-    calls("w = 1")
+    calls("w = 1; os.rename('c.txt', 'd.txt')")
     calls.ns["w"] = 2
     ns = dict(calls.ns)
     told = calls.rewind(first, preview=True)
@@ -1445,6 +2492,7 @@ def test_a_preview_tells_what_a_rewind_does(box):
     assert told.not_restored == {"object w": TOLD} and did.not_restored == {"object w": KEPT}
     assert told.checkpoints == did.checkpoints and told.restored.keys() == did.restored.keys()
     assert told.restored["object z"] == "would be removed" and told.restored["file a.txt"] == "would be restored"
+    assert told.restored["file d.txt"] == f"would be {did.restored['file d.txt']}"
     assert calls.ns["y"] == [1] and (box / "a.txt").read_text() == "old" and not (box / "b.txt").exists()
 
 
@@ -1600,6 +2648,20 @@ def test_a_file_that_a_killed_process_renamed_is_moved_back(box, tmp_path):
     later.redo()
     assert not later.rewind(force=True).not_restored
     assert (box / "a").read_text() == "mine" and not (box / "b").exists()
+
+
+def test_a_file_that_a_killed_process_replaced_by_one_of_its_size_and_time_comes_back(box, tmp_path):
+    for name in ("one", "two", "six"):
+        (box / name).write_text(name)
+        os.utime(box / name, (1.6e9, 1.6e9))
+    calls = Calls(tmp_path / "undo/s1")
+    calls.undo.before(calls.ns, "", label="", turn=1)
+    for name in ("one", "six"):
+        calls.undo.save_file(box / name)
+    shutil.copy2("two", "one")  # and nothing comes after it
+    later = Calls(tmp_path / "undo/s1")
+    assert later.undo.list()[0]["files"] == ["one"]
+    assert not later.rewind(force=True).not_restored and (box / "one").read_text() == "one"
 
 
 def test_the_list_of_a_running_call_goes_when_it_ends(box, tmp_path):

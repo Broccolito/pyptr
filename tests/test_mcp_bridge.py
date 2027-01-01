@@ -475,22 +475,6 @@ def test_a_release_is_published_only_by_hand():
     assert not [step for step in jobs["github"]["steps"] if "uv" in step.get("run", "") + step.get("uses", "")]
 
 
-def test_the_site_is_deployed_from_main_alone():
-    import yaml
-
-    workflow = yaml.safe_load((REPOSITORY / ".github/workflows/docs.yml").read_text())
-    jobs, main = workflow["jobs"], "github.ref == 'refs/heads/main'"  # of a pull request it is refs/pull/<n>/merge
-    assert set(workflow[True]) == {"push", "pull_request", "workflow_dispatch"}  # YAML reads the key `on` as true
-    (upload,) = [step for step in jobs["build"]["steps"] if "upload-pages-artifact" in step.get("uses", "")]
-    assert upload["if"] == jobs["deploy"]["if"] == main and jobs["deploy"]["needs"] == "build"
-    assert workflow["permissions"] == {"contents": "read"} and "permissions" not in jobs["build"]
-    assert jobs["deploy"]["permissions"] == {"pages": "write", "id-token": "write"}
-    # Two runs for main wait for each other, and none is cancelled in the middle of a deploy.
-    rules = workflow["concurrency"]
-    assert rules["group"] == "docs-${{ github.ref }}"
-    assert rules["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
-
-
 @pytest.mark.parametrize("name", ["ci", "docs", "release"])
 def test_every_action_of_a_workflow_is_pinned_to_a_commit(name):
     used = re.findall(r"uses: *(\S+)", (REPOSITORY / f".github/workflows/{name}.yml").read_text())

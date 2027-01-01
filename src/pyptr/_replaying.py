@@ -353,7 +353,7 @@ def _index(cells: list[Cell]) -> _Index:
         turn.cells.append(cell["id"])
         if noted.get("undone"):  # with its answer, a call that stayed is gone too
             turn.undone, turn.answer = True, None
-        elif cell["cell_type"] == "code" and kind == "code":
+        elif cell["cell_type"] == "code" and kind == "code" and not ("by" in noted and turn.noted.get("undone")):
             output = _notebook.printed(cell)
             step = {"source": cell["source"], "failed": failed(cell), "output": output, "value": noted.get("value")}
             turn.steps.append(step)
@@ -520,7 +520,7 @@ def _step(session: Session, ui: UI, step: dict[str, Any], recording: Recording) 
     _show(session, ui, "tool_end", id=call.id, name="python", result=now, elapsed=result.elapsed, refused=False)
     session._names.update(result.changes.added, result.changes.modified)
     said = session.messages.pop().content if session.messages[-1].role == "assistant" else []
-    output = [Text(step["output"] or "[no output]")]
+    output = [Text((step["output"] or "[no output]") + "\n[Error; side effects may have occurred.]" * step["failed"])]
     session.messages += [
         Message("assistant", [*said, call], stop_reason="tool_use"),
         Message("tool", [*output], tool_call_id=call.id, tool_name="python", is_error=step["failed"]),
@@ -643,7 +643,7 @@ def _replay_recording(
     for cell in cells:
         noted, turn = about(cell), owner.get(cell["id"])
         kind, above = noted.get("kind"), str(noted.get("parent", ""))
-        if kind == "prompt" and noted.get("turn", 0) > upto:
+        if kind == "prompt" and not noted.get("undone") and noted.get("turn", 0) > upto:  # an undone one is no turn
             break
         if ID.fullmatch(above):  # a fork: what it was forked from may be in a file of its own
             if all(about(other).get("session") != above for other in cells):

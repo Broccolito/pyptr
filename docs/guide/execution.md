@@ -331,7 +331,8 @@ Ctrl-C stops the model or the code, whichever is running. The stop button of a n
 first](jupyter.md#pause-steer-or-stop) and lets you continue, steer or stop. A stop waits until a hook or the
 display has finished with a piece of output; a second Ctrl-C does not wait. After a stop the session is `aborted`
 and `KeyboardInterrupt` reaches your code. Names that were already assigned stay, the call can be undone, and
-`pyptr.last()` returns the session, which you can call again to go on.
+`pyptr.last()` returns the session, which you can call again to go on. Shown or printed, it begins with a line that says
+how the turn ended; an answer below that line is from an earlier turn.
 
 `timeout=60` limits each piece of agent code to 60 seconds. Without it there is no limit while you are there
 to press Ctrl-C, and one hour when nobody is. Code that takes longer belongs in a program of its own, which
@@ -357,11 +358,13 @@ object done: would be removed
 [21.0, 22.8, 18.7, 14.3, 13.3] False
 ```
 
-`session.redo()` takes the rewind back. A change you made after the call is a conflict: the report names it
-and your version stays, unless you pass `force=True`. This holds for objects that the call made, too. A change deep
-inside such a new object, such as in a dict within a dict, is not noticed. After a rewind that left something, call
-`session.redo()` first and then `session.rewind(force=True)`. When Python was killed during a call, the resumed session
-still has the old content of its files: `session.rewind(-1, force=True)` puts it back.
+`session.redo()` takes the rewind back. A change you made after the call is a conflict: the report names it and your
+version stays, unless you pass `force=True`. This holds for objects that the call made, too. A change deep inside such a
+new object, such as in a dict within a dict, is not noticed. Of a large one, such as a column above 1 MB or a list of
+more than 1,000 items, only a sample is compared, so one changed value can be missed: the report says so, and
+`session.redo()` brings that version back. Of a file, only the size, the time and the mode are compared. After a rewind
+that left something, call `session.redo()` first and then `session.rewind(force=True)`. When Python was killed during a
+call, the resumed session still has the old content of its files: `session.rewind(-1, force=True)` puts it back.
 
 In a function, `rewind()` and `redo()` also change the function's variables when that function calls them. A variable
 that the agent gave its first value cannot be removed, and the report says so.
@@ -376,12 +379,34 @@ not cover the following, and the report or the approval question names the ones 
   a file that was read stays moved on, and the report may not name it;
 - new files that appeared in the project while a command or compiled code ran, unless the command names them or they are
   in a folder that the call made: they are named and not removed, because another program may have made them;
-- rows changed in an existing database, files that may hold secrets, and files changed by a command in a project of
-  more than 5,000 files;
+- new files that Python code makes in the temporary folder or in a cache folder such as `~/.cache`: they stay, and the
+  report does not name them;
+- an existing database file that is changed, or that a command deletes or moves, and files that may hold secrets: they
+  are not put back;
+- the other names of a file that has several (hard links): when the code writes through one name, the old content does
+  not come back under the others, and the report may not name them;
+- files that a command changes without naming them or their folder (the home folder and the temporary folder do not
+  count), and what comes after the first 1,000 files of the folders that it names; the report may not name them in a
+  project of more than 5,000 files, nor, as with a database, when the new content has the size and the time of the old;
 - files that compiled code (Polars, PyArrow, DuckDB, HDF5) or another program writes outside the project, unless their path
   stands in the code of the call; the report does not name them;
 - environment variables, package options and the random state;
 - what happened outside: a request that was sent, a commit that was pushed, a program that runs.
+
+A rewind does not delete what may be the only copy of a file. When a call lost a file that undo cannot put back, the
+files that this call and earlier ones made stay, also with `force=True`, and so do those they wrote over with what may
+be its content. When a file stays because you changed it after the call, a file that the call made or wrote over, and
+that only now has its old size, stays too; an archive of it, or a copy that an earlier call made, is not recognized. The
+new files of a call and of earlier calls also stay when undo cannot tell whether a file was lost: after a command that
+names the home folder, the temporary folder, a folder above the project (as `cd .. && make` does) or more than 1,000
+files outside it, and after any command or compiled code in a project of more than 5,000 files or in a session without a
+project, such as one started in the home folder. A command that only looks, such as `ls .. > files.txt`, takes nothing
+away and does not count. A new file that is older than the call stays too, because it came from elsewhere. The report
+says `kept` for each of them: look into it, then move or delete it yourself.
+
+A folder that a command names is put back as it was, also where another program changed a file in it during the call. A
+command that only names the whole project, such as `ruff format .`, is different: the files that it changed stay, and
+`session.redo()` and then `session.rewind(force=True)` puts them back.
 
 Undo holds a reference to the arrays that a call may change, so NumPy refuses `a.resize(n)` in agent code.
 `a.resize(n, refcheck=False)` and `np.resize(a, n)` work.
@@ -454,6 +479,7 @@ nothing, and an update of a display handle replaces the earlier output. See [Jup
   one, and undo holds the old content of what changed.
 - **Some calls get a little slower.** After the agent has run code once, Python reports some operations to pyptr
   until the process ends. That costs about 0.1 microseconds each; `copy.deepcopy()` of many small objects can take
-  twice as long.
+  twice as long. A command that may change files and names a folder, such as `pytest -q tests`, first copies up to 1,000
+  of its files for undo: about a third of a second for 1,000 files.
 - **A fork of the process** (`os.fork()`) inside agent code goes on as a second copy of your Python session, as it
   would in your own code.

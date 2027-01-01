@@ -671,6 +671,7 @@ def _listed(tool: Tool) -> dict[str, Any]:
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 128  # of many calls at the same time, Python's 5 places can lose some
 
     def __init__(self, port: int, target: Target) -> None:
         self.target, self.token, self.stopped = target, secrets.token_hex(24), False
