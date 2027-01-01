@@ -77,6 +77,8 @@ Some details that the table leaves out:
 - In `plan` mode an allow rule can open more files for reading, and nothing else.
 - `auto` does not ask before `git push`, before it installs a package, or before it deletes a data folder of the
   project. Where that matters, say so once: `pyptr.permissions(ask="sh(git push*)")`.
+- In `auto` the agent's code can also stop, without a question, the sessions, programs and apps that you started in the
+  background of this Python process: `pyptr.jobs(kill=True)` stops them all.
 - A file outside the project that this run made itself can be deleted without a question.
 - The project is the nearest folder upwards that holds `pyproject.toml`, `.git` or `.pyptr`, or else the working
   folder. A marker that another user put into a folder everybody may write, such as `/tmp`, does not count.
