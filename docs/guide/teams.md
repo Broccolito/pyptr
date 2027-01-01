@@ -334,7 +334,7 @@ The events of a tool call come together when the call has ended. To hear them at
 `run=False` and listen with `session.on("tool_start", fn)` and `session.on("tool_output", fn)`.
 
 While an answer streams, a stretch of more than 4,096 letters, digits and ASCII signs without a space or line break is
-shown as `[...]`, because a key could be in it. `session.text` has the whole answer, with secrets replaced.
+shown as `[...]`, because a key could be in it. `session.text` has the whole answer as the model wrote it.
 
 ## Background work
 

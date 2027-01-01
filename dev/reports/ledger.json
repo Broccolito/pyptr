@@ -336,6 +336,70 @@
   "source": "recheck:chat, 31 Dec 2026"
  },
  {
+  "title": "A server whose setup failed is saved and then listed as ready",
+  "where": "src/pyptr/_setup.py, the setup of a server of one's own (_installed, about line 647, raises after the address was stored)",
+  "severity": "nice",
+  "evidence": "With a server on 127.0.0.1 that answers 401 without a key: `pyptr setup lab --url http://127.0.0.1:PORT/v1 --ack` prints 'lab did not list its models. HTTP 401 ...' and ends with rc 1, yet ~/.pyptr/settings.json now holds providers.lab and `pyptr providers` says 'lab  ready'. Nothing is lost, and running the setup again with a key repairs it.",
+  "fix": "",
+  "source": "look:install, 31 Dec 2026"
+ },
+ {
+  "title": "setup(\"claude-code\") asks for consent before it looks whether the program is installed",
+  "where": "src/pyptr/_setup.py:332 (_signed_in is called after the consent question)",
+  "severity": "nice",
+  "evidence": "At a prompt without Claude Code: pyptr.setup(\"claude-code\"), answer y: only then 'Claude Code is not installed', and the consent stays in settings.json. By reading, the same order holds for codex.",
+  "fix": "",
+  "source": "look:install, 31 Dec 2026"
+ },
+ {
+  "title": "A model name that only Azure's list still has sends a newcomer to Azure",
+  "where": "the resolution of short model names, src/pyptr/_providers/__init__.py",
+  "severity": "nice",
+  "evidence": "peter(\"hi\", model=\"gpt-5\") or model=\"gpt-5.1\", also with OPENAI_API_KEY set: 'No address for Azure OpenAI. Set AZURE_OPENAI_ENDPOINT or run pyptr.setup(\"azure\").' It does not say that OpenAI's own list no longer has the model. gpt-5.5 and gpt-5.6 name OpenAI as expected.",
+  "fix": "",
+  "source": "look:install, 31 Dec 2026"
+ },
+ {
+  "title": "The chat section of the guide does not say how to open it offline",
+  "where": "docs/guide/getting-started.md, 'In the chat'",
+  "severity": "nice",
+  "evidence": "The page promises to work without a key and shows 'fake/scripted' in the chat, but its code is session = peter(). Without a model that opens the setup list, and with Claude Code installed it opens a chat on claude-code. peter(model=model) gives exactly the screen that is shown; console.md says this, this page does not.",
+  "fix": "",
+  "source": "look:install, 31 Dec 2026"
+ },
+ {
+  "title": "`y` at `Undo the rest?` cancels the undo",
+  "where": "src/pyptr/_console/commands.py _back (options undo, cancel)",
+  "severity": "nice",
+  "evidence": "In the chat let a call change an existing sqlite file, then /undo and answer y: `Nothing was undone.` The options are `undo` and `cancel`, and console.md says y is taken as your own words, so the page is right and nothing is lost. The plan question now accepts y and this one does not. That line is not changed by the difference.",
+  "fix": "",
+  "source": "look:docs-a, 31 Dec 2026"
+ },
+ {
+  "title": "After a killed command, its new files stay and the report does not name them",
+  "where": "src/pyptr/_undo.py Journal.watch: entries of new files are not written to undo.json",
+  "severity": "nice",
+  "evidence": "Run peter.sh('echo X > a.txt; echo n > new.txt; sleep 30') as agent code, SIGKILL Python during the sleep, then in a new Python pyptr.resume().rewind(-1, force=True). a.txt is restored; new.txt stays without a line in the report. The page promises only the old content, so the sentence holds. The replaced lines of the difference did not log these entries either.",
+  "fix": "",
+  "source": "look:docs-a, 31 Dec 2026"
+ },
+ {
+  "title": "The rewind report says a pandas option was not restored although it was",
+  "where": "src/pyptr/_undo.py report on options",
+  "severity": "nice",
+  "evidence": "Agent code pd.options.display.width=33, then session.rewind(): `options pandas display.width: not restored (undo does not cover it)` beside `object pd.options: restored`, and the width is 80 again. With pd.set_option() it really stays changed. Same in the base.",
+  "fix": "",
+  "source": "look:docs-a, 31 Dec 2026"
+ },
+ {
+  "title": "redo() after a rewind that restored nothing prints `Nothing to undo.`",
+  "where": "src/pyptr/_undo.py RewindReport.__repr__",
+  "severity": "nice",
+  "evidence": "Agent code peter.sh('ruff format .') that changes a file, then print(session.rewind()); print(session.redo()). execution.md tells the reader to call redo() here and then rewind(force=True), which does work, but the text reads as if there was nothing to do. Same text in the base.",
+  "fix": "",
+  "source": "look:docs-a, 31 Dec 2026"
+ },
+ {
   "title": "After a chain of renames in one call, one of them in a script that undo cannot see, a rewind does not say that redo() brings a file's content back",
   "where": "src/pyptr/_undo.py, Journal.undo()",
   "severity": "nice",

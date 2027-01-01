@@ -497,7 +497,8 @@ pyptr.redact("Authorization: Bearer abcdef0123456789abcdef")
 ```
 
 While an answer streams, a stretch of more than 4,096 letters, digits and ASCII signs without a space or line break is
-shown as `[...]`, because a key could be in it. `session.text` has the whole answer, with secrets replaced.
+shown as `[...]`, because a key could be in it. `session.text` has the whole answer as the model wrote it. In the files of
+the session its secrets are replaced; in the conversation they are not, and a later request sends the answer again.
 
 A secret in your own prompt is replaced too. With `pyptr.config(prompt_secrets="ask")` pyptr asks before it sends such
 a prompt, and sends nothing when nobody can answer. A key that was written to a file before pyptr knew it can be found
