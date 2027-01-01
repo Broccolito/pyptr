@@ -75,8 +75,8 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
   else than its engineer (the testers made the last small corrections themselves), a second sweep of the last nine blockers, hands-on checks of the terminal and of JupyterLab, and five independent looks
   at the result: guides against code (two), all repairs together (about 8,000 random sessions), a clean install from the wheel, and speed against
   the code before. What those found was repaired and checked again, with several ten thousand random commands and sessions. Reports: `dev/reports/fix-round-second.json`.
-- Whole suite in a clean copy: 7,033 passed on Python 3.13 and 3.12, also with the test files in reverse order, and on Linux
-  (3.12, container); ruff, mypy, docs check and build are clean. Source: 30,080 code lines, 80 over the guide of 30,000.
+- Whole suite in a clean copy: 7,035 passed on Python 3.13 and 3.12, also with the test files in reverse order, and on Linux
+  (3.12, container); ruff, mypy, docs check and build are clean. Source: 30,082 code lines, 82 over the guide of 30,000.
 - Known and not fixed: `dev/reports/ledger.json`, 87 entries, all rated nice. It is the work list for after the release.
 - The documentation site, https://broccolito.github.io/pyptr/, follows `main`.
 

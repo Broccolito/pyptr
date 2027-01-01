@@ -617,6 +617,8 @@ It is model text, so check it against the notebook. The mode stays for the next 
   `ReplayError`; otherwise they ask the model.
 - **`peter()` in your own `!` code.** `pyptr.replay()` of the recording stops at that cell with a `ReplayError`: the call
   was recorded as a session of its own. Delete the cell to replay the rest.
+- **`rewind()` after a replayed turn** takes the turn out of the conversation. The objects and files that its code
+  made or changed stay, and the report says so.
 - **Not in a recording:** objects you made yourself, files written with the file tools, package
   versions, environment variables and external data. A replay checks none of them.
 - **Same code is not same bits.** Unseeded random numbers, clocks, thread scheduling and new package

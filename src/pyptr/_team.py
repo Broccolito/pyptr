@@ -816,7 +816,9 @@ def parallel(
     ns = of_frame(caller_frame()) if ns is None else ns
     options |= _gateway._model_of_replay()
     if isinstance(items, Mapping):
-        named = {str(name): item for name, item in items.items()}
+        if not all(isinstance(name, str) for name in items):
+            raise TypeError('The names in a dict for pyptr.parallel() are text: {"1": ...} and not {1: ...}.')
+        named = dict(items)
     else:
         given = list(items)
         named = _named([getattr(item, "name", None) for item in given], given)

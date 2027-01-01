@@ -677,8 +677,9 @@ peter("Does this slide show necrosis?", slides, model="ollama/clef-flash")
 - An emulated answer can change from one run to the next. In a test, a text that told the model how to answer got 0.90
   in one run and 0.05 in another.
 - Each input is judged alone. The model cannot compare rows, rank them against each other or use the previous answer.
-- A batch ends early when the key is refused, which raises the error, or after 20 failures in a row that are not about
-  an input, which leaves the rest without an answer. The same call then asks only for the inputs that have none.
+- A batch ends early when the server refuses the key, the credit or the model (HTTP 401, 402 or 404), which raises the
+  error, or after 20 failures in a row that are not about an input, which leaves the rest without an answer. The same call
+  then asks only for the inputs that have none.
 - After Ctrl-C the requests in flight have an unknown cost: the total of the session is `None`, and the closing row shows
   the known part as `at least`.
 

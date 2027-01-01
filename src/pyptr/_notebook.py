@@ -838,7 +838,7 @@ class _Recorder:
                 work["team"] = True
         elif kind == "value":
             work["value"] = {"name": entry["name"], "class": entry["class"]}
-        elif kind == "code" and entry["status"] in ("ok", "error") and entry["record"]:
+        elif kind == "code" and entry["status"] in ("ok", "error") and (entry["record"] or "value" in work):
             value = {"value": work.pop("value")} if "value" in work else {}
             more = {"failed": entry["status"] == "error", "output": _short(entry["output"], 40)}
             work["code"].append({"source": entry["code"], **more, **value})

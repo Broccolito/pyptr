@@ -377,8 +377,9 @@ not cover the following, and the report or the approval question names the ones 
 - sparse torch tensors;
 - iterators, open files, connections and other objects whose state is in compiled code: an iterator that was used up or
   a file that was read stays moved on, and the report may not name it;
-- new files that appeared in the project while a command or compiled code ran, unless the command names them or they are
-  in a folder that the call made: they are named and not removed, because another program may have made them;
+- new files that appeared in the project while a command or compiled code ran, unless the command names them or the new
+  folder that they are in: they are named and not removed, because another program may have made them. So after
+  `mv raw archive`, where `archive` was there before, a rewind brings `raw` back and `archive/raw` stays too;
 - new files that Python code makes in the temporary folder or in a cache folder such as `~/.cache`: they stay, and the
   report does not name them;
 - an existing database file that is changed, or that a command deletes or moves, and files that may hold secrets: they

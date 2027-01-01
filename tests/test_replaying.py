@@ -845,6 +845,22 @@ def test_a_replayed_team_keeps_the_names_of_its_objects(never):
     assert runpy.run_path(str(path), {"MODEL": never}, "__main__")["kept"] == [1, 2]
 
 
+def test_a_member_gives_its_value_in_a_replay_also_from_a_call_it_did_not_want_recorded(never):
+    path = _config.project_root() / "job.py"
+    path.write_text(
+        "from pyptr._gateway import peter\nteam = peter('Do', [1, 2], parallel=2, model=MODEL)\n"
+        "values = [member.value for member in team.members.values()]\n"
+    )
+
+    def reply(request):
+        return "done" if request.messages[-1].role == "tool" else py("peter.ret(item + 5)", record=False)
+
+    record("a.ipynb")
+    assert runpy.run_path(str(path), {"MODEL": fake(reply)}, "__main__")["values"] == [6, 7]
+    again("a.ipynb")
+    assert runpy.run_path(str(path), {"MODEL": never}, "__main__")["values"] == [6, 7]
+
+
 def test_a_member_that_failed_is_replayed_as_failed():
     def reply(request):
         if "bad" in str(request.messages):

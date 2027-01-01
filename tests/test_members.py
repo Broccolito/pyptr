@@ -308,6 +308,22 @@ def test_ret_gives_the_object_itself(agent):
     assert run.session.entries[0] == {"type": "value", "name": "x", "class": "list"}
 
 
+@pytest.mark.parametrize(
+    ("code", "said"),
+    [
+        ("3 / 2", "float: 1.5"),
+        ("True", "bool: True"),
+        ("__import__('numpy').float64(2.5)", "2.5"),
+        ("'group B'", "'group B'"),
+        ("10**5000", "int"),
+        ("'x' * 100", "str 100]"),
+    ],
+)
+def test_ret_tells_the_model_a_short_value(agent, code, said):
+    """A model that has not printed the number would guess it in its answer."""
+    assert said in python(agent(), f"peter.ret({code})").text.partition("[Value returned to the caller: ")[2]
+
+
 def test_ret_names_only_what_the_code_named(agent):
     run = agent()
     run.session.ns["__doc__"] = None

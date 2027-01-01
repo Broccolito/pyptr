@@ -616,7 +616,8 @@ class Run:
     def _failure(self, text: str) -> ProviderError:
         text, name, hint = _redact.redact(text), self.provider.name, None
         if _REFUSED.match(text):
-            hint = f'The key is wrong or may not use {self.model.ref}. To set another: pyptr.setup("{name}")'
+            more = ", or the server does not accept calls from this network" * text.startswith("HTTP 403")
+            hint = f'The key is wrong or may not use {self.model.ref}{more}. To set another key: pyptr.setup("{name}")'
         elif _NO_MODEL.search(text):
             hint = f'Check the name {self.model.ref}: pyptr.models("{name}") lists the models that pyptr knows.'
         elif _NO_DEMAND.search(text):
