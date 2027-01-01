@@ -654,5 +654,13 @@
   "evidence": "It names a file as not restored that the rewind then does bring back.",
   "fix": "Follow renames in the preview.",
   "source": "re-check of undo, 31 Dec 2026"
+ },
+ {
+  "title": "Text that reaches a shell in a roundabout way is not read for deletes",
+  "where": "src/pyptr/_gate.py, _without_text() and the reader of pipes",
+  "severity": "nice",
+  "evidence": "`eval \"$(cat <<E …)\"`, `source <(cat <<E …)`, `. /dev/stdin <<E`, `printf '%s' \"$(cat <<E …)\" | bash`, `(echo 'rm ../x') | bash`: allowed as an ordinary command, as before the fix round. `eval \"rm ../x\"`, `bash <<E`, `cat <<E | bash` and `bash -c \"$(cat <<E …)\"` ask.",
+  "fix": "Count eval, source and . as shells where the text of a here-document is read, and read a group before a pipe into a shell. The guide says that the gate is not a sandbox.",
+  "source": "own check of the here-document rule, 31 Dec 2026"
  }
 ]

@@ -572,9 +572,9 @@ class _Simple(NamedTuple):
 
 def _without_text(here: re.Match[str]) -> str:
     """A command without the text that follows it, unless a shell reads that. The commands inside the text stay."""
-    # the command that it is for, as in `sh -c 'ls; cat <<E`; a shell may run what `$(cat <<E)` gives
-    begun = re.sub(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*\"""", lambda quoted: re.sub(r"\W", " ", quoted[0]), here[1])
-    begun = begun if "$(" in begun else re.split(r"""[;|](?!\s*(?:}|done\b|fi\b))|&&|\s['"]""", begun)[-1]
+    # the command that it is for, as in `sh -c 'ls; cat <<E`; a shell may run what `"$(cat <<E)"` gives
+    begun = re.sub(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|['"].*\$\(.*""", lambda text: re.sub(r"\W", " ", text[0]), here[1])
+    begun = re.split(r"""[;|](?!\s*(?:}|done\b|fi\b))|&&|\s['"]""", begun)[-1]
     if _program_in(f"{begun} {here[4].partition('|')[2]}", table()["shells"]):  # sh <<E, or cat <<E | sh
         return f"{here[1]}{here[4]}\n({here[5]})"  # a shell of its own
     return " ; ".join([here[1] + here[4], *([] if here[2] else _SUBSTITUTED.findall(here[5]))])
