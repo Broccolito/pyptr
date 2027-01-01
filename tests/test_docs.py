@@ -37,7 +37,8 @@ HOME = PROJECT["urls"]["Homepage"]
 
 def nav_files() -> list[str]:
     values = [value for entry in NAV for value in entry.values()]
-    return [path for value in values for path in ([value] if isinstance(value, str) else value)]
+    paths = [path for value in values for path in ([value] if isinstance(value, str) else value)]
+    return [path for path in paths if "://" not in path]
 
 
 def first(pattern: str, text: str) -> str:

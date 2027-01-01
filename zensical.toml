@@ -9,6 +9,7 @@ exclude_docs = "/assets/figures/README.md"
 extra_css = ["assets/brand.css"]
 nav = [
   { "Home" = "index.md" },
+  { "Team Peter" = "https://team-peter.github.io/peter-landing/" },
   { "Get started" = ["guide/getting-started.md", "guide/execution.md", "guide/why-peter.md"] },
   { "Ask Peter" = [
     "guide/models.md",
