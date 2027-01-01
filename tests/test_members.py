@@ -311,17 +311,21 @@ def test_ret_gives_the_object_itself(agent):
 @pytest.mark.parametrize(
     ("code", "said"),
     [
-        ("3 / 2", "float: 1.5"),
-        ("True", "bool: True"),
-        ("__import__('numpy').float64(2.5)", "2.5"),
-        ("'group B'", "'group B'"),
-        ("10**5000", "int"),
-        ("'x' * 100", "str 100]"),
+        ("3 / 2", "float: 1.5]"),
+        ("True", "bool: True]"),
+        ("np.float64(2.5)", "float64: np.float64(2.5)]"),
+        ("np.float64(0.01) < 0.05", "bool: np.True_]"),
+        ("type('Dose', (float,), {})(2.5)", "Dose]"),
+        ("'Jane Doe'", "str 8]"),  # a text can be private, or a password
+        ("[1.5]", "list 1]"),
     ],
 )
-def test_ret_tells_the_model_a_short_value(agent, code, said):
+def test_ret_tells_the_model_a_number_and_no_text(agent, code, said):
     """A model that has not printed the number would guess it in its answer."""
-    assert said in python(agent(), f"peter.ret({code})").text.partition("[Value returned to the caller: ")[2]
+    run = agent()
+    run.session.ns["np"] = np
+    told = python(run, f"peter.ret({code})").text.partition("[Value returned to the caller: ")[2]
+    assert told.startswith(said) and "\n" not in told
 
 
 def test_ret_names_only_what_the_code_named(agent):

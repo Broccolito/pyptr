@@ -845,18 +845,25 @@ def test_a_replayed_team_keeps_the_names_of_its_objects(never):
     assert runpy.run_path(str(path), {"MODEL": never}, "__main__")["kept"] == [1, 2]
 
 
-def test_a_member_gives_its_value_in_a_replay_also_from_a_call_it_did_not_want_recorded(never):
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_member_gives_its_value_in_a_replay_also_from_a_call_it_did_not_want_recorded(never, stopped):
     path = _config.project_root() / "job.py"
     path.write_text(
         "from pyptr._gateway import peter\nteam = peter('Do', [1, 2], parallel=2, model=MODEL)\n"
         "values = [member.value for member in team.members.values()]\n"
     )
 
+    first = py("peter.ret(item)")
+    last = py(
+        "peter.ret(item + 5)" + "\nwhile True:\n    pass" * stopped, record=False, **{"timeout": 0.5} if stopped else {}
+    )
+
     def reply(request):
-        return "done" if request.messages[-1].role == "tool" else py("peter.ret(item + 5)", record=False)
+        return [first, last, py("print(item)", record=False), "done"][sum(m.role == "tool" for m in request.messages)]
 
     record("a.ipynb")
     assert runpy.run_path(str(path), {"MODEL": fake(reply)}, "__main__")["values"] == [6, 7]
+    assert "print(item)" not in (path.parent / "a.ipynb").read_text()
     again("a.ipynb")
     assert runpy.run_path(str(path), {"MODEL": never}, "__main__")["values"] == [6, 7]
 

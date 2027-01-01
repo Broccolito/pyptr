@@ -774,5 +774,13 @@
   "evidence": "Codex 0.180.0 marks `-c key=value` as deprecated, and two lines `Warning: …` stand in the middle of the error.",
   "fix": "Leave out lines that start with `Warning:`; later move to what Codex offers in place of -c.",
   "source": "live checks of af72125, 31 Dec 2026"
+ },
+ {
+  "title": "A sub-agent in plan mode has its objects after a replay, and live it has none",
+  "where": "src/pyptr/_notebook.py, _agent()",
+  "severity": "nice",
+  "evidence": "`z = item*2; peter.ret(z)` in plan mode: member.objects is {} live and {'z': 6} in the replay. The value is the same.",
+  "fix": "Leave the objects of plan mode out of a replayed member.",
+  "source": "test of the changes after the live checks, 31 Dec 2026"
  }
 ]

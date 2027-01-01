@@ -319,7 +319,7 @@ after it is its own.
 | `session.file` | the conversation as JSON lines, in `.pyptr/sessions/` |
 | `session.notebook` | the prompts, code and outputs as a notebook |
 
-The two files are written as the session goes, and the values of variables are in neither. That is on
+The two files are written as the session goes, and the objects themselves are in neither. That is on
 purpose: a table can be large or private, and a stored copy says nothing about where it came from. What is kept
 is the code, so an analysis can be [replayed](replay.md) on the same inputs and give the same objects without a
 model. `pyptr.resume()` brings back the conversation of an earlier session. To have the objects as well, [replay

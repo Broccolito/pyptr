@@ -481,6 +481,7 @@ def test_an_error_says_what_to_do(text, hint):
     play(session)
     assert session.reason == f"The model call failed: {text}"
     assert hint in session.error.hint if hint else session.error.hint is None
+    assert ("this network" in (session.error.hint or "")) == text.startswith("HTTP 403")
 
 
 def test_what_a_failed_first_request_says_to_run_works():

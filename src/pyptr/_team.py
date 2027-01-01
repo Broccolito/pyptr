@@ -816,9 +816,7 @@ def parallel(
     ns = of_frame(caller_frame()) if ns is None else ns
     options |= _gateway._model_of_replay()
     if isinstance(items, Mapping):
-        if not all(isinstance(name, str) for name in items):
-            raise TypeError('The names in a dict for pyptr.parallel() are text: {"1": ...} and not {1: ...}.')
-        named = dict(items)
+        named = _texts(items)
     else:
         given = list(items)
         named = _named([getattr(item, "name", None) for item in given], given)
@@ -993,13 +991,20 @@ def _one(x: Any) -> Agent:
 def _chosen(agents: Any) -> dict[str, Agent]:
     """What `agents=` holds, by role."""
     if isinstance(agents, Mapping):
-        found = {str(role): _one(x) for role, x in agents.items()}
+        found = {role: _one(x) for role, x in _texts(agents).items()}
     else:
         given = [_one(x) for x in ([agents] if isinstance(agents, str | Agent) else agents)]
         found = _named([made.name for made in given], given)
     if not found:
         raise ConfigError("agents= is empty.")
     return found
+
+
+def _texts[T](named: Mapping[str, T]) -> dict[str, T]:
+    """A dict as it was given: `team.members[1]` would not find what is kept as "1"."""
+    if not all(isinstance(name, str) for name in named):
+        raise TypeError('The names of sub-agents are text: {"1": ...} and not {1: ...}.')
+    return dict(named)
 
 
 def _named[T](names: Sequence[Any], items: Sequence[T]) -> dict[str, T]:

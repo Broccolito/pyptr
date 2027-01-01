@@ -577,6 +577,8 @@ def test_the_names_of_members_are_texts(items):
     """`team.members[0]` would fail after all of them have run, and two names could be one text."""
     with pytest.raises(TypeError, match="text"):
         parallel(items, ns={}, model=fake("ok"))
+    with pytest.raises(TypeError, match="text"):
+        peter("Go", ns={}, model=fake("ok"), agents=dict.fromkeys(items, "explorer"))
 
 
 def test_a_team_knows_its_members():
