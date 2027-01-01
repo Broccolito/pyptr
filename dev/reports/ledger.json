@@ -694,5 +694,93 @@
   "evidence": "`pushd data; pushd raw; popd +1; popd; rm ../k.csv` is allowed.",
   "fix": "Make the folder an unknown one in both cases.",
   "source": "re-check of the gate, 31 Dec 2026"
+ },
+ {
+  "title": "A file or folder that a command moves or copies into an existing folder stays there after a rewind",
+  "where": "src/pyptr/_undo.py, Checkpoints.save_command()",
+  "severity": "nice",
+  "evidence": "`mv raw archive` with archive there before: raw comes back and archive/raw stays; the report names its files. Nothing is lost. The guide says so.",
+  "fix": "When the last word of mv or cp is an existing folder, also watch <folder>/<name of each source>.",
+  "source": "live checks of af72125, 31 Dec 2026"
+ },
+ {
+  "title": "On the Claude Code route a sentence before a call stands after it in the recording",
+  "where": "src/pyptr/_providers/claude_code.py, _call() and _pass_on()",
+  "severity": "nice",
+  "evidence": "Seen in 5 of 5 such messages of claude-haiku-5-5. The replay is not affected.",
+  "fix": "Pass the finished text on to the recording before the tool runs.",
+  "source": "live checks of af72125, 31 Dec 2026"
+ },
+ {
+  "title": "After a wrong model name on the Claude Code route the hint is to try again",
+  "where": "src/pyptr/_loop.py, _failure()",
+  "severity": "nice",
+  "evidence": "`it does not offer the model claude-hiaku-5-5 to you` ends with `To try again: pyptr.last()(\"Go on\")`, which gives the same error.",
+  "fix": "Recognize the sentence as a missing model, and write `pyptr.last()(\"Go on\", model=...)`.",
+  "source": "live checks of af72125, 31 Dec 2026"
+ },
+ {
+  "title": "A misspelt provider is not among the suggestions",
+  "where": "src/pyptr/_gateway.py",
+  "severity": "nice",
+  "evidence": "`claud-code/claude-haiku-5-5` suggests claude-haiku-5-5 and anthropic/claude-haiku-5-5, and never claude-code/.",
+  "fix": "Compare the part before the slash with the names of providers.",
+  "source": "live checks of af72125, 31 Dec 2026"
+ },
+ {
+  "title": "After a refused model name or key in a batch, the cost of the whole process is unknown",
+  "where": "src/pyptr/_system1.py, one()",
+  "severity": "nice",
+  "evidence": "12 inputs on typesafe/jev-99: pyptr.usage() counts 7 requests with cost None a second later, although none was answered.",
+  "fix": "Do not charge requests that were under way when the batch was refused; tried in a copy, 296 tests pass.",
+  "source": "live checks of af72125, 31 Dec 2026"
+ },
+ {
+  "title": "A batch goes on to the end when a server answers 403 to everything",
+  "where": "src/pyptr/_system1.py, ABOUT_INPUT",
+  "severity": "nice",
+  "evidence": "1,000 inputs give 1,000 refused requests before the error. Refused requests normally cost nothing. The guide names the codes that end a batch.",
+  "fix": "End the batch after 20 refusals with 403 in a row when nothing was answered yet.",
+  "source": "live checks of af72125, 31 Dec 2026"
+ },
+ {
+  "title": "The reason that a rewind of a replayed turn gives is that of an earlier process",
+  "where": "src/pyptr/_session.py, rewind()",
+  "severity": "nice",
+  "evidence": "`an earlier process or session made these calls`, although the replay ran the code in this process. The guide says what a rewind of a replayed turn does.",
+  "fix": "Say that the calls were replayed.",
+  "source": "live checks of af72125, 31 Dec 2026"
+ },
+ {
+  "title": "A call that the model marks record=False and that writes a file leaves no trace in the recording",
+  "where": "src/pyptr/_notebook.py, _ran() and _agent()",
+  "severity": "nice",
+  "evidence": "The replay does not make the file, and nothing says so. Seen only with a scripted model.",
+  "fix": "Keep the call, or note the file.",
+  "source": "live checks of af72125, 31 Dec 2026"
+ },
+ {
+  "title": "peter.parallel() in agent code does not point to pyptr.parallel()",
+  "where": "src/pyptr/_gateway.py",
+  "severity": "nice",
+  "evidence": "Models try it. The error names no alternative; `Member \"1\" is neither a prompt nor a session` could also say what to give.",
+  "fix": "Name pyptr.parallel() in the error.",
+  "source": "live checks of af72125, 31 Dec 2026"
+ },
+ {
+  "title": "The error of a signed-out Codex shows warnings of its command line",
+  "where": "src/pyptr/_providers/_cli.py, _died()",
+  "severity": "nice",
+  "evidence": "Codex 0.180.0 marks `-c key=value` as deprecated, and two lines `Warning: …` stand in the middle of the error.",
+  "fix": "Leave out lines that start with `Warning:`; later move to what Codex offers in place of -c.",
+  "source": "live checks of af72125, 31 Dec 2026"
+ },
+ {
+  "title": "A sub-agent in plan mode has its objects after a replay, and live it has none",
+  "where": "src/pyptr/_notebook.py, _agent()",
+  "severity": "nice",
+  "evidence": "`z = item*2; peter.ret(z)` in plan mode: member.objects is {} live and {'z': 6} in the replay. The value is the same.",
+  "fix": "Leave the objects of plan mode out of a replayed member.",
+  "source": "test of the changes after the live checks, 31 Dec 2026"
  }
 ]

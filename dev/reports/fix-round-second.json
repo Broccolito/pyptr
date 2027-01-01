@@ -15506,5 +15506,597 @@
    },
    "notes": "**_gate.py was not untouched while I worked.** At 19:50 somebody changed one line in `_keep` (`path in self.guard._made if to else not going`), which looks like the undo work. I kept that line and did not judge it. My edits touch only the part from `_INNER` to `simple_commands`. src/pyptr/_undo.py and tests/test_undo.py also changed during my run, last at 20:07:56; both final test runs used that state. docs/guide/security.md needs no change for this repair.\n\n**Evidence beyond the tests**\n- **Real sessions:** I ran 15 commands that would harm something outside the project or print `.env`, with peter.sh. All 15 are refused now and everything stays. The source I was given let 5 of them through: four deletes and one printed secret. Of 6 commands inside the project, a rewind now brings all 6 back; before my fixes it was 4.\n- **Random scripts against stub rm and mv:** on the same seeds, the source I was given let 41 deletes outside the project through in about 15,800 scripts, and my first corrected version 11 in about 40,300. The final version let 30 through in about 80,000, and all but 2 of those were already allowed by the source I was given. Mine caught 199 that it had allowed.\n- **Ordinary commands:** about 1,780 commands in five modes give the same verdicts as the source I was given, so my fixes added no false question there. The exceptions I know of are the literal `\\$(` cases named under the `$HOME` item.\n- **Speed:** an ordinary command takes about 0.2 to 0.35 ms, the same before and after my fixes. 6,000 random strings of shell signs raised no error, and the slowest took 0.5 s.\n\n**Not run:** GNU parallel and sudo were only judged, and nothing was tested on Windows."
   }
+ },
+ "live checks of the release, 31 Dec 2026": {
+  "live:versa-bedrock": {
+   "checks": [
+    {
+     "what": "Gateway route reachable (Bedrock Converse through https://gateway.example.edu, region us-west-2, both Claude models)",
+     "result": "wrong",
+     "how": "Every real call was refused with 'HTTP 403: The IP Address is invalid: <this machine's public address>'. 10 task processes sent a first request (5 on Opus 4.8, 5 on Haiku 4.5) and all 10 got the same answer in about 0.5 s. pyptr counted 0 completed model requests, 0 tokens, 0 USD. I read this as the gateway accepting only certain networks, so it says nothing about the key or about pyptr. I stopped the run on seeing it and made no further calls to the gateway."
+    },
+    {
+     "what": "(1) Battery, 16 tasks, live on bedrock/us.anthropic.claude-opus-4-8",
+     "result": "not_checked",
+     "how": "0 of 16 tasks reached the model. data_frame, two_prompts, fix_bug, two_files and csv_report were refused by the gateway; the other 11 were not started. 0 completed requests, 0 tokens, 0 USD, about 0.5 s a task. No repeat of failed tasks, because the cause is the network and not the model or pyptr."
+    },
+    {
+     "what": "(1) Battery, 16 tasks, live on bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+     "result": "not_checked",
+     "how": "Same as Opus, at the same time: 5 tasks refused, 11 not started, 0 completed requests, 0 tokens, 0 USD."
+    },
+    {
+     "what": "(1) Substitute, offline: the battery itself in this copy of main",
+     "result": "ok",
+     "how": "battery.py --model fake: 16 passed, 0 failed, 0 skipped, 0.1 to 0.5 s a task, no real request. This shows that the battery and pyptr's side of the tasks work at af72125. It is no evidence about the route or the two models."
+    },
+    {
+     "what": "(2) Real use of about eight prompts in one session (data frame, figure, typed result, team, cancelled background run, folder move with rewind() and redo(), recording and replay, usage and cost)",
+     "result": "not_checked",
+     "how": "Not run. It needs the gateway, which refuses this machine. I did not replace it with a fake-model run."
+    },
+    {
+     "what": "(3) Error text for a wrong key",
+     "result": "not_checked",
+     "how": "Not tried on the gateway. Against a stand-in server on 127.0.0.1 with a made-up key pair, answering with the gateway's message of the earlier report: 'The model call failed: HTTP 403: Invalid Client Id / The key is wrong or may not use bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0. To set another: pyptr.setup(\"bedrock\")'. 1 request, no retry, 0.3 s. The text is good; what the gateway answers today is unknown."
+    },
+    {
+     "what": "(3) Error text for a wrong model name",
+     "result": "not_checked",
+     "how": "Not tried on the gateway. Against the same stand-in, with the earlier message: 'The model call failed: HTTP 400: The provided model identifier is invalid. / Check the name bedrock/us.anthropic.claude-nonesuch-9: pyptr.models(\"bedrock\") lists the models that pyptr knows.' 1 request, no retry. The text is good; what the gateway answers today is unknown."
+    },
+    {
+     "what": "Error text when the gateway refuses the network address",
+     "result": "wrong",
+     "how": "Seen live 10 times and repeated on the stand-in. After 'HTTP 403: The IP Address is invalid: ...' pyptr adds 'The key is wrong or may not use <model>. To set another: pyptr.setup(\"bedrock\")'. That sends the person to replace a key that may be fine. Cause: src/pyptr/_loop.py:110 and 618, where _REFUSED matches every HTTP 401 or 403 whatever the message says. Severity: nice; the first line of the error names the true cause. A search of ledger.json for 'IP address', 'may not use' and '403' found no such entry.",
+     "change": "Suggested, not made: in Run._failure(), before the _REFUSED branch, test the text for an address refusal (for example r'\\bIP\\b.*\\b(invalid|not allowed|denied)') and give a hint such as 'The server does not accept calls from this network. Connect to the network or VPN it expects.'"
+    },
+    {
+     "what": "Privacy of what would be sent",
+     "result": "ok",
+     "how": "The battery's --preview printed pyptr.prompt() for both models before the first real call. I read the Opus text in full: date, a scratch working directory, Python and macOS version, core count, memory, package versions, skill names and made-up data, with no name, account or home folder. The battery's own check for personal data was empty in the 8 records I printed."
+    },
+    {
+     "what": "Keys, processes and the repository",
+     "result": "ok",
+     "how": "Keys were loaded only through pyptr.load_env(set_env=False, quiet=True) in my setup file; no key file was opened or printed, and PYPTR_HOME was a scratch folder. No process of mine is left running. git status of  is clean."
+    }
+   ],
+   "edited": [],
+   "maintainer_steps": [
+    "Connect this Mac to the network the gateway accepts (probably the institution's network or its VPN), then run this check again. Until then there is no live result for versa-bedrock on the release code.",
+    "Battery command for each model, from scratch/live2/versa-bedrock-runs with PYTHONPATH=scratch/live2/versa-bedrock/src and PYPTR_LIVE_TESTS=1: .venv/bin/python scratch/live2/versa-bedrock/dev/live/battery.py --model bedrock/<id> --decision-model emulate:bedrock/<id> --setup scratch/live2/versa-bedrock-runs/setup_vb.py --out <file>.json",
+    "Decide whether to release on the earlier live result for this route (dev/reports/live-versa-bedrock.json: Opus 16 of 16, Haiku 15 of 16, on older code) or to wait for a new run.",
+    "Decide whether the misleading hint for a refused network address goes into the ledger or is fixed before 0.1.0.",
+    "Any other route through the same gateway may be refused in the same way from this network; I did not test that."
+   ],
+   "notes": "The live check of this route did not happen: the gateway refuses this machine's network address, so no model answered a single request. Do not count this as a pass, and do not count it as a failure of pyptr or of the models. Spent: 0 USD, 0 tokens.\n\nI did not look for another way to the gateway, such as a proxy or switching a VPN on; that is the maintainer's decision. I also left the made-up key and the wrong model name untried on the gateway, because the rule is to stop when a route refuses.\n\nThe copy is main at af72125, run with Python 3.13.18. The logs and JSON records in scratch/live2/versa-bedrock-runs contain this machine's public IP address, because the gateway repeats it in its error, and setup_vb.py there holds the gateway's address. Keep both out of the public repository."
+  },
+  "live:versa-openai": {
+   "checks": [
+    {
+     "what": "Nothing personal in the first request, before any real call",
+     "result": "ok",
+     "how": "I ran the battery with --preview (it prints pyptr.prompt()) and read all of it: system prompt 718 tokens, tools 885, first message 727. It holds no account name, person's name, home folder, gateway address or institution. It does hold the scratch working directory, the Python and macOS versions, core count, memory size and the package list. HOME was a temporary folder. The key came only through load_env(set_env=False, quiet=True)."
+    },
+    {
+     "what": "Battery, small model, openai-responses (versa/gpt-5.6-luna-2026-07-09)",
+     "result": "not_checked",
+     "how": "0 of 16 passed, because no model answered. The gateway refused every request with 'HTTP 403: The IP Address is invalid: <address of this computer>'. 0 answered requests, 0 tokens, 0 USD, 11.7 s for the 16 tasks."
+    },
+    {
+     "what": "Battery, large model, openai-responses (versa/gpt-5.6-sol-2026-07-09)",
+     "result": "not_checked",
+     "how": "0 of 16 passed, with the same HTTP 403 on every task. 0 answered requests, 0 tokens, 0 USD, 11.8 s."
+    },
+    {
+     "what": "Battery, small model, openai-chat (versa-chat/gpt-5.6-luna-2026-07-09)",
+     "result": "not_checked",
+     "how": "0 of 16 passed, with the same HTTP 403 on every task. 0 answered requests, 0 tokens, 0 USD, 11.6 s."
+    },
+    {
+     "what": "Battery, large model, openai-chat (versa-chat/gpt-5.6-sol-2026-07-09)",
+     "result": "not_checked",
+     "how": "0 of 16 passed, with the same HTTP 403 on every task. 0 answered requests, 0 tokens, 0 USD, 11.7 s."
+    },
+    {
+     "what": "Who is at fault for the 64 failed tasks: model, pyptr or route",
+     "result": "ok",
+     "how": "The route. All 64 records hold the same server text about the IP address, and no model was reached. I did not run the failed tasks twice more, because the gateway had refused this computer. As a control, the same battery from the same copy passed 16 of 16 on scripted replies (--model fake, no network, 55 scripted requests)."
+    },
+    {
+     "what": "Real use of about eight prompts in one session (data frame, figure, typed result, team, cancelled background run, folder move with rewind and redo, replay, usage and cost)",
+     "result": "not_checked",
+     "how": "Not run and no script written. I stopped after the gateway's refusal."
+    },
+    {
+     "what": "Error text for a wrong model name and a wrong key on this route",
+     "result": "not_checked",
+     "how": "No live request was made for either. I only looked at the texts offline, against a small local server that I wrote, with both wire formats and 1 request each. 401 gives: 'The model call failed: HTTP 401: Invalid client id or secret / The key is wrong or may not use lab/m. To set another: pyptr.setup(\"lab\")'. 404 gives the server's text and 'Check the name lab/m: pyptr.models(\"lab\") lists the models that pyptr knows.' Both read well. What the real gateway answers today is unknown."
+    },
+    {
+     "what": "Error text when the gateway refuses the network and not the key (seen live)",
+     "result": "wrong",
+     "how": "All 56 chat tasks ended with 'HTTP 403: The IP Address is invalid: <address>' followed by pyptr's line 'The key is wrong or may not use versa/gpt-5.6-luna-2026-07-09. To set another: pyptr.setup(\"versa\")'. Nothing in the server's answer is about the key, so the advice sends the person to replace a key that may be fine. The server's own text does stand first, and pyptr did not retry. Cause: _REFUSED in src/pyptr/_loop.py line 110 treats 401 and 403 alike, and the hint is at line 619. By reading only: _check() in src/pyptr/_setup.py line 541 also reports a 403 as a refused key. This is not in the ledger. It is small and does not block the release.",
+     "change": "Give 403 a hint of its own, for example: 'The server refused this request: the key may not use <model>, or the server does not accept this computer or network (is a VPN needed?).' Keep the present hint for 401."
+    },
+    {
+     "what": "A batch of typed decisions when the server answers 403 to everything",
+     "result": "wrong",
+     "how": "Measured offline against the local server with 1,000 inputs and model emulate:lab/m. With 403 on every request pyptr sent all 1,000 requests (1.5 s) before it raised the error. With 401 it stopped after 3. docs/guide/system-one.md line 680 says a batch ends early when the key is refused. That does not hold for a server that reports a refused key, model or network as 403. Cause: 403 is in ABOUT_INPUT in src/pyptr/_system1.py line 48, so it neither ends the batch nor counts towards the limit of 20 failures. dev/reports/harden-C4.json notes this as a choice, but the ledger does not list it. Refused requests normally cost nothing, so it is small and does not block the release.",
+     "change": "End the batch after 20 refusals with 403 in a row when no input has been answered yet, or correct the sentence in the guide."
+    }
+   ],
+   "edited": [],
+   "maintainer_steps": [
+    "Connect this computer to a network that the gateway accepts (probably the institution's network or its VPN), then run this check again. Until then the OpenAI-compatible gateway has no live check on the release code. The Bedrock route through the same gateway will probably be refused too; I did not test that.",
+    "To run the batteries again: `. scratch/live2/vo-runs/env.sh; cd $R; PYPTR_LIVE_TESTS=1 $PY $S/versa-openai/dev/live/battery.py --model versa/gpt-5.6-luna-2026-07-09 --decision-model emulate:versa/gpt-5.6-luna-2026-07-09 --setup $R/setup_versa.py --work $R/again --out $R/again.json`. Do the same with gpt-5.6-sol-2026-07-09 and with the provider versa-chat. Run one task first (`--tasks data_frame`) to see whether the gateway lets the computer in.",
+    "Decide whether the two small faults with HTTP 403 (the hint about the key, and the batch that does not stop) go into dev/reports/ledger.json for after the release."
+   ],
+   "notes": "Result: this route is NOT checked for the release. The gateway refuses this computer by its IP address, so no model answered. In all: 0 answered requests, 0 tokens, 0 USD. This says nothing for or against pyptr on this route. The last live evidence is the earlier report, dev/reports/live-versa-openai.json (64 of 64 tasks), which is from before later changes to the provider code.\n\nMy slip: I started all four batteries at once without a single test request first. So roughly 120 refused requests went out before I saw the refusal (estimated from the tasks, not counted). After that I sent nothing more to the gateway. I did not try to get around the refusal by VPN, proxy or another address.\n\nThe gateway's error text contains the public IP address of this computer. It is therefore in the battery records, logs and session files under scratch/live2/vo-runs. Do not copy those files into the repository. The setup file there, setup_versa.py, holds the real address of the gateway but no key.\n\nSetup for the next run: the providers are declared with base_url, api, env, auth_header \"api-key\" and two models. I gave the models the prices of openai/gpt-5.6-luna and openai/gpt-5.6-sol from pyptr's own list, so cost and the USD budget will work; what the gateway really charges is unknown.\n\nNothing in  was changed, and none of my processes is left running."
+  },
+  "live:system1": {
+   "checks": [
+    {
+     "what": "First prompt holds nothing personal, before the first real call",
+     "result": "ok",
+     "how": "Printed the battery's preview for data_frame and figure, and pyptr.prompt() for my own session, before any request. Neither had the account name, person's name or home folder. Later, pyptr could put the account name into two battery conversations and my session only through tool output: `ls -la` owner columns and, in wrong_column, traceback paths. A search of 298 files of my runs found no key, no e-mail address and no person's name. The real ~/.pyptr was not touched."
+    },
+    {
+     "what": "Battery, all 16 tasks: claude-code/claude-haiku-5-5 for the 14 agent tasks, typesafe/jev-latest for the 2 System 1 tasks",
+     "result": "ok",
+     "how": "16 of 16 passed on the first try, so nothing was rerun. Haiku, 14 tasks: 49 requests, 98 input, 8,442 output, 171,592 cache read, 56,154 cache write tokens, 0.0172 USD, 79.1 s. Jev, 2 tasks: 19 requests, 5,843 input, 479 output tokens, 0.000245 USD, 0.9 s. Wall time 106 s including start-up and the font cache. No process was left running. The data_frame cost equals the catalogue price with the one-hour cache rate, and the Jev cost equals 0.042 USD per million input tokens."
+    },
+    {
+     "what": "Battery with emulate:claude-code/claude-haiku-5-5 as decision model (one run, at the same time as the other)",
+     "result": "ok",
+     "how": "Only the two System 1 tasks were run, because the other 14 use the same chat model as the run above. 2 of 2 passed: 19 requests, 58 input, 4,421 output, 9,606 cache read, 30,808 cache write tokens, 0.0085 USD, 12.3 s (Jev: 0.9 s for the same questions). The warning that the probabilities are not calibrated was shown."
+    },
+    {
+     "what": "Real use, one session of 8 turns: data frame, figure, typed result, Jev called from agent code, a session judged by Jev",
+     "result": "ok",
+     "how": "by_soil had the right counts and medians. I looked at the PNG: box plot with points and a log axis, as asked. returns=int gave 14, the planted outlier. Haiku called Jev itself and all 6 notes were labelled right (6 requests). The verdict of Jev on the session was True (p=0.90) in 0.1 s. The whole script, with the team, took 55.5 s."
+    },
+    {
+     "what": "Sub-agent team of two with values from peter.ret()",
+     "result": "ok",
+     "how": "Status done, values {'dose': 0.224, 'errors': 0}, 5 requests, 0.0023 USD, about 5.6 s. The member 'errors' did not count the planted value 260 as impossible. That is the model's judgement, not a fault of pyptr."
+    },
+    {
+     "what": "Folder moved by a shell command, then rewind() and redo()",
+     "result": "ok",
+     "how": "Haiku ran `mkdir -p archive && mv raw archive/raw` with a nested folder and two CSV files. The preview named every path. rewind(-1) put raw/ back and removed archive/, redo() moved it again, and the next turn found the files in archive/raw."
+    },
+    {
+     "what": "Background run that is cancelled",
+     "result": "ok",
+     "how": "A 60 s loop was cancelled after about 9 s. cancel() and wait() took 0.77 s, the status was aborted, `finished` was not set and pyptr.jobs() was empty. The session went on with the next prompt."
+    },
+    {
+     "what": "Usage and cost at the end of the session",
+     "result": "ok",
+     "how": "Whole script: 28 requests, 2,415 input, 5,045 output, 118,803 cache read, 19,117 cache write tokens, split by model (Haiku 21 requests, Jev 7). The cost was 0.0062 USD before the cancelled run and is None after it, as documented, because a cancelled request has an unknown cost. The recorded turns add up to about 0.0073 USD without the cancelled one."
+    },
+    {
+     "what": "Recording replayed without a request",
+     "result": "ok",
+     "how": "The script was run again with PYPTR_REPLAY=replay, without a key, without the claude program on the path and with connections blocked: 0 requests, about 1 s, same objects, byte-identical PNG, Jev answers from the cache. pyptr.replay() of the notebook in a new namespace: 8 replayed, the team skipped with the documented warning, 0 requests, 0.5 s. Two faults showed up, in the next two checks."
+    },
+    {
+     "what": "A team member's value is lost in the replay when the model marked the returning call record=false",
+     "result": "wrong",
+     "how": "Live the team gave {'dose': 0.224, 'errors': 0}. The replayed script gave {'dose': None, 'errors': 0} without a warning. The log shows that Haiku sent `peter.ret(round(float(ret_val), 3))` with record=false (1 of the 3 calls with peter.ret() in my session). _Notebook._ran() keeps such a call when it returned a value, but _Notebook._agent() does not. Reproduced offline with pyptr.fake(): a single session keeps 6, both team members become None. Not in the ledger.",
+     "change": "src/pyptr/_notebook.py, _agent(), line 841: `elif kind == \"code\" and entry[\"status\"] in (\"ok\", \"error\") and (entry[\"record\"] or \"value\" in work):`. Tried in a scratch copy: the offline case replays as {'a': 6, 'b': 6}, and test_notebook, test_replaying and test_team pass (421). Add a test with a team whose member returns its value in a call with record=False."
+    },
+    {
+     "what": "rewind() in a script that is answered from its recording",
+     "result": "wrong",
+     "how": "In the replayed script the code of the turn had just run `mv` in this process, but rewind(-1) said 'objects and files of earlier calls: not restored (an earlier process or session made these calls)' and the files stayed in archive/raw. Live, the same line put them back. So a script with a rewind() in it goes on with other files when it is replayed. The report does say that nothing was restored, but its reason is not true here, and the Limits in docs/guide/replay.md do not mention it. Small, and not in the ledger.",
+     "change": "At least a line in docs/guide/replay.md, Limits: 'A replayed turn cannot be undone: rewind() takes it out of the conversation and leaves its objects and files.' And a reason in src/pyptr/_session.py:660 that also fits a replay, such as 'these calls were replayed, or an earlier process made them'."
+    },
+    {
+     "what": "Error text for a wrong model name",
+     "result": "ok",
+     "how": "typesafe/jev-99: 'Jev: HTTP 400 api_usage_error: Unknown model: jev-99 / pyptr.models(\"typesafe\") lists the models.', 0.3 s, and a list of 12 ended at once. claude-code/claude-haiku-9-9: 'it does not offer the model claude-haiku-9-9 to you / pyptr.models(\"claude-code\") lists those it offers', 1 process, about 1 s, and the same with emulate:. A misspelt provider, choices= with a chat model and Jev without an input also gave clear advice."
+    },
+    {
+     "what": "After a refused model name or key in a list, the cost of the whole process becomes unknown",
+     "result": "wrong",
+     "how": "After the 12 inputs on typesafe/jev-99, pyptr.usage() showed 0 requests at once and 7 requests with cost None a second later. After a correct Jev call the total cost was still None. The same with a made-up key against a local stand-in server: 7 requests counted although that server had seen 1. The cause is charge() for requests under way when the batch is cancelled. Small, and not in the ledger.",
+     "change": "src/pyptr/_system1.py, one(): add `refused = False` beside `unsent`, set it to True before `cancel.set()` in the HOPELESS branch, add it to the nonlocal line, and add `and not refused` to the condition before `charge(Usage(...))`. Tried in a scratch copy: usage stays 0 requests and 0.0 in both cases, also live with jev-99, and test_system1 and test_gateway pass (296)."
+    },
+    {
+     "what": "Error text for a wrong key, no key and a signed-out program",
+     "result": "ok",
+     "how": "Made-up key against a stand-in server on this computer: 'Jev: HTTP 401 authentication_error: Invalid API key. / Check the key, or run pyptr.setup(\"jev\").', the key is not in the text, and a list of 100 stopped at once. No key: 'No key for Jev. Run pyptr.setup(\"jev\").' Claude program with an empty home: 'Claude Code is not signed in ... claude auth login'. With a made-up ANTHROPIC_API_KEY in the environment the call still worked through the sign-in."
+    },
+    {
+     "what": "Error text for a made-up key at the real TypeSafe server",
+     "result": "not_checked",
+     "how": "Left out on purpose: the task allows a made-up key only where the route is a gateway or a named program, and TypeSafe is a direct provider."
+    }
+   ],
+   "edited": [],
+   "maintainer_steps": [
+    "Decide whether the one-line fix in src/pyptr/_notebook.py goes in before 0.1.0. I would take it: a replay that silently gives None for a team's value goes against what the recording promises, and a real model triggered it in the first session I ran.",
+    "The usage fix in src/pyptr/_system1.py and the line on rewind() in docs/guide/replay.md can wait for after the release; if they wait, add them to dev/reports/ledger.json."
+   ],
+   "notes": "The route is fit for the release: every battery task passed on the first try. I found three faults that are not in the ledger, one of them worth fixing before the release.\n\nCost: about 0.04 USD in all by pyptr's own count, plus one cancelled request of unknown cost. Nearly all of it is Haiku through the person's Claude Code sign-in; Jev was under 0.001 USD.\n\nScope: Jev cannot chat, so the 14 agent tasks and the real-use session ran on claude-code/claude-haiku-5-5 as a chat model, as in the last report. Emulation was used in one battery run, plus one call with a wrong model name and one with the program signed out, neither of which got an answer.\n\nI changed nothing in the repository. Both code changes were tried only in scratch copies, and I ran only the five test files named above on them, not the whole suite.\n\nAlso seen:\n- Code that the model marks record=false and that writes a file leaves no trace in the notebook, so a replay does not make the file. I saw this only with scripted replies, in a single session and in a team. It follows the written rule ('changed no object'), but the file is missing without a word.\n- In a script without a terminal, the notice that pyptr removed ANTHROPIC_API_KEY from the program's environment was not shown. This is the known ledger entry on progress lines.\n- The battery's --preview marks the two decision tasks as FAIL, because consent is not set in a preview. Nothing is sent.\n- As the earlier Claude Code report says, the claude program itself adds the account's e-mail address to its requests. I did not check this again."
+  },
+  "live:claude-code": {
+   "checks": [
+    {
+     "what": "Before the first real call: pyptr.prompt() holds nothing personal",
+     "result": "ok",
+     "how": "Printed for the battery task data_frame (8.8 kB) and for the real-use session. No account name, home folder, person's name or e-mail address. The route needs no key file, so no file in .secrets was used. HOME was a temporary folder for pyptr; only the claude program got the real one."
+    },
+    {
+     "what": "Battery, claude-code/claude-haiku-5-5 (decisions: emulate:claude-code/claude-haiku-5-5)",
+     "result": "ok",
+     "how": "16 of 16 tasks passed at the first try, no reruns. 68 requests; 160 input, 13,385 output, 205,923 cache read, 66,363 cache write tokens; 0.022 USD (the program's estimate at API prices); 94.7 s. 5 tool errors, all recovered or expected. No process left running."
+    },
+    {
+     "what": "Battery, claude-code/claude-opus-5-5 (decisions: emulate:claude-code/claude-opus-5-5)",
+     "result": "ok",
+     "how": "16 of 16 tasks passed at the first try, no reruns, run at the same time as the small model. 62 requests; 126 input, 7,023 output, 138,082 cache read, 81,698 cache write tokens; 0.822 USD; 132.8 s. 2 tool errors, recovered or expected. No process left running."
+    },
+    {
+     "what": "Real use: data frame, figure, typed result",
+     "result": "ok",
+     "how": "One session per model, on a made-up table of 8 plots. by_water was right, height.png is a PNG and fig a Figure, returns=float gave 4.375. First 3 prompts: small model 6 requests, 0.0017 USD, 19.6 s; large model 8 requests, 0.065 USD, 22.1 s."
+    },
+    {
+     "what": "Real use: sub-agent teams",
+     "result": "ok",
+     "how": "Both models started pyptr.parallel themselves and stored beds = {'tallest': 'D', 'responsive': 'B'}, which is right. My own pyptr.parallel(returns=int) gave {'small': 3, 'large': 2}, also right. All members ended done. Both teams together: small model 16 requests, 0.0045 USD, 15.8 s; large model 16 requests, 0.166 USD, 31.2 s."
+    },
+    {
+     "what": "Real use: background run that is cancelled",
+     "result": "ok",
+     "how": "Cancelled after 5 s on both models: status aborted, reason cancelled, within 0.1 s. No job or claude process was left, and the next prompt of the same session worked. From then on all totals of the session are None and its repr says 'unknown tokens, unknown cost', as docs/guide/models.md says."
+    },
+    {
+     "what": "Real use: a folder renamed by a shell command (mv plates plates_2026), then rewind() and redo()",
+     "result": "ok",
+     "how": "Large model only. rewind(-1) and redo() were both exact, including an empty folder. Offline with the scripted model, `mv raw archive/raw` and `mkdir bak && mv raw bak/` were exact too."
+    },
+    {
+     "what": "Real use: a folder moved into a folder that already exists (mv raw archive), then rewind()",
+     "result": "wrong",
+     "how": "Fault of pyptr, not of the model. Seen on both models and every time offline with the scripted model (peter.sh as list and as text, subprocess, os.system). rewind() brings raw/ back, but archive/raw/ with its files stays, so the folder is there twice; force=True does not help. The report names the files as 'not restored (it appeared while a command or compiled code ran, which may not have made it)' but not the folder. Nothing is lost and redo() is exact. The same happens with `mv c.csv archive/`, `cp c.csv archive/` and `cp -R raw archive/`; shutil.move is exact. Not a regression: at 3babf58 raw/ did not even come back.\n\nThe guide (docs/guide/execution.md, What can be undone) says that new files stay unless the command names them 'or they are in a folder that the call made'. archive/raw is such a folder, so text and behaviour differ.\n\nThe note also misleads the model. The small one told the person that something else probably wrote to the folder; the large one said that undo cannot restore these files. Not in ledger.json.",
+     "change": "Not changed. Proposal: in Checkpoints.save_command() (src/pyptr/_undo.py), when the last word of mv or cp is an existing folder, also give watch() the path <folder>/<name of each source>. At the least, say it in execution.md and the ledger. It can wait until after the release, as no content is lost."
+    },
+    {
+     "what": "Recording replayed without a request",
+     "result": "ok",
+     "how": "run.ipynb of each session was replayed in a new Python process, with a claude path that does not exist and connections refused. Small model: 8 replayed, 1 skipped; large model: 9 replayed, 1 skipped. 0 requests, 0 USD; by_water, beds, the folders and the figure file were as in the live run. The skipped one is my own pyptr.parallel call, and a warning says so. My first try stopped with a clear ReplayError because my namespace lacked pyptr, which the recorded code uses; that was my omission. The battery task recorded passed on both models."
+    },
+    {
+     "what": "Order of text and code in the recording on this route",
+     "result": "wrong",
+     "how": "Small fault of pyptr. When the model writes a sentence and then calls python in the same message, the notebook has the sentence after the code it announces. Seen in 5 of 5 such messages of the small model (battery tasks fix_bug, rewind, and wrong_column twice; real use once). The large model wrote no such message. With the scripted model the text comes first, as it should. In the .jsonl the code row also stands before its message. Likely cause: the program sends the tool call before the message has ended, and ClaudeTurn passes the message on only at its end. The replay is not affected. Not in ledger.json.",
+     "change": "Not changed. Proposal: pass the finished text on to the recording before the tool runs (src/pyptr/_providers/claude_code.py, _call and _pass_on). After the release is soon enough."
+    },
+    {
+     "what": "Usage and cost at the end",
+     "result": "ok",
+     "how": "Up to the cancelled run. Small model: 28 requests, 56 input, 4,415 output, 155,247 cache read, 19,543 cache write, 0.0077 USD. Large model: 32 requests, 76 input, 4,273 output, 198,523 cache read, 19,459 cache write, 0.281 USD. Whole session without the cancelled answer: small model 30 requests, 0.0092 USD, about 56 s; large model 34 requests, 0.340 USD, about 86 s."
+    },
+    {
+     "what": "Token budget stops a run midway",
+     "result": "ok",
+     "how": "Small model, budget={'tokens': 9000}: stopped after 3 requests with 'The run stopped at its tokens budget: 13,515 of 9,000 used. To go on, raise it'. A cost budget cannot stop a turn midway, and a warning says so at the call."
+    },
+    {
+     "what": "Error text for a wrong model name",
+     "result": "wrong",
+     "how": "The main text is clear, after about 1 s and at 0 USD: 'Claude Code reported an error: it does not offer the model claude-hiaku-5-5 to you. pyptr.models(\"claude-code\") lists those it offers.' pyptr.models(\"claude-code\") does list them. But the last line, 'To try again: pyptr.last()(\"Go on\")', is wrong advice: I ran it and it gives the same error. With model=\"claude-code/claude-haiku-5-5\" added it works. Cause: _failure() in src/pyptr/_loop.py does not recognise this sentence as a missing model. Minor. A misspelt provider ('claud-code/...') gets 'Did you mean claude-haiku-5-5, anthropic/claude-haiku-5-5, claude-haiku-4-5?' and never claude-code/.",
+     "change": "Not changed. Proposal: for a missing model, drop the last line or write pyptr.last()(\"Go on\", model=...)."
+    },
+    {
+     "what": "Error text for a wrong key and for no sign-in",
+     "result": "ok",
+     "how": "All in a temporary HOME and settings folder, so the real sign-in was not touched. Made-up CLAUDE_CODE_OAUTH_TOKEN: after 2.8 s SetupError 'Claude Code is not signed in: Failed to authenticate. API Error: 401 OAuth access token is invalid. Run this in a terminal: claude auth login'. No sign-in: after 0.5 s SetupError 'Not logged in' with the same advice. The token was not shown in either text. Small point, not tested: a wrong token in that variable probably still wins after a new login, and the hint does not name the variable."
+    },
+    {
+     "what": "Made-up ANTHROPIC_API_KEY in the environment",
+     "result": "ok",
+     "how": "With the real sign-in, pyptr kept the variable from the program and the call ran on the sign-in (1 request, 0.0005 USD). In a terminal it says: 'Removed ANTHROPIC_API_KEY from the environment Claude Code runs in, not from Python's'."
+    },
+    {
+     "what": "setup(\"claude-code\") where nobody can answer",
+     "result": "ok",
+     "how": "SetupError names the command `pyptr setup claude-code --ack`. That command ran and printed 'Claude Code is ready. You are signed in.'"
+    }
+   ],
+   "edited": [],
+   "maintainer_steps": [
+    "Decide whether the move into an existing folder (rewind leaves a second copy) is repaired before 0.1.0 or goes into dev/reports/ledger.json with a sentence in docs/guide/execution.md. I see no blocker: nothing is lost and the report names the files.",
+    "Add the two other small faults to the ledger: text after its code in recordings of the claude-code route, and the 'Go on' advice after a wrong model name.",
+    "Optional: the claude program left session folders of these runs in ~/.claude/projects (33 with cc-runs in the name when I counted). They hold only the made-up test conversations and what the program adds itself. I did not delete them."
+   ],
+   "notes": "Verdict: the claude-code route works for the release. 32 of 32 battery tasks passed. In the real use 12 of 13 checks passed on the small model and 14 of 15 on the large one (two more checks there); the failed one is the same on both, the move into an existing folder.\n\nTested: main at af72125, pyptr 0.1.0, claude 2.1.337, Python 3.13.18, macOS. Total cost about 1.20 USD by the program's own estimate, plus three cancelled answers whose cost is unknown. The route was never refused or out of quota.\n\nPrivacy: in the battery task wrong_column (both models) the pandas traceback holds the path of the installed packages, and with it the home folder and account name, so the model saw them. In two_files the small model's tool output held the account name. Both are ordinary output of code on this machine. The conversations and recordings of the real-use sessions held neither these nor an e-mail address. The program itself adds the account's e-mail address to its requests, as the guide says.\n\nNot tested: a plan limit or an expired sign-in in the middle of a turn, Linux and Windows.\n\nNothing in  was changed. Results, logs and scripts are in scratch/live2/cc-runs: haiku.json and opus.json (battery), use/h1.txt and use/o1.txt (real use), mv2.py (the move, offline), order.py (text and code order)."
+  },
+  "live:codex": {
+   "checks": [
+    {
+     "what": "First request holds nothing personal",
+     "result": "ok",
+     "how": "I printed pyptr.prompt() through the battery's --preview before any real call: no account name, person's name or home folder. Codex itself adds the global AGENTS.md of the person's Codex folder to each turn, as the docs say. A pattern check of that file, without showing it, found no name, home path, e-mail address or key. This route needs no key, so no key file was opened."
+    },
+    {
+     "what": "Battery, 16 tasks, codex/gpt-6-luna (decisions on emulate:codex/gpt-6-luna)",
+     "result": "ok",
+     "how": "16 of 16 passed at the first try, with no reruns. 75 requests, 152,813 fresh input tokens, 565,373 cached, 4,296 output, 157 s. Cost is unknown, because Codex reports no price. No process was left running."
+    },
+    {
+     "what": "Battery, 16 tasks, codex/gpt-6.2-sol (decisions on emulate:codex/gpt-6.2-sol)",
+     "result": "ok",
+     "how": "16 of 16 passed at the first try. 72 requests, 182,513 fresh input tokens, 686,807 cached, 4,249 output, 272 s. Cost is unknown. Two tasks were slow (typed_results 66.7 s, decide_series 47.3 s). One rerun of both passed in 16.0 s and 14.2 s (14 requests), so the slowness did not repeat; I did not look for its cause."
+    },
+    {
+     "what": "Personal marks in the battery conversations",
+     "result": "ok",
+     "how": "One task on each model (wrong_column) held the account name and home folder. I reproduced it offline: the pandas traceback shows the library path of the virtual environment, which lies in the home folder here. It is the normal text of a Python error. The other 15 tasks on each model held none."
+    },
+    {
+     "what": "Short use, step 1: data frame",
+     "result": "ok",
+     "how": "The numbers were right and plates was unchanged in all 3 sessions. In one, gpt-6.2-sol named the frame dose_summary, not summary. My prompt ('Make a data frame summary with ...') can be read both ways, so my script counted it as failed though the content was right."
+    },
+    {
+     "what": "Short use, step 2: figure",
+     "result": "ok",
+     "how": "curve.png and the live figure fig were there in all 3 sessions, and one image went back to the model."
+    },
+    {
+     "what": "Short use, step 3: typed result (returns=float)",
+     "result": "wrong",
+     "how": "session.value was right every time, but the text of the answer can name another number. gpt-6-luna gave value 3.0 with the text '12.0'. On a second question it gave value 2.0654 with the text '2.0' in 2 of 4 runs. In all, 3 of 6 wrong on gpt-6-luna and 0 of 5 on gpt-6.2-sol. Cause: after peter.ret(x) the tool result says only '[Value returned to the caller: float]', so a model that did not print the number has not seen it. The model is at fault for guessing, and pyptr makes it likely. With the change below in a scratch copy, gpt-6-luna was right in 8 of 8 runs, and tests/test_members.py, test_codex.py and test_loop.py pass.",
+     "change": "src/pyptr/_tools/members.py, end of ret() (line 273): for a number, a bool or a short text, show the value too, for example '[Value returned to the caller: float 3.0]'. The code I tried: `plain = value.item() if type(value).__module__ == \"numpy\" and not shape and hasattr(value, \"item\") else value`, then `short = repr(plain) if isinstance(plain, int | float | str) and len(str(plain)) <= 80 else \"\"`, and add `short` to the note. A key in the value was still redacted. Add one test."
+    },
+    {
+     "what": "Short use, step 4: a team of two sub-agents, started by the agent",
+     "result": "wrong",
+     "how": "The sub-agents ran and gave the right numbers, but the way there is rough. gpt-6.2-sol ended right (29 s, 12 requests, 1 error on the way). gpt-6-luna ended without the asked dict in the session and with it in 2 of 2 reruns (35 and 43 s, 15 and 13 requests, 3 errors each). My very first session also failed here, but that prompt named peter.parallel(), which does not exist. Main cause, confirmed offline: pyptr.parallel({0: ..., 2: ...}) silently turns the keys into '0' and '2', so team.members[0] raises a bare KeyError: 0 after the sub-agents have run. This happened in 3 of the 4 runs with the right function name. The same rule drops a prompt silently for {1: 'x', '1': 'y'}. Not in the ledger. Small, and not a reason to hold the release.",
+     "change": "src/pyptr/_team.py, parallel(): refuse a key that is not text before anything runs, for example: The names of members are texts: write {\"0\": ...} for {0: ...}. Two smaller helps: let the error for peter.parallel (src/pyptr/_gateway.py:178) name pyptr.parallel, and give 'Member \"1\" is neither a prompt nor a session.' (_team.py:835) the hint: Give a text, or peter(..., run=False)."
+    },
+    {
+     "what": "Short use, step 5: background run that is cancelled",
+     "result": "ok",
+     "how": "In all 3 sessions the call returned at once (0.0 s). cancel() and wait() took 0.87 to 0.93 s, the status was 'aborted' as documented, the loop stopped at 2 of 60, and the codex processes went from 1 to 0. The next prompt worked in the same session."
+    },
+    {
+     "what": "Short use, step 6: folder moved by a shell command, then rewind() and redo()",
+     "result": "ok",
+     "how": "In all 3 sessions mv moved raw with 3 files to archive/raw. rewind(-1) put all back, redo() moved all again, and the preview agreed with the report. The next prompt found the files in archive/raw. rewind(-2) then brought raw back and removed archive, and the next prompt answered 'raw'."
+    },
+    {
+     "what": "Short use, step 7: recording replayed without a request",
+     "result": "ok",
+     "how": "All 3 notebooks are valid and replayed in a new process and a fresh folder, with connections and codex blocked: 6 turns replayed, the 2 undone ones skipped, 0 requests, nothing tried. My first replays stopped with a clear ReplayError, because I had not given names that my own script had made (plt, raw, folder). The guide says that such objects are not in a recording."
+    },
+    {
+     "what": "Short use, step 8: usage and cost at the end",
+     "result": "ok",
+     "how": "gpt-6-luna: 24 requests, 75 s; up to the cancel 12,796 fresh input, 167,632 cached, 1,424 output. gpt-6.2-sol: 26 requests, 104 s; up to the cancel 22,715, 248,471 and 1,561. The first gpt-6-luna session: 20 requests, 63 s. After the cancelled turn all token totals are None for the session and the process, as the guide says. Cost is None throughout."
+    },
+    {
+     "what": "Error text: wrong model name",
+     "result": "ok",
+     "how": "codex/gpt-99-nope and codex/gpt-6-lunar, 1.6 s and 1.7 s, 0 requests counted: 'The model call failed: Codex reported an error: it does not offer the model gpt-99-nope to you. pyptr.models(\"codex\") lists those it offers.' The last line, 'To try again: pyptr.last()(\"Go on\")', does not help here, because the name stays wrong. A wrong provider name (codx/...) gives 'Did you mean gpt-6-luna, ...'."
+    },
+    {
+     "what": "Error text: a made-up key",
+     "result": "ok",
+     "how": "I used a temporary CODEX_HOME with an invented key; the real sign-in was not touched. SetupError after 16.3 s: 'Codex is not signed in: unexpected status 401 Unauthorized: Incorrect API key provided: sk-made-***0000 ... Run this in a terminal: codex login'. The key is masked and the advice is right. The address, cf-ray and request id in the text come from Codex. The real sign-in worked directly afterwards."
+    },
+    {
+     "what": "Error text: signed out",
+     "result": "wrong",
+     "how": "With an empty CODEX_HOME, 0.4 s. The message is right and ends with 'Run this in a terminal: codex login', but two lines that do not concern the person stand in the middle: 'Warning: -c/--config for web_search is deprecated. Use --web-search <MODE>.' and the same for agents.enabled. Cosmetic; it comes with Codex 0.180.0.",
+     "change": "src/pyptr/_providers/_cli.py, _died(): leave out lines of the command's last words that start with 'Warning:' when other lines remain."
+    },
+    {
+     "what": "pyptr's restrictions still work with Codex 0.180.0 (the last check was on 0.177.4)",
+     "result": "ok",
+     "how": "Codex now calls its option -c deprecated, and pyptr passes all its settings that way. I captured what Codex sends, on a server on this computer with a made-up key, for both models: I found no web search, shell or sub-agent tool in the request, and the project's AGENTS.md was not in it. Codex's own apply_patch is still offered; asked to use it live, gpt-6-luna got 'approval request failed' and the file did not change. So it works today, but a later Codex may drop -c."
+    }
+   ],
+   "edited": [],
+   "maintainer_steps": [
+    "Decide whether the one-line note of peter.ret() goes into 0.1.0. I recommend it: it is small, and without it gpt-6-luna told the person a wrong number beside a right value in 3 of 6 runs.",
+    "Put the number keys of pyptr.parallel(), the two hints and the Warning lines in the signed-out message on the list for after the release, unless you want them now.",
+    "After the release, plan the move from `codex -c key=value` to what Codex offers in its place (--web-search, --no-subagents, config.toml). Codex 0.180.0 marks -c as deprecated."
+   ],
+   "notes": "The codex route is ready for the release: 32 of 32 battery tasks passed at the first try, and no fault blocks it. The one thing I would still change before the release is the note of peter.ret().\n\nUse in all: about 300 counted requests on the ChatGPT plan. That covers the battery (147), its rerun of two tasks (14), three sessions (70), and about 70 for the extra checks of the team, the typed result, the display and the errors. Codex gives no price, so I cannot show the 3 USD limit in dollars. No limit or quota message came.\n\nTwo of the steps my script marked as failed in the first session were my own mistakes: the prompt named peter.parallel(), and I expected the status 'cancelled' where 'aborted' is documented. I corrected both and ran the session again on both models.\n\nNot checked: the other models of the account, Linux and Windows on this route, a plan limit, and a sign-in that ends in the middle of a turn.\n\nNothing in  was changed, and no process of mine is left. The runs probably left threads in this account's Codex history, as the docs say. Scripts, logs and records are in scratch/live2/codex-runs (luna.json, sol.json, sol-again.json, session.py, again.py, errors.py, capture.py, ret.py). The copy with the tried change is scratch/live2/codex-fix."
+  }
+ },
+ "test of the changes after them, 31 Dec 2026": {
+  "test:values": {
+   "items": [
+    {
+     "id": "RET: numbers and short texts reach the model",
+     "verdict": "ok",
+     "how": "About 60 values were returned through the python tool on 3.13 and the note was read. Shown correctly: float, int, bool, nan, -inf, complex, Decimal, Fraction, np.float64/float32/int64/complex128/longdouble, IntEnum, StrEnum and the empty text. Line breaks, quotes, brackets and markup stay escaped inside the repr, so the note cannot be broken open. Text of 80 characters is shown; 81 gives 'str 81'. 10**5000 gives '<int instance with roughly 5001 digits ...>'. Subclasses of int, float and str whose repr raises (also KeyboardInterrupt), is huge or sleeps did no harm and cost no time. Two ret() calls in one call give two notes, in order. A returns= mismatch gives no note, only the TypeError. A sub-agent and plan mode get the note too. In a replay the recorded turn holds '[no output]' without the note, as before.",
+     "severity": "none"
+    },
+    {
+     "id": "RET: key in a known format or a known value",
+     "verdict": "ok",
+     "how": "An Anthropic-style key, a GitHub token, a password in a URL, and values given to register_secret() with quotes, a backslash, a line break, double spaces or accents all came out as [secret:...] in what the model saw. The known values were in no form in the .jsonl. The Anthropic key was in neither the .jsonl nor the .ipynb. session.value kept the real object. Code that reads a secret from os.environ is refused, as before.",
+     "severity": "none"
+    },
+    {
+     "id": "RET-1: a text under a secret-looking name is now sent and stored",
+     "verdict": "wrong",
+     "how": "Made worse by this change. With ns={'password': 'hunter2-blue-horse'} and the model running peter.ret(password), the note is now \"[Value returned to the caller: str of 18: 'hunter2-blue-horse']\". The text goes to the provider and is in the session's .jsonl (checked in the file; the .ipynb is clean). With the old members.py the note was 'str 18' and the file was clean. The first prompt lists the variable only as 'password  str  18  59 B'. docs/guide/security.md says pyptr leaves out a text that it would show itself beside a secret-looking name, and ret() already knows the name. Something like `token = config['token']; peter.ret(token)` is enough to trigger it, for any value that redact() does not know. In my copy, hiding it by name gave 'str 18' and a clean .jsonl again, and test_members, test_replaying, test_notebook and test_team passed (558).",
+     "severity": "should",
+     "change": "src/pyptr/_tools/members.py, ret(): begin the condition with `not (name and _redact.secret_text(name, value)) and (...)`, where (...) is the present condition in brackets. `name` is computed just above and _redact is already imported. Add a test with password = '...'; peter.ret(password)."
+    },
+    {
+     "id": "RET-2: docs/guide/security.md on what is sent",
+     "verdict": "wrong",
+     "how": "Read, and tried with context=\"names\" and context=\"none\": peter.ret(name) with the value 'Jane Doe, MRN 00417' put that text in the next request in both cases, without any print. Two sentences are now incomplete. (a) Under 'Data sent to providers': 'Whole objects are not sent, but whatever is printed is', and the table row that lists 'what the code prints'. (b) Under 'Secrets and redaction': a password in a variable 'is sent when the code prints it, or when you pass the dict or object'. tokens.md does not mention peter.ret().",
+     "severity": "should",
+     "change": "security.md, after 'Whole objects are not sent, but whatever is printed is.' add: 'So is a number, or a text of up to 80 characters, that the code returns with `peter.ret()`.'"
+    },
+    {
+     "id": "RET-3: NumPy's bool is still not shown",
+     "verdict": "wrong",
+     "how": "peter.ret(np.bool_(True)) gives '[Value returned to the caller: bool]', because np.bool_ is not a numbers.Number. A comparison such as p < 0.05 with a NumPy float has this type, so the model can still name the wrong yes or no, which is the fault this change was meant to remove. It is not worse than before. A 0-d array also gives only 'ndarray scalar'. In my copy, adding np.bool_ to the type test gave 'bool: np.True_'.",
+     "severity": "nice",
+     "change": "In ret(), test `issubclass(type(value), numbers.Number | getattr(sys.modules.get('numpy'), 'bool_', bool))` in place of `isinstance(value, numbers.Number)`."
+    },
+    {
+     "id": "RET-4: number subclasses, also pyptr's own Score and YesNo",
+     "verdict": "wrong",
+     "how": "For a class of its own that is an int or a float, describe() gives size and methods over several lines, but not the number. peter.ret(Score(3.5)) gives '[Value returned to the caller: pyptr._system1.Score, 56 B\\n  methods: as_integer_ratio, conjugate, ...]', and YesNo is the same. When such an answer has probabilities, describe() lists prob, probs and confidence but still not the answer. Before, the note was just the class name. `_describe._short(value)` printed 'Score: 3.50 (confidence unknown)', 'YesNo: False (p=unknown)', 'F: 2.5', 'float: 1.5' and 'int: 1267650600228229401496703205376'. I tried _short only on its own, not inside ret().",
+     "severity": "nice",
+     "change": "For numbers use said = f\"{type(value).__name__}: {_describe._short(value)}\", and keep describe(value, budget=40) for the short text."
+    },
+    {
+     "id": "RET-5: docs/guide/execution.md, 'the values of variables are in neither'",
+     "verdict": "wrong",
+     "how": "The section 'What the session retains' says of the .jsonl and the notebook that 'the values of variables are in neither'. A returned number or short text is now in the .jsonl as part of the conversation, and not in the notebook (checked in both files). Printed values were always there, so the sentence was already loose.",
+     "severity": "nice",
+     "change": "Say 'the objects themselves are in neither' in place of 'the values of variables are in neither'."
+    },
+    {
+     "id": "TEAM-VALUE: live and replayed values agree for finished calls",
+     "verdict": "ok",
+     "how": "I used 20 member scripts. Each ran as peter('Do', [1, 2], parallel=2), normally and with mode='plan', recorded with record() and run again with a model that must not be asked. Each also ran nested: agent code calling peter('SUB') and peter('SUB', [...], parallel=2), replayed with pyptr.replay() from both the record() file and the session's own notebook. Live and replayed values were equal for: the returning call record=False, the other calls record=False, names set in an unrecorded call and used later, two returning calls in either order and mixed with recorded ones, two ret() in one call, ret() then an error, ret(None) last, and a swallowed error. With the old _notebook.py most of these gave None, and 'recorded then unrecorded' gave the older value. Plan-mode members, which always replayed as None before, now also give their value.",
+     "severity": "none"
+    },
+    {
+     "id": "TEAM-VALUE: export()",
+     "verdict": "ok",
+     "how": "pyptr.export(session) in the default format, for the 20 nested cases: sub-agent code is not in the script, as before. The call to peter() stays in it. I did not run the exported scripts and did not export with format='peter'.",
+     "severity": "none"
+    },
+    {
+     "id": "TV-1: ret() and then a time limit, in a sub-agent",
+     "verdict": "wrong",
+     "how": "A member runs peter.ret(item+1) and is then stopped by its timeout in the same call. Live value 2, replay None, without a word, for record=True and record=False; the old code did the same. The mark of the value also stays and goes to the next call. New with this change: a following record=False call that returned nothing (print('look', item)) is now written to the recording with a value mark and runs again in the replay. It is not given the value, because the replay uses only what the code itself returns. With an earlier good value the result is wrong and silent: ret(item+1) ok, then ret(item+2) stopped, gives live [3, 4] and replay [2, 3] (old code: None). A top-level session keeps the statements that finished before the stop; a sub-agent does not. With the change below in my copy all 60 team and nested cases agreed, and test_members, test_replaying, test_notebook and test_team passed.",
+     "severity": "nice",
+     "change": "_notebook.py, _agent(): make the branch `elif kind == \"code\":`; always pop work['value'] there; for a status other than ok or error take code = _split(entry['code'], entry.get('done', 0))[0] if there is a value, else ''; append when code.strip() and (entry['record'] or value). The smallest version is only to pop the value for every code entry, which ends the stale mark but not the lost value."
+    },
+    {
+     "id": "TV-2: sentences that a returning call is not in the notebook",
+     "verdict": "wrong",
+     "how": "dev/CONTRACT.md R10: 'Code of plan mode, and code with `record=False` that changed no object, is only in the `.jsonl` file.' docs/guide/replay.md, table of what is recorded: 'Code ran or was refused in plan mode, or the agent marked it as a throwaway look and it changed no object | Nothing.' Both are untrue for a call that returned a value. That was already so for a top-level session and now holds for sub-agents too.",
+     "severity": "nice",
+     "change": "Add 'and returned no value' after 'changed no object' in both places, and say that plan-mode code which returned a value is recorded."
+    },
+    {
+     "id": "TV-3: names of a plan-mode member after a replay",
+     "verdict": "wrong",
+     "how": "A plan-mode sub-agent runs `z = item*2; peter.ret(z)`. Live member.objects is {}, in the replay {'z': 6}, because its code now runs again there. The caller's namespace got no extra name from it. Before this change the value was None, so the result is better than it was.",
+     "severity": "nice"
+    },
+    {
+     "id": "Test suites",
+     "verdict": "ok",
+     "how": "3.13: tests/test_members.py, test_replaying.py, test_notebook.py and test_describe.py: 507 passed. 3.12: the same and test_team.py: 630 passed. I did not run the rest of the suite.",
+     "severity": "none"
+    },
+    {
+     "id": "Ctrl-C by a person, values returned from peter.bg() threads, and the claude-code and codex routes",
+     "verdict": "not_checked",
+     "how": "Only a stop by the timeout was tried, not a real Ctrl-C.",
+     "severity": "none"
+    }
+   ],
+   "mutations": "I tried each change on its own in a copy on 3.13, with tests/test_members.py, test_replaying.py and test_notebook.py. With members.py from HEAD, 4 of the 6 cases of test_ret_tells_the_model_a_short_value fail (3 / 2, True, numpy float64, 'group B'). The cases 10**5000 and 'x' * 100 pass with and without the change, which is expected because they guard the limits. With _notebook.py from HEAD, exactly one test fails: test_a_member_gives_its_value_in_a_replay_also_from_a_call_it_did_not_want_recorded. So both changes are held by tests. No test covers a secret-looking name, np.bool_, a number subclass, or ret() followed by a stop.",
+   "notes": "No blocker. Both repairs do what they claim in ordinary use. RET-1 is the one I would repair before the release: it newly sends and stores a password that was hidden before, and the repair is one condition. RET-2 is one sentence in docs/guide/security.md. The rest can wait. RET-1, RET-3 and TV-1 were tried together in scratch/fixround/afterlive/values/fix; 558 tests passed there. My probes are tests/test_zz_*.py in scratch/fixround/afterlive/values. I changed nothing in ."
+  },
+  "test:hints": {
+   "items": [
+    {
+     "id": "HINT",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "Scripted errors through peter(..., model=fake([...])), Python 3.13.\n401: 'The key is wrong or may not use fake/scripted. To set another key: pyptr.setup(\"fake\")', with no mention of a network.\n403: 'The key is wrong or may not use fake/scripted, or the server does not accept calls from this network. To set another key: pyptr.setup(\"fake\")'. The text is the same for 'HTTP 403', 'HTTP 403 auth: no', 'HTTP 403 permission_error: ...' and the IP address message. 'HTTP 4030' gets the try-again hint.\nI ran the real chat loop (Console.run with the scripted terminal of test_console_chat.py) at 100 and 50 columns with fake/scripted, anthropic/claude-sonnet-4-5, and a 36-letter provider with an 82-letter model id. The call becomes '/setup anthropic', and short names wrap at words. With the 119-letter name the hint stands as one unwrapped line at both widths, for 401 as for 403, so that does not come from the longer 403 text. No other place in docs, src, tests or dev quotes the old wording."
+    },
+    {
+     "id": "HINT-test-gap",
+     "verdict": "wrong",
+     "severity": "nice",
+     "how": "No test holds the 401 half. With ' * text.startswith(\"HTTP 403\")' removed, 401 also names the network and all 12 cases of test_an_error_says_what_to_do still pass.",
+     "change": "tests/test_loop.py, last line of test_an_error_says_what_to_do, add: assert (\"this network\" in (session.error.hint or \"\")) == text.startswith(\"HTTP 403\")"
+    },
+    {
+     "id": "NAMES",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "I ran one script against the new source and against the source of HEAD.\nTypeError with 0 requests sent: int, float, bool, None, tuple, bytes, text mixed with a number, np.int64, Series.to_dict() with a number index, pd.Timestamp, NaN, pd.Interval, Enum, IntEnum, a custom Mapping with int keys. HEAD took all of these. A run=False session in a refused dict could still be run afterwards.\nAccepted: np.str_, a str subclass, class X(str, Enum), StrEnum, defaultdict, OrderedDict, MappingProxyType, UserDict, ChainMap, a custom Mapping. An empty dict, list or Mapping gives 'There is nothing to run.' as before.\nList, tuple, generator, Series (number or text index), Index, numpy array, dict.values(), set, and lists of named or unnamed sessions gave the same member names as HEAD.\npeter(..., parallel=2) over {0:, 2:}, a Series or DataFrame with a number index, a Series with a text index and a dict with text keys gave the same members as HEAD.\nEvery pyptr.parallel( example in docs/, README.md, src/pyptr/data and the docstrings has text names or a list (read with grep). The examples of teams.md ran in tests/test_docs.py."
+    },
+    {
+     "id": "NAMES-str-subclasses",
+     "verdict": "ok",
+     "severity": "nice",
+     "how": "The names now stay the objects that were given, where HEAD made plain text of them: np.str_('a') and Color.RED are the keys of team.members and the member's .name. For class Color(str, Enum), team.members[Color.RED] and ['red'] now work; on HEAD neither did and only 'Color.RED' worked. The report to the model still says from=\"Color.RED\". Recording and replay with the new code work for np.str_, StrEnum and (str, Enum). I see no reason to change it."
+    },
+    {
+     "id": "NAMES-old-recordings",
+     "verdict": "wrong",
+     "severity": "nice",
+     "how": "I recorded with the source of HEAD and replayed with the new one.\nText names, np.str_ and StrEnum: replayed, no model asked.\n{0:, 2:} in the script: TypeError. After changing the script to \"0\" and \"2\", the old recording replayed without a model.\nAgent code with pyptr.parallel({0: ..., 1: ...}) in the recorded turn: ReplayError 'The code recorded for \"Do it\" failed: TypeError: The names in a dict ...'. With HEAD on both sides it replays.\n(str, Enum) names: the old recording holds 'Color.RED' and the new name is 'red', so nothing matches and the model is asked again.\nAll this concerns only recordings made before the first release. No change proposed."
+    },
+    {
+     "id": "NAMES-agents-dict",
+     "verdict": "wrong",
+     "severity": "nice",
+     "how": "The same fault is left in agents=. peter(\"Do\", agents={0: \"explorer\", 1: \"reviewer\"}) runs both sub-agents (2 requests), names them '0' and '1', and then team.members[0] raises KeyError. The cause is str(role) in _chosen(), src/pyptr/_team.py line 996. It was there before this change, no guide uses such roles, and a grep for 'agents=' in the ledger finds nothing.",
+     "change": "Put it in the ledger, or make the same isinstance check in _chosen() before the roles are read."
+    },
+    {
+     "id": "GUIDE-execution",
+     "verdict": "ok",
+     "severity": "nice",
+     "how": "I ran real commands in temporary projects and then session.rewind().\n'mv raw archive' with archive there, with files in it or empty: raw and its files come back, archive/raw and its files stay, and the report names each file with 'not restored (it appeared while a command ...)'. With archive not there, or with 'mv raw archive/raw', everything goes back. So the example is exactly true and easy to follow.\n'cp -r raw archive', 'cp a.csv archive' and 'mv a.csv archive' leave the new files in the same way. 'mkdir out; sh make.sh' removes out/a. A script that itself makes an unnamed folder out leaves out/a, so the new wording is right where the old one was wrong.\nOne case is not covered by the sentence: when Python code of the call makes the folder (os.mkdir('out'); peter.sh('sh make.sh')), out/a is removed although the command names neither. Undo then does more than the guide says, so nothing is lost.",
+     "change": "Optional: 'unless the command names them or the new folder that they are in, or Python code of the call made that folder'"
+    },
+    {
+     "id": "GUIDE-replay",
+     "verdict": "wrong",
+     "severity": "should",
+     "how": "The sentence is true for rewind(-1) and rewind(0), and false for the call as it is written.\nI recorded a turn that makes an object, sorts a list and writes two files, then replayed it in a new process. session.rewind() and rewind(preview=True) both answer 'Nothing to undo.', and the turn stays in the conversation (1 turn and 4 messages before and after).\nsession.rewind(-1) and rewind(0) take the turn out (0 turns, 0 messages). The objects and files stay, and the report says 'objects and files of earlier calls: not restored (an earlier process or session made these calls)'.\nexecution.md presents the plain session.rewind() first, so a reader will try that form and see something else than the guide says.",
+     "change": "docs/guide/replay.md, Limits: write '**`rewind(-1)` after a replayed turn** takes the turn out of the conversation.' in place of '**`rewind()` after a replayed turn** ...'. Optionally add: 'A plain `rewind()` finds nothing to undo.'"
+    },
+    {
+     "id": "GUIDE-system-one",
+     "verdict": "ok",
+     "severity": "nice",
+     "how": "I used pyptr.fake(kind=\"decision\") with 60 inputs, and the local Jev test server with one request at a time.\n401, 402 and 404 from the 11th input on: 11 sent, the error is raised.\n429, 500 and an error without a status: 20 failures in a row, then a warning and 50 inputs without an answer.\n400, 403 and 422: all 60 are sent, so these three codes do not end a batch. That 403 goes on to the end is in the ledger.\nThe same call again, on the Jev server with 10 answers known: 50 requests, none for the 10 known ones, for 401, 402, 403, 404, 429 and 500.\nTwo small gaps, neither made by this change. When no input has an answer, the 20 failures also raise the error instead of leaving gaps. An unknown model of Jev comes as HTTP 400 and ends the batch too, because pyptr turns it into 404 (read in the code and its test). The sentence is easy to understand. No change needed."
+    },
+    {
+     "id": "SORT",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "The test is still about the same thing: a first command that only looks packs the temporary file, a later program destroys that file, and the archive must stay.\nI ran the old and the new command side by side in a copy. Both pass as it is, both fail when `looks` in _undo.py is always True, and both pass when sort -o is taken out of risk.json or when the '$' rule is removed. So no strength was lost in these mutations.\nThe new command replaces the content with BSD sort and with GNU sort (gsort) on this Mac. The 6 cases also pass on Python 3.12."
+    },
+    {
+     "id": "SORT-uutils-claim",
+     "verdict": "not_checked",
+     "severity": "none",
+     "how": "There is no uutils sort on this machine, so I did not verify that it leaves the output file alone when its input is empty, nor that the new command passes with it."
+    },
+    {
+     "id": "SORT-others",
+     "verdict": "not_checked",
+     "severity": "nice",
+     "how": "By reading only, all in tests/test_undo.py, most likely first:\n1. REPLACED, lines 1569-1574: 'cp -p runs/2.npy runs/1.npy' and 'touch -r' need the exact time of the other file.\n2. Lines 1352, 1455 and 1868: 'touch -t 202001010000' must give that whole second in local time.\n3. Lines 1862 and 1052, 'cp -r results ...': the folder holds a symlink and an empty folder, which GNU cp -r copies as they are. Line 1371 uses cp -R on a plain folder.\n4. Lines 1628 and 1658: 'ln .env y; rm ...' needs ln to make a hard link and the original to keep its time and mode.\n5. Lines 1048 and 1030-1031: mv with a trailing slash ('mv notes.txt notes.md/', 'mv results bak/') and through find -exec.\nI have no evidence that any of them fails with the Rust coreutils."
+    },
+    {
+     "id": "TESTS",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "tests/test_docs.py, tests/test_team.py and tests/test_loop.py together: 370 passed on Python 3.13 and 370 passed on 3.12. tests/test_undo.py, tests/test_members.py and tests/test_replaying.py together: 745 passed, 6 skipped on each. ruff is clean on _loop.py, _team.py, test_team.py and test_loop.py."
+    }
+   ],
+   "mutations": "Tried in my copy on Python 3.13; each source file was put back afterwards.\n- HINT, network text taken out of _loop.py: 1 fails, test_an_error_says_what_to_do[HTTP 403: The IP Address is invalid ...].\n- HINT, network text also given for 401: no test fails (gap, see HINT-test-gap).\n- NAMES, check switched off, and also the whole _team.py of HEAD: both cases of test_the_names_of_members_are_texts fail; the other 121 tests of test_team.py pass.\n- SORT: this is a change of a test only. With `looks` always True in _undo.py all cases fail, for the old and the new command.\n- Outside my four changes but in the same diff: _notebook.py of HEAD fails test_a_member_gives_its_value_in_a_replay_also_from_a_call_it_did_not_want_recorded. _tools/members.py of HEAD fails 4 of the 6 cases of test_ret_tells_the_model_a_short_value; the cases 10**5000 and 'x' * 100 pass with and without the change.\n- The three guide sentences have no test.",
+   "notes": "No blocker. One 'should': docs/guide/replay.md says `rewind()` where only `rewind(-1)` or `rewind(0)` does what the sentence says. It is a change of one word.\n\nThe diff also changes src/pyptr/_notebook.py and src/pyptr/_tools/members.py, which are not in my list. I only ran their tests and took them out once; I did not review them.\n\ntests/test_docs.py does not start in a copy made with the command of the task, because it needs zensical.toml, README.md, CITATION.cff and dev/. I copied those too, along with LICENSE, NOTICE, SECURITY.md and plugins/. Nothing was changed in , no real provider was asked, and no process of mine is left running.\n\nMy scripts are in scratch/fixround/afterlive/hints/work and the extra tests are scratch/fixround/afterlive/hints/tests/test_zz_hint.py, scratch/fixround/afterlive/hints/tests/test_zz_s1.py and scratch/fixround/afterlive/hints/tests/test_zz_undo.py."
+  }
  }
 }
