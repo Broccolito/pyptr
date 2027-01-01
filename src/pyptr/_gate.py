@@ -542,15 +542,16 @@ class Folders:
 
 _SHELL_VARIABLE = re.compile(r"\$\{?(\w+)")
 _VARIABLE = re.compile(r"\$(\w+)|\$\{(\w+)[^}]*\}")
-_STREAM = re.compile(  # the end of a line, also of one that goes on, $'a\nb', the 2 of 2>, and comments
-    r"""(?s)('[^']*'|"(?:\\.|[^"\\])*"|\\[^\n])|\\?\n|\$('(?:\\.|[^'\\])*'|(?="))"""
+_INNER = r"""\$\((?:'[^']*'|"[^"]*"|[^()'"])*\)"""  # the $(grep "a b" c) of "$(grep "a b" c)"
+_STREAM = re.compile(  # texts, the end of a line, also of one that goes on, $'a\nb', the 2 of 2>, and comments
+    rf"""(?s)('[^']*'|\\[^\n])|("(?>\\.|{_INNER}|[^"\\])*")|\\?\n|\$('(?:\\.|[^'\\])*'|(?="))"""
     r"""|(?<![^\s;&|(])(?<!\\ )(?:\d+(?=[<>])|\#[^\n]*)"""
 )
 _QUOTED_SIGNS = re.compile(r"""^(?:\\|(['"]))([();<>|&`]+)(?(1)\1)$""")
 _SUBSTITUTED = re.compile(r"(?<!\\)\$\((?!\()((?:[^()]|\([^()]*\))*)(?:\)|$)")  # $(command)
 _SPELLINGS = {  # and the usual one: `command`, the folder, and the folder before it
     r"((?<![^\s;&|('])#.*)|(?<!\\)\\\n": r"\1",  # a line written on two; a comment never goes on in the next line
-    r"\\(?=\$[\w{'])": "",  # the shell of `sh -c "rm \"\$X\""` reads the variable
+    r"\\(?=\$[\w{'(])": "",  # the shell of `sh -c "rm \"\$X\""` reads the variable
     r"(?<!\\)`([^`]*)`": r"$(\1)",
     r"\$\(pwd\)|(?<=[\s=<>])~\+(?![^/\s;&|)'\"])": "$PWD",
     r"(?<=[\s=<>])~-(?![^/\s;&|)'\"])": "$OLDPWD",
@@ -572,7 +573,8 @@ class _Simple(NamedTuple):
 def _without_text(here: re.Match[str]) -> str:
     """A command without the text that follows it, unless a shell reads that. The commands inside the text stay."""
     # the command that it is for, as in `sh -c 'ls; cat <<E`; a shell may run what `$(cat <<E)` gives
-    begun = here[1] if "$(" in here[1] else re.split(r"""[;|](?!\s*(?:}|done))|&&|\s(['"])(?!.*?\1)""", here[1])[-1]
+    begun = re.sub(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*\"""", lambda quoted: re.sub(r"\W", " ", quoted[0]), here[1])
+    begun = begun if "$(" in begun else re.split(r"""[;|](?!\s*(?:}|done\b|fi\b))|&&|\s['"]""", begun)[-1]
     if _program_in(f"{begun} {here[4].partition('|')[2]}", table()["shells"]):  # sh <<E, or cat <<E | sh
         return f"{here[1]}{here[4]}\n({here[5]})"  # a shell of its own
     return " ; ".join([here[1] + here[4], *([] if here[2] else _SUBSTITUTED.findall(here[5]))])
@@ -580,8 +582,9 @@ def _without_text(here: re.Match[str]) -> str:
 
 def _read(part: re.Match[str]) -> str:
     """What `_STREAM` finds, for the lexer: a quoted operator such as the `\\(` of `find` is marked as a word."""
-    plain = re.sub(r"\\([nt'\\])", lambda x: {"n": "\n", "t": "\t", "'": "'\\''"}.get(x[1], x[1]), part[2] or "")
-    return " ; " if part[0] == "\n" else _QUOTED_SIGNS.sub("'\0\\2'", part[1] or plain)
+    double = re.sub(_INNER, lambda inner: re.sub(r'["\\]', r"\\\g<0>", inner[0]), part[2] or "")  # it is one text
+    plain = re.sub(r"\\([nt'\"\\])", lambda x: {"n": "\n", "t": "\t", "'": "'\\''"}.get(x[1], x[1]), part[3] or "")
+    return " ; " if part[0] == "\n" else _QUOTED_SIGNS.sub("'\0\\2'", part[1] or double or plain)
 
 
 def simple_commands(command: str | Sequence[str], cwd: str, before: str = "$") -> Generator[_Simple, None, str]:
@@ -594,8 +597,7 @@ def simple_commands(command: str | Sequence[str], cwd: str, before: str = "$") -
         return cwd
     for other, usual in _SPELLINGS.items():
         command = re.sub(other, usual, command)
-    command = _HERE_TEXT.sub(_without_text, command)
-    command = _STREAM.sub(_read, command)
+    command = _STREAM.sub(_read, _HERE_TEXT.sub(_without_text, command))
     lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&`")
     # on Windows a backslash is a part of a path
     lexer.whitespace_split, lexer.commenters, lexer.escape = True, "", "" if _WINDOWS else "\\"

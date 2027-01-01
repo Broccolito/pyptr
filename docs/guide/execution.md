@@ -396,7 +396,7 @@ not cover the following, and the report or the approval question names the ones 
 A rewind does not delete what may be the only copy of a file. When a call lost a file that undo cannot put back, the
 files that this call and earlier ones made stay, also with `force=True`, and so do those they wrote over with what may
 be its content. When a file stays because you changed it after the call, a file that the call made or wrote over, and
-that now has its old size, stays too; an archive of it, or a copy that an earlier call made, is not recognized then. The
+that only now has its old size, stays too; an archive of it, or a copy that an earlier call made, is not recognized. The
 new files of a call and of earlier calls also stay when undo cannot tell whether a file was lost: after a command that
 names the home folder, the temporary folder, a folder above the project (as `cd .. && make` does) or more than 1,000
 files outside it, and after any command or compiled code in a project of more than 5,000 files or in a session without a

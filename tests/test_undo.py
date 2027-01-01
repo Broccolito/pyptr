@@ -1308,18 +1308,59 @@ def test_a_moved_file_that_cannot_go_back_stays(box, tmp_path, code, again):
     assert {b"mine: data.csv", b"mine: ../away/x.csv"} <= held(tmp_path) and len(report.not_restored) == 1
 
 
+@pytest.mark.parametrize("new", ["best.npy", "runs/1.NPY"])
 @pytest.mark.parametrize("by", ["the person", "a script"])
-def test_a_moved_file_does_not_go_back_over_another_of_its_size_and_time(twins, by):
+def test_a_moved_file_does_not_go_back_over_another_of_its_size_and_time(twins, by, new):
+    if (twins / "runs/1.NPY").exists():
+        new = "best.npy"  # this file system does not tell the names apart
     (twins.parent / "x.py").write_text("import os; os.rename('runs/2.npy', 'runs/1.npy')")
     calls = Calls(os=os, sys=sys)
     calls.ask = lambda approval: Answer(allow=True)
     script = "; os.system(sys.executable + ' ../x.py')" * (by == "a script")
-    calls(f"os.rename('runs/1.npy', 'best.npy'){script}")
+    calls(f"os.rename('runs/1.npy', '{new}'){script}")
     if not script:
         os.rename("runs/2.npy", "runs/1.npy")
     for preview in (True, False):
-        assert calls.rewind(preview=preview).not_restored["file best.npy"].endswith("1.npy exists")
-    assert (twins / "best.npy").read_text() == "one" and (twins / "runs/1.npy").read_text() == "two"
+        assert calls.rewind(preview=preview).not_restored[f"file {new}"].endswith("1.npy exists")
+    assert (twins / new).read_text() == "one" and (twins / "runs/1.npy").read_text() == "two"
+
+
+def test_what_a_moved_file_replaced_comes_back_also_when_that_file_is_gone(box):
+    for name in ("a.csv", "c.csv"):
+        (box / name).write_text(f"mine: {name}")
+    calls = Calls(os=os)
+    calls("os.replace('a.csv', 'c.csv')")
+    os.remove("c.csv")
+    for _ in range(2):
+        assert calls.rewind(force=True).not_restored and (box / "c.csv").read_text() == "mine: c.csv"
+        calls.redo()
+        assert not (box / "c.csv").exists()
+
+
+@posix
+@pytest.mark.parametrize(
+    ("code", "named"),
+    [
+        ("f = open('a.csv', 'w'); f.write('new'); os.rename('a.csv', 'b.csv'); f.close()", set()),
+        ("os.remove('a.csv'); os.rename('c.csv', 'd.csv'); os.system('sh ../x.sh a.csv')", set()),
+        ("os.rename('a.csv', 't'); os.rename('c.csv', 'a.csv'); os.rename('t', 'c.csv')", {"file a.csv", "file t"}),
+    ],
+)
+def test_a_rewind_after_a_redo_does_the_same(box, code, named):
+    for name in ("a.csv", "c.csv"):
+        (box / name).write_text(f"mine: {name}")
+    (box.parent / "x.sh").write_text("printf old > $1; touch -t 202001010000 $1")
+    before, calls = tree_of(box), Calls(os=os)
+    calls.ask = lambda approval: Answer(allow=True)
+    calls(code)
+    if named:
+        (box / "c.csv").write_text("changed since")
+        before["a.csv"] = b"changed since"
+    after = tree_of(box)
+    for _ in range(3):
+        assert calls.rewind(force=True).not_restored.keys() <= named and tree_of(box) == before
+        calls.redo()
+        assert tree_of(box) == after
 
 
 @posix
@@ -1461,6 +1502,7 @@ def test_a_file_that_got_its_own_name_or_a_new_case_of_it_comes_back(box, to, ap
     first = min([calls(part) for part in (code if apart else ["; ".join(code)])])
     after = tree_of(box)
     for _ in range(2):
+        assert not calls.rewind(first, preview=True).not_restored
         assert not calls.rewind(first).not_restored and tree_of(box) == before
         calls.redo()
         assert tree_of(box) == after

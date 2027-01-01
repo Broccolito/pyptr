@@ -1018,11 +1018,12 @@ def test_a_stop_press_before_code_that_awaits_starts(monkeypatch, this_thread):
         return caught.value.result
 
     monkeypatch.setattr(_evaluate._workspace, "snapshot", press)
+    there = threading.enumerate()  # other tests may have left some
     loop = asyncio.new_event_loop()  # asyncio.run() has its own answer to the first Ctrl-C
     result = loop.run_until_complete(call())
     loop.close()
     assert result.status == "interrupt" and result.elapsed < 50
-    assert not [thread for thread in threading.enumerate() if thread.name.startswith("ThreadPool")]
+    assert not [x for x in threading.enumerate() if x.name.startswith("ThreadPool") and x not in there]
 
 
 @pytest.mark.parametrize("timeout", ["a", -1, float("nan")])

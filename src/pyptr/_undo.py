@@ -973,8 +973,8 @@ class Journal:
                 why = KEPT_TEXT if e.stay == KEPT_TEXT else way.conflict.replace(CONFLICT_TEXT, e.stay or CONFLICT_TEXT)
             why = why or e.keep * (e.kind == "lost") or OUTSIDE_TEXT * (not refused.isdisjoint(e.places()))
             # the same file is at both places when only the case of its name changed, and an empty folder gives way
-            alike = now if _is_folder(now) or e.keep.casefold() == e.path.casefold() else None
-            why = why or (f"{e.keep} exists" if moved and way.now(e.keep) not in (None, alike) else "")
+            if moved and way.now(e.keep) and _look(e.keep) != _look(e.path):
+                why = why or f"{e.keep} exists"
             if (same := not (why or moved) and self._same(e, now)) and not (way.preview and now):
                 continue
             if not (why or moved or same or now is None or (e.kind == "dir" and _is_folder(now))):
@@ -989,13 +989,15 @@ class Journal:
             if why:
                 gone = gone or bool(e.before and id(e) not in held)
                 failed[e.path] = why
-                if moved or (_is_folder(e.before) and now and not _is_folder(now)):
+                if now and (moved or (_is_folder(e.before) and not _is_folder(now))):
                     stuck.append(e.path)
             elif way.preview:
                 way.left |= {e.keep: now} if moved else {}
                 way.left[e.path] = e.before
             if moved and not why and now not in (None, e.mark):  # a preview does not see into a folder that moves
                 failed[e.keep] = SINCE_TEXT
+            elif not (moved or why) and failed.get(e.path) in (SINCE_TEXT, KEPT_TEXT):
+                del failed[e.path]  # an older copy has taken its place
         redo.finish()
         return {path: how for path, how in done.items() if path not in failed}, failed, redo
 
@@ -1510,7 +1512,7 @@ class Checkpoints:
             why = "" if way.here == home else "it does not exist" if going else way.conflict
             report.add("working directory", "would be restored" if way.preview else "restored", why=why)
         images, names, entries = back.rest
-        entries += [e for e in point.files.entries if e.path in lost]
+        entries += [e for e in point.files.entries if lost.get(e.path, SINCE_TEXT) != SINCE_TEXT]
         # everything is compared, and copied for a redo, before anything is put back: objects can share their content
         as_left = {
             n for n, (_, new, mark) in point.names.items() if (x := ns.get(n, MISSING)) is new() and _mark(x) == mark

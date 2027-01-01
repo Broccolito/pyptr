@@ -488,6 +488,22 @@
   "source": "recheck:session4, 31 Dec 2026"
  },
  {
+  "title": "After a refused command that names the home folder, the new files of the session are not removed by a rewind",
+  "where": "src/pyptr/_undo.py, Journal.blind (set while the command is announced, also when the person then says no)",
+  "severity": "nice",
+  "evidence": "One call writes out.csv; the next is peter.sh(\"find ~ -maxdepth 1 -name 'x*' -delete\") and the person refuses it. rewind(0) says 'out.csv: not restored (kept: it may hold files that are gone ...)' although nothing ran. Without the refused call, and in the last commit, out.csv is removed. Seen with a stand-in home folder.",
+  "fix": "",
+  "source": "recheck:undo4, 31 Dec 2026"
+ },
+ {
+  "title": "Rename plus copy, then the renamed file is deleted by the person: the rewind also removes the copy",
+  "where": "src/pyptr/_undo.py, Journal.undo / only()",
+  "severity": "nice",
+  "evidence": "os.rename('a.csv','b.csv'); shutil.copy2('b.csv','k.csv'); the person deletes b.csv; rewind(), also with force=True: k.csv is removed, b.csv is 'not restored (No such file or directory)' with force, a.csv is not named. The content is then only in redo(). Same before this repair and in the last commit.",
+  "fix": "",
+  "source": "recheck:undo4, 31 Dec 2026"
+ },
+ {
   "title": "The rough reading of a command with an open quote keeps the quotes, so a quoted path outside looks like one in the project",
   "where": "src/pyptr/_gate.py simple_commands(), the branch `except ValueError`",
   "severity": "nice",
@@ -614,5 +630,29 @@
   "evidence": "Both work in the same namespace, and the layer of the caller's names is trimmed when the first one ends. share13.py of the tester shows it.",
   "fix": "Trim the layer only when no other running session has it.",
   "source": "session repair, 31 Dec 2026"
+ },
+ {
+  "title": "A command moves an older file from outside over a project file: the rewind restores the project file and does not name the other one",
+  "where": "src/pyptr/_undo.py",
+  "severity": "nice",
+  "evidence": "`mv \"$(find ~ -name old.csv | head -1)\" a.csv` and then rewind(): the content of old.csv is then only in redo().",
+  "fix": "In Journal.finish(), keep the file when two of the three reasons for doubt hold; tried in a copy, 468 tests pass. The price is that more unpacked files are kept in very large projects.",
+  "source": "re-check of undo, 31 Dec 2026"
+ },
+ {
+  "title": "The second of two forced rewinds does not say again that a file has a change made since",
+  "where": "src/pyptr/_undo.py",
+  "severity": "nice",
+  "evidence": "rename, a change by the person, rewind(force=True), redo(), rewind(force=True): the files are right, the line is missing.",
+  "fix": "Carry the line over a redo.",
+  "source": "re-check of undo, 31 Dec 2026"
+ },
+ {
+  "title": "The preview of a rewind is too careful after a chain of renames",
+  "where": "src/pyptr/_undo.py",
+  "severity": "nice",
+  "evidence": "It names a file as not restored that the rewind then does bring back.",
+  "fix": "Follow renames in the preview.",
+  "source": "re-check of undo, 31 Dec 2026"
  }
 ]
