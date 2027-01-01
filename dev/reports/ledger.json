@@ -400,6 +400,46 @@
   "source": "look:docs-a, 31 Dec 2026"
  },
  {
+  "title": "T7: /undo asks 'Some items cannot be restored: kid. Undo the rest?' and then restores everything (also on main)",
+  "where": "src/pyptr/_console/commands.py, _back()",
+  "severity": "nice",
+  "evidence": "m5.py, cases 'two kids' and 'conn': an object that undo cannot copy is used and then bound again in one call",
+  "fix": "",
+  "source": "look:together, 31 Dec 2026"
+ },
+ {
+  "title": "T8: the preview says a file will not be restored, and the real rewind restores it (also on main)",
+  "where": "src/pyptr/_undo.py, preview over several calls",
+  "severity": "nice",
+  "evidence": "m9.py: one call appends to data/c.csv, the next does shutil.move('data','bak'); rewind(0, preview=True) against rewind(0)",
+  "fix": "",
+  "source": "look:together, 31 Dec 2026"
+ },
+ {
+  "title": "T9: replay of sub-agents: same prompt at depth 1 and 2 loses code silently; a sub-agent that deletes a name of its parent and uses it in its next call stops the replay with ReplayError (both also on main)",
+  "where": "src/pyptr/_replaying.py",
+  "severity": "nice",
+  "evidence": "m6.py 'depth 2, same prompt'; m17.py",
+  "fix": "",
+  "source": "look:together, 31 Dec 2026"
+ },
+ {
+  "title": "T10: a file copied into a folder that is then removed in the same call is 'restored' by undo although it was not there before the call (the rsync and rmtree case also on main)",
+  "where": "src/pyptr/_undo.py, Journal.save()",
+  "severity": "nice",
+  "evidence": "m18.py: 'rsync -a data/ src/' and then shutil.rmtree('src') in one call; rewind(0) leaves src/c.csv",
+  "fix": "",
+  "source": "look:together, 31 Dec 2026"
+ },
+ {
+  "title": "T11: a rename by Python and a copy of the renamed folder in one call: the copy stays after undo, named only as 'file copy: not restored (Directory not empty)' (also on main)",
+  "where": "src/pyptr/_undo.py, order of undo with moves",
+  "severity": "nice",
+  "evidence": "m10.py, case 'agent, 1 call'",
+  "fix": "",
+  "source": "look:together, 31 Dec 2026"
+ },
+ {
   "title": "After a chain of renames in one call, one of them in a script that undo cannot see, a rewind does not say that redo() brings a file's content back",
   "where": "src/pyptr/_undo.py, Journal.undo()",
   "severity": "nice",
@@ -462,5 +502,45 @@
   "evidence": "A run in /tmp leaves /tmp/.pyptr. From then on every folder below /tmp without a mark of its own has /tmp as its project, so the list of files is long and a rewind names files of other programs.",
   "fix": "Treat the temporary folder like the home folder, which is never a project.",
   "source": "found while testing, 31 Dec 2026"
+ },
+ {
+  "title": "A command that names a folder takes about a third of a second longer at 1,000 files",
+  "where": "src/pyptr/_undo.py, Journal.watch()",
+  "severity": "nice",
+  "evidence": "The files are copied before the command, which undo needs; about a quarter of the time is the log, which is opened once for each file.",
+  "fix": "Write the log rows of one watch() at once.",
+  "source": "final look at speed, 31 Dec 2026"
+ },
+ {
+  "title": "Each command that may change something costs 2 to 4 ms more than it has to",
+  "where": "src/pyptr/_undo.py, save_command() and watch()",
+  "severity": "nice",
+  "evidence": "The command is judged twice, and watch() builds the folders of the project again.",
+  "fix": "Hand on the rows and the folders of the gate.",
+  "source": "final look at speed, 31 Dec 2026"
+ },
+ {
+  "title": "The check of a shell command resolves its folder again for each program",
+  "where": "src/pyptr/_gate.py, _command_rows()",
+  "severity": "nice",
+  "evidence": "300 commands joined by && take 6.3 ms; 3.1 ms without it.",
+  "fix": "Resolve it only when it is not yet resolved.",
+  "source": "final look at speed, 31 Dec 2026"
+ },
+ {
+  "title": "The check of a long chain of eval 'cd a' grows with the square of its length",
+  "where": "src/pyptr/_gate.py, simple_commands()",
+  "severity": "nice",
+  "evidence": "1,000 of them take 5 s. No ordinary command looks like this.",
+  "fix": "Leave it, or stop after some hundred.",
+  "source": "final look at speed, 31 Dec 2026"
+ },
+ {
+  "title": "A replay after `s.rewind(1, workspace=False)` and then `s.rewind()` runs the undone call again",
+  "where": "src/pyptr/_notebook.py, _rewind()",
+  "severity": "nice",
+  "evidence": "Only a script can do this; the chat undoes by turns. The table of docs/guide/replay.md says so.",
+  "fix": "The notebook knows the number of the last call for each cell.",
+  "source": "session repair, 31 Dec 2026"
  }
 ]

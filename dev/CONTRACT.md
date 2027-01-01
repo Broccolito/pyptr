@@ -601,7 +601,8 @@ class PlainUI:  # Lines of text: the answer while it arrives, one line for each 
   `value`, `settle`, each with `id`, `parent` and `ts`. Other units may add types. Only the `header` entry creates the
   file. When the file is gone later, the session is no longer recorded and the person is told. The usage of a turn is in
   `settle`. A `settle` with `copied` only says how the session stands after a rewind or a redo; the notebook leaves it
-  out. A `rewind` entry also has `turn`: the number of turns that are left.
+  out. A `rewind` entry also has `turn`: the number of turns that are left. A redo writes its `redo` entry first and
+  then the messages it brings back, with `copied` "redo": the notebook has their cells already.
 - `_ui.pick()` takes the first front end that fits: notebook, chat or rendered call, plain lines, script (warnings
   only), quiet.
 

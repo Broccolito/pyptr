@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 ONE_CALL = ("budget", "max_turns", "timeout", "returns", "quiet", "replay")
 _ACTING = ("python", "edit", "write")  # the tools whose calls can be undone
 _COPIED = {"copied": True}  # an entry that was written before: a message costs nothing again, an end is no news
+_RAN = re.compile("statements completed|side effects may have occurred")  # in the result of a call that broke off
 _PLAN = re.compile(r"<proposed_plan>((?:(?!</?proposed_plan>).)*)</proposed_plan>", re.DOTALL)
 _TREE_TEXT = "Model code cannot send steering messages to its own session tree."
 _INSIDE = {  # names for pyptr itself, which `dir()` leaves out
@@ -570,7 +571,7 @@ class Session:
         if run:
             count_call(run, new=True)
             parent = run.session if parent is None else parent
-        ns, layer = (self.ns, None) if share else (dict(self.ns), copy.copy(self.layer))
+        ns, layer = (self.ns, self.layer) if share else (dict(self.ns), copy.copy(self.layer))
         if layer:
             layer.ns = ns
         fork = Session(ns, model=self.route, mode=self.mode, parent=parent, kind=self.kind, name=self.name, layer=layer)
@@ -662,6 +663,7 @@ class Session:
             return report
         if to is None or not workspace:  # else `Checkpoints` asked
             approved("undo turns of a session")
+        self.open()  # with turns that were replayed, before they are cut
         first = to if workspace else None
         gone = _Undone(first, bool(report.checkpoints), dict(places), self.status, self.reason)
         told = {"to": to, "restored": report.restored, "not_restored": report.not_restored}
@@ -710,10 +712,9 @@ class Session:
             approved("bring back turns of a session")
         self._undone.pop()
         self.checkpoints.put(gone.places)
-        if not gone.messages:
-            self.append({"type": "redo"})
+        self.append({"type": "redo"})
         self._starts += gone.starts
-        self._take_over(gone.messages)
+        self._take_over(gone.messages, "redo")
         if gone.valued is not None:
             self.value, self._valued = gone.value, gone.valued
         self.status, self.reason = gone.status, gone.reason
@@ -724,9 +725,10 @@ class Session:
         """Whether a call from this message on is not of this process, so that nothing here can undo it."""
         places, reply = set(self.checkpoints.places.values()), cut  # also of what an earlier process did to files
         for n, message in enumerate(self.messages[cut:], cut):
+            ran = not message.is_error or _RAN.search(message.text)  # else it was refused, or changed no file
             if message.role == "assistant":
                 reply = n
-            elif message.tool_name in _ACTING and not (message.is_error or n in self._own or reply in places):
+            elif message.tool_name in _ACTING and ran and not (n in self._own or reply in places):
                 return True
         return False
 
@@ -1077,7 +1079,7 @@ class Session:
             self.value, self._valued = turn.value, len(self.messages) + turn._valued
         self._starts += [len(self.messages) + start for start in turn._starts]
         self._names |= turn._names
-        self._take_over(turn.messages, record=self._opened)
+        self._take_over(turn.messages, self._opened)
         self.status, self.reason, self.error = turn.status, turn.reason, None
         if self._opened:
             self._settled()
@@ -1085,14 +1087,14 @@ class Session:
             self.state["jupyter"] = turn.state["jupyter"][0], self.turns
         return self
 
-    def _take_over(self, messages: list[Message], *, record: bool = True) -> None:
-        """Add messages that a model wrote before, also to the file."""
+    def _take_over(self, messages: list[Message], copied: bool | str) -> None:
+        """Add messages that a model wrote before. The file gets them if `copied`; after a "redo" the notebook has them."""
         self.state.get("prompt", {}).pop("known", None)  # they are cleaned before the next request
         for message in messages:
             self.messages.append(message)
-            if record:
+            if copied:
                 turn = self._turn_of(len(self.messages) - 1)
-                self.append({"type": "message", "turn": turn, "message": message} | _COPIED)
+                self.append({"type": "message", "turn": turn, "message": message, "copied": copied})
 
     def events(self) -> Iterator[Event]:
         """Run what is queued and give the events."""

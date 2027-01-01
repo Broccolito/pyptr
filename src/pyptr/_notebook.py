@@ -620,11 +620,10 @@ class _Recorder:
         self.turn = session.turns
         self.places: list[tuple[int, str]] = []  # that count when a cell was written, and the cell
         self.after: list[tuple[dict[str, Any], Cell | None]] = []  # what recorded code did besides, until it is written
-        self.gone: list[list[tuple[int, str]]] = []  # the places that each undo since the last prompt took, for a redo
+        self.gone: list[list[tuple[int, str]]] = []  # the places before each undo since the last prompt, for a redo
         self.old: list[Recording] = []  # turns in the file of `record()` that this one is to replace
         self.above: str | None = None  # the session this one was forked from, until that is noted
         self.recorded: dict[str, dict[str, list[Cell]]] = {}  # by file: the turns that replayed ones are copied from
-        self.again: dict[str, str] = {}  # a turn that was replayed once more: its first cell, and the recorded one
         self.cost: float | None = 0.0  # of the turn
         self.agents: dict[str, dict[str, Any]] = {}  # sub-agents at work
         self.ran: set[tuple[str, str]] = set()  # their calls that a replay does again: the session and the call
@@ -655,7 +654,7 @@ class _Recorder:
             self.value = {"name": entry["name"], "class": entry["class"]}
         elif kind == "rewind":
             self._rewind(entry["messages"], entry.get("code_from", entry["messages"]))
-        elif kind == "redo":  # of an undo that took only code
+        elif kind == "redo":
             self._redo(self.gone.pop() if self.gone else [])
         elif kind == "header":
             self.count, self.above = 0, entry.get("parent_session")
@@ -701,7 +700,6 @@ class _Recorder:
         ]
         if id in self.book.ids:  # its cell ran again: a rewind is to take back only one of the two
             cells = [cell | {"id": _id()} for cell in cells]
-            self.again[cells[0]["id"]] = id
         self.places += [(self.count, cell["id"]) for cell in cells]
         with _alone(self.book.path):
             self.book.add(cells)
@@ -722,13 +720,11 @@ class _Recorder:
             case "message":
                 self.count += 1
                 if entry.get("copied"):  # by a fork or a redo, or a turn that was replayed
-                    undone = [place for gone in self.gone for place in gone if place[0] == self.count]
                     path, id = entry["message"].get("meta", {}).get("recorded", ("", ""))
-                    if id and id not in self._theirs and id not in {self.again.get(cell, cell) for _, cell in undone}:
+                    if id and entry["copied"] != "redo" and id not in self._theirs:
                         self._copy(path, id, entry["turn"])
                     else:
                         self.turn = entry["turn"]
-                        self._redo(undone)
                     return []
                 self.gone, self.recorded = [], {}
                 note = self._origin()
@@ -872,16 +868,17 @@ class _Recorder:
     def _rewind(self, kept: int, code_from: int | None) -> None:
         """`kept` messages stay, and the code that ran before the message `code_from`: all of it when that is None."""
         off = [] if code_from is None else [place for place in self.places if place[0] > code_from]
+        self.gone.append(self.places)
         self.places = [(min(count, kept), id) for count, id in self.places if (count, id) not in off]
-        self.gone.append(off)
         self.count = kept
         if ids := {id for _, id in off}:
             self._each(lambda book: book.undo(ids, UNDONE))
 
-    def _redo(self, back: list[tuple[int, str]]) -> None:
-        if ids := {id for _, id in back}:
-            self.places += back
-            self.gone = [[place for place in gone if place not in back] for gone in self.gone]
+    def _redo(self, before: list[tuple[int, str]]) -> None:
+        known = {id for _, id in before}
+        ids = known - {id for _, id in self.places}
+        self.places = before + [place for place in self.places if place[1] not in known]
+        if ids:
             self._each(lambda book: book.redo(ids))
 
     def _each(self, change: Callable[[_Book], Any]) -> None:

@@ -13,7 +13,7 @@ from dataclasses import replace
 import pytest
 
 import pyptr
-from pyptr import _config, _lane, _notebook, _redact
+from pyptr import _config, _lane, _notebook, _redact, _store
 from pyptr._errors import ConfigError, PermissionDenied
 from pyptr._gateway import peter
 from pyptr._notebook import defang, export, read, record, recordings
@@ -775,10 +775,9 @@ def test_a_redone_turn_runs_again(name):
     del session.messages[4:], session._starts[1:]
     session.append({"type": "rewind", "to": None, "messages": 4})
     assert runnable(path) == ["x = 1"] and runnable(session.notebook) == ["x = 1"]
+    session.append({"type": "redo"})
     session._starts.append(4)
-    for message in kept:
-        session.messages.append(message)
-        session.append({"type": "message", "turn": 2, "message": message, "copied": True})
+    session._take_over(kept, "redo")
     assert path.read_text() == before and runnable(session.notebook) == ["x = 1", "x = 2"]
 
 
@@ -792,6 +791,54 @@ def test_undo_of_the_code_or_the_conversation_alone():
     assert runnable(session.notebook) == []
     session.append({"type": "redo"})
     assert runnable(session.notebook) == ["x = 1"]
+
+
+TALK, CODE = {"workspace": False}, {"conversation": False}
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [(1, TALK), "redo", (-1, {})],
+        [(1, TALK), (0, {})],
+        [(1, TALK), "3", (1, {}), (0, {}), "redo"],
+        [(0, TALK), (None, {}), "redo", "redo"],
+        [(1, CODE), (1, TALK), "redo"],
+        [(1, CODE), (1, {}), "redo"],
+        [(0, CODE), (1, {}), "redo", "redo"],
+        [(1, {}), (0, {}), "redo", "3"],
+    ],
+)
+def test_a_replay_gives_what_the_session_has_after_any_rewinds(steps):
+    session = ask(py("xs = [1]"), "One.")
+    session("2", model=fake([py("xs.append(2)"), "Two."]))
+    for step in steps:
+        if step == "redo":
+            session.redo()
+        elif step == "3":
+            session("3", model=fake([py("xs = [*globals().get('xs', []), 3]"), "Three."]))
+        else:
+            session.rewind(step[0], **step[1])
+    pyptr.replay(session.notebook, ns=(ns := {}))
+    assert ns.get("xs") == session.ns.get("xs")
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+@pytest.mark.parametrize("how", [{}, TALK])
+def test_a_replayed_turn_is_in_the_notebook_once_after_a_redo(resumed, how):
+    record("a.ipynb")
+    ask(py("xs.append(1)"), "One.", ns={"xs": []})
+    record(False)
+    record("a.ipynb")
+    session = ask("This must not be asked.", ns={"xs": []})  # nothing of it is in a file yet
+    if resumed:
+        session("2", model=fake([py("xs.append(2)"), "Two."]))
+        del _store.live[session.id]
+        session = pyptr.resume(session.id, ns=session.ns)
+    session.rewind(0, **how)
+    session.redo()
+    pyptr.replay(session.notebook, ns=(ns := {"xs": []}))
+    assert ns["xs"] == session.ns["xs"] == ([1, 2] if resumed else [1])
 
 
 # ---------------------------------------------------------------- what is noted, and other processes

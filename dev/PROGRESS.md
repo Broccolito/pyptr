@@ -66,8 +66,8 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | By hand: terminal (tmux), JupyterLab, jupyter console, IPython, nbconvert, VS Code, Positron, command line, MCP, undo | done: 8 lanes, each reviewed (`dev/reports/hands-on.json`, patches in `dev/reports/hands-on/`, 143 pictures in `.cache/hands-on-shots/`, not in Git) |
 | Comprehensive review: 22 lenses, a critic, 8 more lenses, every finding checked | done (`dev/reports/review.json`): 437 confirmed (22 blockers, 235 should, 180 nice), 5 refuted |
 | Rulings on what changes the public surface, the scope or the gate's promises | 157 done (`dev/reports/rulings.json`); the four questions for the maintainer are answered |
-| ONE fix round | done (`3babf58`); three small repairs after it are open (below) |
-| CI (GitHub Actions: test matrix, lint, docs deploy), release notes | `ci.yml` green on Ubuntu 3.12 to 3.15 and macOS 3.13 (`10ec353`); docs deploy and release notes last |
+| ONE fix round | done (`3babf58`), with the repairs that followed it on 30 and 31 Dec |
+| CI (GitHub Actions: test matrix, lint, docs deploy), release notes | `ci.yml` green on Ubuntu 3.12 to 3.15 and macOS 3.13 (`10ec353`); docs deploy done; release notes ready |
 
 ## Where it stands and next steps (written 16:45 PST, 30 Dec; replace this section at each milestone)
 

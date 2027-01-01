@@ -144,6 +144,7 @@ notebook: when the code reads one, first copy the notebook to the folder where P
 | A file tool wrote or edited a file | A note with its path from the project folder and, for an edit, the difference. A replay does not repeat it. |
 | A sub-agent worked | One text cell with its prompt and answer. Its code is kept in the cell's metadata. |
 | You undid a turn | Its cells become text marked "Undone" and no longer run. A redo brings them back. Your own `!` code stays a code cell, tagged `raises-exception`, because it may need what is gone. |
+| You undid only the conversation | Its cells stay, because the code stays done. An undo by turns still finds them, as `session.rewind(0)` does. A `session.rewind()` of a single such call, also with `to=`, does not: a replay runs that call again. |
 | You ran code with `!` in the chat | A code cell. |
 | The conversation was compacted | The summary. The cells above it stay: a recording is never shortened. |
 

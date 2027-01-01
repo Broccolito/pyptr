@@ -715,6 +715,16 @@ def test_a_fork_of_a_sub_agent_reads_the_names_of_the_caller():
     assert member.ns["mine"] == [1, 2, 2] and "n" not in member.ns
 
 
+def test_a_fork_that_shares_the_names_of_a_sub_agent_reads_those_of_the_caller():
+    ns = {"xs": [1, 2, 3]}
+    member = pyptr.parallel(["a", "b"], ns=ns, model=fake(lambda request: "ok"))[0]
+    fork = member.fork(share=True)
+    fork("again", model=fake([code("mine = len(xs)"), "ok"]))
+    assert fork.ns is member.ns and member.ns.get("mine") == 3 and "mine" not in ns, fork.messages[-2].text
+    member("and again", model=fake([code("mine += len(xs)"), "ok"]))
+    assert fork.ns["mine"] == 6 and "xs" not in fork.ns
+
+
 def test_fork_while_a_call_runs(gate):
     s = ask([{"name": "gate"}, "ok"], tools=[gate.tool], background=True)
     assert gate.started.wait(LONG)
@@ -1001,6 +1011,41 @@ def test_a_rewind_says_that_the_calls_of_an_earlier_process_stay_done():
     report = again.rewind(0)
     assert report.restored.keys() == {"object c"} and s.ns["a"] == 1
     assert report.not_restored.keys() == {"objects and files of earlier calls"}
+
+
+MOVE = "import os, time\nos.replace('a.txt', 'b.txt')\n"
+
+
+@pytest.mark.parametrize(
+    ("mode", "call", "ran"),
+    [
+        ("auto", code(MOVE + "1/0"), True),
+        ("auto", code(MOVE + "raise KeyboardInterrupt"), True),
+        ("auto", {"name": "python", "args": {"code": MOVE + "time.sleep(9)", "timeout": 0.3}}, True),
+        ("auto", code(MOVE + "os.remove(os.path.dirname(os.getcwd()) + '/mine.txt')"), True),  # refused while it runs
+        ("auto", {"name": "write", "args": {"path": "stop.txt", "content": "b"}}, True),
+        ("auto", code(MOVE + "x = ("), False),
+        ("manual", code(MOVE), False),
+        ("auto", {"name": "python", "args": {"cod": MOVE}}, False),
+        ("auto", {"name": "edit", "args": {"path": "a.txt", "edits": [{"oldText": "no", "newText": "b"}]}}, False),
+    ],
+)
+def test_a_fork_says_that_a_call_that_raised_or_was_stopped_stays_done(isolated, monkeypatch, mode, call, ran):
+    def stopped(path, data):
+        path.write_bytes(data)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("pyptr._tools.files._store", stopped)
+    monkeypatch.setattr("tempfile.tempdir", str(isolated.parent / "tmp"))  # files there may be written
+    (isolated / "a.txt").write_text("a")
+    (mine := isolated.parent / "mine.txt").write_text("mine")
+    with suppress(KeyboardInterrupt):
+        ask([call, "ok"], mode=mode)
+    s = pyptr.last()
+    assert next(m for m in s.messages if m.role == "tool").is_error and mine.read_text() == "mine"
+    assert ran == ((isolated / "b.txt").exists() or (isolated / "stop.txt").exists())
+    report = s.fork().rewind(-1)
+    assert report.not_restored.keys() == ({"objects and files of earlier calls"} if ran else set())
 
 
 def test_a_rewind_knows_the_calls_of_plan_mode(replayed_between):
