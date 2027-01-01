@@ -3179,9 +3179,39 @@ def test_a_machine_without_a_temporary_folder(monkeypatch):
         "git clean -fdx",
         "git clean -fd",
         'pwsh -NoProfile -ExecutionPolicy Bypass -Command "Remove-Item ../other"',
+        "bash -lc '\nset -e\ncd ../other  # the old results\nrm -f data.csv\n'",
+        "trap '# tidy\nrm ../other/data.csv' EXIT",
+        "# no comment goes on \\\nrm ../other/data.csv",
+        "rm -f\\\n ../other/data.csv",
+        'x="$(echo "it\'s")"\nrm ../other/data.csv\necho \'done\'',
+        r"find ../other -name '*.csv' -exec sh -c 'rm {}' \;",
+        r"""find . ../other -name '*.csv' -exec sh -c 'rm "{}"' \;""",
+        r"find . -type f -exec sh -c 'rm {}' \;",
+        "ls ../other/*.csv | xargs -I{} sh -c 'echo {}; rm {}'",
+        """ls ../other/*.csv | xargs -0 -I % bash -c 'rm "my %" "x"'""",
+        "ls ../other/*.csv | xargs -I{} mv {} data/",
+        "ls ../other/*.csv | xargs -J % mv % data/",
+        "find ../other -name data.csv | xargs mv -t data/",
+        "echo ../other/data.csv new.csv | xargs mv",
+        "ls ../other/*.csv | parallel rm {}",
+        "cd link && ls && cd .. && rm ../other/data.csv",
+        "cd link && cd ../.. && rm other/data.csv",
+        "cd link; rm ../../../other/data.csv",
+        "pushd data; pushd raw; popd; popd; rm ../other/data.csv",
+        "pushd data; cd raw; popd; rm ../other/data.csv",
+        "pushd data; pushd; rm ../other/data.csv",
+        "pushd ../other; (popd); rm data.csv",
+        "popd; rm a.txt",
+        "bash -c $'rm ../other/data.csv'",
+        'bash -c $"rm ../other/data.csv"',
+        r"bash -c $'# tidy\nrm \'../other/data.csv\''",
+        "rsync -a --remove-source-files ../other/ data/new/",
+        "rsync -a --delete --remove-source-files data/ ../other/",
     ],
 )
 def test_a_delete_is_seen_behind_wrappers_options_and_variables(command, box, monkeypatch):
+    (box / "data/raw").mkdir(parents=True)
+    (box / "link").symlink_to("data/raw")
     monkeypatch.setenv("TMPDIR", str(box.parent / "tmp"))
     monkeypatch.setenv("PWD", str(box))
     assert check_command(command, guard()).action == "ask"
@@ -3266,9 +3296,25 @@ def test_a_write_rule_knows_the_folder_of_the_shell(raw, monkeypatch):
         ("git clean -fd build", 3),
         ("X=1; echo $X", 0),
         ("cd sub; ls $PWD", 0),
+        ("# it's old\nls  # look first\nrm -r sub\n", 3),
+        ("bash -c '\n# clean up\nrm -r sub\n'", 3),
+        ("bash -lc 'cat > notes.md <<E\nrm -rf ~\nE'", 2),
+        (r"find . -name '*.pyc' -exec sh -c 'echo {}; rm {}' \;", 3),
+        (r"find . -type f -exec sh -c 'wc -l {}' \;", 2),
+        ("find data -name '*.csv' | xargs -I{} cp {} old/", 2),
+        ("ls | xargs -n1 basename", 0),
+        ("cd link && ls", 0),
+        ("cd link && rm ../raw/a.csv && cd .. && rm a.txt", 3),
+        ("pushd data && ls && popd && rm a.txt", 3),
+        ("pushd data; pushd raw; popd; popd; rm a.txt", 3),
+        ("grep -v '^$' a.txt | grep 'rm ../a'", 0),
+        ("rsync -an --remove-source-files ../other/ data/", 2),
+        ("rsync -a --remove-source-files data/ old/", 3),
     ],
 )
-def test_what_looks_like_a_delete_outside_asks_nothing(command, level):
+def test_what_looks_like_a_delete_outside_asks_nothing(command, level, box):
+    (box / "data/raw").mkdir(parents=True)
+    (box / "link").symlink_to("data/raw")
     verdict = check_command(command, guard())
     assert (verdict.action, verdict.level) == ("allow", level)
 
@@ -3284,6 +3330,10 @@ def test_what_looks_like_a_delete_outside_asks_nothing(command, level):
         "printf '{}\\n' | bash",
         "echo '{}' | tee log | bash",
         "echo -e 'ls\\n{}' | cat | sudo sh",
+        "bash -c '\n# clean up\n{}\n'",
+        "timeout 9 sh -c 'ls  # look first\n{}'",
+        "echo '# first\n{}' | bash",
+        "bash <<< '# first\n{}'",
     ],
 )
 def test_text_that_reaches_a_shell_through_pipes_is_a_command(line, text, box):

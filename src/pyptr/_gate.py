@@ -542,13 +542,14 @@ class Folders:
 
 _SHELL_VARIABLE = re.compile(r"\$\{?(\w+)")
 _VARIABLE = re.compile(r"\$(\w+)|\$\{(\w+)[^}]*\}")
-_STREAM = re.compile(  # the 2 of 2>, and comments
-    r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<![^\s;&|(])(?<!\\\s)(?:\d+(?=[<>])|\#[^\n]*)""", re.DOTALL
+_STREAM = re.compile(  # the end of a line, the 2 of 2>, and comments
+    r"""('[^']*'|"(?:\\.|[^"\\])*"|\\.)|\n|(?<![^\s;&|(])(?<!\\\s)(?:\d+(?=[<>])|\#[^\n]*)""", re.DOTALL
 )
 _QUOTED_SIGNS = re.compile(r"""^(?:\\|(['"]))([();<>|&`]+)(?(1)\1)$""")
 _SUBSTITUTED = re.compile(r"(?<!\\)\$\((?!\()((?:[^()]|\([^()]*\))*)(?:\)|$)")  # $(command)
-_SPELLINGS = {  # and the usual one: a line written on two, `command`, the folder, and the folder before it
-    r"(?<=\s)\\\n": " ",
+_SPELLINGS: dict[str, Any] = {  # and the usual one: a line on two, $'a\n', `command`, the folder, the one before it
+    r"((?<![^\s;&|(])#.*)|(?<!\\)\\\n": r"\1",  # no comment goes on in the next line
+    r"""(?<=[\s=<>])\$('(?:\\.|[^'\\])*'|(?="))""": lambda m: m[1].replace("\\n", "\n").replace("\\'", "'\\''"),
     r"(?<!\\)`([^`]*)`": r"$(\1)",
     r"\$\(pwd\)|(?<=[\s=<>])~\+(?![^/\s;&|)'\"])": "$PWD",
     r"(?<=[\s=<>])~-(?![^/\s;&|)'\"])": "$OLDPWD",
@@ -586,7 +587,7 @@ def simple_commands(command: str | Sequence[str], cwd: str, before: str = "$") -
         command = re.sub(other, usual, command)
     command = _HERE_TEXT.sub(_without_text, command)
     # a quoted operator such as the `\(` of `find` is a word: the mark keeps it from the operators below
-    command = _STREAM.sub(lambda m: _QUOTED_SIGNS.sub("'\0\\2'", m[1] or ""), command).replace("\n", " ; ")
+    command = _STREAM.sub(lambda m: " ; " if m[0] == "\n" else _QUOTED_SIGNS.sub("'\0\\2'", m[1] or ""), command)
     lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&`")
     lexer.whitespace_split, lexer.commenters = True, ""
     if _WINDOWS:
@@ -594,9 +595,10 @@ def simple_commands(command: str | Sequence[str], cwd: str, before: str = "$") -
     try:
         tokens = list(lexer)
     except ValueError:  # an open quote: read it roughly
-        tokens = re.sub(r"([;&|<>()`]+)", r" \1 ", command).split()
+        tokens = re.sub(r"([;&|<>()`]+)", r" \1 ", command.replace("\n", ";")).split()
     words: list[str] = []
     writes: list[str] = []
+    pushed: list[str] = []  # the folders that `popd` goes back to
     ahead, outer, said = "", [], ""
     assigned: set[str] = set()  # the shell gives these variables another value than this process has
     for token in [*tokens, ";"]:
@@ -610,15 +612,16 @@ def simple_commands(command: str | Sequence[str], cwd: str, before: str = "$") -
                 elif token[0] != "|" or program_of(words) not in ("cat", "tee"):  # those pass it on
                     said = ""
                 if program_of(words) in ("cd", "pushd", "popd"):
-                    to = words[-1] if len(words) > 1 else "~" if words[0] == "cd" else "-"
+                    to = words[-1] if len(words) > 1 else "~" if words[0] == "cd" else (pushed or ["$"])[0]
+                    pushed = [cwd] * (words[0] == "pushd") + pushed[words in (["pushd"], ["popd"]) :]
                     to = before if to == "-" else _joined(cwd, to)
-                    cwd, before = to if "$" in to else real_path(to), cwd  # `$/..` may be anywhere
+                    cwd, before = to if "$" in to else os.path.abspath(to), cwd  # `$/..` may be anywhere
                 words, writes = [], []
             for sign in token:  # what a subshell does to the folder ends with it
                 if sign == "(":
-                    outer.append((cwd, before))
+                    outer.append((cwd, before, pushed))
                 elif sign == ")" and outer:
-                    cwd, before = outer.pop()
+                    cwd, before, pushed = outer.pop()
             continue
         token = _VARIABLE.sub(lambda m: "$" if (m[1] or m[2]) in assigned else m[0], token.replace("\0", ""))
         if found := re.match(r"(\w+)=", token):
@@ -663,9 +666,13 @@ def _opened(words: list[str], cwd: str, writes: list[str], said: str = "") -> Ge
         ]
         named = [i for i in rest if program_of(words[i:]) in known["programs"]]
         if rest:
-            inner = words[(named or rest)[0] :]
-            if name == "xargs" and program_of(inner) in known["delete"]:
-                inner = [*inner, "$"]  # paths nobody knows yet
+            at = (named or rest)[0]
+            inner = words[at:]
+            if name in ("xargs", "parallel"):  # `${}`: a path nobody knows yet, in the place of a sign or as a word
+                sign = (re.findall(r"-\w*[IJ] ?(\S+)", " ".join(words[:at])) or ["{}"])[0]
+                inner[1:] = [word.replace(sign, "${}") for word in inner[1:]]
+                if program_of(inner) in (*known["delete"], *known["move"]):
+                    inner.insert(1, "${}")
             inner = yield from _opened(inner, cwd, writes, said)
             if name in ("sudo", "su", "doas"):
                 yield _Simple(words[:1], cwd, [])
@@ -682,19 +689,14 @@ def _opened(words: list[str], cwd: str, writes: list[str], said: str = "") -> Ge
     if name == "find":
         for i, word in enumerate(words):
             if word in ("-exec", "-execdir", "-ok", "-okdir"):
-                inside = _found(words)
-                if program_of(words[i + 1 :]) not in known["delete"]:  # `$`: somewhere
-                    inside = [os.path.join(top, "_") for top in _find_tops(words)]
-                    looked = [
-                        re.sub(r"^\*", "_", word).rstrip("*")
-                        for option, word in pairwise(words)
-                        if option in ("-name", "-iname")
-                    ]
+                sub = list(takewhile(lambda part: part not in (";", "+"), words[i + 1 :]))
+                deletes = _program_in(" ".join(sub), known["delete"])  # also in the text of `sh -c`
+                inside = _found(words) if deletes else [os.path.join(top, "_") for top in _find_tops(words)]
+                if program_of(sub) not in known["delete"]:  # `$`: somewhere
+                    looked = [re.sub(r"^\*", "_", b).rstrip("*") for a, b in pairwise(words) if a.endswith("name")]
                     inside += [f"$/{file}" for file in looked if secret_file(file)]
-                sub = [
-                    w for part in words[i + 1 :] for w in (inside if part == "{}" else [part]) if w not in (";", "+")
-                ]
-                yield from _opened(sub, cwd, [])
+                for path in inside:
+                    yield from _opened([part.replace("{}", path) for part in sub], cwd, [])
     if words or writes:
         yield _Simple(words, cwd, writes)
     return words
@@ -761,9 +763,9 @@ def _command_rows(command: str | Sequence[str], cwd: str, guard: Guard, *, holds
         commands = tuple(dict.fromkeys((shlex.join([name, *rest]), line)))
         plain = [word for word in rest if not word.startswith("-")]
         into = _into(name, rest)
-        other = bool(words and re.search(r"[/\\]", words[0]))  # ./date is not the one of the system
-        other = other and guard.places.of(real_path(_joined(cwd, words[0]))) != "library"
-        level = max(_program_level(name, rest, plain), 2 * (configured or bool(into) or other))
+        if words and re.search(r"[/\\]", words[0]):  # ./date is not the one of the system
+            configured |= guard.places.of(real_path(_joined(cwd, words[0]))) != "library"
+        level = max(_program_level(name, rest, plain), 2 * (configured or bool(into)))
         ops: list[Op] = []
         named: list[Row] = []
         if name in known["dumps"] and (
@@ -776,11 +778,11 @@ def _command_rows(command: str | Sequence[str], cwd: str, guard: Guard, *, holds
             ops += _deletes(folder, _found(words))
         if name in known["delete"]:
             ops += _deletes(folder, plain)
-        elif name in known["move"] and plain:
-            into = into or plain[-1:]
-            ops += _deletes(folder, [word for word in plain if word not in into])
-        elif name in known["copy"] and plain:
-            into = into or plain[-1:]
+        elif name in (*known["move"], *known["copy"]) and plain:
+            moves = name in known["move"] or ("--remove-source-files" in rest and not _is_dry(rest))
+            into = into or plain[moves:][-1:]  # the one word of `xargs mv` is what it moves
+            if moves:
+                ops += _deletes(folder, [word for word in plain if word not in into])
             if name == "rsync" and any(re.match("--del(ete|$)", word) for word in rest) and not _is_dry(rest):
                 ops += _deletes(folder, [f"{to}/" for to in into])  # what is in it, also behind a link
         elif name in known["change"] and level:

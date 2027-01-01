@@ -381,7 +381,10 @@ not cover the following, and the report or the approval question names the ones 
   in a folder that the call made: they are named and not removed, because another program may have made them;
 - new files that Python code makes in the temporary folder or in a cache folder such as `~/.cache`: they stay, and the
   report does not name them;
-- rows changed in an existing database, and files that may hold secrets;
+- an existing database file that is changed, or that a command deletes or moves, and files that may hold secrets: they
+  are not put back;
+- the other names of a file that has several (hard links): when the code writes through one name, the old content does
+  not come back under the others, and the report may not name them;
 - files that a command changes without naming them or their folder (the home folder and the temporary folder do not
   count), and what comes after the first 1,000 files of the folders that it names; in a project of more than 5,000 files
   the report may not name them;
@@ -391,12 +394,15 @@ not cover the following, and the report or the approval question names the ones 
 - what happened outside: a request that was sent, a commit that was pushed, a program that runs.
 
 A rewind does not delete what may be the only copy of a file. When a call lost a file that undo cannot put back, the
-files that this call and earlier ones made stay, also with `force=True`, and so do those they wrote over with what may be
-its content. The new files of a call also stay when undo cannot tell whether one was lost: after a command that names the
-home folder, the temporary folder or a folder above the project, and after any command in a project of more than 5,000
-files, where the new files of earlier calls stay as well. A command that only looks, such as `ls .. > files.txt`, takes
-nothing away and does not count. A new file that is older than the call stays too, because it came from elsewhere. The
-report says `kept` for each of them: look into it, then move or delete it yourself.
+files that this call and earlier ones made stay, also with `force=True`, and so do those they wrote over with what may
+be its content. When a file stays because you changed it after the call, a new file of the call that has its old size
+stays too; an archive of it, or a copy that an earlier call made, is not recognized then. The new files of a call and of
+earlier calls also stay when undo cannot tell whether a file was lost: after a command that names the home folder, the
+temporary folder, a folder above the project (as `cd .. && make` does) or more than 1,000 files outside it, and after
+any command or compiled code in a project of more than 5,000 files or in a session without a project, such as one
+started in the home folder. A command that only looks, such as `ls .. > files.txt`, takes nothing away and does not
+count. A new file that is older than the call stays too, because it came from elsewhere. The report says `kept` for each
+of them: look into it, then move or delete it yourself.
 
 A folder that a command names is put back as it was, also where another program changed a file in it during the call. A
 command that only names the whole project, such as `ruff format .`, is different: the files that it changed stay, and
@@ -473,6 +479,7 @@ nothing, and an update of a display handle replaces the earlier output. See [Jup
   one, and undo holds the old content of what changed.
 - **Some calls get a little slower.** After the agent has run code once, Python reports some operations to pyptr
   until the process ends. That costs about 0.1 microseconds each; `copy.deepcopy()` of many small objects can take
-  twice as long.
+  twice as long. A command that may change files and names a folder, such as `pytest -q tests`, first copies up to 1,000
+  of its files for undo: about a third of a second for 1,000 files.
 - **A fork of the process** (`os.fork()`) inside agent code goes on as a second copy of your Python session, as it
   would in your own code.
