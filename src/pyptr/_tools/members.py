@@ -270,10 +270,12 @@ def ret(value: Any) -> Any:
     name = next((name for name, x in list(run.session.ns.items()) if x is value and name[0] != "_"), None)
     run.session.append({"type": "value", "name": name, "class": type(value).__name__})
     said = f"{type(value).__name__} {_describe.shape_of(value)}".rstrip()
-    # A model that did not print a number would guess it in its answer. A text is not shown: it can be private.
-    if isinstance(value, numbers.Number) or type(value).__name__ in ("bool", "bool_"):  # NumPy's are no numbers
-        told = _describe.describe(value, budget=40)
-        said = said if "\n" in told else told
+    # A model that has not seen the value makes one up in its answer. Only a number is shown: a text can be private.
+    number = isinstance(value, numbers.Number) or type(value).__name__ in ("bool", "bool_")  # NumPy's are none
+    if number and "\n" not in (told := _describe.describe(value, budget=40)):
+        said = told
+    elif value is not None:
+        said += ". If you have not printed it, you have not seen it: print it before you say what it holds"
     run.guard.notes.append(f"[Value returned to the caller: {said}]")
     return None
 

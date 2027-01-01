@@ -865,6 +865,19 @@ def test_an_error_event_without_a_wrapper_is_told(server, make, name, extra):
     assert len(server.seen) == 1
 
 
+def test_chat_takes_the_name_of_the_limit_that_the_server_asks_for(server, make):
+    """A gateway can serve GPT-5 models, which refuse the name that older servers know."""
+    text = "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."
+    wrong = (400, {"error": {"message": text, "type": "invalid_request_error", "param": "max_tokens"}}, {})
+    server.replies = [wrong, OK, OK, OK, wrong, wrong]
+    lab = make("groq", max_tokens_field="max_tokens")
+    for model in ("gpt-new", "gpt-new", "llama-old"):  # it is asked once for each model
+        assert ask(lab, model, max_tokens=9)[1].text == "ok"
+    names = ["max_completion_tokens" if "max_completion_tokens" in body else "max_tokens" for _, _, body in server.seen]
+    assert names == ["max_tokens", "max_completion_tokens", "max_completion_tokens", "max_tokens"]
+    assert "HTTP 400" in ask(lab, "gpt-odd", max_tokens=9)[1].error and len(server.seen) == 6
+
+
 def test_chat_waits_and_retries_after_429(server, make):
     server.replies = [(429, {"error": {"message": "slow down"}}, {"retry-after-ms": "1"}), OK]
     waits = []
