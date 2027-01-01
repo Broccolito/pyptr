@@ -146,6 +146,29 @@ def test_coverage_of_harmless_operations(what, mode, hidden, server):
 
 
 @pytest.mark.parametrize("mode", MODES)
+@pytest.mark.skipif(sys.platform == "win32", reason="programs without an ending")
+def test_a_program_of_the_project_is_not_the_one_of_the_system_with_its_name(mode):
+    """`./test` and `bin/date` may do anything, also when asked for their version."""
+    g = guard(mode)
+    expected = {"plan": "deny", "manual": "ask", "edits": "ask"}.get(mode, "allow")
+    Path("bin").mkdir()
+    for name in ("test", "bin/date", "bin/git"):
+        Path(name).touch(0o755)
+    mine = [
+        "./test",
+        "./test --version",
+        "bin/date",
+        "$PWD/bin/date",
+        "ls | ./test",
+        "bin/git status",
+        "cd bin; ./date",
+    ]
+    assert {command: check_command(command, g).action for command in mine} == dict.fromkeys(mine, expected)
+    for command in ("/bin/date", "/bin/ls -l", f"{sys.executable} --version", "date", "git status"):
+        assert check_command(command, g).action == "allow", command
+
+
+@pytest.mark.parametrize("mode", MODES)
 def test_tools_and_commands_by_mode(mode):
     g = guard(mode)
 

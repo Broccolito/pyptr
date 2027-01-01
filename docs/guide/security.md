@@ -370,11 +370,13 @@ What the check cannot see:
   `multiprocessing` worker that was not forked. `grep -r KEY .` and `tar` read `.env` without a question. A second
   Python cannot change what pyptr stores as long as it keeps the variable `PYPTR_AGENT` that pyptr gives it.
 - **The lists of `plan` and `manual`.** They run without a question the commands and calls on a list of those that
-  usually only read. Such a command also reads files outside the project: `cat ../notes.txt`. A variable or a script
-  that makes a reading program write or run another (`GIT_EXTERNAL_DIFF=... git diff`, sed's `w` command), a call that
-  writes into an object passed by position (`np.sqrt(d, d)`), or a listed name on an object of another kind (`.filter`,
-  `pandas.read_sql` with a statement that changes) can change something. A change of one of your objects is reported
-  after the call. A rule for a git command also covers it with git's own options before the command.
+  usually only read. A program given by its path counts as the one on the list only in a folder of the system or of this
+  Python, so `./test` of your project is refused or asked about. Such a command also reads files outside the project:
+  `cat ../notes.txt`. A variable or a script that makes a reading program write or run another (`GIT_EXTERNAL_DIFF=...
+  git diff`, sed's `w` command), a call that writes into an object passed by position (`np.sqrt(d, d)`), or a listed
+  name on an object of another kind (`.filter`, `pandas.read_sql` with a statement that changes) can change something.
+  A change of one of your objects is reported after the call. A rule for a git command also covers it with git's own
+  options before the command.
 - **Wrappers, links and folders.** `env -C` and `env -S` are not opened. A command is read before it starts, so a link
   that it makes itself is not followed: `ln -s /data l; rm l/old.csv` deletes in `/data` without a question. A `cd` that
   fails is taken as done, so `cd absent; rm ../x.csv` deletes a file beside the project without a question. In a text

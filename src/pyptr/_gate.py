@@ -761,7 +761,9 @@ def _command_rows(command: str | Sequence[str], cwd: str, guard: Guard, *, holds
         commands = tuple(dict.fromkeys((shlex.join([name, *rest]), line)))
         plain = [word for word in rest if not word.startswith("-")]
         into = _into(name, rest)
-        level = max(_program_level(name, rest, plain), 2 * (configured or bool(into)))
+        other = bool(words and re.search(r"[/\\]", words[0]))  # ./date is not the one of the system
+        other = other and guard.places.of(real_path(_joined(cwd, words[0]))) != "library"
+        level = max(_program_level(name, rest, plain), 2 * (configured or bool(into) or other))
         ops: list[Op] = []
         named: list[Row] = []
         if name in known["dumps"] and (

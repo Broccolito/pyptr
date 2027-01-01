@@ -1493,6 +1493,17 @@ def test_nothing_else_keeps_what_a_command_made(box, command, monkeypatch):
 
 
 @posix
+def test_a_program_of_the_project_with_the_name_of_a_reading_one_is_watched(box):
+    """As with any script, what it changed is named. It is not taken for one that only looks."""
+    (box / "date").write_text("#!/bin/sh\necho gone > keep.csv\n")
+    (box / "date").chmod(0o755)
+    (box / "keep.csv").write_text("mine")
+    calls = Shell()
+    calls("./date")
+    assert "file keep.csv" in calls.rewind().not_restored
+
+
+@posix
 @pytest.mark.parametrize("delete", ["; find $TMPDIR -name 'x*' -delete", " && sort -o $TMPDIR/x.log /dev/null"])
 @pytest.mark.parametrize("calls", [1, 2])
 def test_what_a_command_made_of_a_folder_it_only_names_stays(box, monkeypatch, delete, calls):
