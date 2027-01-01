@@ -29,16 +29,6 @@ pyptr requires Python 3.12 or later and has no compiled code. It is tested on Li
 tested.
 
 <!-- --8<-- [start:status] -->
-pyptr 0.1.0 is not on PyPI yet. Until its first release, install it from the repository, with an extra in
-square brackets if you want one:
-
-```bash
-pip install "pyptr @ git+https://github.com/team-peter/pyptr"
-pip install "pyptr[jupyter] @ git+https://github.com/team-peter/pyptr"
-```
-
-The plugins for Claude Code and Codex and the Biorouter extension come with the release. Until then,
-register the command `pyptr mcp` in the agent, for example with `claude mcp add --scope user pyptr -- pyptr mcp`.
 <!-- --8<-- [end:status] -->
 
 The released version installs from PyPI:
