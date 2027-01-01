@@ -16098,5 +16098,417 @@
    "mutations": "Tried in my copy on Python 3.13; each source file was put back afterwards.\n- HINT, network text taken out of _loop.py: 1 fails, test_an_error_says_what_to_do[HTTP 403: The IP Address is invalid ...].\n- HINT, network text also given for 401: no test fails (gap, see HINT-test-gap).\n- NAMES, check switched off, and also the whole _team.py of HEAD: both cases of test_the_names_of_members_are_texts fail; the other 121 tests of test_team.py pass.\n- SORT: this is a change of a test only. With `looks` always True in _undo.py all cases fail, for the old and the new command.\n- Outside my four changes but in the same diff: _notebook.py of HEAD fails test_a_member_gives_its_value_in_a_replay_also_from_a_call_it_did_not_want_recorded. _tools/members.py of HEAD fails 4 of the 6 cases of test_ret_tells_the_model_a_short_value; the cases 10**5000 and 'x' * 100 pass with and without the change.\n- The three guide sentences have no test.",
    "notes": "No blocker. One 'should': docs/guide/replay.md says `rewind()` where only `rewind(-1)` or `rewind(0)` does what the sentence says. It is a change of one word.\n\nThe diff also changes src/pyptr/_notebook.py and src/pyptr/_tools/members.py, which are not in my list. I only ran their tests and took them out once; I did not review them.\n\ntests/test_docs.py does not start in a copy made with the command of the task, because it needs zensical.toml, README.md, CITATION.cff and dev/. I copied those too, along with LICENSE, NOTICE, SECURITY.md and plugins/. Nothing was changed in , no real provider was asked, and no process of mine is left running.\n\nMy scripts are in scratch/fixround/afterlive/hints/work and the extra tests are scratch/fixround/afterlive/hints/tests/test_zz_hint.py, scratch/fixround/afterlive/hints/tests/test_zz_s1.py and scratch/fixround/afterlive/hints/tests/test_zz_undo.py."
   }
+ },
+ "live check of the gateway routes, 31 Dec 2026": {
+  "live:versa-bedrock": {
+   "checks": [
+    {
+     "what": "Privacy before the first call",
+     "result": "ok",
+     "how": "I printed pyptr.prompt() for both models (8,490 characters). It did not hold the account name, the person's name, the home folder or the gateway's address. Keys were loaded only by pyptr.load_env(set_env=False, quiet=True), and HOME was then a temporary folder. Afterwards I ran pyptr.redact() over the 232 text files then in my run folder: it would change only one script, which holds a made-up key of mine."
+    },
+    {
+     "what": "(1) Team whose members return numbers, recorded (Haiku 4.5)",
+     "result": "ok",
+     "how": "Three teams of three members (mean, count, standard deviation): 23 requests, 67,782 input and 1,690 output tokens, 0.0839 USD, 37 s. All 9 values were right, and every answer named the right number."
+    },
+    {
+     "what": "(1) The same program replayed in a new process without a key and with connections blocked",
+     "result": "ok",
+     "how": "0 requests, 0.3 s. Values, answers and the members' object names were equal to the live run. pyptr.replay() of the file itself lists the three teams as 'skipped', as the replay guide says."
+    },
+    {
+     "what": "Changed point: after peter.ret() of a number the model is told the number, and a text is not shown",
+     "result": "ok",
+     "how": "Seen live as 'float: 10.0625', 'float64: np.float64(13.5)', 'int: 4' and 'bool: True'. A returned text gives only 'str 11'. In that team both members had printed the text themselves in an earlier call, although the prompt said not to; that is the model's doing."
+    },
+    {
+     "what": "Changed point: a member gives its value in a replay also when its returning call was not recorded",
+     "result": "ok",
+     "how": "Three members returned from a call with record=false (the flag is in the log). Two more returned in a call that its time limit then stopped. All five values came back in the replay with 0 requests. The second set of teams (text, bool, stopped call) took 15 requests, 44,631 input and 1,395 output tokens, 0.0568 USD, 31 s; its replay took 0.2 s."
+    },
+    {
+     "what": "Changed point: names of sub-agents that are no text",
+     "result": "ok",
+     "how": "pyptr.parallel({0: ...}), pyptr.parallel({None: ...}) and agents={1: ...} each raised TypeError 'The names of sub-agents are text: {\"1\": ...} and not {1: ...}.' with 0 requests."
+    },
+    {
+     "what": "(2) Real use in one session of eight prompts, Haiku 4.5",
+     "result": "ok",
+     "how": "26 requests, 21,424 input, 3,357 output, 137,142 cache read and 9,582 cache write tokens, 0.0703 USD, 76 s. Data frame, figure, float, team of two, folder move, cancelled background run, going on after it, and the closing list were all right. It had four tool errors of its own before the team and the figure worked: a wrong savefig option, peter.parallel (ledger: 'peter.parallel() in agent code does not point to pyptr.parallel()'), a list of tuples, and an unknown option."
+    },
+    {
+     "what": "(2) The same eight prompts, Opus 4.8",
+     "result": "ok",
+     "how": "24 requests, 48 input, 3,006 output, 113,116 cache read and 12,127 cache write tokens, 0.2285 USD, 85 s. All checks passed. One tool error was the model's: it used pyptr before importing it."
+    },
+    {
+     "what": "(2) First version of the session, both models",
+     "result": "ok",
+     "how": "Haiku: 25 requests, 32,400 input, 3,485 output, 83,811 cache read and 7,673 cache write tokens, 0.0746 USD, 85 s. Opus: 22 requests, 44 input, 3,017 output, 104,260 cache read and 15,423 cache write tokens, 0.2466 USD, 102 s. One check failed on Haiku, and the check was wrong: I asked for exactly float, and the value was np.float64, which is a float. One Haiku sub-agent gave its value and then an empty answer ('(no report)'); that is the model's."
+    },
+    {
+     "what": "(2) Folder moved by peter.sh(['mv', ...]), rewind(-1), redo(), and rewind() and redo() of the last call",
+     "result": "ok",
+     "how": "In all four sessions raw/ with its two files came back, archive/ and the new names went, and redo() restored the moved state. The preview named the same items as the report. rewind() and redo() without an argument worked on both models in the second version."
+    },
+    {
+     "what": "(2) Background run cancelled while its code ran",
+     "result": "ok",
+     "how": "Four of four: the call returned in 0.01 s where I timed it (two runs), cancel() ended a loop of time.sleep(1) in 0.41 to 0.51 s, status 'aborted', reason 'cancelled', wait() returned without an exception, the loop did not go on, and the session took the next prompt."
+    },
+    {
+     "what": "Extra: background run cancelled in the middle of an answer",
+     "result": "ok",
+     "how": "15 answers of Haiku were cancelled while they streamed. 13 ended within 0.3 s; the other two are the next item. The partial text stays and the next prompt works. Tokens and cost of a cancelled request are 'unknown', also in the total of the session. The gateway sends the answer in bursts, so several answers were already complete when I cancelled."
+    },
+    {
+     "what": "Extra: why two of those 15 cancels took 6.4 and 7.2 s",
+     "result": "not_checked",
+     "how": "Not settled. In one of them a second process of mine, started at the same moment, also stood still between two plain statements (one a print to a log file) until about the same second, and the load of the computer was about 35 on 16 cores. That points to the computer and not to pyptr, but I have no stack from the slow moment. 12 later tries with a stack dump ready were all fast."
+    },
+    {
+     "what": "(2) Recording replayed without a request",
+     "result": "ok",
+     "how": "Second version, new process, no key, connections blocked: the file gave '8 replayed' in 0.6 s (Haiku) and 0.4 s (Opus), with equal by_plot, top, moved and n_rows, the folder moved and the figure made. The first four prompts run again as a script with replay='replay' also gave equal results with 0 requests. The first version's files stopped with a clear ReplayError, because the recorded code used two names of my own script (pyptr, regions); with these names given, both replayed fully."
+    },
+    {
+     "what": "A value that depends on a stopped loop is another one in the replay",
+     "result": "ok",
+     "how": "Live n_ticks was 3; in the replay it is 0, because only the statements that finished before the stop run again. The replay guide says so and the notebook marks the loop 'Stopped, so this does not run again'. The result of replay() says only '8 replayed'. Same with a scripted model. Not in the ledger.",
+     "change": "Optional: let the result of replay() name a turn that holds a stopped call."
+    },
+    {
+     "what": "(2) Usage and cost at the end",
+     "result": "ok",
+     "how": "pyptr.usage(), pyptr.usage(session) and session.cost agree. pyptr calculates with 1.10 and 5.50 USD per million input and output tokens for Haiku and 5.50 and 27.50 for Opus, 10% above the plain list price, which fits the regional 'us.' ids. I did not compare it with a bill. In pyptr.turns() a cancelled turn is 'unfinished' with cost None, also where the session knows the cost (0.0016 USD)."
+    },
+    {
+     "what": "(3) Wrong model name",
+     "result": "ok",
+     "how": "'The model call failed: HTTP 400: The provided model identifier is invalid. (request ...)' and then 'Check the name bedrock/...: pyptr.models(\"bedrock\") lists the models that pyptr knows.' Without the 'us.' prefix the hint is to put us. or global. in front of the id. ProviderError, 8 lines of traceback, 1.2 to 9.9 s, 0 requests counted, 0 USD. A misspelt provider ('bedrok/') is refused without a request and suggests only anthropic/ models; that is in the ledger ('A misspelt provider is not among the suggestions')."
+    },
+    {
+     "what": "(3) Made-up key against the gateway, and the hint after HTTP 403",
+     "result": "ok",
+     "how": "'The model call failed: HTTP 403: Invalid Client Id', then 'The key is wrong or may not use bedrock/..., or the server does not accept calls from this network. To set another key: pyptr.setup(\"bedrock\")'. 8.9 s for the first call and 1.2 s for a team of two, no retry, 0 USD. Neither the key nor the gateway's address is in the text. The gateway accepted this network all the time, so I did not see a 403 about the IP address itself."
+    },
+    {
+     "what": "redo() says 'removed (created by the call)' of the person's own folder",
+     "result": "wrong",
+     "how": "Caused by pyptr, wording only; not in the ledger. After mv raw archive, rewind() and redo(), the report says 'file raw/jan.csv: removed (created by the call)' and the same of raw, which were there before the call. The files themselves are right. Seen in all four live sessions and again with a scripted model.",
+     "change": "src/pyptr/_undo.py, about line 1020: in a redo say 'removed (the call had moved or deleted it)' or only 'removed'. Can wait until after 0.1.0."
+    },
+    {
+     "what": "A traceback through an installed package shows the model and the notebook a path with the user name",
+     "result": "wrong",
+     "how": "Caused by pyptr; not in the ledger. When Haiku's savefig call failed inside matplotlib, the traceback held the full site-packages path. With Python installed below the home folder, the account name went to the provider and into the .ipynb. The security guide names only the working folder and the recording for this, and the replay guide advises sharing the .ipynb because the .jsonl holds the full path.",
+     "change": "Shorten paths of installed packages in tracebacks (for example 'site-packages/matplotlib/figure.py'), or say it in docs/guide/security.md and docs/guide/replay.md. Small; for the maintainer to decide whether before the release."
+    },
+    {
+     "what": "session.children is empty after a replayed call whose code started a team",
+     "result": "wrong",
+     "how": "Caused by pyptr, minor; not in the ledger. Live it holds the team; in the replay it is [], while the team object and its members' values are right. Also with a scripted model.",
+     "change": "Add the replayed team to the children of the session, or say in the reference that a replay leaves it empty."
+    },
+    {
+     "what": "The namespace itself under a name (ns = globals())",
+     "result": "wrong",
+     "how": "Caused by pyptr, cosmetic and rare; not in the ledger. My first script had such a name. Every result then told the model 'note: ns was modified without an undo copy', and each rewind listed 'object ns: not restored'. Opus mentioned it to the user. Same with a scripted model.",
+     "change": "Leave out a name whose value is the session's own namespace when changes are listed."
+    },
+    {
+     "what": "The battery of 16 tasks",
+     "result": "not_checked",
+     "how": "Not run, as asked: somebody else runs it."
+    }
+   ],
+   "edited": [],
+   "maintainer_steps": [
+    "Decide whether the path with the user name in tracebacks through installed packages should be shortened or documented before 0.1.0. The other three faults can go to the ledger."
+   ],
+   "notes": "Route: AWS Bedrock Converse through https://gateway.example.edu, models us.anthropic.claude-haiku-4-5-20251001-v1:0 and us.anthropic.claude-opus-4-8. Code tested: a copy of main at 8ca2f30. I found nothing on this route that blocks the release: the four changed points work with the real models, except that no 403 about the IP address came up to test that case.\n\nIn all: 158 model requests, and 9 more that the server refused on purpose (wrong model names, made-up key). Known cost 0.88 USD. 16 further short Haiku requests have a cost that is unknown or was not printed, at most about 0.011 USD each, so the total is at most about 1.06 USD. No answer was refused for quota, and no HTTP 403 came with the real key.\n\nThe gateway is slow to start and sends answers in bursts: the first text of a 900-word answer came after 3 to 11 s on Haiku and after 29 s on Opus, whose whole answer arrived at once.\n\nI changed nothing in the repository. Its working tree now shows uncommitted changes that are not mine (docs/guide/security.md, src/pyptr/_providers/openai.py, tests/test_openai.py); I did not test those.\n\nScripts and logs are in scratch/live3/versa-bedrock-runs. setup_vb.py there holds the real address of the gateway and no key, and the logs and recordings hold paths with the user name, so do not publish that folder."
+  },
+  "live:versa-openai": {
+   "checks": [
+    {
+     "what": "1 Team whose members return numbers, small model (gpt-5.6-luna), openai-responses and openai-chat",
+     "result": "ok",
+     "how": "8 members per wire format: parallel=3 with returns=float, two named agents, and pyptr.parallel() with a bool, a NumPy float and a text. All 16 values were right. Responses: 16 requests, 48 fresh input, 717 output, 15,728 cache read and 16,561 cache write tokens, 0.0053 USD, 9.2 s. Chat: 16 requests, 48 / 681 / 22,862 / 10,427 tokens, 0.0039 USD, 7.6 s."
+    },
+    {
+     "what": "1 After peter.ret() of a number the model is told the number, and a text is not shown",
+     "result": "ok",
+     "how": "From the conversations: '[Value returned to the caller: float: 11.634]', 'int: 4', 'bool: True', 'float64: np.float64(1.146...)', and for the text only 'str 10'. All 14 members that returned a number or bool named the right one. The two that returned a text described it in general words. The typed result in the four long sessions was also named correctly, 4 of 4."
+    },
+    {
+     "what": "1 Replay of both teams in a new process, without a request",
+     "result": "ok",
+     "how": "The same script was run again with replay='replay' and with every connection refused. Values and texts were the same as live on both wire formats, 0 requests, 0.1 s each."
+    },
+    {
+     "what": "1 A member gives its value in the replay also when its returning call was not recorded",
+     "result": "ok",
+     "how": "The model set record=false in all 8 returning calls on Responses and in 5 of 8 on chat. In the prompts of the fan-out and of pyptr.parallel() I had not asked for it. Every one of these members gave its value in the replay."
+    },
+    {
+     "what": "Names of sub-agents that are no text are refused before any request",
+     "result": "ok",
+     "how": "pyptr.parallel({0: ..., 1: ...}), pyptr.parallel({'a': ..., 2: ...}) and agents={0: ..., 1: ...} each raised TypeError 'The names of sub-agents are text: {\"1\": ...} and not {1: ...}.' The request count did not change."
+    },
+    {
+     "what": "Model names wrong numbers after peter.ret() of a dict or list of numbers",
+     "result": "wrong",
+     "how": "First seen in the chat session with luna: big_wells was {'a': 5, 'b': 4}, and the answer told the user {'a': 3, 'b': 3}. The log shows that the model had returned the dict without printing it and was told only 'dict 2'. Measured with 36 short sessions on the present code: luna named wrong numbers in 18 of 24 answers, gpt-5.6-sol in 8 of 12. session.value was right in all 36. The model invents the numbers, and the note of pyptr invites it: this is the same cause as the fault mended for single numbers in 33ebad6. It is not in dev/reports/ledger.json. Severity: should, because the user reads a false result.",
+     "change": "src/pyptr/_tools/members.py, ret(), after the branch for a number:\n    elif isinstance(value, list | tuple | set | dict) and len(value) <= 20:\n        leaves = list(value.values()) if isinstance(value, dict) else list(value)\n        if leaves and all(isinstance(x, numbers.Number) for x in leaves) and len(repr(value)) <= 200:\n            said = f\"{said}: {value!r}\"\nTried live with luna in a copy: 24 of 24 answers right, with no more requests than before. Only telling the model 'not shown to you: print what you will name' gave 21 of 24 and 67 requests in place of 48. The proposal shows the keys of a dict, which are text; whether that is allowed is for the maintainer to decide. No tests were written and the suite was not run on it."
+    },
+    {
+     "what": "2 Real use, gpt-5.6-luna with openai-responses, 8 prompts in one session",
+     "result": "ok",
+     "how": "12 of 12 checks. 24 requests; 72 fresh input, 1,563 output, 98,682 cache read, 10,928 cache write tokens; 0.0066 USD; 67.7 s."
+    },
+    {
+     "what": "2 Real use, gpt-5.6-luna with openai-chat",
+     "result": "ok",
+     "how": "12 of 12 checks on objects and files; one answer named wrong numbers (see the finding on returned dicts). 24 requests; 72 / 1,521 / 102,621 / 9,783 tokens; 0.0063 USD; 65.4 s."
+    },
+    {
+     "what": "2 Real use, gpt-5.6-sol with openai-responses",
+     "result": "ok",
+     "how": "12 of 12 checks. 24 requests; 72 / 1,673 / 88,331 / 10,392 tokens; 0.1597 USD; 90.4 s."
+    },
+    {
+     "what": "2 Real use, gpt-5.6-sol with openai-chat",
+     "result": "ok",
+     "how": "10 of 12 checks. The two others come from the model and my wording, not from pyptr: for 'the mean of alive/total per batch' it divided the sums (0.79612) where I had meant the mean of the ratios (0.79505), and the typed difference follows from that. 22 requests; 66 / 1,353 / 87,445 / 10,331 tokens; 0.1492 USD; 73.2 s."
+    },
+    {
+     "what": "2 Figure",
+     "result": "ok",
+     "how": "In all four sessions the PNG was written, one image went back to the model, and it named the higher bar and the colour. 22 to 25 s of this step were matplotlib building its font list in my fresh settings folder."
+    },
+    {
+     "what": "2 Sub-agent team started by the model's own code",
+     "result": "ok",
+     "how": "big_wells was right in 4 of 4, 8 to 9 requests with the members. But no model found team.value at once: each used 4 to 5 requests of its own where 2 would do. luna on chat tried team.items() and got 'The team has no member or attribute 'items'.', then dir(team); sol looked at describe(team), which lists 'objects: a, b' and not the value. Nice, not in the ledger.",
+     "change": "Let that AttributeError name team.value and team.members, or let describe() of a team show its value."
+    },
+    {
+     "what": "2 Background run, cancelled",
+     "result": "ok",
+     "how": "In all four sessions the status was 'aborted' with reason 'cancelled', wait() raised nothing, the counter stood still at 25 to 28, no job was left, and the next prompt named the right count. Stopping took 0.02 to 0.08 s in three sessions and 6.6 s in one. The 6.6 s are the disk of this busy machine and not pyptr: a control process without pyptr stood still on a plain file write in the same seconds as the slow cancels (3, 10 and 6 s). Median of 20 more cancels: 0.04 s."
+    },
+    {
+     "what": "2 Folder moved by a shell command, rewind(), redo(), rewind(-1), redo()",
+     "result": "ok",
+     "how": "All four models ran peter.sh(\"mkdir -p archive && mv raw archive/raw_2026\"). By checksum of the three files, rewind() and rewind(-1) gave the old folder back and removed archive, and each redo() moved it again. The preview named the same items as the report. 0.0 to 0.1 s, no request. The next prompt worked on the moved file."
+    },
+    {
+     "what": "2 The session notebook replayed in a new process and a fresh folder, without a request",
+     "result": "ok",
+     "how": "8 turns, 0 requests, connections refused, 0.4 to 1.5 s, the same objects and the same moved folder in all four. Both sol recordings needed ns={'pd': pandas}: the model had used the 'import pandas as pd' of my script, which is not in the recording. Without it the replay stops with ReplayError 'name 'pd' is not defined. A replay needs the objects, files and packages that were there...'. That fits docs/guide/replay.md (an object you made yourself is not in the recording). The cancelled turn is listed as 'unfinished', and its loop is not run again, as documented."
+    },
+    {
+     "what": "2 Usage and cost at the end",
+     "result": "ok",
+     "how": "In all four sessions session usage, pyptr.usage() and the count in the wire log agree (24, 24, 24, 22 requests, all HTTP 200). The cost equals tokens times the declared prices, calculated by hand to 0.00002 USD."
+    },
+    {
+     "what": "3 Wrong model name, both wire formats",
+     "result": "ok",
+     "how": "gpt-5.6-lunar-... and gpt-0-none: HTTP 404 with the server's text, which says to wait if the deployment is new. pyptr adds 'Check the name versa/gpt-5.6-lunar-2026-07-09: pyptr.models(\"versa\") lists the models that pyptr knows.' One request each, 0.6 to 1.8 s."
+    },
+    {
+     "what": "3 Made-up key, both wire formats, and in a team",
+     "result": "ok",
+     "how": "'HTTP 401: Invalid client id or secret / The key is wrong or may not use versa-bad/gpt-5.6-luna-2026-07-09. To set another key: pyptr.setup(\"versa-bad\")'. One request each, 0.1 to 0.4 s. A team with the bad key on both members raised the same error; with one bad member the other finished, and the reason said '1 of 2 sub-agents did not finish: bad (error)'."
+    },
+    {
+     "what": "3 Hint after HTTP 403",
+     "result": "ok",
+     "how": "Checked with a small server on this computer, because the gateway accepted the network. Both wire formats: '...or the server does not accept calls from this network. To set another key: pyptr.setup(...)'. One request each, no repeat. When the stub first shared the key name of the gateway, pyptr refused to send that key to the other address."
+    },
+    {
+     "what": "Personal data in what was sent",
+     "result": "wrong",
+     "how": "pyptr.prompt() and the first request of every script held no account name, home folder or person's name. Later, in the sol session on Responses, the model saved a figure into a folder that did not exist yet. The traceback (2,303 characters, 7 of 8 frames from libraries) held the path of the Python environment, and with it the account name and the home folder; it went to the gateway and is in that session's notebook. My setup caused the leak, since the environment lies in the home folder. pyptr works as designed here, but the table in docs/guide/security.md did not name these paths. Not in the ledger. Somebody has an uncommitted sentence for it in that file now."
+    },
+    {
+     "what": "The battery of 16 tasks",
+     "result": "not_checked",
+     "how": "Left out as told; somebody else runs it."
+    }
+   ],
+   "edited": [],
+   "maintainer_steps": [
+    "Decide before the release whether peter.ret() also tells the model a short dict, list, tuple or set of numbers. Without it, 26 of 36 answers about such a value named wrong numbers, on the small and on the large model. The patch is in the finding; it needs a test and a run of the suite.",
+    "Later, or in the ledger: the AttributeError of a team should name team.value and team.members.",
+    "The working tree of the repository holds uncommitted changes that are not mine, in src/pyptr/_providers/openai.py, tests/test_openai.py and docs/guide/security.md. The change in openai.py concerns max_tokens on the chat format. My runs used commit 8ca2f30 without it and sent no such limit, so it has not been tested live here."
+   ],
+   "notes": "The route https://gateway.example.edu works with both models and both wire formats. I found one fault that I would mend before 0.1.0 (wrong numbers in the answer after a returned dict or list) and one small one (how agent code reads a team).\n\nIn all: 330 answered requests and 9 refused ones, about 0.54 USD. The gateway gave no 403. No request was repeated after a refusal.\n\nThe numbers for tokens are fresh input / output / cache read / cache write.\n\nKeys came only through pyptr.load_env() in the setup file; the wire log that I checked holds no key header. The consent that pyptr asks for was set for these routes in temporary settings folders only. I changed nothing in the repository.\n\nOne of my own diagnostic processes hung in Python's faulthandler, which I had told to dump the stack of a running thread; I stopped that process. None of my processes is left.\n\nScripts and outputs: scratch/live3/vo-runs (team.py, session.py, replay.py, errors.py, retdict.py, cancel2.py with control.py, and the folder out). The session files of ses-sol there hold the home path, so they should not be published as they are."
+  }
+ },
+ "test of the changes after it, 31 Dec 2026": {
+  "test:gateway": {
+   "items": [
+    {
+     "id": "A1 streams, one resend, remembered per model",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "Stand-in server on 127.0.0.1 that refuses max_tokens for gpt-5-x with the real OpenAI text, reached through an address of one's own (provider 'lab' in the settings). First request: max_tokens, then the same body with max_completion_tokens. The stream arrived in pieces and the next request used the new name at once. Without a limit, one request and no limit field. Same on 3.13 and 3.12."
+    },
+    {
+     "id": "A2 many requests at the same time",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "40 threads through one barrier, 20 per model: all 40 got their answer. The server saw gpt-5-x 20 times with the old name and 20 times with the new one, and llama-old 20 times with the old name only. Each request is repeated at most once, so there is no endless repeat."
+    },
+    {
+     "id": "A3 two models on one provider",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "gpt-5-x, llama-old, gpt-5-x, llama-old in turn: 5 requests. llama-old kept max_tokens, gpt-5-x went to the new name after its first request."
+    },
+    {
+     "id": "A4 a 400 that names max_completion_tokens for another reason",
+     "verdict": "wrong",
+     "severity": "nice",
+     "how": "The person still gets the right error, but there are two side effects. (1) The request goes out twice even when nothing changes in it: with groq, xai, cerebras and fireworks, which always send the new name, and for a request without a limit, the two bodies were identical. Once per model and process, so cheap. (2) The model is remembered before the second attempt has worked. With a server that takes only max_tokens and once answered \"'max_tokens' or 'max_completion_tokens' is too large\", all 3 later requests with a limit (the kind that emulate: and compaction send) failed with 'Unknown parameter max_completion_tokens', until Python is restarted. Before the change only the first would have failed. I know of no real server that does this: the wording is, from memory, vLLM's, which takes both names. Hence nice.",
+     "change": "src/pyptr/_providers/openai.py, OpenAIChat.events: `older = reply.request.max_tokens and self._switch(\"max_tokens_field\") == \"max_tokens\"` and `asked = older and ref not in _renamed`. Put the second attempt in a try: `except ProviderError as again: if again.status == 400 and \"max_completion_tokens\" in str(again): _renamed.discard(ref)`, then `raise`. Tried in a separate copy: the four providers send once, the old server works again from the second request on, and tests/test_openai.py passes. A server that refuses both names then costs 2 requests each time instead of 1."
+    },
+    {
+     "id": "A5 a server that refuses both names",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "Three calls gave three HTTP 400 errors and 4 requests in all (old, new, new, new). It ends each time."
+    },
+    {
+     "id": "A6 cancelling between and during the attempts",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "Cancel set while the first 400 was on its way: the message is 'aborted', the server saw 1 request, and the next call worked. Cancel set during the second attempt: 'aborted' in under 2 s, 2 requests."
+    },
+    {
+     "id": "A7 together with retries after 429 and 500",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "Orders 429-400-ok, 400-429-ok and 429-400-429-500-ok all ended with the answer, the new name after the 400, and one on_retry for each 429 or 500. With 429 for ever: 5 requests, that is the 400 and max_attempts=4."
+    },
+    {
+     "id": "A8 usage and cost counted once",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "emulate: on 30 inputs at once: 38 requests at the server (8 refused), 30 counted, 3000 and 210 tokens, cost 0.0051, which is exactly 30 answers. session.compact(): the ledger grew by one reply (100 and 7 tokens, 0.00017) though two requests went out."
+    },
+    {
+     "id": "A9 emulate: and compaction",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "Both set a limit and both worked against the GPT-5 stand-in: 30 answers of 0.80 with limit 4096 in every body, and compaction sent old, then new, and wrote a summary. With a 'too large' 400 that names both fields, compaction still left out the older half and wrote its summary, after 3 requests instead of 2."
+    },
+    {
+     "id": "A10 providers of providers.json",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "Every row with api openai-chat was sent to the stand-in: one request each, with the same field as its row says. The only difference from before is the repeated request after such a 400, see A4."
+    },
+    {
+     "id": "A11 forms of the refusal that are not recognized",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "Recognized: {'error': {...}}, {'detail': text} and plain text, each with HTTP 400. Not recognized, so the error is shown as before: HTTP 422, an error inside a stream with HTTP 200, and a message in which the name comes after the 500 characters that are kept. I know of no gateway that does one of these here, so I would leave it."
+    },
+    {
+     "id": "A12 the tests do not hold the three conditions of the repeat",
+     "verdict": "wrong",
+     "severity": "nice",
+     "how": "I removed each condition of the `if` in OpenAIChat.events in its own copy: 'or not asked', 'error.status != 400' and the test for the name in the text. tests/test_openai.py passed all 170 each time. So a later edit could send every refused request twice and no test would fail. Taking out the memory, or remembering by provider and not by model, does fail a test.",
+     "change": "In test_chat_takes_the_name_of_the_limit_that_the_server_asks_for add: a 400 with another text is sent once (1 request), and a second call to 'gpt-odd' sends 1 request, not 2."
+    },
+    {
+     "id": "B1 number types",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "int, float with nan and inf, complex, Decimal, Fraction, bool, and NumPy int64, uint8, float16, float32, float64, longdouble, complex128 and bool_: each note shows the number without the sentence, and session.value is the object itself. IntEnum shows its name and number. datetime64, Timedelta, pd.NA and arrays with one element get the sentence."
+    },
+    {
+     "id": "B2 very long numbers are neither shown nor followed by the sentence",
+     "verdict": "wrong",
+     "severity": "nice",
+     "how": "peter.ret(10**5000) gives '[Value returned to the caller: <int instance with roughly 5001 digits (limit at 4300) at 0x...>]', and Fraction(10**5000, 3) gives '<Fraction instance at 0x...>'. The model has not seen the value and is not told so. The text itself is as before the change. Rare.",
+     "change": "src/pyptr/_tools/members.py line 275: add `and told[:1] != \"<\"` to the condition. Tried in a separate copy: both then read 'int. If you have not printed it, ...' and 'Fraction. If ...', and the other number types stay as they are."
+    },
+    {
+     "id": "B3 subclasses whose repr raises or is huge, and objects that misbehave",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "An int with a repr of 10 million characters and a float whose repr raises: class name and sentence, about 1 ms. Objects whose ==, bool() or __getattr__ raise: fine. An object whose __class__ raises, a list whose len() raises and a class whose __name__ raises give the model an error, the same with the code before the change. An object whose __class__ claims to be float gets no sentence, also as before."
+    },
+    {
+     "id": "B4 no content goes out through the note",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "40 values with a marker in them: text, bytes, list, tuple, set, dict, Counter, deque, namedtuple, dataclass, Path, exception, pandas and polars tables and columns, NumPy arrays, groupby, generator. The marker was never in the result; only class and size were. A registered secret that is a number shows as [secret:TESTPW]. Text got out only for a str subclass that I had registered as numbers.Number, and for a class of my own named 'bool'. Both are contrived and the same before the change."
+    },
+    {
+     "id": "B5 cost does not grow with the size",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "Time of peter.ret() inside the code, for 100 and for 3,000,000 items: list, dict, set, str, pandas table, NumPy array and polars table all took 0.04 ms or less at 3 million. 10**2000000 and a Decimal with a million digits took 2 ms."
+    },
+    {
+     "id": "B6 sub-agents, teams, returns=, replay, export, resume",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "The same script with the old and the new members.py, results compared: only the note text in the tool results differs. session.value, team.value, the value of a sub-agent started by agent code, the 'value' rows in the .jsonl, the value entries in the notebook, the exported script and the answer replayed by record() (0 model requests) are the same. The note is not in the notebook or the export; it is in the .jsonl as part of the tool result. returns=float refused 'abc' and took 3.5."
+    },
+    {
+     "id": "B7 the note with long output, errors and several calls",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "After 600,000 printed characters the note is still at the end of the shortened result. With an error after peter.ret() the note is there too. 3000 calls in a loop stay within the limit for results (19,058 characters; 17,313 before). The sentence also comes when the code did print the value; its 'if' makes that right."
+    },
+    {
+     "id": "B8 27 of 60 before, 0 of 132 after",
+     "verdict": "not_checked",
+     "severity": "none",
+     "how": "Needs real models, and this check was offline. I found no record of these counts in the changed files; dev/reports/ledger.json does not mention them."
+    },
+    {
+     "id": "C1 docs/guide/security.md, the sentence on errors",
+     "verdict": "ok",
+     "severity": "nice",
+     "how": "True for errors inside packages: a pandas KeyError sent /Users/.../site-packages/pandas/core/frame.py to the model. Not for every error: 1/0 and a missing file name only '<peter-4>'. It leaves out that an error in a module of one's own sends that file's full path, and one in the standard library the path of Python.",
+     "change": "'... and the text of its errors, which can hold the full paths of installed packages and of your own modules'."
+    },
+    {
+     "id": "C2 docs/guide/replay.md, the sentence on errors",
+     "verdict": "ok",
+     "severity": "nice",
+     "how": "True: the same full paths were in the outputs of the recorded .ipynb for the pandas, json and own-module errors. Only the form is off: the changed line has 166 characters where the text around it is wrapped at about 110.",
+     "change": "Wrap the line."
+    },
+    {
+     "id": "C3 the same list in peter.help('data') was not updated",
+     "verdict": "wrong",
+     "severity": "nice",
+     "how": "DATA_TEXT in src/pyptr/_tools/members.py (line 40) lists what a chat model gets. It names neither the text of errors nor the number that peter.ret() tells the model, both of which security.md now has.",
+     "change": "In DATA_TEXT: 'what the code prints and the text of its errors, a number it returns with peter.ret()'."
+    },
+    {
+     "id": "T1 taking each change out",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "Each in its own copy. Without the change in openai.py, test_chat_takes_the_name_of_the_limit_that_the_server_asks_for fails. Without the one in members.py, 3 cases of test_ret_tells_the_model_a_number_and_no_text fail. Giving the sentence for None too, or showing texts, also fails a test."
+    },
+    {
+     "id": "T2 test runs on both Pythons",
+     "verdict": "ok",
+     "severity": "none",
+     "how": "tests/test_openai.py and tests/test_members.py: 306 passed on 3.13 and on 3.12. 15 related files (System 1, compaction, providers, tools, teams, replay, notebook, sessions and others): all passed on both. 8 more files: 460 passed and 4 failed on both, all 4 in test_public.py because my copy has no .github folder. test_docs.py: 103 passed, on 3.13 only. ruff and mypy are clean."
+    }
+   ],
+   "notes": "No blocker and nothing of severity 'should'. Both changes do what they say on Python 3.13 and 3.12. What I would still change is small: A4 (remember the new name only when it worked, and do not repeat an identical request), A12 (tests for the conditions of the repeat), B2 (very long numbers), C1 to C3 (wording).\n\nThe changes proposed in A4 and B2 were tried in scratch/fixround/prop. My probes are scratch/fixround/aftergw/tests/test_zz_a.py, test_zz_b.py and test_zz_c.py in the same folder, and scratch/fixround/sess.py, which compares old and new code. Two cases of test_zz_b.py (Decimal and Fraction) fail because of my own assertion, which expected a colon in the note; the notes themselves are right.\n\nNot checked: real providers, the university gateway, and the counts of made-up answers (B8). The repository has the same changed files as at the start; I wrote nothing there."
+  }
  }
 }

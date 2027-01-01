@@ -782,5 +782,45 @@
   "evidence": "`z = item*2; peter.ret(z)` in plan mode: member.objects is {} live and {'z': 6} in the replay. The value is the same.",
   "fix": "Leave the objects of plan mode out of a replayed member.",
   "source": "test of the changes after the live checks, 31 Dec 2026"
+ },
+ {
+  "title": "redo() says 'removed (created by the call)' of a folder that was there before",
+  "where": "src/pyptr/_undo.py, the report of a redo",
+  "severity": "nice",
+  "evidence": "mv raw archive, rewind(), redo(): 'file raw/jan.csv: removed (created by the call)'. The files themselves are right.",
+  "fix": "Say only 'removed' in a redo.",
+  "source": "live check of the gateway routes, 31 Dec 2026"
+ },
+ {
+  "title": "After a replay session.children lacks a team that the agent's code started",
+  "where": "src/pyptr/_replaying.py",
+  "severity": "nice",
+  "evidence": "Live session.children holds the team; in the replay it is [], while the team object and the values of its members are right.",
+  "fix": "Add the replayed team to the children.",
+  "source": "live check of the gateway routes, 31 Dec 2026"
+ },
+ {
+  "title": "A name for the namespace itself, as in ns = globals(), is reported as changed after every call",
+  "where": "src/pyptr/_undo.py",
+  "severity": "nice",
+  "evidence": "Every result tells the model 'note: ns was modified without an undo copy', and a rewind lists 'object ns: not restored'.",
+  "fix": "Leave out a name whose value is the session's own namespace.",
+  "source": "live check of the gateway routes, 31 Dec 2026"
+ },
+ {
+  "title": "Agent code needs several tries to find the value of a team",
+  "where": "src/pyptr/_team.py, __getattr__; src/pyptr/_describe.py",
+  "severity": "nice",
+  "evidence": "Models tried team.items(), dir(team) and describe(team), which lists the objects and not the value, before team.value: 4 to 5 requests where 2 would do.",
+  "fix": "Let the AttributeError name team.value and team.members, or let describe() show the value.",
+  "source": "live check of the gateway routes, 31 Dec 2026"
+ },
+ {
+  "title": "A model is remembered as wanting max_completion_tokens before the second request has worked",
+  "where": "src/pyptr/_providers/openai.py, OpenAIChat.events()",
+  "severity": "nice",
+  "evidence": "A server that takes only max_tokens and names both fields in an error 400 is sent the newer name until Python is restarted. No real server is known to do this.",
+  "fix": "Forget the model again when the second request is refused with an error 400 that names the field.",
+  "source": "test of the changes after the gateway check, 31 Dec 2026"
  }
 ]

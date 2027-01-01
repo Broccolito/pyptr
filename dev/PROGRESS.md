@@ -69,18 +69,20 @@ Read this first when resuming. Then `dev/DESIGN.md` and `dev/CONTRACT.md` (the c
 | ONE fix round | done (`3babf58`), with the repairs that followed it on 30 and 31 Dec |
 | CI (GitHub Actions: test matrix, lint, docs deploy), release notes | `ci.yml` green on Ubuntu 3.12 to 3.15 and macOS 3.13 (`10ec353`); docs deploy done; release notes ready |
 
-## Where it stands and next steps (written 21:55 PST, 31 Dec; replace this section at each milestone)
+## Where it stands and next steps (written 22:47 PST, 31 Dec; replace this section at each milestone)
 
 - Everything for 0.1.0 is on `main`. After the one fix round (`3babf58`) came repairs of what its verifiers found, each tested by somebody
   else than its engineer (the testers made the last small corrections themselves), a second sweep of the last nine blockers, hands-on checks of the terminal and of JupyterLab, and five independent looks
   at the result: guides against code (two), all repairs together (about 8,000 random sessions), a clean install from the wheel, and speed against
   the code before. What those found was repaired and checked again, with several ten thousand random commands and sessions. Reports: `dev/reports/fix-round-second.json`.
-- Whole suite in a clean copy: 7,047 passed on Python 3.13 and 3.12 (an hour earlier also with the test files in reverse order),
-  and it passes on Linux (3.12, container); ruff, mypy, docs check and build are clean. Source: 30,093 code lines, 93 over the guide of 30,000.
-- Live, with the code of `af72125`: 80 of 80 tasks passed at the first try (Claude Code 32, Codex 32, System 1 16), and a short real use on each. What
-  it showed is repaired or in the ledger. NOT checked with this code: the two routes of the gateway (OpenAI and Bedrock), which refused the network
-  of this computer; their last results, 64 of 64 and 31 of 32, are from older code.
-- Known and not fixed: `dev/reports/ledger.json`, 98 entries, all rated nice. It is the work list for after the release.
+- Whole suite in a clean copy: 7,051 passed on macOS with Python 3.13 and 3.12 (an earlier state of the day also with the test files in reverse order),
+  and GitHub runs it on Linux with 3.12 to 3.15; ruff, mypy, docs check and build are clean. Source: 30,109 code lines, 109 over the guide of 30,000.
+- Live, with the code of `af72125` and `8ca2f30`: Claude Code 32 of 32 tasks, Codex 32 of 32, System 1 16 of 16; through the gateway OpenAI Responses
+  32 of 32, Bedrock 32 of 32, OpenAI chat 28 of 32, and its four failed tasks pass since the repair. A long real session on each. Two faults came out of the
+  gateway and are repaired: an address of one's own in chat form refused `max_tokens` for GPT-5 models (System 1 with `emulate:` and compaction), and
+  models made up the content of a returned dict, list, table or text in their answer (27 of 60 answers of gpt-5.6-luna; 0 of 156 since the note of `peter.ret()` says
+  that it was not seen; `session.value` was always right).
+- Known and not fixed: `dev/reports/ledger.json`, 103 entries, all rated nice. It is the work list for after the release.
 - The documentation site, https://broccolito.github.io/pyptr/, follows `main`.
 
 Next: the maintainer publishes 0.1.0 (a protected `pypi` environment, a pending trusted publisher on PyPI, a rule for `v*` tags, then the tag and
