@@ -153,9 +153,9 @@ images that a model links from the network become plain links, and an output of 
 scripts, SVG or HTML that could run or fetch something. The conversation itself is kept beside the
 notebook as a `.jsonl` file, which `pyptr.resume()` reads.
 
-A recording names your model, the times, the calling script and the prompts of sub-agents, and it holds
-whatever the code printed. Read it before you share it, and share the `.ipynb`, not the `.jsonl` of a
-session, which holds the full path of your folder and facts about your computer.
+A recording names your model, the times, the calling script and the prompts of sub-agents, and it holds whatever the
+code printed, and the text of errors, which can name folders of this computer. Read it before you share it, and share
+the `.ipynb`, not the `.jsonl` of a session, which holds the full path of your folder and facts about your computer.
 
 `pyptr.sessions()` lists the sessions with the start of their first prompt. The name that `peter(..., name="growth")`
 gives a session is in `repr(session)` and, while it runs in the background, in `pyptr.jobs()`, not in that list.

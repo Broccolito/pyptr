@@ -40,6 +40,7 @@ Kind = Literal["text", "thinking", "tool"]
 
 _told: set[str] = set()  # notices given in this process
 _unsummarized: set[str] = set()  # models that refused to sum up their reasoning in this process
+_renamed: set[str] = set()  # models that refused `max_tokens` in this process and want `max_completion_tokens`
 _listings: dict[tuple[str, str], tuple[float, list[ModelInfo]]] = {}  # by name and address
 
 
@@ -632,6 +633,19 @@ class OpenAIChat(Adapter):
 
     path = "/chat/completions"
 
+    def events(self, reply: Reply) -> Iterator[Delta]:
+        """One attempt, made again when an address of one's own serves a model that wants the newer name of the limit."""
+        ref = reply.request.model.ref
+        older = reply.request.max_tokens and self._switch("max_tokens_field") == "max_tokens"
+        older = older and ref not in _renamed  # as this request does; another thread may learn it meanwhile
+        try:
+            yield from super().events(reply)
+        except ProviderError as error:
+            if error.status != 400 or "max_completion_tokens" not in str(error) or not older:
+                raise
+            _renamed.add(ref)
+            yield from super().events(reply)
+
     def headers(self, request: Request) -> dict[str, str]:
         headers = super().headers(request)
         if self._switch("session_affinity") == "openrouter" and request.session_id:
@@ -649,7 +663,8 @@ class OpenAIChat(Adapter):
         if self._switch("supports_store", True):
             body["store"] = False
         if request.max_tokens:
-            body[self._switch("max_tokens_field", "max_completion_tokens")] = request.max_tokens
+            newer = "max_completion_tokens"
+            body[newer if model.ref in _renamed else self._switch("max_tokens_field", newer)] = request.max_tokens
         body |= self._thinking(request)
         strict = {"strict": False} if self._switch("supports_strict_mode") else {}
         tools = [

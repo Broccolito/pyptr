@@ -315,17 +315,20 @@ def test_ret_gives_the_object_itself(agent):
         ("True", "bool: True]"),
         ("np.float64(2.5)", "float64: np.float64(2.5)]"),
         ("np.float64(0.01) < 0.05", "bool: np.True_]"),
-        ("type('Dose', (float,), {})(2.5)", "Dose]"),
-        ("'Jane Doe'", "str 8]"),  # a text can be private, or a password
-        ("[1.5]", "list 1]"),
+        ("None", "NoneType]"),
+        ("10**5000", "int. If you have not printed it"),
+        ("__import__('decimal').Decimal('2.5')", "Decimal('2.5')]"),
+        ("type('Dose', (float,), {})(2.5)", "Dose. If you have not printed it, you have not seen it"),
+        ("'Jane Doe'", "str 8. If you have not printed it"),  # a text can be private, or a password
+        ("{'Jane Doe': 5}", "dict 1. If you have not printed it"),
     ],
 )
 def test_ret_tells_the_model_a_number_and_no_text(agent, code, said):
-    """A model that has not printed the number would guess it in its answer."""
+    """A model that has not seen the value would make one up in its answer."""
     run = agent()
     run.session.ns["np"] = np
     told = python(run, f"peter.ret({code})").text.partition("[Value returned to the caller: ")[2]
-    assert told.startswith(said) and "\n" not in told
+    assert told.startswith(said) and "\n" not in told and "Jane" not in told
 
 
 def test_ret_names_only_what_the_code_named(agent):
