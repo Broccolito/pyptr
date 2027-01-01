@@ -462,6 +462,7 @@ def test_final_errors_are_not_tried_again(text):
     [
         ("HTTP 401: Invalid client id or secret", 'pyptr.setup("fake")'),
         ("HTTP 403: Invalid Client Id", 'pyptr.setup("fake")'),
+        ("HTTP 403: The IP Address is invalid: 192.0.2.7", "does not accept calls from this network"),
         ("HTTP 400: The provided model identifier is invalid. (request 1)", 'pyptr.models("fake")'),
         ("HTTP 404 not_found_error: model: claude-nonesuch", 'pyptr.models("fake")'),
         ("HTTP 400: Invocation of model ID a.b with on-demand throughput isn\u2019t supported.", "bedrock/global.<id>"),
@@ -480,6 +481,7 @@ def test_an_error_says_what_to_do(text, hint):
     play(session)
     assert session.reason == f"The model call failed: {text}"
     assert hint in session.error.hint if hint else session.error.hint is None
+    assert ("this network" in (session.error.hint or "")) == text.startswith("HTTP 403")
 
 
 def test_what_a_failed_first_request_says_to_run_works():

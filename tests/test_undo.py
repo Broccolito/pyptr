@@ -1929,7 +1929,7 @@ def test_a_program_of_the_project_with_the_name_of_a_reading_one_is_watched(box)
 
 
 @posix
-@pytest.mark.parametrize("delete", ["; find $TMPDIR -name 'x*' -delete", " && sort -o $TMPDIR/x.log /dev/null"])
+@pytest.mark.parametrize("delete", ["; find $TMPDIR -name 'x*' -delete", " && echo a | sort -o $TMPDIR/x.log"])
 @pytest.mark.parametrize("calls", [1, 2])
 def test_what_a_command_made_of_a_folder_it_only_names_stays(box, monkeypatch, delete, calls):
     """The first program only looks, and tells another one what to take."""

@@ -838,11 +838,14 @@ class _Recorder:
                 work["team"] = True
         elif kind == "value":
             work["value"] = {"name": entry["name"], "class": entry["class"]}
-        elif kind == "code" and entry["status"] in ("ok", "error") and entry["record"]:
-            value = {"value": work.pop("value")} if "value" in work else {}
-            more = {"failed": entry["status"] == "error", "output": _short(entry["output"], 40)}
-            work["code"].append({"source": entry["code"], **more, **value})
-            self.ran.add((id, entry["call"]))
+        elif kind == "code":
+            value, code = {"value": work.pop("value")} if "value" in work else {}, entry["code"]
+            if entry["status"] not in ("ok", "error"):
+                code = _split(code, entry.get("done", 0))[0] if value else ""
+            if code.strip() and (entry["record"] or value):
+                more = {"failed": entry["status"] == "error", "output": _short(entry["output"], 40)}
+                work["code"].append({"source": code, **more, **value})
+                self.ran.add((id, entry["call"]))
         elif kind == "file":
             self.after.append((entry, None))
         elif kind == "settle" and work["prompt"]:

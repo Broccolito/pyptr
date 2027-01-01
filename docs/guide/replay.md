@@ -139,7 +139,7 @@ notebook: when the code reads one, first copy the notebook to the folder where P
 | Code ran | A code cell with its output, tables and figures. Texts keep at most 200 lines (`record_outputs`). Plain HTML tables stay; scripts, SVG and other HTML of an output are left out, and its text stays. |
 | Code failed | A code cell tagged `raises-exception`, so that running all cells goes on, as the session did. |
 | Code was refused, stopped or not valid Python | Text. It never runs again; the statements that finished before a stop do. |
-| Code ran or was refused in plan mode, or the agent marked it as a throwaway look and it changed no object | Nothing. It is only in the `.jsonl` file of the session. |
+| Code ran or was refused in plan mode, or the agent marked it as a throwaway look and it changed no object, and it returned no value | Nothing. It is only in the `.jsonl` file of the session. |
 | You steered the agent or queued a follow-up | Text, at the point where the agent read it. |
 | A file tool wrote or edited a file | A note with its path from the project folder and, for an edit, the difference. A replay does not repeat it. |
 | A sub-agent worked | One text cell with its prompt and answer. Its code is kept in the cell's metadata. |
@@ -617,6 +617,8 @@ It is model text, so check it against the notebook. The mode stays for the next 
   `ReplayError`; otherwise they ask the model.
 - **`peter()` in your own `!` code.** `pyptr.replay()` of the recording stops at that cell with a `ReplayError`: the call
   was recorded as a session of its own. Delete the cell to replay the rest.
+- **`rewind(-1)` after a replayed turn** takes the turn out of the conversation. The objects and files that its code
+  made or changed stay, and the report says so.
 - **Not in a recording:** objects you made yourself, files written with the file tools, package
   versions, environment variables and external data. A replay checks none of them.
 - **Same code is not same bits.** Unseeded random numbers, clocks, thread scheduling and new package

@@ -439,7 +439,8 @@ loads a list of models from models.dev when you call `pyptr.models(refresh=True)
 comes from pyptr. OpenRouter, and every address that takes OpenAI's Responses API, such as OpenAI and Azure OpenAI, get
 the id of the session, so that they can reuse their cache.
 
-Whole objects are not sent, but whatever is printed is. "Some values" are ranges, frequent labels and the first
+Whole objects are not sent, but whatever is printed is, and a number or a yes or no that the code returns with
+`peter.ret()`. "Some values" are ranges, frequent labels and the first
 rows, which matters when a table holds names or patient identifiers. To send less:
 
 - **Look first.** `pyptr.prompt("...", df)` shows what a call would send, without sending it.

@@ -572,6 +572,15 @@ def test_a_call_that_was_refused_at_the_start_leaves_no_prompt(tmp_path, monkeyp
     assert said.endswith("two") and "rows" not in said
 
 
+@pytest.mark.parametrize("items", [{0: "a", 2: "b"}, {1: "a", "1": "b"}])
+def test_the_names_of_members_are_texts(items):
+    """`team.members[0]` would fail after all of them have run, and two names could be one text."""
+    with pytest.raises(TypeError, match="text"):
+        parallel(items, ns={}, model=fake("ok"))
+    with pytest.raises(TypeError, match="text"):
+        peter("Go", ns={}, model=fake("ok"), agents=dict.fromkeys(items, "explorer"))
+
+
 def test_a_team_knows_its_members():
     team = parallel({"plan": "a", "stats": "b"}, ns={}, model=fake("ok"))
     assert "stats" in team and team["plan"] in team and "nobody" not in team
