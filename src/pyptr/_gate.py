@@ -547,9 +547,11 @@ _STREAM = re.compile(  # the end of a line, the 2 of 2>, and comments
 )
 _QUOTED_SIGNS = re.compile(r"""^(?:\\|(['"]))([();<>|&`]+)(?(1)\1)$""")
 _SUBSTITUTED = re.compile(r"(?<!\\)\$\((?!\()((?:[^()]|\([^()]*\))*)(?:\)|$)")  # $(command)
-_SPELLINGS: dict[str, Any] = {  # and the usual one: a line on two, $'a\n', `command`, the folder, the one before it
-    r"((?<![^\s;&|(])#.*)|(?<!\\)\\\n": r"\1",  # no comment goes on in the next line
-    r"""(?<=[\s=<>])\$('(?:\\.|[^'\\])*'|(?="))""": lambda m: m[1].replace("\\n", "\n").replace("\\'", "'\\''"),
+_SPELLINGS: dict[str, Any] = {  # and the usual one: `command`, the folder, and the folder before it
+    # a line written on two, and $'a\nb'; a comment stays as it is, and never goes on in the next line
+    r"""((?<![^\s;&|(])#.*)|(?<!\\)\\\n|(?<=[\s=<>])\$('(?:\\.|[^'\\])*'|(?="))""": lambda m: (
+        m[1] or (m[2] or "").replace("\\n", "\n").replace("\\'", "'\\''")
+    ),
     r"(?<!\\)`([^`]*)`": r"$(\1)",
     r"\$\(pwd\)|(?<=[\s=<>])~\+(?![^/\s;&|)'\"])": "$PWD",
     r"(?<=[\s=<>])~-(?![^/\s;&|)'\"])": "$OLDPWD",
@@ -671,7 +673,7 @@ def _opened(words: list[str], cwd: str, writes: list[str], said: str = "") -> Ge
             if name in ("xargs", "parallel"):  # `${}`: a path nobody knows yet, in the place of a sign or as a word
                 sign = (re.findall(r"-\w*[IJ] ?(\S+)", " ".join(words[:at])) or ["{}"])[0]
                 inner[1:] = [word.replace(sign, "${}") for word in inner[1:]]
-                if program_of(inner) in (*known["delete"], *known["move"]):
+                if program_of(inner) in (*known["delete"], *known["move"]) and "${}" not in inner:
                     inner.insert(1, "${}")
             inner = yield from _opened(inner, cwd, writes, said)
             if name in ("sudo", "su", "doas"):
