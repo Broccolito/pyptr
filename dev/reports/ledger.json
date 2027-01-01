@@ -814,5 +814,13 @@
   "evidence": "Models tried team.items(), dir(team) and describe(team), which lists the objects and not the value, before team.value: 4 to 5 requests where 2 would do.",
   "fix": "Let the AttributeError name team.value and team.members, or let describe() show the value.",
   "source": "live check of the gateway routes, 31 Dec 2026"
+ },
+ {
+  "title": "A model is remembered as wanting max_completion_tokens before the second request has worked",
+  "where": "src/pyptr/_providers/openai.py, OpenAIChat.events()",
+  "severity": "nice",
+  "evidence": "A server that takes only max_tokens and names both fields in an error 400 is sent the newer name until Python is restarted. No real server is known to do this.",
+  "fix": "Forget the model again when the second request is refused with an error 400 that names the field.",
+  "source": "test of the changes after the gateway check, 31 Dec 2026"
  }
 ]

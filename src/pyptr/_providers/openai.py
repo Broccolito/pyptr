@@ -636,11 +636,12 @@ class OpenAIChat(Adapter):
     def events(self, reply: Reply) -> Iterator[Delta]:
         """One attempt, made again when an address of one's own serves a model that wants the newer name of the limit."""
         ref = reply.request.model.ref
-        asked = ref not in _renamed  # as this request does; another thread may learn it meanwhile
+        older = reply.request.max_tokens and self._switch("max_tokens_field") == "max_tokens"
+        older = older and ref not in _renamed  # as this request does; another thread may learn it meanwhile
         try:
             yield from super().events(reply)
         except ProviderError as error:
-            if error.status != 400 or "max_completion_tokens" not in str(error) or not asked:
+            if error.status != 400 or "max_completion_tokens" not in str(error) or not older:
                 raise
             _renamed.add(ref)
             yield from super().events(reply)

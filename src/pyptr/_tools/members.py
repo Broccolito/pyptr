@@ -37,7 +37,7 @@ NO_FIGURE_TEXT = (
 DATA_TEXT = """Data: what leaves this computer and is sent to a provider.
 
 pyptr itself reports nothing to anyone.
-A chat model gets your prompt and the conversation, the project's instruction files, the date, platform, working directory and packages, the names, types, sizes and some values of the objects in the session, what the code prints, the parts of files that are read, and figures. Whole objects are not sent, but whatever is printed is.
+A chat model gets your prompt and the conversation, the project's instruction files, the date, platform, working directory and packages, the names, types, sizes and some values of the objects in the session, what the code prints and the text of its errors, a number it returns with peter.ret(), the parts of files that are read, and figures. Whole objects are not sent, but whatever is printed is.
 A System 1 model gets each input itself, such as the whole text or row.
 An MCP server or a web service gets what the code sends it.
 
@@ -272,7 +272,8 @@ def ret(value: Any) -> Any:
     said = f"{type(value).__name__} {_describe.shape_of(value)}".rstrip()
     # A model that has not seen the value makes one up in its answer. Only a number is shown: a text can be private.
     number = isinstance(value, numbers.Number) or type(value).__name__ in ("bool", "bool_")  # NumPy's are none
-    if number and "\n" not in (told := _describe.describe(value, budget=40)):
+    told = _describe.describe(value, budget=40) if number else "\n"
+    if "\n" not in told and told[:1] != "<":  # its size and methods, or too many digits
         said = told
     elif value is not None:
         said += ". If you have not printed it, you have not seen it: print it before you say what it holds"
