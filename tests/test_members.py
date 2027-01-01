@@ -317,6 +317,7 @@ def test_ret_gives_the_object_itself(agent):
         ("np.float64(0.01) < 0.05", "bool: np.True_]"),
         ("None", "NoneType]"),
         ("10**5000", "int. If you have not printed it"),
+        ("__import__('decimal').Decimal('2.5')", "Decimal('2.5')]"),
         ("type('Dose', (float,), {})(2.5)", "Dose. If you have not printed it, you have not seen it"),
         ("'Jane Doe'", "str 8. If you have not printed it"),  # a text can be private, or a password
         ("{'Jane Doe': 5}", "dict 1. If you have not printed it"),

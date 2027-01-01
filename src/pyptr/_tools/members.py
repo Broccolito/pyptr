@@ -272,8 +272,8 @@ def ret(value: Any) -> Any:
     said = f"{type(value).__name__} {_describe.shape_of(value)}".rstrip()
     # A model that has not seen the value makes one up in its answer. Only a number is shown: a text can be private.
     number = isinstance(value, numbers.Number) or type(value).__name__ in ("bool", "bool_")  # NumPy's are none
-    told = _describe.describe(value, budget=40) if number else "\n"
-    if "\n" not in told and told[:1] != "<":  # its size and methods, or too many digits
+    told = _describe.describe(value, budget=40) if number else "<"
+    if not re.search(r"^<|\n|cannot be described", told):  # too many digits, or only its size and methods
         said = told
     elif value is not None:
         said += ". If you have not printed it, you have not seen it: print it before you say what it holds"
