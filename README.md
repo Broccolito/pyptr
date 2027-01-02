@@ -1,5 +1,7 @@
-# pyptr <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/team-peter/pyptr/main/docs/assets/logo-dark.svg"/><img src="https://raw.githubusercontent.com/team-peter/pyptr/main/docs/assets/logo.svg" align="right" width="120" height="89" alt="pyptr logo"/></picture>
+# pyptr
 <!-- mcp-name: io.github.team-peter/pyptr -->
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/team-peter/pyptr/main/docs/assets/logo-dark.svg"/><img src="https://raw.githubusercontent.com/team-peter/pyptr/main/docs/assets/logo.svg" align="right" width="120" height="89" alt="pyptr logo"/></picture>
 
 <!-- --8<-- [start:intro] -->
 pyptr is a coding agent, like Claude Code or Codex, that lives inside your Python session. It works
